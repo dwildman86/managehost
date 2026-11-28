@@ -105,6 +105,13 @@ Site archives contain `files.tar.gz` (the `public/` folder) plus `db-<name>.sql.
   For a single customer database: `mysqldump --single-transaction u3_shop | gzip > u3_shop.sql.gz`.
 - Copy `/home/sites`, `/etc/managehost` and the backup folder off the server (restic, borg or rclone).
 
+## Sign-in security and lockouts
+
+- Every administrator must set up a **passkey** or an **authenticator app** at their first sign-in; the panel allows nothing else until they do. Encourage two passkeys (for example, laptop and phone) so losing one device doesn't lock anyone out.
+- Passkeys are tied to the panel's domain (`app.panel_domain`). If you move the panel to a new domain, admins sign in with password + authenticator app (or after `mh reset-2fa`) and register new passkeys. To keep the old ones working, list the old origin in `security.webauthn_origins` and keep `security.webauthn_rp_id` at the old registrable domain.
+- **Locked out** (lost every device): from SSH, `sudo mh reset-2fa admin@example.com` removes their authenticator app and passkeys. They can then sign in with their password and must set up a new second factor straight away. Another admin can do the same from *Team → Edit → Reset two-factor authentication*.
+- Failed passkey and 2FA attempts are written to the panel auth log, so fail2ban bans repeat offenders at Cloudflare.
+
 ## SFTP / SSH
 
 - Access is set per site on its page (*Off*, *SFTP only*, or *SFTP + shell*). Only admins can choose shell.

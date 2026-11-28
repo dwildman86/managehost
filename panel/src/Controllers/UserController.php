@@ -22,7 +22,7 @@ final class UserController extends Controller
     {
         return $this->view('users/index', [
             'title' => 'Team',
-            'users' => $this->db()->all("SELECT * FROM users WHERE role = 'admin' ORDER BY name"),
+            'users' => $this->db()->all("SELECT u.*, (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) AS passkey_count FROM users u WHERE u.role = 'admin' ORDER BY u.name"),
         ]);
     }
 
@@ -78,6 +78,7 @@ final class UserController extends Controller
         }
         if ($request->bool('reset_2fa')) {
             $data['totp_secret'] = null;
+            $this->db()->query('DELETE FROM passkeys WHERE user_id = ?', [$id]);
         }
         $this->db()->update('users', $data, 'id = ?', [$id]);
         Auth::audit('user.update', "#{$id}");

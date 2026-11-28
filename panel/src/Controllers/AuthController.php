@@ -33,7 +33,8 @@ final class AuthController extends Controller
         if ($user === null) {
             throw new ValidationException(['email' => 'Those credentials do not match an active account.']);
         }
-        $needs2fa = $user['totp_secret'] !== null;
+        $passkeys = (int) $this->db()->scalar('SELECT COUNT(*) FROM passkeys WHERE user_id = ?', [$user['id']]);
+        $needs2fa = $user['totp_secret'] !== null || $passkeys > 0;
         Auth::login($user, $needs2fa);
         if ($needs2fa) {
             return Response::redirect('/login/2fa');
@@ -47,7 +48,12 @@ final class AuthController extends Controller
         if (!Session::get('2fa_pending')) {
             return Response::redirect('/login');
         }
-        return Response::html(View::render('auth/two-factor', ['title' => 'Two-factor authentication'], 'layouts/guest'));
+        $userId = (int) Session::get('user_id');
+        return Response::html(View::render('auth/two-factor', [
+            'title' => 'Two-factor authentication',
+            'hasTotp' => (bool) $this->db()->scalar('SELECT totp_secret IS NOT NULL FROM users WHERE id = ?', [$userId]),
+            'hasPasskey' => (bool) $this->db()->scalar('SELECT COUNT(*) FROM passkeys WHERE user_id = ?', [$userId]),
+        ], 'layouts/guest'));
     }
 
     public function verifyTwoFactor(Request $request): Response
@@ -61,7 +67,7 @@ final class AuthController extends Controller
             throw new HttpException(429);
         }
         $secret = (string) $this->db()->scalar('SELECT totp_secret FROM users WHERE id = ?', [$userId]);
-        if (!Totp::verify($secret, $request->string('code'))) {
+        if ($secret === '' || !Totp::verify($secret, $request->string('code'))) {
             $this->db()->insert('login_attempts', ['email' => '2fa:' . $userId, 'ip' => $request->ip(), 'attempted_at' => gmdate('Y-m-d H:i:s')]);
             Auth::logFailure($request->ip(), '2fa', 'user' . $userId);
             throw new ValidationException(['code' => 'That code is not valid. Check your authenticator app and try again.']);

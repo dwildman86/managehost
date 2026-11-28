@@ -111,6 +111,14 @@ final class Itest
             file_put_contents('/etc/nginx/managehost/default.conf', preg_replace('/^\s*listen \[::\].*\n/m', '', (string) file_get_contents('/etc/nginx/managehost/default.conf')));
         }
 
+        if ($endpoint = getenv('MH_TEST_S3')) {
+            // Fresh S3 test servers start empty: create the bucket the backup tests use.
+            $s3 = new \ManageHost\Backup\S3Client($endpoint, 'us-east-1', 'mh-test', 'testing', 'testing', true);
+            $headers = $s3->sign('PUT', '', [], [], hash('sha256', ''));
+            $ch = curl_init("{$endpoint}/mh-test");
+            curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => 'PUT', CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($headers), $headers)]);
+            curl_exec($ch);
+        }
         self::$cf = new FakeCloudflare();
         self::$queue = new JobQueue(self::$db);
         self::$worker = new Worker(self::$db, self::$queue, new TestSystem(), self::$cf->client(), self::$root);

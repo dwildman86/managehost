@@ -27,8 +27,8 @@ $isCustomer = $account['role'] === 'customer';
       <?= field_error($errors, 'role') ?>
     </label>
     <label class="check"><input type="checkbox" name="is_active" value="1" <?= $account['is_active'] ? 'checked' : '' ?>><span>Active</span></label>
-    <?php if ($account['totp_secret']): ?>
-      <label class="check"><input type="checkbox" name="reset_2fa" value="1"><span>Reset two-factor authentication</span></label>
+    <?php if ($account['totp_secret'] || (int) \ManageHost\Core\Database::connection()->scalar('SELECT COUNT(*) FROM passkeys WHERE user_id = ?', [$account['id']])): ?>
+      <label class="check"><input type="checkbox" name="reset_2fa" value="1"><span>Reset two-factor authentication (removes the authenticator app and all passkeys)</span></label>
     <?php endif; ?>
     <div class="actions"><a class="btn" href="<?= $isCustomer ? '/customers/' . (int) $account['id'] : '/users' ?>">Cancel</a><button class="btn btn-primary">Save</button></div>
   </form>

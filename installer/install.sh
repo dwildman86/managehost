@@ -365,7 +365,8 @@ $(echo "${ADMIN_OUTPUT}" | grep '^password:' | sed 's/^/  /')
   Worker:    systemctl status managehost-worker   ·   journalctl -u managehost-worker -f
   CLI:       mh check   ·   updates: mh self-update (see docs/OPERATIONS.md)
 
-Next: sign in, turn on two-factor authentication under Account, and create your first site.
+Next: sign in and add a passkey (or an authenticator app). Two-factor sign-in is required for
+admins, so the panel asks for it first. Then add your first customer and site.
 DONE
 if [[ -n "${NEW_BACKUP_KEY:-}" ]]; then
     cat <<KEY

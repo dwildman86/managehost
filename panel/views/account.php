@@ -1,4 +1,10 @@
-<?php /** @var array $user @var ?string $totpSecret @var ?string $totpUri @var array $errors */ ?>
+<?php /** @var array $user @var ?string $totpSecret @var ?string $totpUri @var array $errors @var array $passkeys @var bool $mustSetup @var bool $required */ ?>
+<div id="security"></div>
+<?php if ($mustSetup): ?>
+  <div class="alert alert-warning"><strong>Set up a second factor to continue.</strong> Administrator accounts control every customer site and server setting, so they must have a passkey or an authenticator app. Add either one below.</div>
+<?php elseif ($required): ?>
+  <div class="alert alert-info small">Two-factor authentication is required for your account. You can use passkeys, an authenticator app, or both.</div>
+<?php endif; ?>
 <div class="grid-2">
   <section class="card">
     <header class="card-head"><h3><?= icon('lock') ?> Change password</h3></header>
@@ -12,13 +18,13 @@
   </section>
 
   <section class="card">
-    <header class="card-head"><h3><?= icon('shield') ?> Two-factor authentication</h3><?= $user['has_2fa'] ? '<span class="badge badge-success">on</span>' : '<span class="badge badge-warning">off</span>' ?></header>
-    <?php if ($user['has_2fa']): ?>
-      <p class="muted">Sign-ins require a code from your authenticator app.</p>
+    <header class="card-head"><h3><?= icon('shield') ?> Authenticator app</h3><?= $user['has_totp'] ? status_badge('active', 'On') : status_badge('neutral', 'Off') ?></header>
+    <?php if ($user['has_totp']): ?>
+      <p class="muted">Sign-ins can be confirmed with a 6-digit code from your authenticator app.</p>
       <form method="post" action="/account/2fa/disable" class="stack">
         <?= csrf_field() ?>
-        <label class="field"><span>Confirm with your password</span><input type="password" name="current_password" required><?= field_error($errors, 'disable_password') ?></label>
-        <button class="btn btn-danger">Turn off 2FA</button>
+        <label class="field"><span>Confirm with your password to remove it</span><input type="password" name="current_password" required><?= field_error($errors, 'disable_password') ?></label>
+        <button class="btn btn-danger">Remove authenticator app</button>
       </form>
     <?php else: ?>
       <ol class="steps">
@@ -26,16 +32,39 @@
           <div class="qr-wrap"><?= \ManageHost\Core\QrCode::encode((string) $totpUri)->toSvg(4, 'Two-factor setup QR code') ?></div>
           <span class="muted small">Can't scan? Enter this setup key instead:</span>
           <code class="copyable secret block-code" data-copy="<?= e($totpSecret) ?>"><?= e(trim(chunk_split((string) $totpSecret, 4, ' '))) ?></code>
-          <details><summary class="link small">Show setup URI</summary><code class="copyable small break" data-copy="<?= e($totpUri) ?>"><?= e($totpUri) ?></code></details>
         </li>
         <li>Enter the 6-digit code it shows:</li>
       </ol>
       <form method="post" action="/account/2fa/enable" class="inline-form">
         <?= csrf_field() ?>
         <input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" placeholder="123456" class="code-input" autocomplete="one-time-code" required>
-        <button class="btn btn-primary">Turn on 2FA</button>
+        <button class="btn btn-primary">Turn on</button>
       </form>
       <?= field_error($errors, 'code') ?>
     <?php endif; ?>
   </section>
 </div>
+
+<section class="card" id="passkeys">
+  <header class="card-head"><h3><?= icon('key') ?> Passkeys</h3><span class="muted small"><?= count($passkeys) ?> / <?= \ManageHost\Controllers\PasskeyController::MAX_PER_USER ?></span></header>
+  <p class="muted">Sign in with Face ID, Touch ID, Windows Hello, your phone or a security key. No password or code needed. Passkeys can't be phished: they only work on this panel's address.</p>
+  <?php if ($passkeys): ?>
+    <ul class="list">
+      <?php foreach ($passkeys as $pk): ?>
+        <li class="list-row">
+          <span class="favicon"><?= icon('key', 15) ?></span>
+          <span class="grow"><strong><?= e($pk['name']) ?></strong>
+            <small class="muted">Added <?= e(date('M j, Y', strtotime($pk['created_at']))) ?> · last used <?= e(time_ago($pk['last_used_at'])) ?> · <?= $pk['backup_eligible'] ? 'synced across your devices' : 'this device only' ?></small></span>
+          <form method="post" action="/account/passkeys/<?= (int) $pk['id'] ?>/delete" data-confirm="Remove the passkey “<?= e($pk['name']) ?>”?"><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove passkey"><?= icon('trash', 16) ?></button></form>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  <?php endif; ?>
+  <div class="inline-form" data-passkey-register-form>
+    <input id="passkey-name" placeholder="Name, e.g. “MacBook” or “YubiKey”" maxlength="100" value="">
+    <button type="button" class="btn btn-primary" data-passkey-register data-passkey-error="#passkey-register-error"><?= icon('plus') ?> Add a passkey</button>
+  </div>
+  <p class="field-error" id="passkey-register-error" hidden></p>
+  <p class="hint mt" data-passkey-unsupported hidden>This browser doesn't support passkeys. Use a current version of Safari, Chrome, Edge or Firefox.</p>
+</section>
+

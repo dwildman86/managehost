@@ -27,6 +27,15 @@ return [
         'mysql_user' => 'root',
         'mysql_password' => '',
     ],
+    'security' => [
+        // Administrators must have a second factor (authenticator app or passkey)
+        // before they can use the panel. Customers can opt in.
+        'require_2fa_for_admins' => true,
+        'require_2fa_for_customers' => false,
+        // Passkeys: defaults to the panel domain / https://<panel domain>.
+        'webauthn_rp_id' => null,
+        'webauthn_origins' => [],
+    ],
     'cloudflare' => [
         'authenticated_origin_pulls' => true,
         'ratelimit_period' => 10,
