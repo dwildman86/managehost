@@ -97,6 +97,25 @@
       setTimeout(poll, 1500);
     }
 
+    // Zone security: show the controls for the chosen profile (website / API).
+    const secForm = $('[data-security-form]');
+    if (secForm) {
+      const syncProfile = () => {
+        const checked = secForm.querySelector('input[name="profile"]:checked');
+        const profile = checked ? checked.value : 'website';
+        $$('[data-profile]', secForm).forEach((el) => { el.hidden = el.dataset.profile !== profile; });
+        $$('option[data-challenges]', secForm).forEach((o) => { o.disabled = profile === 'api'; });
+      };
+      const apiLimit = secForm.querySelector('input[name="api_rate_limit"]');
+      if (apiLimit) apiLimit.addEventListener('change', () => { secForm.dataset.apiTouched = '1'; });
+      $$('input[name="profile"]', secForm).forEach((r) => r.addEventListener('change', () => {
+        // Moving a zone to the API profile: start with the API rate limit on.
+        if (r.value === 'api' && r.checked && apiLimit && !secForm.dataset.apiTouched) apiLimit.checked = true;
+        syncProfile();
+      }));
+      syncProfile();
+    }
+
     // Passkeys (WebAuthn).
     const supportsPasskeys = !!(window.PublicKeyCredential && navigator.credentials);
     $$('[data-passkey-only]').forEach((el) => { el.hidden = !supportsPasskeys; });

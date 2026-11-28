@@ -243,6 +243,10 @@ input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible
 .security-grid .check { align-items: flex-start; }
 .security-grid .check input { margin-top: 3px; }
 .span-all { grid-column: 1 / -1; }
+fieldset.field { border: 0; padding: 0; margin: 0; min-width: 0; }
+.profile-switch { display: flex; flex-direction: column; gap: 8px; }
+[data-profile][hidden] { display: none !important; }
+.inline-num.wide { width: 90px !important; }
 .inline-num { width: 70px !important; height: 26px !important; padding: 0 6px !important; display: inline-block; }
 @media (max-width: 1000px) { .security-grid { grid-template-columns: 1fr; } }
 

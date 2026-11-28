@@ -21,23 +21,33 @@ $short = static function (string $name) use ($zone): string {
     <?= $zone['security_message'] ? '<span class="badge badge-warning">applied with warnings</span>' : ($zone['security_synced_at'] ? '<span class="badge badge-success">applied ' . e(time_ago($zone['security_synced_at'])) . '</span>' : '<span class="badge badge-neutral">not applied</span>') ?>
   </header>
   <?php if ($zone['security_message']): ?><div class="alert alert-warning small"><?= e($zone['security_message']) ?></div><?php endif; ?>
-  <form method="post" action="/dns/<?= (int) $zone['id'] ?>/security" class="security-grid">
+  <form method="post" action="/dns/<?= (int) $zone['id'] ?>/security" class="security-grid" data-security-form>
     <?= csrf_field() ?>
+    <div class="span-all profile-switch">
+      <div class="segmented">
+        <label><input type="radio" name="profile" value="website" <?= $security['profile'] === 'website' ? 'checked' : '' ?>><span>Website</span></label>
+        <label><input type="radio" name="profile" value="api" <?= $security['profile'] === 'api' ? 'checked' : '' ?>><span>API / app backend</span></label>
+      </div>
+      <small class="hint" data-profile="website">Browser-oriented protection: challenges, Bot Fight Mode and login rate limiting.</small>
+      <small class="hint" data-profile="api">For APIs, mobile-app backends and webhooks: nothing here ever shows a challenge page, because API clients can't solve one. Abuse is handled by blocking and rate limiting.</small>
+    </div>
     <label class="check"><input type="checkbox" checked disabled><span><strong>Platform blocklist</strong><small class="muted block">IPs banned by fail2ban or administrators are blocked on every site.</small></span></label>
     <label class="check"><input type="checkbox" name="block_probes" value="1" <?= $security['block_probes'] ? 'checked' : '' ?>><span><strong>Block exploit probes</strong><small class="muted block">Requests for .env, .git, phpinfo.php, phpunit, SQL dumps…</small></span></label>
-    <label class="check"><input type="checkbox" name="login_rate_limit" value="1" <?= $security['login_rate_limit'] ? 'checked' : '' ?>><span><strong>Rate-limit logins</strong><small class="muted block">wp-login.php, xmlrpc.php, /login… max <input type="number" name="login_requests" min="2" max="1000" value="<?= (int) $security['login_requests'] ?>" class="inline-num"> requests / 10 s per IP</small></span></label>
-    <label class="check"><input type="checkbox" name="bot_fight_mode" value="1" <?= $security['bot_fight_mode'] ? 'checked' : '' ?>><span><strong>Bot Fight Mode</strong><small class="muted block">Challenge known bad bots.</small></span></label>
-    <label class="check"><input type="checkbox" name="browser_check" value="1" <?= $security['browser_check'] ? 'checked' : '' ?>><span><strong>Browser Integrity Check</strong><small class="muted block">Block requests with spoofed or abusive headers.</small></span></label>
-    <label class="check"><input type="checkbox" name="challenge_empty_ua" value="1" <?= $security['challenge_empty_ua'] ? 'checked' : '' ?>><span><strong>Challenge empty user agents</strong><small class="muted block">Verified bots are exempt.</small></span></label>
-    <label class="field"><span>Security level</span>
+    <label class="check" data-profile="api"><input type="checkbox" name="api_rate_limit" value="1" <?= $security['api_rate_limit'] ? 'checked' : '' ?>><span><strong>Rate-limit API requests</strong><small class="muted block">Max <input type="number" name="api_requests" min="10" max="100000" value="<?= (int) $security['api_requests'] ?>" class="inline-num wide"> requests / 10 s per IP on <input name="api_path" value="<?= e($security['api_path']) ?>" class="inline-num wide mono" aria-label="Path prefix"> <?= field_error($errors, 'api_requests') . field_error($errors, 'api_path') ?></small></span></label>
+    <label class="check" data-profile="website"><input type="checkbox" name="login_rate_limit" value="1" <?= $security['login_rate_limit'] ? 'checked' : '' ?>><span><strong>Rate-limit logins</strong><small class="muted block">wp-login.php, xmlrpc.php, /login… max <input type="number" name="login_requests" min="2" max="1000" value="<?= (int) $security['login_requests'] ?>" class="inline-num"> requests / 10 s per IP</small></span></label>
+    <label class="check" data-profile="website"><input type="checkbox" name="bot_fight_mode" value="1" <?= $security['bot_fight_mode'] ? 'checked' : '' ?>><span><strong>Bot Fight Mode</strong><small class="muted block">Challenge known bad bots.</small></span></label>
+    <label class="check" data-profile="website"><input type="checkbox" name="browser_check" value="1" <?= $security['browser_check'] ? 'checked' : '' ?>><span><strong>Browser Integrity Check</strong><small class="muted block">Block requests with spoofed or abusive headers.</small></span></label>
+    <label class="check" data-profile="website"><input type="checkbox" name="challenge_empty_ua" value="1" <?= $security['challenge_empty_ua'] ? 'checked' : '' ?>><span><strong>Challenge empty user agents</strong><small class="muted block">Verified bots are exempt.</small></span></label>
+    <p class="field small muted" data-profile="api"><strong class="block" style="color: var(--text)">Security level: essentially off</strong>Every other level challenges visitors with a poor IP reputation, and API clients can't pass a challenge. Abuse is stopped by the blocklist, probe rules and rate limit instead.</p>
+    <label class="field" data-profile="website"><span>Security level</span>
       <select name="security_level">
         <?php foreach (['essentially_off' => 'Essentially off', 'low' => 'Low', 'medium' => 'Medium', 'high' => 'High', 'under_attack' => "I'm Under Attack!"] as $v => $label): ?>
-          <option value="<?= $v ?>" <?= $security['security_level'] === $v ? 'selected' : '' ?>><?= e($label) ?></option>
+          <option value="<?= $v ?>" <?= $security['security_level'] === $v ? 'selected' : '' ?> <?= in_array($v, ['high', 'under_attack'], true) ? 'data-challenges' : '' ?>><?= e($label) ?></option>
         <?php endforeach; ?>
       </select><?= field_error($errors, 'security_level') ?>
     </label>
     <label class="field"><span>Block countries</span><input name="block_countries" value="<?= e(implode(', ', $security['block_countries'])) ?>" placeholder="e.g. KP, IR"><?= field_error($errors, 'block_countries') ?></label>
-    <label class="field"><span>Challenge countries</span><input name="challenge_countries" value="<?= e(implode(', ', $security['challenge_countries'])) ?>" placeholder="two-letter codes"><?= field_error($errors, 'challenge_countries') ?></label>
+    <label class="field" data-profile="website"><span>Challenge countries</span><input name="challenge_countries" value="<?= e(implode(', ', $security['challenge_countries'])) ?>" placeholder="two-letter codes"><?= field_error($errors, 'challenge_countries') ?></label>
     <div class="actions span-all"><button class="btn btn-primary"><?= icon('shield') ?> Apply at Cloudflare</button></div>
   </form>
   <p class="hint">Rules you create yourself in the Cloudflare dashboard are kept. The Free plan allows 5 custom rules and 1 rate-limiting rule per zone.</p>

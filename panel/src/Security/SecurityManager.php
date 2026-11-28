@@ -20,12 +20,20 @@ use ManageHost\Core\ValidationException;
  *
  * Rules owned by ManageHost carry refs starting with "managehost_"; any other
  * rules a customer created in the Cloudflare dashboard are preserved.
+ *
+ * Two profiles:
+ *  - website: browser-oriented protection (challenges, Bot Fight Mode,
+ *    Browser Integrity Check, login rate limiting)
+ *  - api: for APIs and app backends, whose clients (servers, mobile apps,
+ *    webhooks) can't solve a challenge page. No challenges, Bot Fight Mode or
+ *    Browser Integrity Check; an API rate limit instead of the login one.
  */
 final class SecurityManager
 {
     public const LIST_NAME = 'managehost_blocklist';
     public const REF_PREFIX = 'managehost_';
     public const LEVELS = ['essentially_off', 'low', 'medium', 'high', 'under_attack'];
+    public const PROFILES = ['website', 'api'];
 
     public const PROBE_PATHS = [
         '/.env', '/.git/', '/.svn/', '/.hg/', '/.aws/', '/.ssh/', '/.ds_store', '/.htpasswd',
@@ -35,6 +43,7 @@ final class SecurityManager
     public const LOGIN_PATHS = ['/wp-login.php', '/xmlrpc.php', '/administrator/index.php', '/user/login', '/admin/login', '/login'];
 
     private const DEFAULTS = [
+        'profile' => 'website',
         'blocklist' => true,
         'block_probes' => true,
         'login_rate_limit' => true,
@@ -45,6 +54,21 @@ final class SecurityManager
         'security_level' => 'medium',
         'browser_check' => true,
         'bot_fight_mode' => true,
+        'api_rate_limit' => false,
+        'api_requests' => 200,       // per 10 seconds per IP
+        'api_path' => '/',
+    ];
+
+    /** What the API profile changes from the website defaults. */
+    private const API_OVERRIDES = [
+        'profile' => 'api',
+        'login_rate_limit' => false,
+        'api_rate_limit' => true,
+        'challenge_empty_ua' => false,
+        'challenge_countries' => [],
+        'security_level' => 'essentially_off',
+        'browser_check' => false,
+        'bot_fight_mode' => false,
     ];
 
     public function __construct(private readonly Database $db, private readonly Client $cf)
@@ -52,16 +76,19 @@ final class SecurityManager
     }
 
     /** @return array<string, mixed> */
-    public static function defaults(): array
+    public static function defaults(string $profile = 'website'): array
     {
-        return array_replace(self::DEFAULTS, (array) Config::get('cloudflare.security_defaults', []));
+        $base = array_replace(self::DEFAULTS, (array) Config::get('cloudflare.security_defaults', []));
+        return $profile === 'api' ? array_replace($base, self::API_OVERRIDES) : $base;
     }
 
     /** @param array<string, mixed> $zone @return array<string, mixed> */
     public static function settingsFor(array $zone): array
     {
         $stored = json_decode((string) ($zone['security'] ?? ''), true);
-        return array_replace(self::defaults(), is_array($stored) ? $stored : []);
+        $stored = is_array($stored) ? $stored : [];
+        $profile = in_array($stored['profile'] ?? null, self::PROFILES, true) ? $stored['profile'] : 'website';
+        return array_replace(self::defaults($profile), $stored);
     }
 
     /**
@@ -85,7 +112,8 @@ final class SecurityManager
             }
             return $codes;
         };
-        $level = (string) ($input['security_level'] ?? 'medium');
+        $profile = in_array($input['profile'] ?? 'website', self::PROFILES, true) ? (string) ($input['profile'] ?? 'website') : 'website';
+        $level = (string) ($input['security_level'] ?? ($profile === 'api' ? 'essentially_off' : 'medium'));
         if (!in_array($level, self::LEVELS, true)) {
             throw new ValidationException(['security_level' => 'Choose a security level.']);
         }
@@ -93,7 +121,41 @@ final class SecurityManager
         if ($requests < 2 || $requests > 1000) {
             throw new ValidationException(['login_requests' => 'Use between 2 and 1000 requests per 10 seconds.']);
         }
+        $apiRequests = (int) ($input['api_requests'] ?? 200);
+        if ($apiRequests < 10 || $apiRequests > 100000) {
+            throw new ValidationException(['api_requests' => 'Use between 10 and 100,000 requests per 10 seconds.']);
+        }
+        $apiPath = trim((string) ($input['api_path'] ?? '/')) ?: '/';
+        if (!preg_match('#^/[A-Za-z0-9._~/-]{0,99}$#', $apiPath)) {
+            throw new ValidationException(['api_path' => 'Enter a path such as / or /api/ (letters, digits, - _ . ~ and /).']);
+        }
+
+        if ($profile === 'api') {
+            // API clients can't solve challenge pages, so nothing in this profile may challenge.
+            if ($countries('challenge_countries') !== []) {
+                throw new ValidationException(['challenge_countries' => 'API clients can\'t solve challenges. Block those countries instead, or switch to the website profile.']);
+            }
+            return [
+                'profile' => 'api',
+                'blocklist' => true,
+                'block_probes' => $bool('block_probes'),
+                'login_rate_limit' => false,
+                'login_requests' => $requests,
+                'challenge_empty_ua' => false,
+                'block_countries' => $countries('block_countries'),
+                'challenge_countries' => [],
+                // Every other level challenges low-reputation IPs, which API clients can't pass.
+                'security_level' => 'essentially_off',
+                'browser_check' => false,
+                'bot_fight_mode' => false,
+                'api_rate_limit' => $bool('api_rate_limit'),
+                'api_requests' => $apiRequests,
+                'api_path' => $apiPath,
+            ];
+        }
+
         return [
+            'profile' => 'website',
             'blocklist' => true, // always on: it is how fail2ban bans reach the edge
             'block_probes' => $bool('block_probes'),
             'login_rate_limit' => $bool('login_rate_limit'),
@@ -104,6 +166,9 @@ final class SecurityManager
             'security_level' => $level,
             'browser_check' => $bool('browser_check'),
             'bot_fight_mode' => $bool('bot_fight_mode'),
+            'api_rate_limit' => false,
+            'api_requests' => $apiRequests,
+            'api_path' => $apiPath,
         ];
     }
 
@@ -123,10 +188,11 @@ final class SecurityManager
         if ($s['block_countries']) {
             $rules[] = self::rule('geo_block', 'Blocked countries', '(ip.src.country in {"' . implode('" "', $s['block_countries']) . '"})', 'block');
         }
-        if ($s['challenge_countries']) {
+        $api = ($s['profile'] ?? 'website') === 'api';
+        if ($s['challenge_countries'] && !$api) {
             $rules[] = self::rule('geo_challenge', 'Challenged countries', '(ip.src.country in {"' . implode('" "', $s['challenge_countries']) . '"}) and not cf.client.bot', 'managed_challenge');
         }
-        if ($s['challenge_empty_ua']) {
+        if ($s['challenge_empty_ua'] && !$api) {
             $rules[] = self::rule('empty_ua', 'Challenge requests without a user agent', '(http.user_agent eq "") and not cf.client.bot', 'managed_challenge');
         }
         return $rules;
@@ -135,6 +201,21 @@ final class SecurityManager
     /** @param array<string, mixed> $s @return list<array<string, mixed>> */
     public static function rateLimitRules(array $s): array
     {
+        if (($s['profile'] ?? 'website') === 'api') {
+            if (!($s['api_rate_limit'] ?? false)) {
+                return [];
+            }
+            $path = (string) ($s['api_path'] ?? '/');
+            $expression = $path === '/' ? 'true' : '(starts_with(http.request.uri.path, "' . $path . '"))';
+            $rule = self::rule('api_ratelimit', 'Rate-limit API requests per client IP', $expression, 'block');
+            $rule['ratelimit'] = [
+                'characteristics' => ['cf.colo.id', 'ip.src'],
+                'period' => (int) Config::get('cloudflare.ratelimit_period', 10),
+                'requests_per_period' => (int) ($s['api_requests'] ?? 200),
+                'mitigation_timeout' => (int) Config::get('cloudflare.ratelimit_timeout', 10),
+            ];
+            return [$rule];
+        }
         if (!$s['login_rate_limit']) {
             return [];
         }
@@ -196,7 +277,7 @@ final class SecurityManager
         });
         $attempt('Rate limiting', function () use ($zoneId, $s): void {
             $existing = $this->cf->getPhaseRules($zoneId, 'http_ratelimit');
-            if ($existing === null && !$s['login_rate_limit']) {
+            if ($existing === null && self::rateLimitRules($s) === []) {
                 return;
             }
             $this->cf->putPhaseRules($zoneId, 'http_ratelimit', self::merge($existing, self::rateLimitRules($s)));

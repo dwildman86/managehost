@@ -12,6 +12,15 @@ $selected = (int) ($old['user_id'] ?? $preselect);
       <small class="hint">Use the bare domain or a subdomain (blog.example.com). If the zone isn't on Cloudflare yet, it is added to the platform account and you'll get nameservers to set at your registrar.</small>
       <?= field_error($errors, 'domain') ?>
     </label>
+    <fieldset class="field">
+      <span>Application</span>
+      <div class="segmented">
+        <label><input type="radio" name="app_type" value="website" <?= ($old['app_type'] ?? 'website') === 'website' ? 'checked' : '' ?>><span>Website</span></label>
+        <label><input type="radio" name="app_type" value="api" <?= ($old['app_type'] ?? '') === 'api' ? 'checked' : '' ?>><span>API or app backend</span></label>
+      </div>
+      <small class="hint">Sets the Cloudflare protection for a new zone. APIs get no browser challenges (servers, mobile apps and webhooks can't solve them) and an API rate limit instead.</small>
+      <?= field_error($errors, 'app_type') ?>
+    </fieldset>
     <label class="check">
       <input type="checkbox" name="include_www" value="1" <?= ($old === [] || !empty($old['include_www'])) ? 'checked' : '' ?>>
       <span>Also serve <code>www.</code> (adds a proxied CNAME and includes it on the certificate)</span>

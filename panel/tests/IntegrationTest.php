@@ -243,6 +243,24 @@ test('integration: customers cannot attach to zones they do not own', function (
     assert_same(0, count(glob('/etc/nginx/managehost/sites/*platform*') ?: []), 'no vhost written');
 });
 
+test('integration: an API site gets the API security profile (no challenges, API rate limit)', function () {
+    $id = Itest::sites()->create(Itest::$bob, 'bob-api.test', Itest::$php, false, (int) Itest::$admin['id'], 'api');
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    assert_true(str_contains($job['log'], 'api profile'), $job['log']);
+    $zone = Itest::$db->first("SELECT * FROM zones WHERE name = 'bob-api.test'");
+    $cf = $zone['cf_zone_id'];
+    assert_same(false, Itest::$cf->botFight[$cf]);
+    assert_same('off', Itest::$cf->settings[$cf]['browser_check']);
+    assert_same('essentially_off', Itest::$cf->settings[$cf]['security_level']);
+    assert_same('on', Itest::$cf->settings[$cf]['http3']);
+    $custom = Itest::$cf->rulesets[$cf]['http_request_firewall_custom'];
+    assert_same([], array_values(array_filter($custom, fn ($r) => $r['action'] !== 'block')), 'API zones never challenge');
+    assert_same(['managehost_api_ratelimit'], array_column(Itest::$cf->rulesets[$cf]['http_ratelimit'], 'ref'));
+    assert_same('api', json_decode($zone['security'], true)['profile']);
+    assert_same('api', Itest::$db->scalar('SELECT app_type FROM sites WHERE id = ?', [$id]));
+});
+
 test('integration: managed by default — customer logins, limits and admin-created resources', function () {
     $db = Itest::$db;
     // Customers exist as records; they only sign in when portal access is on.

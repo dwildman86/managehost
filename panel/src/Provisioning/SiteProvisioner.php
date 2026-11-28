@@ -30,7 +30,7 @@ final class SiteProvisioner
             $this->ensureSystemUser($site);
             $this->writePool($site, $site['php_version']);
             $zone = $this->ensureZone($site);
-            $this->ensureSecurity($zone);
+            $this->ensureSecurity($zone, (string) ($site['app_type'] ?? 'website'));
             $this->ensureDns($site, $zone);
             $this->ensureCertificate($site, false);
             $this->writeVhost($site, $zone, false);
@@ -348,13 +348,15 @@ final class SiteProvisioner
     }
 
     /** Apply Cloudflare WAF rules the first time a zone is linked; plan limits only warn. */
-    private function ensureSecurity(array $zone): void
+    private function ensureSecurity(array $zone, string $appType = 'website'): void
     {
         if ($zone['security_synced_at'] ?? null) {
-            return;
+            return; // the zone's profile is already chosen; change it on the zone's DNS page
         }
-        $warnings = (new \ManageHost\Security\SecurityManager($this->db, $this->cf))->sync($zone);
-        $this->system->log('Cloudflare security rules applied' . ($warnings ? ' with warnings: ' . implode(' | ', $warnings) : ''));
+        $profile = $appType === 'api' ? 'api' : 'website';
+        $settings = \ManageHost\Security\SecurityManager::defaults($profile);
+        $warnings = (new \ManageHost\Security\SecurityManager($this->db, $this->cf))->sync($zone, $settings);
+        $this->system->log("Cloudflare security rules applied ({$profile} profile)" . ($warnings ? ' with warnings: ' . implode(' | ', $warnings) : ''));
     }
 
     /** @param array<string, mixed> $site @param array<string, mixed> $zone */

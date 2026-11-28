@@ -18,7 +18,7 @@ final class SiteService
      * Admins provisioning on a customer's behalf are never blocked by them.
      * @param array<string, mixed> $owner
      */
-    public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId): int
+    public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId, string $appType = 'website'): int
     {
         $errors = [];
         $domain = Validator::domain($domainInput);
@@ -31,6 +31,9 @@ final class SiteService
         } elseif ($domain === strtolower((string) config('app.panel_domain', ''))) {
             $errors['domain'] = 'That is the control panel\'s own domain.';
         }
+        if (!in_array($appType, ['website', 'api'], true)) {
+            $errors['app_type'] = 'Choose website or API.';
+        }
         if (Validator::phpVersion($phpVersion) === null) {
             $errors['php_version'] = 'Choose one of the installed PHP versions.';
         }
@@ -42,11 +45,12 @@ final class SiteService
             throw new ValidationException($errors);
         }
 
-        return $this->db->transaction(function (Database $db) use ($owner, $domain, $phpVersion, $includeWww, $actorId): int {
+        return $this->db->transaction(function (Database $db) use ($owner, $domain, $phpVersion, $includeWww, $actorId, $appType): int {
             $siteId = $db->insert('sites', [
                 'user_id' => $owner['id'],
                 'domain' => $domain,
                 'include_www' => $includeWww ? 1 : 0,
+                'app_type' => $appType,
                 'php_version' => $phpVersion,
                 'status' => 'pending',
                 'created_at' => gmdate('Y-m-d H:i:s'),

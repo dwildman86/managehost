@@ -46,7 +46,7 @@ final class SiteController extends Controller
         if (Auth::isAdmin() && $request->int('user_id') > 0) {
             $owner = $this->db()->first('SELECT * FROM users WHERE id = ? AND is_active = 1', [$request->int('user_id')]) ?? throw new HttpException(422, 'Unknown owner');
         }
-        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id());
+        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id(), $request->string('app_type', 'website'));
         Auth::audit('site.create', $request->string('domain'));
         return $this->redirect("/sites/{$id}", 'Site queued. Provisioning usually takes under a minute.');
     }

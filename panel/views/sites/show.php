@@ -50,6 +50,7 @@ $isAdmin = $user['role'] === 'admin';
     <dl class="kv">
       <dt>Document root</dt><dd><code class="copyable" data-copy="<?= e($home) ?>/public"><?= e($home) ?>/public</code></dd>
       <dt>Logs</dt><dd><code><?= e($home) ?>/logs</code></dd>
+      <dt>Application</dt><dd><?= ($site['app_type'] ?? 'website') === 'api' ? 'API / app backend' : 'Website' ?></dd>
       <dt>Web server</dt><dd>Nginx → PHP-FPM (ondemand)</dd>
       <dt>Created</dt><dd><?= e(date('M j, Y', strtotime($site['created_at']))) ?></dd>
     </dl>

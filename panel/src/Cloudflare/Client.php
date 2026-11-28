@@ -124,6 +124,7 @@ final class Client
         $this->setZoneSetting($zoneId, 'always_use_https', 'on');
         $this->setZoneSetting($zoneId, 'min_tls_version', '1.2');
         $this->setZoneSetting($zoneId, 'automatic_https_rewrites', 'on');
+        $this->setZoneSetting($zoneId, 'http3', 'on');                // HTTP/3 (QUIC) to visitors
     }
 
     public function setAuthenticatedOriginPulls(string $zoneId, bool $enabled): void
