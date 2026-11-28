@@ -31,12 +31,15 @@ class System
 
     /**
      * @param list<string> $command
+     * @param string|null $stdinFile file fed to the command's standard input
+     * @param array<string, string>|null $env extra environment variables
      * @return array{int, string} exit code and combined output
      */
-    public function run(array $command, bool $check = true): array
+    public function run(array $command, bool $check = true, ?string $stdinFile = null, ?array $env = null): array
     {
-        $this->log('$ ' . implode(' ', array_map(static fn ($a) => preg_match('/^[\w.\/:=@,+-]+$/', $a) ? $a : escapeshellarg($a), $command)));
-        $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+        $this->log('$ ' . implode(' ', array_map(static fn ($a) => preg_match('/^[\w.\/:=@,+-]+$/', $a) ? $a : escapeshellarg($a), $command)) . ($stdinFile ? " < {$stdinFile}" : ''));
+        $fullEnv = $env === null ? null : [...getenv(), ...$env];
+        $process = proc_open($command, [0 => ['file', $stdinFile ?? '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, $fullEnv);
         if (!is_resource($process)) {
             throw new ProvisioningException('Could not start ' . $command[0]);
         }
@@ -44,7 +47,7 @@ class System
         fclose($pipes[1]);
         $code = proc_close($process);
         if ($check && $code !== 0) {
-            throw new ProvisioningException(sprintf('%s exited with code %d: %s', $command[0], $code, trim($output)));
+            throw new ProvisioningException(sprintf('%s exited with code %d: %s', $command[0], $code, mb_substr(trim($output), 0, 2000)));
         }
         return [$code, $output];
     }

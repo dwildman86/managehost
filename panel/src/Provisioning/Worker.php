@@ -17,6 +17,7 @@ use PDO;
 final class Worker
 {
     private bool $stop = false;
+    private int $lastMaintenance = 0;
     private ?PDO $mysql = null;
 
     public function __construct(
@@ -41,6 +42,7 @@ final class Worker
             fwrite(STDOUT, "recovered {$recovered} stale job(s)\n");
         }
         while (!$this->stop) {
+            $this->maintenance();
             $job = $this->queue->claim();
             if ($job === null) {
                 if ($once) {
@@ -53,6 +55,25 @@ final class Worker
             if ($once) {
                 return;
             }
+        }
+    }
+
+    /** Periodic housekeeping: expire temporary IP bans at Cloudflare. */
+    private function maintenance(): void
+    {
+        if (time() - $this->lastMaintenance < 60) {
+            return;
+        }
+        $this->lastMaintenance = time();
+        try {
+            if (Config::get('cloudflare.api_token')) {
+                $expired = (new \ManageHost\Security\Firewall($this->db, $this->cloudflare ??= Client::fromConfig()))->expire();
+                if ($expired > 0) {
+                    fwrite(STDOUT, "expired {$expired} IP ban(s)\n");
+                }
+            }
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "maintenance: {$e->getMessage()}\n");
         }
     }
 
@@ -104,6 +125,21 @@ final class Worker
             case 'site.unsuspend':
                 $this->sites()->setSuspended((int) $payload['site_id'], false);
                 break;
+            case 'site.ssh_sync':
+                $this->sites()->syncSsh((int) $payload['site_id']);
+                break;
+            case 'site.ssh_password':
+                $this->sites()->setSshPassword((int) $payload['site_id'], isset($payload['hash']) && is_string($payload['hash']) ? $payload['hash'] : null);
+                break;
+            case 'site.backup':
+                \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite((int) $payload['site_id'], 'manual');
+                break;
+            case 'site.restore':
+                \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->restoreSite((int) $payload['backup_id']);
+                break;
+            case 'server.backup':
+                \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupServer('manual');
+                break;
             case 'database.create':
                 $this->databases()->create((int) $payload['database_id'], (string) $payload['password']);
                 break;
@@ -122,6 +158,9 @@ final class Worker
     {
         if (str_starts_with($type, 'database.')) {
             $this->queue->scrub($id, ['password']);
+        }
+        if ($type === 'site.ssh_password') {
+            $this->queue->scrub($id, ['hash']);
         }
     }
 

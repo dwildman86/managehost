@@ -53,6 +53,16 @@ final class Paths
         return self::sslDir() . '/cloudflare-origin-pull-ca.pem';
     }
 
+    public static function sshKeysDir(): string
+    {
+        return rtrim((string) Config::get('paths.ssh_keys', '/etc/ssh/managehost_keys'), '/');
+    }
+
+    public static function sshKeys(string $systemUser): string
+    {
+        return self::sshKeysDir() . '/' . $systemUser;
+    }
+
     public static function backups(): string
     {
         return rtrim((string) Config::get('paths.backups', '/var/backups/managehost'), '/');

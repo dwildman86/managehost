@@ -17,6 +17,16 @@ final class Config
         }
         $items = require $path;
         self::$items = is_array($items) ? $items : [];
+
+        // Root-only secrets (S3 credentials, backup encryption key) live in a
+        // separate file the panel's PHP-FPM pool cannot read.
+        $secrets = dirname($path) . '/secrets.php';
+        if (@is_file($secrets) && @is_readable($secrets)) {
+            $extra = require $secrets;
+            if (is_array($extra)) {
+                self::$items = array_replace_recursive(self::$items, $extra);
+            }
+        }
     }
 
     /** @param array<string, mixed> $items */

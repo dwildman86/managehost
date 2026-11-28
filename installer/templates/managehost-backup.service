@@ -1,0 +1,11 @@
+[Unit]
+Description=ManageHost encrypted off-site backups
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh backup run
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=true

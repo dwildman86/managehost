@@ -11,6 +11,11 @@ declare(strict_types=1);
  *   mh panel-ssl                       Issue the panel's Origin CA cert + DNS record and write its vhost (root)
  *   mh cloudflare-ips                  Refresh Cloudflare IP ranges for nginx real_ip and the firewall (root)
  *   mh check                           Check config, database and the Cloudflare token
+ *   mh backup run|site <id>|server|prune|test|key|decrypt <in> <out>
+ *                                      Off-site backups to S3 (root)
+ *   mh firewall ban <ip> [--reason=] [--ttl=seconds] [--source=fail2ban] | unban <ip> [--source=] | expire | reconcile | list
+ *                                      Platform-wide IP bans enforced at Cloudflare's edge
+ *   mh security sync [--all | <zone>]  Re-apply Cloudflare WAF rules to zones
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -224,6 +229,112 @@ try {
             }
             break;
 
+        case 'backup':
+            requireRoot();
+            $sub = $args[0] ?? 'help';
+            if ($sub === 'key') {
+                out(\ManageHost\Backup\Encryptor::generateKey());
+                break;
+            }
+            if ($sub === 'decrypt') {
+                requireConfig();
+                [$in, $outFile] = [$args[1] ?? fail('usage: mh backup decrypt <file.tar.mhenc> <out.tar>'), $args[2] ?? fail('missing output path')];
+                (new \ManageHost\Backup\Encryptor((string) Config::get('backups.encryption_key', '')))->decryptFile($in, $outFile);
+                out("decrypted to {$outFile}");
+                break;
+            }
+            requireConfig();
+            $db = Database::connection();
+            $system = new System(static fn (string $l) => out("  {$l}"));
+            $manager = \ManageHost\Backup\BackupManager::fromConfig($db, $system);
+            switch ($sub) {
+                case 'run':
+                    // Scheduled run (systemd timer); a lock prevents overlapping runs.
+                    $lock = fopen(Paths::backups() . '/.lock', 'c');
+                    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+                        fail('another backup run is in progress');
+                    }
+                    $result = $manager->runScheduled();
+                    out("backups finished: {$result['ok']} ok, {$result['failed']} failed");
+                    exit($result['failed'] > 0 ? 2 : 0);
+                case 'site':
+                    $siteId = (int) ($args[1] ?? 0) ?: (int) $db->scalar('SELECT id FROM sites WHERE domain = ?', [(string) ($args[1] ?? '')]);
+                    $siteId || fail('usage: mh backup site <id|domain>');
+                    out('backup #' . $manager->backupSite($siteId, 'manual') . ' done');
+                    break;
+                case 'server':
+                    out('backup #' . $manager->backupServer('manual') . ' done');
+                    break;
+                case 'prune':
+                    out($manager->prune((int) Config::get('backups.retention_days', 14)) . ' backup(s) pruned');
+                    break;
+                case 'test':
+                    $s3 = \ManageHost\Backup\S3Client::fromConfig((array) Config::get('backups.s3', []));
+                    $probe = tempnam(sys_get_temp_dir(), 'mh');
+                    file_put_contents($probe, 'managehost connectivity test ' . gmdate('c'));
+                    $key = trim((string) Config::get('backups.prefix', 'managehost'), '/') . '/.connectivity-test';
+                    $s3->putFile($key, $probe);
+                    $s3->delete($key);
+                    unlink($probe);
+                    out('S3 upload/delete OK: ' . Config::get('backups.s3.bucket') . ' at ' . Config::get('backups.s3.endpoint'));
+                    out('encryption: ' . (Config::get('backups.encryption_key') ? 'on' : 'OFF — set backups.encryption_key'));
+                    break;
+                default:
+                    fail('usage: mh backup run|site <id>|server|prune|test|key|decrypt <in> <out>');
+            }
+            break;
+
+        case 'firewall':
+            requireConfig();
+            $firewall = new \ManageHost\Security\Firewall(Database::connection(), Client::fromConfig());
+            $sub = $args[0] ?? '';
+            $target = (string) ($args[1] ?? '');
+            $source = ($opts['source'] ?? 'manual') === 'fail2ban' ? 'fail2ban' : 'manual';
+            switch ($sub) {
+                case 'ban':
+                    $ttl = isset($opts['ttl']) && is_numeric($opts['ttl']) && (int) $opts['ttl'] > 0 ? (int) $opts['ttl'] : null;
+                    $reason = is_string($opts['reason'] ?? null) ? $opts['reason'] : 'cli';
+                    try {
+                        $cidr = $firewall->ban($target, $reason, $source, $ttl);
+                    } catch (\ManageHost\Core\ValidationException $e) {
+                        fail(implode(' ', $e->errors));
+                    }
+                    Database::connection()->insert('audit_log', ['user_id' => null, 'action' => 'firewall.ban', 'details' => "{$cidr} ({$source}: {$reason})", 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                    out("banned {$cidr} at Cloudflare" . ($ttl ? " for {$ttl}s" : ''));
+                    break;
+                case 'unban':
+                    out($firewall->unban($target, $source === 'fail2ban' ? 'fail2ban' : null) ? "unbanned {$target}" : "{$target} was not banned (or is a manual ban)");
+                    break;
+                case 'expire':
+                    out($firewall->expire() . ' ban(s) expired');
+                    break;
+                case 'reconcile':
+                    $r = $firewall->reconcile();
+                    out("Cloudflare list synced: {$r['added']} added, {$r['removed']} removed");
+                    break;
+                case 'list':
+                    foreach (Database::connection()->all('SELECT * FROM blocked_ips ORDER BY id DESC') as $row) {
+                        out(sprintf('%-40s %-9s %-20s %s', $row['ip'], $row['source'], $row['expires_at'] ?? 'permanent', $row['reason']));
+                    }
+                    break;
+                default:
+                    fail('usage: mh firewall ban|unban|expire|reconcile|list');
+            }
+            break;
+
+        case 'security':
+            requireConfig();
+            ($args[0] ?? '') === 'sync' || fail('usage: mh security sync [--all | <zone>]');
+            $db = Database::connection();
+            $zones = isset($opts['all']) ? $db->all('SELECT * FROM zones') : $db->all('SELECT * FROM zones WHERE name = ?', [(string) ($args[1] ?? '')]);
+            $zones || fail('no matching zones');
+            $manager = new \ManageHost\Security\SecurityManager($db, Client::fromConfig());
+            foreach ($zones as $zone) {
+                $warnings = $manager->sync($zone);
+                out("{$zone['name']}: " . ($warnings ? 'applied with warnings — ' . implode(' | ', $warnings) : 'ok'));
+            }
+            break;
+
         case 'check':
             requireConfig();
             $db = Database::connection();
@@ -235,6 +346,9 @@ try {
                 out("  php-fpm{$v}: " . (is_executable("/usr/sbin/php-fpm{$v}") ? 'installed' : 'MISSING'));
             }
             out('server ipv4: ' . (Validator::ipv4((string) Config::get('server.ipv4', '')) ? Config::get('server.ipv4') : 'NOT SET'));
+            out('backups: ' . (Config::get('backups.enabled') ? 'on → ' . Config::get('backups.s3.bucket', '?') . ' (' . (Config::get('backups.encryption_key') ? 'encrypted' : 'NOT ENCRYPTED') . ')' : 'off'));
+            out('fail2ban: ' . (trim((string) shell_exec('fail2ban-client status 2>/dev/null | grep "Jail list" | cut -d: -f2')) ?: 'not running'));
+            out('edge blocklist: ' . (int) $db->scalar('SELECT COUNT(*) FROM blocked_ips') . ' banned address(es)');
             break;
 
         default:

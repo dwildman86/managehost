@@ -19,6 +19,16 @@ final class FakeCloudflare
     public array $certificates = [];
     /** @var list<string> */
     public array $calls = [];
+    /** @var array<string, array<string, list<array<string, mixed>>>> zone => phase => rules */
+    public array $rulesets = [];
+    /** @var array<string, array<string, mixed>> */
+    public array $lists = [];
+    /** @var array<string, array<string, array<string, mixed>>> list id => item id => item */
+    public array $listItems = [];
+    /** @var array<string, bool> */
+    public array $botFight = [];
+    /** Phases that reject writes, to simulate plan limits. @var list<string> */
+    public array $failPhases = [];
     private mixed $caKey = null;
     private mixed $caCert = null;
 
@@ -86,6 +96,56 @@ final class FakeCloudflare
                     unset($this->records[$zone][$id]);
                     return $ok(['id' => $id]);
             }
+        }
+        if (preg_match('#^/zones/(\w+)/bot_management$#', $path, $m)) {
+            $this->botFight[$m[1]] = (bool) $body['fight_mode'];
+            return $ok(['fight_mode' => $body['fight_mode']]);
+        }
+        if (preg_match('#^/zones/(\w+)/rulesets/phases/(\w+)/entrypoint$#', $path, $m)) {
+            [, $zone, $phase] = $m;
+            if ($method === 'GET') {
+                return isset($this->rulesets[$zone][$phase]) ? $ok(['phase' => $phase, 'rules' => $this->rulesets[$zone][$phase]]) : $err(404, 10003, 'Could not find entrypoint ruleset');
+            }
+            if (in_array($phase, $this->failPhases, true)) {
+                return $err(400, 20120, 'exceeded maximum number of rules in phase');
+            }
+            foreach ($body['rules'] as &$rule) {
+                $rule['id'] ??= bin2hex(random_bytes(16));
+                $rule['version'] = '1';
+                $rule['last_updated'] = gmdate('c');
+            }
+            $this->rulesets[$zone][$phase] = $body['rules'];
+            return $ok(['phase' => $phase, 'rules' => $body['rules']]);
+        }
+        if ($path === '/accounts/acct/rules/lists') {
+            if ($method === 'GET') {
+                return $ok(array_values($this->lists));
+            }
+            $id = bin2hex(random_bytes(16));
+            $this->lists[$id] = ['id' => $id, 'name' => $body['name'], 'kind' => $body['kind']];
+            $this->listItems[$id] = [];
+            return $ok($this->lists[$id]);
+        }
+        if (preg_match('#^/accounts/acct/rules/lists/bulk_operations/(\w+)$#', $path, $m)) {
+            return $ok(['id' => $m[1], 'status' => 'completed']);
+        }
+        if (preg_match('#^/accounts/acct/rules/lists/(\w+)/items$#', $path, $m)) {
+            $list = $m[1];
+            if ($method === 'GET') {
+                $items = array_values(array_filter($this->listItems[$list], fn ($i) => !isset($query['search']) || str_contains($i['ip'], $query['search'])));
+                return $ok($items, ['cursors' => []]);
+            }
+            if ($method === 'POST') {
+                foreach ($body as $item) {
+                    $id = bin2hex(random_bytes(16));
+                    $this->listItems[$list][$id] = ['id' => $id] + $item;
+                }
+            } else {
+                foreach ($body['items'] as $item) {
+                    unset($this->listItems[$list][$item['id']]);
+                }
+            }
+            return $ok(['operation_id' => bin2hex(random_bytes(8))]);
         }
         if ($path === '/certificates' && $method === 'POST') {
             $cert = $this->sign($body['csr'], (int) $body['requested_validity']);

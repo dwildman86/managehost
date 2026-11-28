@@ -1,0 +1,320 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Backup;
+
+use ManageHost\Core\Config;
+use ManageHost\Core\Database;
+use ManageHost\Core\Validator;
+use ManageHost\Provisioning\Paths;
+use ManageHost\Provisioning\ProvisioningException;
+use ManageHost\Provisioning\System;
+
+/**
+ * Off-site backups (runs as root: scheduled timer or worker job).
+ *
+ *   site backup   = public/ files + every database linked to the site
+ *   server backup = every database (incl. the panel's) + ManageHost/nginx/PHP-FPM/SSH config + Origin certs
+ *
+ * Each backup is a tar bundle with a manifest, encrypted with libsodium
+ * before upload, stored under {prefix}/{panel_domain}/...
+ */
+final class BackupManager
+{
+    private const SYSTEM_SCHEMAS = ['mysql', 'sys', 'information_schema', 'performance_schema'];
+
+    public function __construct(
+        private readonly Database $db,
+        private readonly System $system,
+        private readonly S3Client $s3,
+        private readonly ?Encryptor $encryptor,
+    ) {
+    }
+
+    public static function fromConfig(Database $db, System $system): self
+    {
+        if (!Config::get('backups.enabled', false)) {
+            throw new ProvisioningException('Backups are not enabled (backups.enabled in /etc/managehost/config.php)');
+        }
+        $key = (string) Config::get('backups.encryption_key', '');
+        return new self($db, $system, S3Client::fromConfig((array) Config::get('backups.s3', [])), $key !== '' ? new Encryptor($key) : null);
+    }
+
+    // ------------------------------------------------------------- backups
+
+    public function backupSite(int $siteId, string $trigger = 'manual'): int
+    {
+        $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]) ?? throw new ProvisioningException("Site {$siteId} not found");
+        if (Validator::domain($site['domain']) !== $site['domain'] || !Validator::systemUser((string) $site['system_user'])) {
+            throw new ProvisioningException('Site has invalid stored values');
+        }
+        $databases = array_values(array_filter(
+            $this->db->all("SELECT name FROM `databases` WHERE site_id = ? AND status = 'active'", [$siteId]),
+            static fn ($d) => Validator::dbIdentifier($d['name']),
+        ));
+
+        return $this->run('site', $site['domain'], $siteId, $trigger, function (string $stage) use ($site, $databases): array {
+            $home = Paths::siteHome($site['system_user']);
+            $this->system->run(['tar', '-czf', "{$stage}/files.tar.gz", '-C', $home, 'public']);
+            $names = [];
+            foreach ($databases as $d) {
+                $this->dump($d['name'], "{$stage}/db-{$d['name']}.sql");
+                $names[] = $d['name'];
+            }
+            return [
+                'manifest' => ['site_id' => (int) $site['id'], 'domain' => $site['domain'], 'system_user' => $site['system_user'], 'php_version' => $site['php_version'], 'databases' => $names],
+                'key' => "sites/{$site['domain']}/" . gmdate('Y'),
+            ];
+        });
+    }
+
+    public function backupServer(string $trigger = 'manual'): int
+    {
+        return $this->run('server', 'server', null, $trigger, function (string $stage): array {
+            $schemas = [];
+            foreach ($this->mysql()->query('SHOW DATABASES')->fetchAll(\PDO::FETCH_COLUMN) as $name) {
+                if (!in_array($name, self::SYSTEM_SCHEMAS, true) && preg_match('/^[A-Za-z0-9_]{1,64}$/', $name)) {
+                    $this->dump($name, "{$stage}/db-{$name}.sql");
+                    $schemas[] = $name;
+                }
+            }
+            $paths = array_filter(
+                ['etc/managehost', 'etc/nginx/managehost', 'etc/nginx/conf.d/managehost.conf', 'etc/ssh/managehost_keys', 'etc/ssh/sshd_config.d/10-managehost.conf', 'etc/fail2ban/jail.d/managehost.conf', 'etc/mysql/mysql.conf.d/zz-managehost.cnf',
+                 ...array_map(static fn ($p) => ltrim($p, '/'), glob('/etc/php/*/fpm/pool.d/managehost-*.conf') ?: [])],
+                static fn ($p) => file_exists('/' . $p),
+            );
+            if ($paths) {
+                $this->system->run(['tar', '-czf', "{$stage}/config.tar.gz", '-C', '/', ...array_values($paths)]);
+            }
+            return ['manifest' => ['databases' => $schemas, 'config_paths' => array_values($paths)], 'key' => 'server/' . gmdate('Y')];
+        });
+    }
+
+    /**
+     * Back up every active site and the server, then apply retention.
+     * @return array{ok: int, failed: int}
+     */
+    public function runScheduled(): array
+    {
+        $ok = $failed = 0;
+        foreach ($this->db->all("SELECT id, domain FROM sites WHERE status IN ('active','suspended') ORDER BY id") as $site) {
+            try {
+                $this->backupSite((int) $site['id'], 'schedule');
+                $ok++;
+            } catch (\Throwable $e) {
+                $failed++;
+                $this->system->log("backup of {$site['domain']} failed: {$e->getMessage()}");
+            }
+        }
+        try {
+            $this->backupServer('schedule');
+            $ok++;
+        } catch (\Throwable $e) {
+            $failed++;
+            $this->system->log("server backup failed: {$e->getMessage()}");
+        }
+        $this->prune((int) Config::get('backups.retention_days', 14));
+        return ['ok' => $ok, 'failed' => $failed];
+    }
+
+    /** Delete backups older than the retention window, always keeping the newest good one per target. */
+    public function prune(int $days): int
+    {
+        if ($days < 1) {
+            return 0;
+        }
+        $removed = 0;
+        $old = $this->db->all(
+            "SELECT b.* FROM backups b
+              WHERE b.started_at < (UTC_TIMESTAMP() - INTERVAL ? DAY)
+                AND b.id <> (SELECT MAX(b2.id) FROM backups b2 WHERE b2.kind = b.kind AND b2.label = b.label AND b2.status = 'done')",
+            [$days],
+        );
+        foreach ($old as $b) {
+            try {
+                if ($b['storage_key']) {
+                    $this->s3->delete($b['storage_key']);
+                }
+                $this->db->query('DELETE FROM backups WHERE id = ?', [$b['id']]);
+                $removed++;
+            } catch (\Throwable $e) {
+                $this->system->log("could not prune backup #{$b['id']}: {$e->getMessage()}");
+            }
+        }
+        if ($removed) {
+            $this->system->log("pruned {$removed} backup(s) older than {$days} days");
+        }
+        return $removed;
+    }
+
+    // ------------------------------------------------------------- restore
+
+    /** Restore a site's files and linked databases from one of its backups. */
+    public function restoreSite(int $backupId): void
+    {
+        $backup = $this->db->first("SELECT * FROM backups WHERE id = ? AND kind = 'site' AND status = 'done'", [$backupId])
+            ?? throw new ProvisioningException("Backup {$backupId} is not a completed site backup");
+        $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$backup['site_id']])
+            ?? throw new ProvisioningException('The site for this backup no longer exists');
+        if (!Validator::systemUser((string) $site['system_user'])) {
+            throw new ProvisioningException('Site has invalid stored values');
+        }
+
+        $stage = $this->stage("restore-{$backupId}");
+        try {
+            $bundle = $this->fetch($backup, $stage);
+            $this->system->ensureDir("{$stage}/bundle", 0700, 'root', 'root');
+            $this->system->run(['tar', '-xf', $bundle, '-C', "{$stage}/bundle", '--no-same-owner']);
+            $manifest = json_decode((string) @file_get_contents("{$stage}/bundle/manifest.json"), true);
+            if (!is_array($manifest) || ($manifest['kind'] ?? '') !== 'site' || ($manifest['domain'] ?? '') !== $site['domain']) {
+                throw new ProvisioningException('Backup manifest does not match this site');
+            }
+
+            // Files: extract beside the live docroot, then swap.
+            $home = Paths::siteHome($site['system_user']);
+            $this->system->ensureDir("{$stage}/files", 0700, 'root', 'root');
+            $this->system->run(['tar', '-xzf', "{$stage}/bundle/files.tar.gz", '-C', "{$stage}/files", '--no-same-owner']);
+            if (!is_dir("{$stage}/files/public")) {
+                throw new ProvisioningException('Backup does not contain a public/ directory');
+            }
+            $incoming = "{$home}/.restore-incoming";
+            $previous = "{$home}/.restore-previous";
+            $this->system->run(['rm', '-rf', '--one-file-system', $incoming, $previous]);
+            $this->system->run(['mv', "{$stage}/files/public", $incoming]);
+            $this->system->run(['chown', '-R', '-h', "{$site['system_user']}:www-data", $incoming]);
+            $this->system->run(['chmod', '2750', $incoming]);
+            $this->system->run(['mv', "{$home}/public", $previous]);
+            $this->system->run(['mv', $incoming, "{$home}/public"]);
+            $this->system->run(['rm', '-rf', '--one-file-system', $previous]);
+            $this->system->log('files restored to public/');
+
+            // Databases: only ones that still exist and belong to the site's owner.
+            foreach ((array) ($manifest['databases'] ?? []) as $name) {
+                $name = (string) $name;
+                $owned = $this->db->scalar("SELECT 1 FROM `databases` WHERE name = ? AND user_id = ? AND status = 'active'", [$name, $site['user_id']]);
+                $dump = "{$stage}/bundle/db-{$name}.sql.gz";
+                if (!Validator::dbIdentifier($name) || !$owned || !is_file($dump)) {
+                    $this->system->log("skipped database {$name} (missing or no longer owned by this account)");
+                    continue;
+                }
+                $this->system->run(['gzip', '-d', $dump]);
+                $this->system->run(['mysql', ...$this->mysqlArgs(), $name], true, substr($dump, 0, -3));
+                $this->system->log("database {$name} restored");
+            }
+        } finally {
+            $this->system->run(['rm', '-rf', '--one-file-system', $stage], false);
+        }
+    }
+
+    // ------------------------------------------------------------- internals
+
+    /** @param callable(string): array{manifest: array<string, mixed>, key: string} $collect */
+    private function run(string $kind, string $label, ?int $siteId, string $trigger, callable $collect): int
+    {
+        $id = $this->db->insert('backups', [
+            'site_id' => $siteId,
+            'kind' => $kind,
+            'label' => $label,
+            'status' => 'running',
+            'trigger_type' => $trigger === 'schedule' ? 'schedule' : 'manual',
+            'encrypted' => $this->encryptor ? 1 : 0,
+            'started_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $stage = $this->stage((string) $id);
+        try {
+            $this->system->log("backing up {$label} (#{$id})");
+            $result = $collect("{$stage}/bundle");
+            $manifest = ['kind' => $kind, 'backup_id' => $id, 'created_at' => gmdate('c'), 'managehost_version' => MH_VERSION] + $result['manifest'];
+            file_put_contents("{$stage}/bundle/manifest.json", json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+            $tar = "{$stage}/backup.tar";
+            $this->system->run(['tar', '-cf', $tar, '-C', "{$stage}/bundle", '.']);
+            $upload = $tar;
+            $ext = 'tar';
+            if ($this->encryptor) {
+                $this->encryptor->encryptFile($tar, "{$tar}.mhenc");
+                unlink($tar);
+                $upload = "{$tar}.mhenc";
+                $ext = 'tar.mhenc';
+            }
+            $prefix = trim((string) Config::get('backups.prefix', 'managehost'), '/');
+            $host = preg_replace('/[^a-z0-9.\-]/', '', strtolower((string) Config::get('app.panel_domain', 'server'))) ?: 'server';
+            $key = "{$prefix}/{$host}/{$result['key']}/" . gmdate('Ymd-His') . "-{$id}.{$ext}";
+            $size = (int) filesize($upload);
+            $this->s3->putFile($key, $upload);
+
+            $this->db->update('backups', ['status' => 'done', 'storage_key' => $key, 'size_bytes' => $size, 'finished_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$id]);
+            $this->system->log(sprintf('uploaded %s (%s bytes)', $key, number_format($size)));
+            return $id;
+        } catch (\Throwable $e) {
+            $this->db->update('backups', ['status' => 'failed', 'error' => mb_substr($e->getMessage(), 0, 1000), 'finished_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$id]);
+            throw $e;
+        } finally {
+            $this->system->run(['rm', '-rf', '--one-file-system', $stage], false);
+        }
+    }
+
+    private function stage(string $name): string
+    {
+        $root = Paths::backups() . '/staging';
+        $this->system->ensureDir(Paths::backups(), 0700, 'root', 'root');
+        $this->system->ensureDir($root, 0700, 'root', 'root');
+        $dir = "{$root}/{$name}";
+        $this->system->run(['rm', '-rf', '--one-file-system', $dir], false);
+        $this->system->ensureDir("{$dir}/bundle", 0700, 'root', 'root');
+        return $dir;
+    }
+
+    /** Download (and decrypt) a backup into the stage dir; returns the tar path. */
+    private function fetch(array $backup, string $stage): string
+    {
+        $download = "{$stage}/download";
+        $this->s3->getFile((string) $backup['storage_key'], $download);
+        if (!(int) $backup['encrypted']) {
+            return $download;
+        }
+        if (!$this->encryptor) {
+            throw new ProvisioningException('This backup is encrypted but backups.encryption_key is not configured');
+        }
+        $this->encryptor->decryptFile($download, "{$stage}/backup.tar");
+        unlink($download);
+        return "{$stage}/backup.tar";
+    }
+
+    private function dump(string $database, string $file): void
+    {
+        $this->system->run([
+            'mysqldump', ...$this->mysqlArgs(), '--single-transaction', '--quick', '--routines', '--triggers',
+            '--events', '--no-tablespaces', '--set-gtid-purged=OFF', "--result-file={$file}", $database,
+        ]);
+        $this->system->run(['gzip', '-6', $file]);
+    }
+
+    /** @return list<string> */
+    private function mysqlArgs(): array
+    {
+        $args = [
+            '--socket=' . Config::get('provisioner.mysql_socket', '/var/run/mysqld/mysqld.sock'),
+            '--user=' . Config::get('provisioner.mysql_user', 'root'),
+        ];
+        // A password (when root isn't on auth_socket) goes through MYSQL_PWD-free defaults file.
+        $password = (string) Config::get('provisioner.mysql_password', '');
+        if ($password !== '') {
+            $file = Paths::backups() . '/.my.cnf';
+            if (!is_file($file)) {
+                $this->system->writeFile($file, "[client]\npassword=\"" . addcslashes($password, "\"\\") . "\"\n", 0600, 'root', 'root');
+            }
+            array_unshift($args, "--defaults-extra-file={$file}");
+        }
+        return $args;
+    }
+
+    private function mysql(): \PDO
+    {
+        return Database::connect('', 0, null,
+            (string) Config::get('provisioner.mysql_user', 'root'),
+            (string) Config::get('provisioner.mysql_password', ''),
+            (string) Config::get('provisioner.mysql_socket', '/var/run/mysqld/mysqld.sock'),
+        )->pdo();
+    }
+}

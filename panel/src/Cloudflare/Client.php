@@ -14,6 +14,9 @@ use ManageHost\Core\Config;
  *   Zone     · Zone Settings     : Edit   (SSL mode, Always Use HTTPS, TLS 1.2+)
  *   Zone     · DNS               : Edit
  *   Zone     · SSL and Certificates : Edit (Origin CA certificates, Authenticated Origin Pulls)
+ *   Zone     · Zone WAF          : Edit   (custom security rules and rate limiting rules)
+ *   Zone     · Bot Management    : Edit   (Bot Fight Mode; optional)
+ *   Account  · Account Filter Lists : Edit (the platform-wide IP blocklist)
  */
 final class Client
 {
@@ -131,6 +134,96 @@ final class Client
     public function purgeCache(string $zoneId, ?array $hosts = null): void
     {
         $this->request('POST', "/zones/{$zoneId}/purge_cache", $hosts ? ['hosts' => $hosts] : ['purge_everything' => true]);
+    }
+
+    public function setBotFightMode(string $zoneId, bool $enabled): void
+    {
+        $this->request('PUT', "/zones/{$zoneId}/bot_management", ['fight_mode' => $enabled]);
+    }
+
+    // ---------------------------------------------------------------- rulesets (WAF)
+
+    /** @return list<array<string, mixed>>|null rules of a zone phase entrypoint, or null if none exists yet */
+    public function getPhaseRules(string $zoneId, string $phase): ?array
+    {
+        try {
+            $ruleset = $this->request('GET', "/zones/{$zoneId}/rulesets/phases/{$phase}/entrypoint");
+        } catch (CloudflareException $e) {
+            if ($e->httpStatus === 404) {
+                return null;
+            }
+            throw $e;
+        }
+        return array_values($ruleset['rules'] ?? []);
+    }
+
+    /** @param list<array<string, mixed>> $rules */
+    public function putPhaseRules(string $zoneId, string $phase, array $rules): void
+    {
+        $this->request('PUT', "/zones/{$zoneId}/rulesets/phases/{$phase}/entrypoint", ['rules' => $rules]);
+    }
+
+    // ---------------------------------------------------------------- account IP lists
+
+    /** @return array<string, mixed> */
+    public function ensureIpList(string $name, string $description): array
+    {
+        foreach ($this->request('GET', "/accounts/{$this->accountId}/rules/lists") ?? [] as $list) {
+            if (($list['name'] ?? '') === $name) {
+                return $list;
+            }
+        }
+        return $this->request('POST', "/accounts/{$this->accountId}/rules/lists", ['name' => $name, 'kind' => 'ip', 'description' => $description]);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function listItems(string $listId, ?string $search = null): array
+    {
+        $items = [];
+        $cursor = null;
+        do {
+            $query = array_filter(['search' => $search, 'cursor' => $cursor, 'per_page' => 500], static fn ($v) => $v !== null);
+            $response = $this->send('GET', "/accounts/{$this->accountId}/rules/lists/{$listId}/items", null, $query);
+            $items = [...$items, ...($response['result'] ?? [])];
+            $cursor = $response['result_info']['cursors']['after'] ?? null;
+        } while ($cursor !== null && count($items) < 50000);
+        return $items;
+    }
+
+    /** @param list<array{ip: string, comment?: string}> $items */
+    public function addListItems(string $listId, array $items): void
+    {
+        $op = $this->request('POST', "/accounts/{$this->accountId}/rules/lists/{$listId}/items", $items);
+        $this->waitForListOperation((string) ($op['operation_id'] ?? ''));
+    }
+
+    /** @param list<string> $itemIds */
+    public function deleteListItems(string $listId, array $itemIds): void
+    {
+        if ($itemIds === []) {
+            return;
+        }
+        $op = $this->request('DELETE', "/accounts/{$this->accountId}/rules/lists/{$listId}/items", ['items' => array_map(static fn ($id) => ['id' => $id], $itemIds)]);
+        $this->waitForListOperation((string) ($op['operation_id'] ?? ''));
+    }
+
+    /** List changes are asynchronous; wait briefly so callers see a consistent list. */
+    private function waitForListOperation(string $operationId): void
+    {
+        if ($operationId === '') {
+            return;
+        }
+        for ($i = 0; $i < 20; $i++) {
+            $op = $this->request('GET', "/accounts/{$this->accountId}/rules/lists/bulk_operations/{$operationId}");
+            $status = $op['status'] ?? 'completed';
+            if ($status === 'completed') {
+                return;
+            }
+            if ($status === 'failed') {
+                throw new CloudflareException('Cloudflare list update failed: ' . ($op['error'] ?? 'unknown error'));
+            }
+            usleep(250000);
+        }
     }
 
     // ---------------------------------------------------------------- DNS

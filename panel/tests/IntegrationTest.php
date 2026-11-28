@@ -51,7 +51,15 @@ final class Itest
             'server' => ['ipv4' => '192.0.2.10', 'ipv6' => '2001:db8::10'],
             'php' => ['versions' => [self::$php], 'max_children' => 4],
             'cloudflare' => ['authenticated_origin_pulls' => true],
+            'backups' => [
+                'enabled' => (bool) getenv('MH_TEST_S3'),
+                'prefix' => 'itest',
+                'retention_days' => 14,
+                'encryption_key' => \ManageHost\Backup\Encryptor::generateKey(),
+                's3' => ['endpoint' => (string) getenv('MH_TEST_S3'), 'region' => 'us-east-1', 'bucket' => 'mh-test', 'access_key' => 'testing', 'secret_key' => 'testing', 'path_style' => true],
+            ],
             'paths' => [
+                'ssh_keys' => '/etc/ssh/managehost_keys',
                 'sites_root' => "{$base}/sites",
                 'nginx_sites' => '/etc/nginx/managehost/sites',
                 'ssl' => "{$base}/ssl",
@@ -79,15 +87,17 @@ final class Itest
         self::$root = Database::connect('', 0, null, 'root', '', '/var/run/mysqld/mysqld.sock')->pdo();
         self::$root->exec('DROP DATABASE IF EXISTS managehost_itest');
         self::$root->exec('CREATE DATABASE managehost_itest');
-        foreach (['u2_shop', 'u3_blog'] as $leftover) {
+        foreach (['u2_shop', 'u2_store', 'u3_blog'] as $leftover) {
             self::$root->exec("DROP DATABASE IF EXISTS `{$leftover}`");
             self::$root->exec("DROP USER IF EXISTS '{$leftover}'@'localhost', '{$leftover}'@'127.0.0.1'");
         }
         self::$db = Database::connect('', 0, 'managehost_itest', 'root', '', '/var/run/mysqld/mysqld.sock');
         Database::setConnection(self::$db);
-        $sql = (string) preg_replace('/^\s*--.*$/m', '', (string) file_get_contents(MH_ROOT . '/migrations/001_initial.sql'));
-        foreach (array_filter(array_map('trim', explode(';', $sql))) as $stmt) {
-            self::$db->pdo()->exec($stmt);
+        foreach (glob(MH_ROOT . '/migrations/*.sql') as $file) {
+            $sql = (string) preg_replace('/^\s*--.*$/m', '', (string) file_get_contents($file));
+            foreach (array_filter(array_map('trim', explode(';', $sql))) as $stmt) {
+                self::$db->pdo()->exec($stmt);
+            }
         }
         foreach (['admin' => 'admin', 'alice' => 'customer', 'bob' => 'customer'] as $name => $role) {
             $id = self::$db->insert('users', ['name' => $name, 'email' => "{$name}@example.test", 'password_hash' => 'x', 'role' => $role, 'created_at' => gmdate('Y-m-d H:i:s')]);
@@ -137,8 +147,10 @@ test('integration: site.create provisions user, pool, zone, DNS, Origin cert and
 
     $home = "/srv/mh-test/sites/{$site['system_user']}";
     assert_true(is_file("{$home}/public/index.php"), 'placeholder index.php');
-    assert_same('0750', substr(sprintf('%o', fileperms($home)), -4));
-    assert_same('www-data', posix_getgrgid(filegroup($home))['name']);
+    assert_same('0755', substr(sprintf('%o', fileperms($home)), -4), 'root-owned chroot home');
+    assert_same('root', posix_getpwuid(fileowner($home))['name']);
+    assert_same('2750', substr(sprintf('%o', fileperms("{$home}/public")), -4));
+    assert_same('www-data', posix_getgrgid(filegroup("{$home}/public"))['name']);
     assert_true(is_file('/etc/php/' . Itest::$php . "/fpm/pool.d/managehost-{$site['system_user']}.conf"), 'fpm pool');
 
     $zone = Itest::$db->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]);
@@ -166,6 +178,38 @@ test('integration: site.create provisions user, pool, zone, DNS, Origin cert and
     assert_true(str_contains($vhost, 'ssl_verify_client on;'));
     exec('nginx -t 2>&1', $out, $code);
     assert_same(0, $code, implode("\n", $out));
+});
+
+test('integration: new zones get Cloudflare WAF rules, and bans reach the edge list', function () {
+    $zone = Itest::$db->first("SELECT * FROM zones WHERE name = 'alice-shop.test'");
+    $rules = Itest::$cf->rulesets[$zone['cf_zone_id']] ?? [];
+    assert_same(['managehost_blocklist', 'managehost_probes'], array_column($rules['http_request_firewall_custom'] ?? [], 'ref'));
+    assert_same(['managehost_login_ratelimit'], array_column($rules['http_ratelimit'] ?? [], 'ref'));
+    assert_true($zone['security_synced_at'] !== null && $zone['security_message'] === null);
+
+    $fw = new \ManageHost\Security\Firewall(Itest::$db, Itest::$cf->client());
+    $items = fn () => array_column(array_values(current(Itest::$cf->listItems) ?: []), 'ip');
+
+    assert_same('198.51.100.23', $fw->ban('198.51.100.23', 'managehost-probes', 'fail2ban', 3600));
+    assert_same('2a01:4f8:1:2::/64', $fw->ban('2a01:4f8:1:2::abcd', 'wp brute force', 'fail2ban', 3600));
+    assert_same(['198.51.100.23', '2a01:4f8:1:2::/64'], $items());
+    $fw->ban('198.51.100.23', 'repeat offender', 'manual');            // admin makes it permanent
+    assert_same(2, count($items()), 'no duplicate list items');
+    assert_same(false, $fw->unban('198.51.100.23', 'fail2ban'), "fail2ban's unban leaves a manual ban alone");
+    assert_same(null, Itest::$db->scalar("SELECT expires_at FROM blocked_ips WHERE ip = '198.51.100.23'"));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $fw->ban('192.0.2.10', 'x'), 'own server IP refused');
+
+    Itest::$db->query("UPDATE blocked_ips SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE source = 'fail2ban'");
+    assert_same(1, $fw->expire());
+    assert_same(['198.51.100.23'], $items());
+
+    // Drift between Cloudflare and the database is repaired.
+    $listId = array_key_first(Itest::$cf->listItems);
+    Itest::$cf->listItems[$listId] = ['stray' => ['id' => 'stray', 'ip' => '203.0.113.99']];
+    assert_same(['added' => 1, 'removed' => 1], $fw->reconcile());
+    assert_same(['198.51.100.23'], $items());
+    assert_true($fw->unban('198.51.100.23'));
+    assert_same([], $items());
 });
 
 test('integration: a subdomain site reuses the owner\'s zone', function () {
@@ -209,6 +253,104 @@ test('integration: suspend, restore and reissue certificate', function () {
     assert_same(true, Itest::$cf->certificates[$old]['revoked']);
 });
 
+test('integration: SFTP chroot, SSH keys, passwords and shell access via a real sshd', function () {
+    if (!is_executable('/usr/sbin/sshd') || !is_executable('/usr/bin/sftp')) {
+        echo "    (skipped: openssh-server/client not installed)\n";
+        return;
+    }
+    $site = Itest::$db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+    $access = new \ManageHost\Services\AccessService(Itest::$db, Itest::$queue);
+
+    // sshd with the installer's drop-in on a private port.
+    @mkdir('/run/sshd', 0755);
+    copy(dirname(MH_ROOT) . '/installer/templates/sshd-managehost.conf', '/etc/ssh/sshd_config.d/10-managehost.conf');
+    exec('ssh-keygen -A 2>&1');
+    exec('pkill -f "sshd -p 2222" 2>/dev/null');
+    exec('/usr/sbin/sshd -t 2>&1', $out, $code);
+    assert_same(0, $code, 'sshd -t: ' . implode("\n", $out));
+    @unlink('/tmp/mh-sshd.log');
+    exec('/usr/sbin/sshd -p 2222 -o ListenAddress=127.0.0.1 -E /tmp/mh-sshd.log 2>&1', $out, $code);
+    assert_same(0, $code, implode("\n", $out));
+    usleep(300000);
+
+    $tmp = sys_get_temp_dir() . '/mh-ssh-test';
+    exec('rm -rf ' . escapeshellarg($tmp));
+    mkdir($tmp, 0700);
+    exec("ssh-keygen -q -t ed25519 -N '' -C laptop -f {$tmp}/id 2>&1");
+    file_put_contents("{$tmp}/hello.txt", "hello from sftp\n");
+    $opts = "-P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR";
+    $sftp = function (string $batch, bool $password = false, string $pw = '') use ($tmp, $opts, $user): array {
+        file_put_contents("{$tmp}/batch", $batch);
+        $auth = $password
+            ? 'SSHPASS=' . escapeshellarg($pw) . " sshpass -e sftp -o PubkeyAuthentication=no -o PreferredAuthentications=password"
+            : "sftp -i {$tmp}/id -o BatchMode=yes -o PasswordAuthentication=no";
+        // `sftp -b` forces BatchMode (no password prompts), so feed passwords' batches on stdin.
+        $batchArg = $password ? "< {$tmp}/batch" : "-b {$tmp}/batch";
+        exec("cd {$tmp} && {$auth} {$opts} " . ($password ? "{$user}@127.0.0.1 {$batchArg}" : "{$batchArg} {$user}@127.0.0.1") . " 2>&1", $o, $c);
+        return [$c, implode("\n", $o)];
+    };
+    $ssh = function (string $cmd) use ($tmp, $user): array {
+        exec("ssh -i {$tmp}/id -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR {$user}@127.0.0.1 " . escapeshellarg($cmd) . ' 2>&1', $o, $c);
+        return [$c, implode("\n", $o)];
+    };
+
+    // Customers can't enable a shell; keys with options are rejected.
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $access->setMode($site, 'ssh', false, 2));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $access->addKey($site, 'x', 'command="/bin/sh" ' . file_get_contents("{$tmp}/id.pub"), 2));
+
+    // Off by default: the key is refused.
+    $access->addKey($site, '', (string) file_get_contents("{$tmp}/id.pub"), 2);
+    assert_same('done', Itest::work()['status']);
+    [$code] = $sftp("pwd\n");
+    assert_true($code !== 0, 'login refused while access is off');
+
+    // SFTP only: chrooted to the site home.
+    $access->setMode($site, 'sftp', false, 2);
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    assert_same("root:root 755", trim((string) shell_exec("stat -c '%U:%G %a' {$home}")));
+    assert_same('/usr/sbin/nologin', posix_getpwnam($user)['shell']);
+    assert_true(str_contains((string) file_get_contents("/etc/ssh/managehost_keys/{$user}"), 'ssh-ed25519 '), 'keys file written');
+
+    [$code, $out] = $sftp("pwd\nls /\nput hello.txt /public/hello.txt\ncd /etc\n");
+    assert_true(str_contains($out, 'Remote working directory: /public'), 'starts in /public: ' . $out);
+    assert_true(str_contains($out, 'public') && str_contains($out, 'logs'), 'sees only the site home: ' . $out);
+    assert_true(str_contains($out, 'No such file or directory') || $code !== 0, 'cannot leave the chroot: ' . $out);
+    assert_same("hello from sftp\n", file_get_contents("{$home}/public/hello.txt"));
+    assert_same("{$user}:www-data 640", trim((string) shell_exec("stat -c '%U:%G %a' {$home}/public/hello.txt")), 'uploads stay readable by nginx only');
+    [$code, $out] = $ssh('id');
+    assert_true(!str_contains($out, 'uid='), 'no shell in SFTP mode: ' . $out);
+
+    // Password login: plaintext never reaches the worker or the database.
+    $password = $access->generatePassword($site, 2);
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    assert_true(str_contains($job['payload'], '[scrubbed]') && !str_contains($job['payload'], $password));
+    [$code, $out] = $sftp("pwd\n", true, $password);
+    assert_same(0, $code, 'password login: ' . $out);
+    [$code] = $sftp("pwd\n", true, 'wrong-password-123');
+    assert_true($code !== 0, 'wrong password refused');
+
+    // Shell access (admin only), still unable to read other sites.
+    $access->setMode($site, 'ssh', true, 1);
+    assert_same('done', Itest::work()['status']);
+    [$code, $out] = $ssh('id -un; ls /srv/mh-test/sites/ 2>&1; cat /srv/mh-test/sites/mh_site2/public/index.php 2>&1 | head -1');
+    assert_true(str_starts_with($out, $user), $out);
+    assert_true(str_contains($out, 'Permission denied'), 'other sites unreadable: ' . $out);
+
+    // Removing the key and turning access off locks everything out.
+    $key = Itest::$db->first('SELECT id FROM ssh_keys WHERE site_id = ?', [$site['id']]);
+    $access->removeKey($site, (int) $key['id'], 2);
+    $access->setMode($site, 'disabled', false, 2);
+    Itest::work();
+    assert_true(!is_file("/etc/ssh/managehost_keys/{$user}"), 'keys file removed');
+    [$code] = $sftp("pwd\n", true, $password);
+    assert_true($code !== 0, 'password refused once access is off');
+    exec('pkill -f "sshd -p 2222"');
+});
+
 test('integration: database create, password reset and drop on Percona/MySQL', function () {
     $site = Itest::$db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
     $svc = new DatabaseService(Itest::$db, Itest::$queue);
@@ -233,6 +375,66 @@ test('integration: database create, password reset and drop on Percona/MySQL', f
     assert_same('done', Itest::work()['status']);
     assert_same(false, Itest::$root->query("SHOW DATABASES LIKE '{$name}'")->fetch());
     assert_same(0, (int) Itest::$root->query("SELECT COUNT(*) FROM mysql.user WHERE user = '{$user}'")->fetchColumn());
+});
+
+test('integration: encrypted S3 backup and restore of site files and databases', function () {
+    if (!getenv('MH_TEST_S3')) {
+        echo "    (skipped: set MH_TEST_S3 to an S3 endpoint, e.g. moto_server)\n";
+        return;
+    }
+    $site = Itest::$db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $home = "/srv/mh-test/sites/{$site['system_user']}";
+    [$dbId, $name, $user, $pw] = (new DatabaseService(Itest::$db, Itest::$queue))->create(Itest::$alice, 'store', (int) $site['id'], (int) Itest::$alice['id']);
+    assert_same('done', Itest::work()['status']);
+    $pdo = new PDO("mysql:host=127.0.0.1;dbname={$name}", $user, $pw);
+    $pdo->exec("CREATE TABLE orders (id INT PRIMARY KEY, total DECIMAL(8,2)); INSERT INTO orders VALUES (1, 19.99), (2, 5.00)");
+    file_put_contents("{$home}/public/page.html", 'original');
+
+    Itest::$queue->dispatch('site.backup', ['site_id' => (int) $site['id']], 2, (int) $site['id']);
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    $backup = Itest::$db->first("SELECT * FROM backups WHERE site_id = ? ORDER BY id DESC", [$site['id']]);
+    assert_same('done', $backup['status']);
+    assert_same(1, (int) $backup['encrypted']);
+    assert_true(str_starts_with($backup['storage_key'], 'itest/panel.platform.test/sites/alice-shop.test/'), $backup['storage_key']);
+    assert_true(str_ends_with($backup['storage_key'], '.tar.mhenc'));
+
+    // The stored object is ciphertext: no plaintext SQL or file content inside.
+    $s3 = \ManageHost\Backup\S3Client::fromConfig(\ManageHost\Core\Config::get('backups.s3'));
+    $raw = tempnam(sys_get_temp_dir(), 'mhb');
+    $s3->getFile($backup['storage_key'], $raw);
+    $bytes = (string) file_get_contents($raw);
+    assert_true(str_starts_with($bytes, "MHBACKUP1\n") && !str_contains($bytes, 'manifest.json'), 'encrypted at rest');
+    unlink($raw);
+
+    // Damage things, then restore.
+    file_put_contents("{$home}/public/page.html", 'defaced');
+    file_put_contents("{$home}/public/malware.php", '<?php evil();');
+    $pdo->exec('DELETE FROM orders; DROP TABLE IF EXISTS x');
+    Itest::$queue->dispatch('site.restore', ['site_id' => (int) $site['id'], 'backup_id' => (int) $backup['id']], 2, (int) $site['id']);
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    assert_same('original', file_get_contents("{$home}/public/page.html"));
+    assert_true(!is_file("{$home}/public/malware.php"), 'files added after the backup are gone');
+    assert_same("{$site['system_user']}:www-data 2750", trim((string) shell_exec("stat -c '%U:%G %a' {$home}/public")));
+    assert_same('2', (string) $pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn());
+
+    // Server backup contains every database and the config, and pruning keeps the newest.
+    Itest::$queue->dispatch('server.backup', [], 1);
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    Itest::$db->query("UPDATE backups SET started_at = UTC_TIMESTAMP() - INTERVAL 30 DAY");
+    Itest::$queue->dispatch('site.backup', ['site_id' => (int) $site['id']], 2, (int) $site['id']);
+    Itest::work();
+    $manager = \ManageHost\Backup\BackupManager::fromConfig(Itest::$db, new TestSystem());
+    $oldKey = $backup['storage_key'];
+    assert_same(1, $manager->prune(14), 'old site backup pruned; the only server backup is kept');
+    assert_same(2, (int) Itest::$db->scalar('SELECT COUNT(*) FROM backups'));
+    $stored = array_column($s3->list('itest/'), 'key');
+    assert_true(!in_array($oldKey, $stored, true), 'pruned object deleted from S3');
+    foreach (Itest::$db->all('SELECT storage_key FROM backups') as $row) {
+        assert_true(in_array($row['storage_key'], $stored, true), "kept object {$row['storage_key']} still in S3");
+    }
 });
 
 test('integration: site.delete removes everything and archives files', function () {

@@ -67,6 +67,7 @@ final class Auth
 
         if (!$ok) {
             $db->insert('login_attempts', ['email' => strtolower($email), 'ip' => $ip, 'attempted_at' => gmdate('Y-m-d H:i:s')]);
+            self::logFailure($ip, 'password', $email);
             return null;
         }
 
@@ -101,6 +102,21 @@ final class Auth
     {
         self::$user = null;
         Session::destroy();
+    }
+
+    /**
+     * Record a failed sign-in for fail2ban (jail "managehost-panel"). The IP
+     * comes first and user-supplied text is sanitised so it can't forge lines.
+     */
+    public static function logFailure(string $ip, string $kind, string $user = ''): void
+    {
+        $file = (string) Config::get('app.auth_log', '/var/log/managehost/panel-auth.log');
+        if (!filter_var($ip, FILTER_VALIDATE_IP) || $file === '') {
+            return;
+        }
+        $user = substr((string) preg_replace('/[^A-Za-z0-9@._+\-]/', '', $user), 0, 100);
+        $line = sprintf("%s managehost-auth failure ip=%s kind=%s user=%s\n", gmdate('Y-m-d\TH:i:s\Z'), $ip, $kind, $user);
+        @file_put_contents($file, $line, FILE_APPEND | LOCK_EX);
     }
 
     public static function hash(string $password): string

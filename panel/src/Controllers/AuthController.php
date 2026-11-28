@@ -63,6 +63,7 @@ final class AuthController extends Controller
         $secret = (string) $this->db()->scalar('SELECT totp_secret FROM users WHERE id = ?', [$userId]);
         if (!Totp::verify($secret, $request->string('code'))) {
             $this->db()->insert('login_attempts', ['email' => '2fa:' . $userId, 'ip' => $request->ip(), 'attempted_at' => gmdate('Y-m-d H:i:s')]);
+            Auth::logFailure($request->ip(), '2fa', 'user' . $userId);
             throw new ValidationException(['code' => 'That code is not valid. Check your authenticator app and try again.']);
         }
         Auth::complete2fa();

@@ -29,16 +29,19 @@ browser ─▶ panel (validates input, checks ownership) ─▶ INSERT INTO jobs
 ## Site layout
 
 ```
-/home/sites/mh_site42/            owner mh_site42, group www-data, mode 0750
-├── public/                       document root
-├── logs/                         access.log, nginx-error.log, php-error.log, php-slow.log
-└── tmp/                          0700, upload tmp + sessions
+/home/sites/mh_site42/            root:root 0755 — the SFTP chroot (sshd requires it to be root-owned)
+├── public/                       mh_site42:www-data 2750 — document root (setgid keeps new files readable by nginx)
+├── logs/                         mh_site42:www-data 0750 — access.log, nginx-error.log, php-error.log, php-slow.log
+└── tmp/                          mh_site42 0700 — upload tmp + sessions
+/etc/ssh/managehost_keys/mh_site42   root-owned authorized keys (the site user cannot edit it)
 /etc/php/8.5/fpm/pool.d/managehost-mh_site42.conf
 /etc/nginx/managehost/sites/example.com.conf
 /etc/managehost/ssl/example.com.{crt,key}
 ```
 
 - Nginx (`www-data`) can read every site. Site users aren't in `www-data`, so they can't read each other's files.
+- **SFTP:** members of `mh-sftp` are chrooted to their site home by sshd (`ForceCommand internal-sftp -u 0027 -d /public`), with no shell or tunnels. **Shell:** members of `mh-ssh` (an admin enables this per site) get `/bin/bash` as the site user and still can't read other sites. Suspending a site switches its access off.
+- **Passwords** for SFTP are generated in the panel and hashed there (SHA-512 crypt). Only the hash travels in the job, and it's scrubbed from the job once applied.
 - Each pool sets `open_basedir` to the site home and turns off `exec`, `shell_exec`, `proc_open` and similar functions.
 - The pool uses `pm = ondemand`, so idle sites use no PHP workers.
 
@@ -48,6 +51,31 @@ browser ─▶ panel (validates input, checks ownership) ─▶ INSERT INTO jobs
 2. Cloudflare connects to the origin in *Full (strict)* mode. It validates the site's **Origin CA certificate** and presents Cloudflare's **origin-pull client certificate**.
 3. Nginx rejects the handshake unless that client certificate is presented (`ssl_verify_client on`). Unknown SNI names are refused outright (`ssl_reject_handshake`).
 4. UFW only accepts ports 80/443 from Cloudflare's published IP ranges. A weekly timer refreshes those ranges and nginx's `set_real_ip_from` list, so `REMOTE_ADDR` is the visitor's real IP (taken from `CF-Connecting-IP`).
+
+## Backups
+
+`managehost-backup.timer` runs `mh backup run` daily: every active site, then the server, then retention. *Back up now* and *Restore* in the panel run the same code through the worker.
+
+```
+site:   tar public/ + mysqldump of linked DBs + manifest.json ─┐
+server: mysqldump of every DB (incl. panel) + config tarball ───┴─▶ tar ─▶ encrypt (libsodium secretstream) ─▶ S3 PUT / multipart
+```
+
+- **Encryption** is XChaCha20-Poly1305 in 1 MiB authenticated chunks, so truncation or tampering is detected on restore. The key lives in `/etc/managehost/secrets.php` (mode 0600, root only), along with the S3 credentials. The panel's web process can't read either.
+- **Restore** downloads and decrypts the archive, checks the manifest belongs to the site, extracts into a staging directory, and swaps `public/` in atomically. Databases are only restored if they still belong to the site's owner.
+- **Retention** deletes backups older than `backups.retention_days`, but always keeps the newest successful one per site and for the server.
+
+## Attack mitigation pipeline
+
+```
+nginx access logs (real visitor IP via CF-Connecting-IP) ┐
+panel failed sign-ins (/var/log/managehost/panel-auth.log) ├─▶ fail2ban ─▶ mh firewall ban ─▶ Cloudflare IP list ─▶ blocked at the edge on every zone
+sshd auth failures ─────────────────────────────────────────▶ fail2ban ─▶ local nftables ban (SSH isn't proxied)
+```
+
+- Web jails can't ban in the local firewall, because the connecting IP is always a Cloudflare edge. They use the `managehost-cloudflare` action instead.
+- Bans carry the jail's bantime as a TTL. fail2ban's unban, or the worker's once-a-minute expiry sweep, removes them. A manual ban by an admin is never lifted by fail2ban.
+- The ban CLI refuses to ban private ranges, the server's own addresses, Cloudflare's ranges and `firewall.allowlist`.
 
 ## Job lifecycle
 

@@ -1,0 +1,71 @@
+<?php
+declare(strict_types=1);
+
+use ManageHost\Core\Config;
+use ManageHost\Core\ValidationException;
+use ManageHost\Security\Firewall;
+use ManageHost\Security\SecurityManager;
+
+test('security: rules are built from settings and countries are validated', function () {
+    $s = SecurityManager::normalize(['block_probes' => '1', 'login_rate_limit' => '1', 'login_requests' => '8', 'block_countries' => 'kp, ir', 'security_level' => 'high', 'bot_fight_mode' => '1']);
+    assert_same(['KP', 'IR'], $s['block_countries']);
+    $refs = array_column(SecurityManager::customRules($s), 'ref');
+    assert_same(['managehost_blocklist', 'managehost_probes', 'managehost_geo_block'], $refs);
+    $rules = array_column(SecurityManager::customRules($s), 'expression', 'ref');
+    assert_same('(ip.src in $managehost_blocklist)', $rules['managehost_blocklist']);
+    assert_true(str_contains($rules['managehost_probes'], 'contains "/.env"'));
+    assert_same('(ip.src.country in {"KP" "IR"})', $rules['managehost_geo_block']);
+    $rl = SecurityManager::rateLimitRules($s)[0];
+    assert_same(8, $rl['ratelimit']['requests_per_period']);
+    assert_same(['cf.colo.id', 'ip.src'], $rl['ratelimit']['characteristics']);
+    assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['block_countries' => 'USA']));
+    assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['block_countries' => '"} or true or {"']));
+    assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['security_level' => 'paranoid']));
+});
+
+test('security: merge keeps customer rules, replaces ours and puts ours first', function () {
+    $existing = [
+        ['id' => 'c1', 'ref' => 'customer_allow_office', 'expression' => '(ip.src eq 198.51.100.7)', 'action' => 'skip', 'action_parameters' => ['ruleset' => 'current'], 'version' => '3', 'last_updated' => 'x'],
+        ['id' => 'm1', 'ref' => 'managehost_probes', 'expression' => 'old', 'action' => 'block'],
+    ];
+    $merged = SecurityManager::merge($existing, [['ref' => 'managehost_blocklist', 'expression' => 'new', 'action' => 'block']]);
+    assert_same(['managehost_blocklist', 'customer_allow_office'], array_column($merged, 'ref'));
+    assert_true(!isset($merged[1]['version']) && !isset($merged[1]['last_updated']), 'read-only fields stripped');
+    assert_same('c1', $merged[1]['id']);
+});
+
+test('security: sync applies rules via Cloudflare and reports plan-limit failures without stopping', function () {
+    $fake = new FakeCloudflare();
+    $zoneId = $fake->addZone('example.com');
+    $fake->rulesets[$zoneId]['http_request_firewall_custom'] = [['id' => 'c1', 'ref' => 'mine', 'expression' => 'true', 'action' => 'log']];
+    $fake->failPhases = ['http_ratelimit'];
+    $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+    $pdo->exec('CREATE TABLE zones (id INTEGER PRIMARY KEY, security TEXT, security_synced_at TEXT, security_message TEXT)');
+    $pdo->exec('INSERT INTO zones (id) VALUES (1)');
+    $db = new \ManageHost\Core\Database($pdo);
+    $warnings = (new SecurityManager($db, $fake->client()))->sync(['id' => 1, 'cf_zone_id' => $zoneId, 'security' => null]);
+    assert_same(1, count($warnings), implode("\n", $warnings));
+    assert_true(str_starts_with($warnings[0], 'Rate limiting:'));
+    assert_same(['managehost_blocklist', 'managehost_probes', 'mine'], array_column($fake->rulesets[$zoneId]['http_request_firewall_custom'], 'ref'));
+    assert_same('medium', $fake->settings[$zoneId]['security_level']);
+    assert_same('on', $fake->settings[$zoneId]['browser_check']);
+    assert_same(true, $fake->botFight[$zoneId]);
+    assert_same(['managehost_blocklist'], array_column($fake->lists, 'name'));
+    $row = $db->first('SELECT * FROM zones WHERE id = 1');
+    assert_true(str_contains((string) $row['security_message'], 'exceeded maximum'));
+    assert_same(true, json_decode($row['security'], true)['block_probes']);
+});
+
+test('firewall: address normalisation and protected ranges', function () {
+    assert_same('203.0.113.9', Firewall::normalize('203.0.113.9'));
+    assert_same('203.0.113.0/24', Firewall::normalize('203.0.113.77/24'));
+    assert_same('2001:db8:aaaa:bbbb::/64', Firewall::normalize('2001:db8:aaaa:bbbb:1:2:3:4'));
+    assert_same(null, Firewall::normalize('203.0.113.9/4'));
+    assert_same(null, Firewall::normalize('not-an-ip'));
+    Config::set(['server' => ['ipv4' => '203.0.113.10'], 'firewall' => ['allowlist' => ['198.51.100.0/24']]]);
+    assert_same('private or reserved address', Firewall::protectedReason('10.0.0.5'));
+    assert_same("this server's own address", Firewall::protectedReason('203.0.113.0/24'));
+    assert_same('on the firewall allowlist', Firewall::protectedReason('198.51.100.20'));
+    assert_same(null, Firewall::protectedReason('192.0.2.200') === 'private or reserved address' ? null : Firewall::protectedReason('8.8.4.4'));
+    Config::set([]);
+});

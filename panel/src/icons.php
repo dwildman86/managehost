@@ -35,18 +35,20 @@ function icon(string $name, int $size = 18): string
     return '<svg class="icon" width="' . $size . '" height="' . $size . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $inner . '</svg>';
 }
 
-function status_badge(string $status): string
+function status_badge(string $status, ?string $label = null): string
 {
     $tone = match ($status) {
         'active', 'done' => 'success',
         'pending', 'queued', 'initializing' => 'neutral',
         'running', 'deleting' => 'info',
         'error', 'failed' => 'danger',
-        'suspended', 'moved' => 'warning',
+        'suspended', 'moved', 'ssh' => 'warning',
+        'sftp' => 'info',
+        'off' => 'neutral',
         default => 'neutral',
     };
     $pulse = in_array($status, ['running', 'queued', 'pending', 'deleting'], true) ? ' badge-pulse' : '';
-    return '<span class="badge badge-' . $tone . $pulse . '">' . e($status) . '</span>';
+    return '<span class="badge badge-' . $tone . $pulse . '">' . e($label ?? ucfirst($status)) . '</span>';
 }
 
 function job_label(string $type): string
@@ -61,6 +63,12 @@ function job_label(string $type): string
         'database.create' => 'Create database',
         'database.password' => 'Reset database password',
         'database.delete' => 'Drop database',
+        'site.ssh_sync' => 'Apply SFTP/SSH access',
+        'site.ssh_password' => 'Set SFTP/SSH password',
+        'site.backup' => 'Back up site',
+        'site.restore' => 'Restore backup',
+        'server.backup' => 'Back up server',
+        'zone.security' => 'Sync Cloudflare security',
         default => $type,
     };
 }

@@ -54,7 +54,15 @@ final class SiteController extends Controller
     {
         $site = Access::site((int) $request->param('id'));
         $zone = $site['zone_id'] ? $this->db()->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]) : null;
+        $secret = \ManageHost\Core\Session::get('_secret');
+        \ManageHost\Core\Session::forget('_secret');
         return $this->view('sites/show', [
+            'secret' => is_array($secret) ? $secret : null,
+            'sshKeys' => $this->db()->all('SELECT * FROM ssh_keys WHERE site_id = ? ORDER BY id', [$site['id']]),
+            'sshHost' => (string) (config('server.ssh_host') ?: config('server.ipv4', '')),
+            'sshPort' => (int) config('server.ssh_port', 22),
+            'backups' => $this->db()->all("SELECT * FROM backups WHERE site_id = ? ORDER BY id DESC LIMIT 10", [$site['id']]),
+            'backupsEnabled' => (bool) config('backups.enabled', false),
             'title' => $site['domain'],
             'site' => $site,
             'zone' => $zone,

@@ -22,7 +22,9 @@
       </form>
     <?php else: ?>
       <ol class="steps">
-        <li>In your authenticator app (1Password, Authy, Google Authenticator…), add an account using this setup key:
+        <li>Scan this QR code with your authenticator app (1Password, Authy, Google Authenticator…):
+          <div class="qr-wrap"><?= \ManageHost\Core\QrCode::encode((string) $totpUri)->toSvg(4, 'Two-factor setup QR code') ?></div>
+          <span class="muted small">Can't scan? Enter this setup key instead:</span>
           <code class="copyable secret block-code" data-copy="<?= e($totpSecret) ?>"><?= e(trim(chunk_split((string) $totpSecret, 4, ' '))) ?></code>
           <details><summary class="link small">Show setup URI</summary><code class="copyable small break" data-copy="<?= e($totpUri) ?>"><?= e($totpUri) ?></code></details>
         </li>

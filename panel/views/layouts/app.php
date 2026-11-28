@@ -9,8 +9,10 @@ $nav = [
 ];
 $adminNav = [
     ['/users', 'Users', 'users'],
+    ['/backups', 'Backups', 'cloud'],
+    ['/firewall', 'Firewall', 'shield'],
     ['/settings', 'Server', 'server'],
-    ['/audit', 'Audit log', 'shield'],
+    ['/audit', 'Audit log', 'list'],
 ];
 $isActive = static fn (string $href): bool => $href === '/' ? $currentPath === '/' : str_starts_with($currentPath, $href);
 ?>

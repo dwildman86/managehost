@@ -49,6 +49,7 @@ final class DnsController extends Controller
             'nameServers' => json_decode((string) $zone['name_servers'], true) ?: [],
             'types' => DnsService::TYPES,
             'managedIds' => $this->managedRecordIds((int) $zone['id']),
+            'security' => \ManageHost\Security\SecurityManager::settingsFor($zone),
         ]);
     }
 
@@ -103,6 +104,17 @@ final class DnsController extends Controller
         Client::fromConfig()->purgeCache($zone['cf_zone_id']);
         Auth::audit('dns.purge', $zone['name']);
         return $this->redirect("/dns/{$zone['id']}", "Cloudflare cache purged for {$zone['name']}.");
+    }
+
+    public function security(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        $settings = \ManageHost\Security\SecurityManager::normalize($request->post);
+        $warnings = (new \ManageHost\Security\SecurityManager($this->db(), Client::fromConfig()))->sync($zone, $settings);
+        Auth::audit('zone.security', $zone['name'] . ' ' . json_encode($settings));
+        return $warnings
+            ? $this->redirect("/dns/{$zone['id']}#security", 'Saved, but Cloudflare rejected part of it: ' . implode(' | ', $warnings), 'warning')
+            : $this->redirect("/dns/{$zone['id']}#security", 'Security rules applied at Cloudflare.');
     }
 
     private function recordId(Request $request): string

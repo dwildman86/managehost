@@ -28,11 +28,21 @@ final class App
         $r->post('/sites/{id}/php', [Controllers\SiteController::class, 'php']);
         $r->post('/sites/{id}/action', [Controllers\SiteController::class, 'action']);
         $r->post('/sites/{id}/delete', [Controllers\SiteController::class, 'destroy']);
+        $r->post('/sites/{id}/access', [Controllers\AccessController::class, 'mode']);
+        $r->post('/sites/{id}/keys', [Controllers\AccessController::class, 'addKey']);
+        $r->post('/sites/{id}/keys/{key}/delete', [Controllers\AccessController::class, 'removeKey']);
+        $r->post('/sites/{id}/password', [Controllers\AccessController::class, 'password']);
+        $r->post('/sites/{id}/password/delete', [Controllers\AccessController::class, 'removePassword']);
 
         $r->get('/databases', [Controllers\DatabaseController::class, 'index']);
         $r->post('/databases', [Controllers\DatabaseController::class, 'store']);
         $r->post('/databases/{id}/password', [Controllers\DatabaseController::class, 'password']);
         $r->post('/databases/{id}/delete', [Controllers\DatabaseController::class, 'destroy']);
+
+        $r->post('/sites/{id}/backups', [Controllers\BackupController::class, 'backupSite']);
+        $r->post('/backups/{id}/restore', [Controllers\BackupController::class, 'restore']);
+        $r->get('/backups', [Controllers\BackupController::class, 'index'], $admin);
+        $r->post('/backups/server', [Controllers\BackupController::class, 'backupServer'], $admin);
 
         $r->get('/dns', [Controllers\DnsController::class, 'index']);
         $r->get('/dns/{id}', [Controllers\DnsController::class, 'show']);
@@ -41,6 +51,13 @@ final class App
         $r->post('/dns/{id}/records/{record}/delete', [Controllers\DnsController::class, 'destroy']);
         $r->post('/dns/{id}/refresh', [Controllers\DnsController::class, 'refresh']);
         $r->post('/dns/{id}/purge', [Controllers\DnsController::class, 'purge']);
+        $r->post('/dns/{id}/security', [Controllers\DnsController::class, 'security']);
+
+        $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);
+        $r->post('/firewall/ban', [Controllers\FirewallController::class, 'ban'], $admin);
+        $r->post('/firewall/unban', [Controllers\FirewallController::class, 'unban'], $admin);
+        $r->post('/firewall/reconcile', [Controllers\FirewallController::class, 'reconcile'], $admin);
+        $r->post('/firewall/sync-zones', [Controllers\FirewallController::class, 'syncZones'], $admin);
 
         $r->get('/jobs', [Controllers\JobController::class, 'index']);
         $r->get('/jobs/{id}', [Controllers\JobController::class, 'show']);
