@@ -11,6 +11,12 @@
 | **Percona Server 8.4** | `mysql` | Panel database (`managehost`) and customer databases (`u<user>_<name>`) |
 | **Cloudflare** | — | DNS, proxy and WAF, Universal SSL at the edge, Origin CA, Authenticated Origin Pulls |
 
+## Accounts
+
+The panel is operated by **administrators**, who create and manage everything for customers. A **customer** account is a record (company, contact, internal notes) that owns sites, DNS zones and databases. By default it can't sign in (`portal_access = 0`).
+
+The customer role and its restrictions are kept intact for a possible future self-service offering. Switching on portal access lets a customer sign in and see only their own resources: ownership checks return 404, shell access stays admin-only, and plan limits apply. Limits are checked against the *acting* user, so an admin provisioning for a customer is never blocked. A database linked to a site always belongs to that site's customer.
+
 ## Privilege separation
 
 The web-facing panel never runs anything as root. Every change to the system follows this path:
@@ -83,7 +89,9 @@ sshd auth failures ────────────────────�
 
 ## Panel security
 
-- Passwords are hashed with Argon2id. Login attempts are throttled per email and per IP. Users can opt in to TOTP 2FA (RFC 6238).
+- Passwords are hashed with Argon2id. Login attempts are throttled per email and per IP.
+- **Second factor:** TOTP (RFC 6238) and **passkeys** (WebAuthn, implemented in `src/Core/WebAuthn.php` with no dependencies). Administrators must have at least one (`security.require_2fa_for_admins`, default on). Until they do, every route except the Account page redirects there. Customers can opt in (`security.require_2fa_for_customers`).
+- **Passkeys** require user verification (biometric or PIN), so a passkey sign-in counts as two factors and skips the code prompt. The checks are: challenge (single use, expires after 5 minutes), origin and RP ID (the panel domain, so passkeys can't be phished from look-alike sites), signature (ES256/RS256), and the signature counter (detects cloned authenticators; synced passkeys report 0). Attestation is not required. The user handle is a random value, not the email or ID.
 - Sessions use the `Secure`, `HttpOnly` and `SameSite=Lax` cookie flags, strict mode, an idle timeout and a new ID on login.
 - Every POST requires a CSRF token. A strict CSP (`script-src 'self'`, no inline scripts or styles), HSTS and `frame-ancestors 'none'` are set.
 - Ownership checks return 404 for both missing and forbidden rows, so resource IDs can't be probed.

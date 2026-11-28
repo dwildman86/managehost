@@ -1,4 +1,6 @@
-<?php /** @var array $phpVersions @var array $owners @var array $old @var array $errors */ ?>
+<?php /** @var array $phpVersions @var array $customers @var int $preselect @var array $old @var array $errors @var array $user */
+$selected = (int) ($old['user_id'] ?? $preselect);
+?>
 <div class="narrow">
 <section class="card">
   <header class="card-head"><h3>Create a site</h3></header>
@@ -23,14 +25,16 @@
       </div>
       <?= field_error($errors, 'php_version') ?>
     </label>
-    <?php if ($owners): ?>
+    <?php if (($user['role'] ?? '') === 'admin'): ?>
     <label class="field">
-      <span>Owner</span>
+      <span>Customer</span>
       <select name="user_id">
-        <?php foreach ($owners as $o): ?>
-          <option value="<?= (int) $o['id'] ?>" <?= (int) ($old['user_id'] ?? $user['id']) === (int) $o['id'] ? 'selected' : '' ?>><?= e($o['name']) ?> (<?= e($o['email']) ?>)</option>
+        <option value="<?= (int) $user['id'] ?>">Internal — no customer</option>
+        <?php foreach ($customers as $c): ?>
+          <option value="<?= (int) $c['id'] ?>" <?= $selected === (int) $c['id'] ? 'selected' : '' ?>><?= e($c['company'] ?: $c['name']) ?><?= $c['company'] ? ' (' . e($c['name']) . ')' : '' ?></option>
         <?php endforeach; ?>
       </select>
+      <small class="hint">The site, its DNS zone and databases belong to this customer. <a class="link" href="/customers">Add a customer</a></small>
     </label>
     <?php endif; ?>
 

@@ -111,6 +111,14 @@ final class Itest
             file_put_contents('/etc/nginx/managehost/default.conf', preg_replace('/^\s*listen \[::\].*\n/m', '', (string) file_get_contents('/etc/nginx/managehost/default.conf')));
         }
 
+        if ($endpoint = getenv('MH_TEST_S3')) {
+            // Fresh S3 test servers start empty: create the bucket the backup tests use.
+            $s3 = new \ManageHost\Backup\S3Client($endpoint, 'us-east-1', 'mh-test', 'testing', 'testing', true);
+            $headers = $s3->sign('PUT', '', [], [], hash('sha256', ''));
+            $ch = curl_init("{$endpoint}/mh-test");
+            curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => 'PUT', CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($headers), $headers)]);
+            curl_exec($ch);
+        }
         self::$cf = new FakeCloudflare();
         self::$queue = new JobQueue(self::$db);
         self::$worker = new Worker(self::$db, self::$queue, new TestSystem(), self::$cf->client(), self::$root);
@@ -233,6 +241,41 @@ test('integration: customers cannot attach to zones they do not own', function (
     assert_same('failed', $job['status']);
     assert_true(str_contains($job['log'], 'ask an administrator'), $job['log']);
     assert_same(0, count(glob('/etc/nginx/managehost/sites/*platform*') ?: []), 'no vhost written');
+});
+
+test('integration: managed by default — customer logins, limits and admin-created resources', function () {
+    $db = Itest::$db;
+    // Customers exist as records; they only sign in when portal access is on.
+    $db->update('users', ['password_hash' => \ManageHost\Core\Auth::hash('customer-pass-123'), 'portal_access' => 0], 'id = ?', [Itest::$bob['id']]);
+    assert_same(null, \ManageHost\Core\Auth::attempt('bob@example.test', 'customer-pass-123', '192.0.2.50'), 'no portal access: cannot sign in');
+    $db->update('users', ['portal_access' => 1], 'id = ?', [Itest::$bob['id']]);
+    assert_true(\ManageHost\Core\Auth::attempt('bob@example.test', 'customer-pass-123', '192.0.2.50') !== null, 'portal access: can sign in');
+    $db->update('users', ['portal_access' => 0], 'id = ?', [Itest::$admin['id']]);
+    $db->update('users', ['password_hash' => \ManageHost\Core\Auth::hash('admin-pass-1234')], 'id = ?', [Itest::$admin['id']]);
+    assert_true(\ManageHost\Core\Auth::attempt('admin@example.test', 'admin-pass-1234', '192.0.2.50') !== null, 'admins always sign in');
+
+    // Limits restrict a customer acting for themselves, never an admin acting for them.
+    $db->update('users', ['max_sites' => 0, 'max_databases' => 0], 'id = ?', [Itest::$bob['id']]);
+    $bob = $db->first('SELECT * FROM users WHERE id = ?', [Itest::$bob['id']]);
+    $e = assert_throws(\ManageHost\Core\ValidationException::class, fn () => Itest::sites()->create($bob, 'bob-self.test', Itest::$php, false, (int) $bob['id']));
+    assert_true(str_contains($e->errors['domain'], 'limit'), $e->errors['domain']);
+    $siteId = Itest::sites()->create($bob, 'bob-managed.test', Itest::$php, false, (int) Itest::$admin['id']);
+    assert_same((int) $bob['id'], (int) $db->scalar('SELECT user_id FROM sites WHERE id = ?', [$siteId]));
+
+    // An admin creating a database for a customer's site: owned by that customer, named with their ID.
+    $dbs = new DatabaseService($db, Itest::$queue);
+    [$dbId, $name] = $dbs->create(Itest::$admin, 'shopdb', $siteId, (int) Itest::$admin['id']);
+    assert_same("u{$bob['id']}_shopdb", $name);
+    assert_same((int) $bob['id'], (int) $db->scalar('SELECT user_id FROM `databases` WHERE id = ?', [$dbId]));
+    // ...while a customer can't attach a database to someone else's site.
+    $alice = $db->first('SELECT * FROM users WHERE id = ?', [Itest::$alice['id']]);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $dbs->create($alice, 'steal', $siteId, (int) $alice['id']));
+
+    // Leave the queue clean for the next tests.
+    $db->query("DELETE FROM jobs WHERE status = 'queued'");
+    $db->query('DELETE FROM `databases` WHERE id = ?', [$dbId]);
+    $db->query('DELETE FROM sites WHERE id = ?', [$siteId]);
+    $db->update('users', ['max_sites' => 5, 'max_databases' => 10, 'portal_access' => 1], 'id = ?', [Itest::$bob['id']]);
 });
 
 test('integration: suspend, restore and reissue certificate', function () {

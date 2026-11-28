@@ -10,58 +10,92 @@ use ManageHost\Core\Response;
 use ManageHost\Core\ValidationException;
 use ManageHost\Core\Validator;
 
+/**
+ * Accounts. The panel is run by admins ("Team"); customers are records the
+ * team manages sites for. A customer can optionally be given portal access
+ * to sign in and self-serve (the role and its restrictions are kept for that).
+ */
 final class UserController extends Controller
 {
+    /** Team: the administrators. */
     public function index(Request $request): Response
     {
         return $this->view('users/index', [
-            'title' => 'Users',
-            'users' => $this->db()->all(
-                'SELECT u.*, (SELECT COUNT(*) FROM sites s WHERE s.user_id = u.id) AS site_count,
+            'title' => 'Team',
+            'users' => $this->db()->all("SELECT u.*, (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) AS passkey_count FROM users u WHERE u.role = 'admin' ORDER BY u.name"),
+        ]);
+    }
+
+    public function customers(Request $request): Response
+    {
+        return $this->view('customers/index', [
+            'title' => 'Customers',
+            'customers' => $this->db()->all(
+                "SELECT u.*, (SELECT COUNT(*) FROM sites s WHERE s.user_id = u.id) AS site_count,
                         (SELECT COUNT(*) FROM `databases` d WHERE d.user_id = u.id) AS db_count
-                   FROM users u ORDER BY u.role, u.name',
+                   FROM users u WHERE u.role = 'customer' ORDER BY COALESCE(u.company, u.name), u.name",
             ),
+        ]);
+    }
+
+    public function customer(Request $request): Response
+    {
+        $customer = $this->db()->first("SELECT * FROM users WHERE id = ? AND role = 'customer'", [(int) $request->param('id')]) ?? throw new HttpException(404);
+        $id = (int) $customer['id'];
+        return $this->view('customers/show', [
+            'title' => $customer['company'] ?: $customer['name'],
+            'customer' => $customer,
+            'sites' => $this->db()->all('SELECT * FROM sites WHERE user_id = ? ORDER BY domain', [$id]),
+            'databases' => $this->db()->all('SELECT d.*, s.domain FROM `databases` d LEFT JOIN sites s ON s.id = d.site_id WHERE d.user_id = ? ORDER BY d.name', [$id]),
+            'zones' => $this->db()->all('SELECT * FROM zones WHERE user_id = ? ORDER BY name', [$id]),
+            'activity' => $this->db()->all('SELECT j.*, s.domain FROM jobs j JOIN sites s ON s.id = j.site_id WHERE s.user_id = ? ORDER BY j.id DESC LIMIT 10', [$id]),
         ]);
     }
 
     public function store(Request $request): Response
     {
         $data = $this->validated($request, true);
-        $this->db()->insert('users', [...$data, 'created_at' => gmdate('Y-m-d H:i:s')]);
-        Auth::audit('user.create', $data['email']);
-        return $this->redirect('/users', "Account created for {$data['email']}.");
+        $id = $this->db()->insert('users', [...$data, 'created_at' => gmdate('Y-m-d H:i:s')]);
+        Auth::audit($data['role'] === 'admin' ? 'user.create' : 'customer.create', $data['email']);
+        return $data['role'] === 'admin'
+            ? $this->redirect('/users', "Admin account created for {$data['email']}.")
+            : $this->redirect("/customers/{$id}", "Customer {$data['name']} added.");
     }
 
     public function edit(Request $request): Response
     {
         $account = $this->db()->first('SELECT * FROM users WHERE id = ?', [(int) $request->param('id')]) ?? throw new HttpException(404);
-        return $this->view('users/edit', ['title' => "Edit {$account['name']}", 'account' => $account]);
+        return $this->view('users/edit', ['title' => 'Edit ' . ($account['company'] ?: $account['name']), 'account' => $account]);
     }
 
     public function update(Request $request): Response
     {
         $id = (int) $request->param('id');
-        $this->db()->first('SELECT id FROM users WHERE id = ?', [$id]) ?? throw new HttpException(404);
-        $data = $this->validated($request, false, $id);
-        if ($id === Auth::id() && (($data['role'] ?? 'admin') !== 'admin' || ($data['is_active'] ?? 1) === 0)) {
+        $existing = $this->db()->first('SELECT * FROM users WHERE id = ?', [$id]) ?? throw new HttpException(404);
+        $data = $this->validated($request, false, $existing);
+        if ($id === Auth::id() && ($data['role'] !== 'admin' || $data['is_active'] === 0)) {
             throw new ValidationException(['role' => 'You cannot demote or deactivate your own account.']);
         }
         if ($request->bool('reset_2fa')) {
             $data['totp_secret'] = null;
+            $this->db()->query('DELETE FROM passkeys WHERE user_id = ?', [$id]);
         }
         $this->db()->update('users', $data, 'id = ?', [$id]);
         Auth::audit('user.update', "#{$id}");
-        return $this->redirect('/users', 'Account updated.');
+        return $data['role'] === 'admin' ? $this->redirect('/users', 'Account updated.') : $this->redirect("/customers/{$id}", 'Customer updated.');
     }
 
-    /** @return array<string, mixed> */
-    private function validated(Request $request, bool $creating, ?int $id = null): array
+    /**
+     * @param array<string, mixed>|null $existing
+     * @return array<string, mixed>
+     */
+    private function validated(Request $request, bool $creating, ?array $existing = null): array
     {
         $errors = [];
         $email = Validator::email($request->string('email'));
         if ($email === null) {
             $errors['email'] = 'Enter a valid email address.';
-        } elseif ($this->db()->scalar('SELECT 1 FROM users WHERE email = ? AND id <> ?', [$email, $id ?? 0])) {
+        } elseif ($this->db()->scalar('SELECT 1 FROM users WHERE email = ? AND id <> ?', [$email, $existing['id'] ?? 0])) {
             $errors['email'] = 'Another account already uses this email.';
         }
         $name = $request->string('name');
@@ -72,8 +106,13 @@ final class UserController extends Controller
         if (!in_array($role, ['admin', 'customer'], true)) {
             $errors['role'] = 'Choose a role.';
         }
+        // Admins always sign in; customers only with portal access.
+        $portal = $role === 'admin' || $request->bool('portal_access');
         $password = (string) ($request->post['password'] ?? '');
-        if (($creating || $password !== '') && strlen($password) < 12) {
+        $hasLogin = $existing !== null && (int) $existing['portal_access'] === 1 && !str_starts_with((string) $existing['password_hash'], '!');
+        if ($portal && !$hasLogin && $password === '') {
+            $errors['password'] = 'Set a password so this account can sign in.';
+        } elseif ($password !== '' && strlen($password) < 12) {
             $errors['password'] = 'Use at least 12 characters.';
         }
         if ($errors) {
@@ -81,14 +120,21 @@ final class UserController extends Controller
         }
         $data = [
             'name' => $name,
+            'company' => mb_substr($request->string('company'), 0, 190) ?: null,
             'email' => $email,
+            'phone' => mb_substr($request->string('phone'), 0, 50) ?: null,
+            'notes' => mb_substr($request->string('notes'), 0, 5000) ?: null,
             'role' => $role,
+            'portal_access' => $portal ? 1 : 0,
             'max_sites' => max(0, min(1000, $request->int('max_sites', 5))),
             'max_databases' => max(0, min(1000, $request->int('max_databases', 10))),
             'is_active' => $creating ? 1 : ($request->bool('is_active') ? 1 : 0),
         ];
         if ($password !== '') {
             $data['password_hash'] = Auth::hash($password);
+        } elseif ($creating) {
+            // No-login customer record: a hash nothing can ever match.
+            $data['password_hash'] = '!' . bin2hex(random_bytes(16));
         }
         return $data;
     }

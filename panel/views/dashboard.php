@@ -12,13 +12,20 @@ $loadPct = min(100, round($server['load'][0] / max(1, $server['cpus']) * 100));
     <h2>Welcome back, <?= e(explode(' ', $user['name'])[0]) ?></h2>
     <p class="muted">Sites are served by Nginx + PHP-FPM, backed by Percona Server, behind Cloudflare with Origin CA certificates.</p>
   </div>
-  <a class="btn btn-primary" href="/sites/new"><?= icon('plus') ?> New site</a>
+  <div class="site-actions">
+    <?php if (($user['role'] ?? '') === 'admin'): ?><a class="btn" href="/customers"><?= icon('users') ?> Customers</a><?php endif; ?>
+    <a class="btn btn-primary" href="/sites/new"><?= icon('plus') ?> New site</a>
+  </div>
 </section>
 
 <section class="stats">
   <a class="stat" href="/sites"><span class="stat-icon"><?= icon('globe') ?></span><span class="stat-label">Sites</span><strong><?= $stats['sites'] ?></strong><small><?= $stats['sites_active'] ?> active</small></a>
   <a class="stat" href="/databases"><span class="stat-icon"><?= icon('database') ?></span><span class="stat-label">Databases</span><strong><?= $stats['databases'] ?></strong><small>Percona Server</small></a>
+  <?php if (($user['role'] ?? '') === 'admin'): ?>
+  <a class="stat" href="/customers"><span class="stat-icon"><?= icon('users') ?></span><span class="stat-label">Customers</span><strong><?= $stats['customers'] ?></strong><small><?= $stats['zones'] ?> DNS zones</small></a>
+  <?php else: ?>
   <a class="stat" href="/dns"><span class="stat-icon"><?= icon('cloud') ?></span><span class="stat-label">DNS zones</span><strong><?= $stats['zones'] ?></strong><small>on Cloudflare</small></a>
+  <?php endif; ?>
   <a class="stat" href="/jobs"><span class="stat-icon"><?= icon('activity') ?></span><span class="stat-label">Jobs in progress</span><strong><?= $stats['jobs_pending'] ?></strong><small class="<?= $stats['jobs_failed'] ? 'text-danger' : '' ?>"><?= $stats['jobs_failed'] ?> failed today</small></a>
 </section>
 

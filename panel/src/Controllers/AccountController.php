@@ -16,7 +16,7 @@ final class AccountController extends Controller
     {
         $user = $this->user();
         $pending = null;
-        if (!$user['has_2fa']) {
+        if (!$user['has_totp']) {
             $pending = Session::get('_totp_pending');
             if (!is_string($pending)) {
                 $pending = Totp::generateSecret();
@@ -25,6 +25,9 @@ final class AccountController extends Controller
         }
         return $this->view('account', [
             'title' => 'Account',
+            'passkeys' => $this->db()->all('SELECT * FROM passkeys WHERE user_id = ? ORDER BY id', [$user['id']]),
+            'mustSetup' => Auth::needs2faSetup(),
+            'required' => Auth::requires2fa($user),
             'totpSecret' => $pending,
             'totpUri' => $pending ? Totp::uri($pending, $user['email'], (string) config('app.name', 'ManageHost')) : null,
         ]);
@@ -58,6 +61,7 @@ final class AccountController extends Controller
         }
         $this->db()->update('users', ['totp_secret' => $secret], 'id = ?', [Auth::id()]);
         Session::forget('_totp_pending');
+        Auth::forget();
         Auth::audit('account.2fa_enabled');
         return $this->redirect('/account', 'Two-factor authentication is on.');
     }
@@ -67,6 +71,10 @@ final class AccountController extends Controller
         $hash = (string) $this->db()->scalar('SELECT password_hash FROM users WHERE id = ?', [Auth::id()]);
         if (!password_verify((string) ($request->post['current_password'] ?? ''), $hash)) {
             throw new ValidationException(['disable_password' => 'Your password is incorrect.']);
+        }
+        $user = $this->user();
+        if (Auth::requires2fa($user) && (int) $user['passkey_count'] === 0) {
+            throw new ValidationException(['disable_password' => 'Two-factor authentication is required for your account. Add a passkey before removing the authenticator app.']);
         }
         $this->db()->update('users', ['totp_secret' => null], 'id = ?', [Auth::id()]);
         Auth::audit('account.2fa_disabled');

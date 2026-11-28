@@ -22,7 +22,7 @@ final class SiteController extends Controller
     {
         [$scope, $p] = Access::scope('s.user_id');
         $sites = $this->db()->all(
-            "SELECT s.*, u.email AS owner_email, z.status AS zone_status
+            "SELECT s.*, u.email AS owner_email, u.role AS owner_role, COALESCE(u.company, u.name) AS owner_name, z.status AS zone_status
                FROM sites s JOIN users u ON u.id = s.user_id LEFT JOIN zones z ON z.id = s.zone_id
               WHERE {$scope} ORDER BY s.domain",
             $p,
@@ -35,7 +35,8 @@ final class SiteController extends Controller
         return $this->view('sites/create', [
             'title' => 'New site',
             'phpVersions' => Validator::phpVersions(),
-            'owners' => Auth::isAdmin() ? $this->db()->all('SELECT id, name, email FROM users WHERE is_active = 1 ORDER BY name') : [],
+            'customers' => Auth::isAdmin() ? $this->db()->all("SELECT id, name, company, email FROM users WHERE role = 'customer' AND is_active = 1 ORDER BY COALESCE(company, name)") : [],
+            'preselect' => $request->int('customer'),
         ]);
     }
 
@@ -56,7 +57,9 @@ final class SiteController extends Controller
         $zone = $site['zone_id'] ? $this->db()->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]) : null;
         $secret = \ManageHost\Core\Session::get('_secret');
         \ManageHost\Core\Session::forget('_secret');
+        $owner = $this->db()->first('SELECT id, role, name, company FROM users WHERE id = ?', [$site['user_id']]);
         return $this->view('sites/show', [
+            'owner' => $owner,
             'secret' => is_array($secret) ? $secret : null,
             'sshKeys' => $this->db()->all('SELECT * FROM ssh_keys WHERE site_id = ? ORDER BY id', [$site['id']]),
             'sshHost' => (string) (config('server.ssh_host') ?: config('server.ipv4', '')),

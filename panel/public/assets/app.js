@@ -97,6 +97,61 @@
       setTimeout(poll, 1500);
     }
 
+    // Passkeys (WebAuthn).
+    const supportsPasskeys = !!(window.PublicKeyCredential && navigator.credentials);
+    $$('[data-passkey-only]').forEach((el) => { el.hidden = !supportsPasskeys; });
+    if (!supportsPasskeys) {
+      $$('[data-passkey-register-form]').forEach((el) => { el.hidden = true; });
+      $$('[data-passkey-unsupported]').forEach((el) => { el.hidden = false; });
+    }
+    const toBuf = (s) => {
+      const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4);
+      return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer;
+    };
+    const toB64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const csrf = () => { const m = $('meta[name="csrf-token"]'); return m ? m.content : ''; };
+    const postJson = async (url, body) => {
+      const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': csrf() }, body: JSON.stringify(body || {}) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+      return data;
+    };
+    const showError = (btn, err) => {
+      const target = btn.dataset.passkeyError && $(btn.dataset.passkeyError);
+      const msg = err && err.name === 'NotAllowedError' ? 'The passkey request was cancelled or timed out.'
+        : err && err.name === 'InvalidStateError' ? 'This passkey is already registered on this device.'
+        : (err && err.message) || 'Something went wrong.';
+      if (target) { target.textContent = msg; target.hidden = false; }
+    };
+    $$('[data-passkey-login]').forEach((btn) => btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const opts = await postJson('/webauthn/login/options');
+        opts.challenge = toBuf(opts.challenge);
+        opts.allowCredentials = (opts.allowCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) }));
+        const cred = await navigator.credentials.get({ publicKey: opts });
+        const r = cred.response;
+        const result = await postJson('/webauthn/login', { credential: { id: cred.id, rawId: toB64u(cred.rawId), type: cred.type, response: {
+          clientDataJSON: toB64u(r.clientDataJSON), authenticatorData: toB64u(r.authenticatorData), signature: toB64u(r.signature),
+          userHandle: r.userHandle ? toB64u(r.userHandle) : null } } });
+        location.href = result.redirect || '/';
+      } catch (err) { showError(btn, err); btn.disabled = false; }
+    }));
+    $$('[data-passkey-register]').forEach((btn) => btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const opts = await postJson('/account/passkeys/options');
+        opts.challenge = toBuf(opts.challenge);
+        opts.user.id = toBuf(opts.user.id);
+        opts.excludeCredentials = (opts.excludeCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) }));
+        const cred = await navigator.credentials.create({ publicKey: opts });
+        const nameInput = $('#passkey-name');
+        const result = await postJson('/account/passkeys', { name: nameInput ? nameInput.value : '', credential: { id: cred.id, rawId: toB64u(cred.rawId), type: cred.type, response: {
+          clientDataJSON: toB64u(cred.response.clientDataJSON), attestationObject: toB64u(cred.response.attestationObject) } } });
+        location.href = result.redirect || '/account';
+      } catch (err) { showError(btn, err); btn.disabled = false; }
+    }));
+
     // Auto-refresh pages with in-progress work.
     const auto = $('[data-autorefresh]');
     if (auto) setTimeout(() => location.reload(), Number(auto.dataset.autorefresh) || 5000);

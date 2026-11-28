@@ -15,7 +15,9 @@ final class DatabaseService
 
     /**
      * Queue creation of a Percona database and user. Returns [id, name, user, password];
-     * the password is only ever shown once.
+     * the password is only ever shown once. When linked to a site, the database
+     * belongs to the site's owner (so admins can create databases for customers).
+     * Plan limits only apply when a customer acts on their own account.
      * @param array<string, mixed> $owner
      * @return array{int, string, string, string}
      */
@@ -25,6 +27,16 @@ final class DatabaseService
         if ($clean === null) {
             throw new ValidationException(['name' => 'Use 1–16 lowercase letters, digits or underscores, starting with a letter.']);
         }
+        $actorIsAdmin = $this->db->scalar('SELECT role FROM users WHERE id = ?', [$actorId]) === 'admin';
+        if ($siteId !== null) {
+            $site = $this->db->first('SELECT user_id FROM sites WHERE id = ?', [$siteId]);
+            if ($site === null || (!$actorIsAdmin && (int) $site['user_id'] !== (int) $owner['id'])) {
+                throw new ValidationException(['site_id' => 'Choose one of your own sites.']);
+            }
+            if ((int) $site['user_id'] !== (int) $owner['id']) {
+                $owner = $this->db->first('SELECT * FROM users WHERE id = ?', [$site['user_id']]) ?? $owner;
+            }
+        }
         $name = 'u' . $owner['id'] . '_' . $clean;
         if (!Validator::dbIdentifier($name)) {
             throw new ValidationException(['name' => 'That name is too long.']);
@@ -33,11 +45,8 @@ final class DatabaseService
             throw new ValidationException(['name' => "A database named {$name} already exists."]);
         }
         $count = (int) $this->db->scalar("SELECT COUNT(*) FROM `databases` WHERE user_id = ?", [$owner['id']]);
-        if ($owner['role'] !== 'admin' && $count >= (int) $owner['max_databases']) {
+        if (!$actorIsAdmin && $count >= (int) $owner['max_databases']) {
             throw new ValidationException(['name' => "This account has reached its limit of {$owner['max_databases']} databases."]);
-        }
-        if ($siteId !== null && !$this->db->scalar('SELECT 1 FROM sites WHERE id = ? AND user_id = ?', [$siteId, $owner['id']])) {
-            throw new ValidationException(['site_id' => 'Choose one of your own sites.']);
         }
 
         $password = random_password(28);

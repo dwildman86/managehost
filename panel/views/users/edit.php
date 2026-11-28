@@ -1,24 +1,36 @@
-<?php /** @var array $account @var array $errors */ ?>
+<?php /** @var array $account @var array $errors @var array $user */
+$isCustomer = $account['role'] === 'customer';
+?>
 <div class="narrow">
 <section class="card">
   <form method="post" action="/users/<?= (int) $account['id'] ?>" class="stack">
     <?= csrf_field() ?>
-    <label class="field"><span>Name</span><input name="name" value="<?= e($account['name']) ?>" required><?= field_error($errors, 'name') ?></label>
+    <?php if ($isCustomer): ?>
+      <label class="field"><span>Company</span><input name="company" value="<?= e($account['company'] ?? '') ?>" maxlength="190"></label>
+    <?php endif; ?>
+    <label class="field"><span><?= $isCustomer ? 'Contact name' : 'Name' ?></span><input name="name" value="<?= e($account['name']) ?>" required><?= field_error($errors, 'name') ?></label>
     <label class="field"><span>Email</span><input type="email" name="email" value="<?= e($account['email']) ?>" required><?= field_error($errors, 'email') ?></label>
-    <label class="field"><span>New password <small class="muted">(leave blank to keep)</small></span><input type="password" name="password" minlength="12" autocomplete="new-password"><?= field_error($errors, 'password') ?></label>
+    <?php if ($isCustomer): ?>
+      <label class="field"><span>Phone</span><input name="phone" value="<?= e($account['phone'] ?? '') ?>" maxlength="50"></label>
+      <label class="field"><span>Notes <small class="muted">(internal, never shown to the customer)</small></span><textarea name="notes" rows="4" class="plain"><?= e($account['notes'] ?? '') ?></textarea></label>
+      <label class="check"><input type="checkbox" name="portal_access" value="1" <?= $account['portal_access'] ? 'checked' : '' ?>><span>Can sign in to the panel and manage their own sites</span></label>
+      <div class="row-2">
+        <label class="field"><span>Max sites (self-service)</span><input type="number" name="max_sites" min="0" value="<?= (int) $account['max_sites'] ?>"></label>
+        <label class="field"><span>Max databases (self-service)</span><input type="number" name="max_databases" min="0" value="<?= (int) $account['max_databases'] ?>"></label>
+      </div>
+    <?php else: ?>
+      <input type="hidden" name="max_sites" value="<?= (int) $account['max_sites'] ?>"><input type="hidden" name="max_databases" value="<?= (int) $account['max_databases'] ?>">
+    <?php endif; ?>
+    <label class="field"><span><?= $isCustomer ? 'Panel password' : 'New password' ?> <small class="muted">(leave blank to keep)</small></span><input type="password" name="password" minlength="12" autocomplete="new-password"><?= field_error($errors, 'password') ?></label>
     <label class="field"><span>Role</span>
-      <select name="role"><option value="customer" <?= $account['role'] === 'customer' ? 'selected' : '' ?>>Customer</option><option value="admin" <?= $account['role'] === 'admin' ? 'selected' : '' ?>>Administrator</option></select>
+      <select name="role"><option value="customer" <?= $isCustomer ? 'selected' : '' ?>>Customer</option><option value="admin" <?= !$isCustomer ? 'selected' : '' ?>>Administrator</option></select>
       <?= field_error($errors, 'role') ?>
     </label>
-    <div class="row-2">
-      <label class="field"><span>Max sites</span><input type="number" name="max_sites" min="0" value="<?= (int) $account['max_sites'] ?>"></label>
-      <label class="field"><span>Max databases</span><input type="number" name="max_databases" min="0" value="<?= (int) $account['max_databases'] ?>"></label>
-    </div>
-    <label class="check"><input type="checkbox" name="is_active" value="1" <?= $account['is_active'] ? 'checked' : '' ?>><span>Account is active</span></label>
-    <?php if ($account['totp_secret']): ?>
-      <label class="check"><input type="checkbox" name="reset_2fa" value="1"><span>Reset two-factor authentication</span></label>
+    <label class="check"><input type="checkbox" name="is_active" value="1" <?= $account['is_active'] ? 'checked' : '' ?>><span>Active</span></label>
+    <?php if ($account['totp_secret'] || (int) \ManageHost\Core\Database::connection()->scalar('SELECT COUNT(*) FROM passkeys WHERE user_id = ?', [$account['id']])): ?>
+      <label class="check"><input type="checkbox" name="reset_2fa" value="1"><span>Reset two-factor authentication (removes the authenticator app and all passkeys)</span></label>
     <?php endif; ?>
-    <div class="actions"><a class="btn" href="/users">Cancel</a><button class="btn btn-primary">Save</button></div>
+    <div class="actions"><a class="btn" href="<?= $isCustomer ? '/customers/' . (int) $account['id'] : '/users' ?>">Cancel</a><button class="btn btn-primary">Save</button></div>
   </form>
 </section>
 </div>

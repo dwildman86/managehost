@@ -21,11 +21,41 @@ final class Auth
         if (!is_int($id) || Session::get('2fa_pending')) {
             return null;
         }
-        self::$user = Database::connection()->first(
-            'SELECT id, name, email, role, max_sites, max_databases, totp_secret IS NOT NULL AS has_2fa FROM users WHERE id = ? AND is_active = 1',
+        $row = Database::connection()->first(
+            "SELECT id, name, email, role, max_sites, max_databases, totp_secret IS NOT NULL AS has_totp,
+                    (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) AS passkey_count
+               FROM users WHERE id = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)",
             [$id],
         );
+        if ($row !== null) {
+            $row['has_2fa'] = (bool) $row['has_totp'] || (int) $row['passkey_count'] > 0;
+        }
+        self::$user = $row;
         return self::$user;
+    }
+
+    /** Does policy require this account to have a second factor? */
+    public static function requires2fa(?array $user = null): bool
+    {
+        $user ??= self::user();
+        if ($user === null) {
+            return false;
+        }
+        return $user['role'] === 'admin'
+            ? (bool) Config::get('security.require_2fa_for_admins', true)
+            : (bool) Config::get('security.require_2fa_for_customers', false);
+    }
+
+    /** Signed in, but must enrol a second factor before using anything else. */
+    public static function needs2faSetup(): bool
+    {
+        $user = self::user();
+        return $user !== null && !$user['has_2fa'] && self::requires2fa($user);
+    }
+
+    public static function forget(): void
+    {
+        self::$user = null;
     }
 
     public static function id(): int
@@ -59,7 +89,8 @@ final class Auth
     public static function attempt(string $email, string $password, string $ip): ?array
     {
         $db = Database::connection();
-        $user = $db->first('SELECT * FROM users WHERE email = ? AND is_active = 1', [strtolower($email)]);
+        // Admins always sign in; customers only when portal access is switched on for them.
+        $user = $db->first("SELECT * FROM users WHERE email = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)", [strtolower($email)]);
 
         // Always run a hash verification to keep timing consistent.
         $hash = $user['password_hash'] ?? '$argon2id$v=19$m=65536,t=4,p=1$c29tZXNhbHRzb21lc2FsdA$Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFy';

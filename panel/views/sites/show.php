@@ -6,7 +6,7 @@ $isAdmin = $user['role'] === 'admin';
     <span class="favicon lg"><?= e(strtoupper($site['domain'][0])) ?></span>
     <div>
       <h2><?= e($site['domain']) ?> <?= status_badge($site['status']) ?></h2>
-      <p class="muted">PHP <?= e($site['php_version']) ?> · <?= e($site['system_user']) ?><?= $isAdmin ? ' · ' . e($site['owner_email']) : '' ?></p>
+      <p class="muted">PHP <?= e($site['php_version']) ?> · <?= e($site['system_user']) ?><?php if ($isAdmin): ?> · <?= ($owner['role'] ?? '') === 'customer' ? '<a class="link" href="/customers/' . (int) $owner['id'] . '">' . e($owner['company'] ?: $owner['name']) . '</a>' : 'Internal' ?><?php endif; ?></p>
     </div>
   </div>
   <div class="site-actions">

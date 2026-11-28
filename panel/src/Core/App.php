@@ -17,7 +17,9 @@ final class App
         $r->post('/login', [Controllers\AuthController::class, 'login'], $guest);
         $r->get('/login/2fa', [Controllers\AuthController::class, 'showTwoFactor'], ['auth' => false]);
         $r->post('/login/2fa', [Controllers\AuthController::class, 'verifyTwoFactor'], ['auth' => false]);
-        $r->post('/logout', [Controllers\AuthController::class, 'logout']);
+        $r->post('/logout', [Controllers\AuthController::class, 'logout'], ['setup' => true]);
+        $r->post('/webauthn/login/options', [Controllers\PasskeyController::class, 'loginOptions'], ['auth' => false]);
+        $r->post('/webauthn/login', [Controllers\PasskeyController::class, 'login'], ['auth' => false]);
 
         $r->get('/', [Controllers\DashboardController::class, 'index']);
 
@@ -63,11 +65,17 @@ final class App
         $r->get('/jobs/{id}', [Controllers\JobController::class, 'show']);
         $r->get('/jobs/{id}/status', [Controllers\JobController::class, 'status']);
 
-        $r->get('/account', [Controllers\AccountController::class, 'show']);
-        $r->post('/account/password', [Controllers\AccountController::class, 'password']);
-        $r->post('/account/2fa/enable', [Controllers\AccountController::class, 'enableTwoFactor']);
-        $r->post('/account/2fa/disable', [Controllers\AccountController::class, 'disableTwoFactor']);
+        $setup = ['setup' => true];
+        $r->get('/account', [Controllers\AccountController::class, 'show'], $setup);
+        $r->post('/account/password', [Controllers\AccountController::class, 'password'], $setup);
+        $r->post('/account/2fa/enable', [Controllers\AccountController::class, 'enableTwoFactor'], $setup);
+        $r->post('/account/2fa/disable', [Controllers\AccountController::class, 'disableTwoFactor'], $setup);
+        $r->post('/account/passkeys/options', [Controllers\PasskeyController::class, 'registerOptions'], $setup);
+        $r->post('/account/passkeys', [Controllers\PasskeyController::class, 'register'], $setup);
+        $r->post('/account/passkeys/{id}/delete', [Controllers\PasskeyController::class, 'delete'], $setup);
 
+        $r->get('/customers', [Controllers\UserController::class, 'customers'], $admin);
+        $r->get('/customers/{id}', [Controllers\UserController::class, 'customer'], $admin);
         $r->get('/users', [Controllers\UserController::class, 'index'], $admin);
         $r->post('/users', [Controllers\UserController::class, 'store'], $admin);
         $r->get('/users/{id}', [Controllers\UserController::class, 'edit'], $admin);
@@ -91,6 +99,13 @@ final class App
             }
             if (($opts['auth'] ?? true) && !Auth::check()) {
                 return $request->wantsJson() ? Response::json(['error' => 'unauthenticated'], 401) : Response::redirect('/login');
+            }
+            if (($opts['auth'] ?? true) && !($opts['setup'] ?? false) && Auth::needs2faSetup()) {
+                if ($request->wantsJson()) {
+                    return Response::json(['error' => 'Set up two-factor authentication first.'], 403);
+                }
+                Session::flash('warning', 'Set up two-factor authentication (an authenticator app or a passkey) to continue.');
+                return Response::redirect('/account#security');
             }
             if (($opts['admin'] ?? false) && !Auth::isAdmin()) {
                 throw new HttpException(403);
