@@ -1,0 +1,102 @@
+<?php
+/**
+ * @var string $domain
+ * @var list<string> $serverNames
+ * @var string $root
+ * @var string $socket
+ * @var string $certificate
+ * @var string $privateKey
+ * @var string $logDir
+ * @var bool $originPulls
+ * @var string $originPullCa
+ * @var bool $suspended
+ * @var bool $http2Directive
+ * @var bool $ipv6
+ */
+$http2Directive ??= true;
+$ipv6 ??= true;
+$names = implode(' ', $serverNames);
+?>
+# Managed by ManageHost — changes will be overwritten.
+# Site: <?= $domain ?>
+
+server {
+    listen 80;
+<?php if ($ipv6): ?>
+    listen [::]:80;
+<?php endif; ?>
+    server_name <?= $names ?>;
+    return 301 https://$host$request_uri;
+}
+
+server {
+<?php if ($http2Directive): ?>
+    listen 443 ssl;
+<?php if ($ipv6): ?>
+    listen [::]:443 ssl;
+<?php endif; ?>
+    http2 on;
+<?php else: ?>
+    listen 443 ssl http2;
+<?php if ($ipv6): ?>
+    listen [::]:443 ssl http2;
+<?php endif; ?>
+<?php endif; ?>
+    server_name <?= $names ?>;
+
+    # Cloudflare Origin CA certificate (trusted by Cloudflare's edge only).
+    ssl_certificate     <?= $certificate ?>;
+    ssl_certificate_key <?= $privateKey ?>;
+<?php if ($originPulls): ?>
+
+    # Authenticated Origin Pulls: only Cloudflare can complete the TLS handshake.
+    ssl_client_certificate <?= $originPullCa ?>;
+    ssl_verify_client on;
+<?php endif; ?>
+
+    root  <?= $root ?>;
+    index index.php index.html;
+
+    access_log <?= $logDir ?>/access.log managehost;
+    error_log  <?= $logDir ?>/nginx-error.log warn;
+
+    client_max_body_size 64m;
+
+    include /etc/nginx/managehost/snippets/security-headers.conf;
+<?php if ($suspended): ?>
+
+    location / {
+        default_type text/html;
+        return 503 '<!doctype html><title>Site unavailable</title><h1>This site is temporarily unavailable.</h1>';
+    }
+<?php else: ?>
+
+    location = /favicon.ico { access_log off; log_not_found off; }
+    location = /robots.txt  { access_log off; log_not_found off; }
+
+    # Never serve dotfiles (.env, .git, .htaccess) except ACME/well-known.
+    location ~ /\.(?!well-known/) { deny all; }
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        fastcgi_split_path_info ^(.+\.php)(/.+)$;
+        fastcgi_pass unix:<?= $socket ?>;
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        fastcgi_param DOCUMENT_ROOT $realpath_root;
+        fastcgi_param HTTPS on;
+        fastcgi_read_timeout 300;
+    }
+
+    location ~* \.(?:css|js|mjs|jpg|jpeg|gif|png|webp|avif|svg|ico|woff2?|ttf)$ {
+        expires 30d;
+        access_log off;
+        try_files $uri =404;
+    }
+<?php endif; ?>
+}

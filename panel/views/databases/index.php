@@ -1,0 +1,76 @@
+<?php /** @var array $databases @var array $sites @var string $prefix @var ?array $secret @var string $host @var array $user @var array $errors @var array $old */ ?>
+<?php if ($secret): ?>
+<section class="card secret-card">
+  <header class="card-head"><h3><?= icon('key') ?> <?= e($secret['title']) ?></h3></header>
+  <p class="muted">Copy the password now — it is not stored and won't be shown again. It takes effect within a few seconds.</p>
+  <dl class="kv kv-wide">
+    <dt>Host</dt><dd><code class="copyable" data-copy="<?= e($host) ?>"><?= e($host) ?></code> <small class="muted">(or 127.0.0.1, port 3306)</small></dd>
+    <dt>Database</dt><dd><code class="copyable" data-copy="<?= e($secret['database']) ?>"><?= e($secret['database']) ?></code></dd>
+    <dt>Username</dt><dd><code class="copyable" data-copy="<?= e($secret['user']) ?>"><?= e($secret['user']) ?></code></dd>
+    <dt>Password</dt><dd><code class="copyable secret" data-copy="<?= e($secret['password']) ?>"><?= e($secret['password']) ?></code></dd>
+  </dl>
+</section>
+<?php endif; ?>
+
+<div class="grid-side">
+  <section class="card flush">
+    <header class="card-head pad"><h3>Percona databases</h3></header>
+    <?php if (!$databases): ?>
+      <div class="empty small"><span class="empty-icon"><?= icon('database', 28) ?></span><p>No databases yet.</p></div>
+    <?php else: ?>
+    <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Database / user</th><th>Site</th><?php if ($user['role'] === 'admin'): ?><th>Owner</th><?php endif; ?><th>Status</th><th></th></tr></thead>
+      <tbody>
+      <?php foreach ($databases as $d): ?>
+        <tr>
+          <td class="mono"><strong><?= e($d['name']) ?></strong></td>
+          <td><?= $d['domain'] ? '<a class="link" href="/sites/' . (int) $d['site_id'] . '">' . e($d['domain']) . '</a>' : '<span class="muted">—</span>' ?></td>
+          <?php if ($user['role'] === 'admin'): ?><td class="muted small"><?= e($d['owner_email']) ?></td><?php endif; ?>
+          <td><?= status_badge($d['status']) ?></td>
+          <td class="right nowrap">
+            <details class="menu">
+              <summary class="icon-btn" aria-label="Actions">⋯</summary>
+              <div class="menu-body">
+                <form method="post" action="/databases/<?= (int) $d['id'] ?>/password" data-confirm="Generate a new password for <?= e($d['db_user']) ?>? Apps using the old one will stop connecting.">
+                  <?= csrf_field() ?><button class="menu-item" <?= $d['status'] !== 'active' ? 'disabled' : '' ?>><?= icon('key', 15) ?> Reset password</button>
+                </form>
+                <form method="post" action="/databases/<?= (int) $d['id'] ?>/delete" class="stack-sm">
+                  <?= csrf_field() ?>
+                  <input name="confirm" placeholder="Type <?= e($d['name']) ?>" autocomplete="off" required>
+                  <button class="menu-item danger"><?= icon('trash', 15) ?> Drop database</button>
+                </form>
+              </div>
+            </details>
+          </td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+    </div>
+    <?php endif; ?>
+  </section>
+
+  <section class="card">
+    <header class="card-head"><h3>New database</h3></header>
+    <form method="post" action="/databases" class="stack">
+      <?= csrf_field() ?>
+      <label class="field">
+        <span>Name</span>
+        <div class="input-prefix"><span><?= e($prefix) ?></span><input name="name" value="<?= e($old['name'] ?? '') ?>" placeholder="shop" pattern="[a-z][a-z0-9_]{0,15}" maxlength="16" required></div>
+        <small class="hint">The database and its user share this name.</small>
+        <?= field_error($errors, 'name') ?>
+      </label>
+      <label class="field">
+        <span>Link to site <small class="muted">(optional)</small></span>
+        <select name="site_id">
+          <option value="">None</option>
+          <?php foreach ($sites as $s): ?><option value="<?= (int) $s['id'] ?>"><?= e($s['domain']) ?></option><?php endforeach; ?>
+        </select>
+        <?= field_error($errors, 'site_id') ?>
+      </label>
+      <button class="btn btn-primary"><?= icon('plus') ?> Create database</button>
+      <p class="hint">utf8mb4 · InnoDB · user granted all privileges on this database only.</p>
+    </form>
+  </section>
+</div>

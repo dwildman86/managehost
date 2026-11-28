@@ -1,0 +1,76 @@
+<?php
+declare(strict_types=1);
+
+use ManageHost\Backup\Encryptor;
+use ManageHost\Backup\S3Client;
+
+// Expected signatures were produced by botocore's S3SigV4Auth for the same requests.
+test('s3: SigV4 signatures match botocore (R2, AWS virtual-host, path style, MinIO)', function () {
+    $t = 1764331200;
+    $secret = 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY';
+    $cases = [
+        ['https://acct123.r2.cloudflarestorage.com', 'auto', null, 'PUT', 'backups/panel.example.com/sites/shop.test/2026/x y+z@1.tar.mhenc', [], ['Content-Type' => 'application/octet-stream'], 'UNSIGNED-PAYLOAD', 'ce78244ee612c7519ae34b6b9bf0c74ba50b1aa0b63be0c1c644baf774bf5f37'],
+        ['https://s3.eu-west-2.amazonaws.com', 'eu-west-2', null, 'GET', '', ['list-type' => '2', 'prefix' => 'backups/a b/', 'max-keys' => '1000'], [], hash('sha256', ''), '4681648286cce7197ecd9962b9787f194b51382f28dc577e9ca8188d95af9012'],
+        ['https://s3.eu-west-2.amazonaws.com', 'eu-west-2', true, 'POST', 'big/file.tar', ['uploads' => ''], [], hash('sha256', ''), 'ed58109b96aa7871c07f2f8f22c34a12f097b43dcb9335fed72b065111340f14'],
+        ['http://127.0.0.1:9000', 'us-east-1', null, 'PUT', 'k/part', ['partNumber' => '2', 'uploadId' => 'abc/def+=='], [], 'UNSIGNED-PAYLOAD', '93fdc6b56212090ce32c2be049fade4b30b10654868c37d19b519277851ef00f'],
+    ];
+    foreach ($cases as $i => [$ep, $region, $path, $method, $key, $query, $headers, $payload, $expected]) {
+        $signed = (new S3Client($ep, $region, 'mh-backups', 'AKIDEXAMPLE', $secret, $path))->sign($method, $key, $query, $headers, $payload, $t);
+        assert_true(str_ends_with($signed['authorization'], "Signature={$expected}"), "case {$i}: {$signed['authorization']}");
+    }
+    [$host] = (new S3Client('https://s3.eu-west-2.amazonaws.com', 'eu-west-2', 'mh-backups', 'a', 'b'))->target('x');
+    assert_same('mh-backups.s3.eu-west-2.amazonaws.com', $host, 'AWS defaults to virtual-hosted style');
+});
+
+test('backup encryption: round trip, wrong key and tampering are detected', function () {
+    $dir = sys_get_temp_dir() . '/mh-enc-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    $plain = random_bytes(2 * 1024 * 1024 + 123); // spans several chunks
+    file_put_contents("{$dir}/in", $plain);
+    $key = Encryptor::generateKey();
+    $enc = new Encryptor($key);
+    $enc->encryptFile("{$dir}/in", "{$dir}/enc");
+    assert_true(!str_contains((string) file_get_contents("{$dir}/enc"), substr($plain, 1000, 64)), 'ciphertext differs');
+    $enc->decryptFile("{$dir}/enc", "{$dir}/out");
+    assert_same(hash('sha256', $plain), hash_file('sha256', "{$dir}/out"));
+
+    assert_throws(RuntimeException::class, fn () => (new Encryptor(Encryptor::generateKey()))->decryptFile("{$dir}/enc", "{$dir}/x"));
+    assert_true(!is_file("{$dir}/x"), 'no partial output on failure');
+    $bytes = (string) file_get_contents("{$dir}/enc");
+    $bytes[5000] = chr(ord($bytes[5000]) ^ 1);
+    file_put_contents("{$dir}/tampered", $bytes);
+    assert_throws(RuntimeException::class, fn () => $enc->decryptFile("{$dir}/tampered", "{$dir}/x"));
+    file_put_contents("{$dir}/truncated", substr((string) file_get_contents("{$dir}/enc"), 0, -500));
+    assert_throws(RuntimeException::class, fn () => $enc->decryptFile("{$dir}/truncated", "{$dir}/x"));
+    assert_throws(InvalidArgumentException::class, fn () => new Encryptor('short'));
+    exec('rm -rf ' . escapeshellarg($dir));
+});
+
+// Opt-in: MH_TEST_S3=http://127.0.0.1:9000 (e.g. `moto_server -p 9000` or MinIO).
+test('s3: put (single + multipart), list, get, delete against a live S3 endpoint', function () {
+    $endpoint = getenv('MH_TEST_S3');
+    if (!$endpoint) {
+        return;
+    }
+    $s3 = new S3Client($endpoint, 'us-east-1', 'mh-test', 'testing', 'testing', true, 5 * 1024 * 1024);
+    // Create the bucket (moto/MinIO accept a signed PUT on the bucket).
+    $ch = curl_init("{$endpoint}/mh-test");
+    curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => 'PUT', CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($h = $s3->sign('PUT', '', [], [], hash('sha256', ''))), $h)]);
+    curl_exec($ch);
+
+    $dir = sys_get_temp_dir() . '/mh-s3-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    file_put_contents("{$dir}/small", 'hello');
+    file_put_contents("{$dir}/big", random_bytes(12 * 1024 * 1024 + 7)); // 3 parts
+    $s3->putFile('backups/a b/small.txt', "{$dir}/small");
+    $s3->putFile('backups/big.bin', "{$dir}/big");
+    $keys = array_column($s3->list('backups/'), 'size', 'key');
+    assert_same(5, $keys['backups/a b/small.txt'] ?? null);
+    assert_same(12 * 1024 * 1024 + 7, $keys['backups/big.bin'] ?? null);
+    $s3->getFile('backups/big.bin', "{$dir}/big.out");
+    assert_same(hash_file('sha256', "{$dir}/big"), hash_file('sha256', "{$dir}/big.out"));
+    $s3->delete('backups/big.bin');
+    assert_same(['backups/a b/small.txt'], array_column($s3->list('backups/'), 'key'));
+    assert_throws(\ManageHost\Backup\S3Exception::class, fn () => $s3->getFile('backups/missing', "{$dir}/m"));
+    exec('rm -rf ' . escapeshellarg($dir));
+});

@@ -1,0 +1,69 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Controllers;
+
+use ManageHost\Core\Access;
+use ManageHost\Core\Auth;
+use ManageHost\Core\Request;
+use ManageHost\Core\Response;
+use ManageHost\Core\Session;
+use ManageHost\Services\DatabaseService;
+
+final class DatabaseController extends Controller
+{
+    private function service(): DatabaseService
+    {
+        return new DatabaseService($this->db(), $this->jobs());
+    }
+
+    public function index(Request $request): Response
+    {
+        [$scope, $p] = Access::scope('d.user_id');
+        [$siteScope, $sp] = Access::scope('user_id');
+        $secret = Session::get('_secret');
+        Session::forget('_secret');
+        return $this->view('databases/index', [
+            'title' => 'Databases',
+            'databases' => $this->db()->all(
+                "SELECT d.*, s.domain, u.email AS owner_email FROM `databases` d
+                   LEFT JOIN sites s ON s.id = d.site_id JOIN users u ON u.id = d.user_id
+                  WHERE {$scope} ORDER BY d.name",
+                $p,
+            ),
+            'sites' => $this->db()->all("SELECT id, domain FROM sites WHERE {$siteScope} ORDER BY domain", $sp),
+            'prefix' => 'u' . Auth::id() . '_',
+            'secret' => is_array($secret) ? $secret : null,
+            'host' => 'localhost',
+        ]);
+    }
+
+    public function store(Request $request): Response
+    {
+        $siteId = $request->int('site_id') ?: null;
+        [, $name, $user, $password] = $this->service()->create($this->user(), $request->string('name'), $siteId, Auth::id());
+        Auth::audit('database.create', $name);
+        Session::put('_secret', ['title' => "Database {$name} created", 'database' => $name, 'user' => $user, 'password' => $password]);
+        return $this->redirect('/databases');
+    }
+
+    public function password(Request $request): Response
+    {
+        $database = Access::database((int) $request->param('id'));
+        $password = $this->service()->resetPassword($database, Auth::id());
+        Auth::audit('database.password', $database['name']);
+        Session::put('_secret', ['title' => "New password for {$database['db_user']}", 'database' => $database['name'], 'user' => $database['db_user'], 'password' => $password]);
+        return $this->redirect('/databases');
+    }
+
+    public function destroy(Request $request): Response
+    {
+        $database = Access::database((int) $request->param('id'));
+        if ($request->string('confirm') !== $database['name']) {
+            return $this->redirect('/databases', 'Type the database name exactly to confirm deletion.', 'error');
+        }
+        $this->service()->delete($database, Auth::id());
+        Auth::audit('database.delete', $database['name']);
+        return $this->redirect('/databases', "{$database['name']} will be dropped.");
+    }
+}

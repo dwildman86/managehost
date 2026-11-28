@@ -1,0 +1,79 @@
+<?php
+/** @var string $content @var string $title @var array $user @var array $flash @var string $currentPath */
+$nav = [
+    ['/', 'Dashboard', 'dashboard'],
+    ['/sites', 'Sites', 'globe'],
+    ['/databases', 'Databases', 'database'],
+    ['/dns', 'DNS & Cloudflare', 'cloud'],
+    ['/jobs', 'Activity', 'activity'],
+];
+$adminNav = [
+    ['/users', 'Users', 'users'],
+    ['/backups', 'Backups', 'cloud'],
+    ['/firewall', 'Firewall', 'shield'],
+    ['/settings', 'Server', 'server'],
+    ['/audit', 'Audit log', 'list'],
+];
+$isActive = static fn (string $href): bool => $href === '/' ? $currentPath === '/' : str_starts_with($currentPath, $href);
+?>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="<?= e(\ManageHost\Core\Csrf::token()) ?>">
+<title><?= e($title) ?> · <?= e(config('app.name', 'ManageHost')) ?></title>
+<link rel="stylesheet" href="/assets/app.css?v=<?= MH_VERSION ?>">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<script src="/assets/app.js?v=<?= MH_VERSION ?>" defer></script>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="/">
+      <span class="brand-mark"><?= icon('zap', 18) ?></span>
+      <span><?= e(config('app.name', 'ManageHost')) ?></span>
+    </a>
+    <nav class="nav">
+      <?php foreach ($nav as [$href, $label, $ico]): ?>
+        <a href="<?= $href ?>" class="nav-link<?= $isActive($href) ? ' active' : '' ?>"><?= icon($ico) ?><span><?= e($label) ?></span></a>
+      <?php endforeach; ?>
+      <?php if (($user['role'] ?? '') === 'admin'): ?>
+        <div class="nav-section">Administration</div>
+        <?php foreach ($adminNav as [$href, $label, $ico]): ?>
+          <a href="<?= $href ?>" class="nav-link<?= $isActive($href) ? ' active' : '' ?>"><?= icon($ico) ?><span><?= e($label) ?></span></a>
+        <?php endforeach; ?>
+      <?php endif; ?>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="dot dot-ok"></span> Percona · Cloudflare
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn mobile-only" data-toggle-sidebar aria-label="Menu"><?= icon('menu') ?></button>
+      <h1 class="page-title"><?= e($title) ?></h1>
+      <div class="topbar-actions">
+        <button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><?= icon('moon') ?></button>
+        <a class="user-chip" href="/account">
+          <span class="avatar"><?= e(strtoupper(mb_substr($user['name'] ?? '?', 0, 1))) ?></span>
+          <span class="user-meta"><strong><?= e($user['name'] ?? '') ?></strong><small><?= e($user['role'] ?? '') ?></small></span>
+        </a>
+        <form method="post" action="/logout"><?= csrf_field() ?><button class="icon-btn" aria-label="Sign out" title="Sign out"><?= icon('logout') ?></button></form>
+      </div>
+    </header>
+
+    <main class="content">
+      <?php foreach ($flash as $f): ?>
+        <div class="alert alert-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
+      <?php endforeach; ?>
+      <?php if (!empty($errors) && isset($errors['site'])): ?>
+        <div class="alert alert-error"><?= e($errors['site']) ?></div>
+      <?php endif; ?>
+      <?= $content ?>
+    </main>
+  </div>
+</div>
+</body>
+</html>

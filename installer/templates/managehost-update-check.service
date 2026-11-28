@@ -1,0 +1,8 @@
+[Unit]
+Description=Check for ManageHost updates
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh update-check

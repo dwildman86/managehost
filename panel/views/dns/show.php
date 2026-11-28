@@ -1,0 +1,98 @@
+<?php /** @var array $security @var array $zone @var array $records @var ?string $error @var array $nameServers @var array $types @var array $managedIds @var array $errors @var array $old */
+$short = static function (string $name) use ($zone): string {
+    return $name === $zone['name'] ? '@' : (string) preg_replace('/\.' . preg_quote($zone['name'], '/') . '$/', '', $name);
+};
+?>
+<section class="card zone-head">
+  <div>
+    <h2><?= e($zone['name']) ?> <?= status_badge($zone['status']) ?></h2>
+    <p class="muted">Nameservers: <?php foreach ($nameServers as $ns): ?><code class="copyable" data-copy="<?= e($ns) ?>"><?= e($ns) ?></code> <?php endforeach; ?></p>
+  </div>
+  <div class="site-actions">
+    <form method="post" action="/dns/<?= (int) $zone['id'] ?>/refresh"><?= csrf_field() ?><button class="btn"><?= icon('refresh') ?> Check status</button></form>
+    <form method="post" action="/dns/<?= (int) $zone['id'] ?>/purge" data-confirm="Purge everything from Cloudflare's cache for <?= e($zone['name']) ?>?"><?= csrf_field() ?><button class="btn"><?= icon('zap') ?> Purge cache</button></form>
+  </div>
+</section>
+
+<?php if ($error): ?><div class="alert alert-error"><?= e($error) ?></div><?php endif; ?>
+
+<section class="card" id="security">
+  <header class="card-head"><h3><?= icon('shield') ?> Security at Cloudflare's edge</h3>
+    <?= $zone['security_message'] ? '<span class="badge badge-warning">applied with warnings</span>' : ($zone['security_synced_at'] ? '<span class="badge badge-success">applied ' . e(time_ago($zone['security_synced_at'])) . '</span>' : '<span class="badge badge-neutral">not applied</span>') ?>
+  </header>
+  <?php if ($zone['security_message']): ?><div class="alert alert-warning small"><?= e($zone['security_message']) ?></div><?php endif; ?>
+  <form method="post" action="/dns/<?= (int) $zone['id'] ?>/security" class="security-grid">
+    <?= csrf_field() ?>
+    <label class="check"><input type="checkbox" checked disabled><span><strong>Platform blocklist</strong><small class="muted block">IPs banned by fail2ban or administrators are blocked on every site.</small></span></label>
+    <label class="check"><input type="checkbox" name="block_probes" value="1" <?= $security['block_probes'] ? 'checked' : '' ?>><span><strong>Block exploit probes</strong><small class="muted block">Requests for .env, .git, phpinfo.php, phpunit, SQL dumps…</small></span></label>
+    <label class="check"><input type="checkbox" name="login_rate_limit" value="1" <?= $security['login_rate_limit'] ? 'checked' : '' ?>><span><strong>Rate-limit logins</strong><small class="muted block">wp-login.php, xmlrpc.php, /login… max <input type="number" name="login_requests" min="2" max="1000" value="<?= (int) $security['login_requests'] ?>" class="inline-num"> requests / 10 s per IP</small></span></label>
+    <label class="check"><input type="checkbox" name="bot_fight_mode" value="1" <?= $security['bot_fight_mode'] ? 'checked' : '' ?>><span><strong>Bot Fight Mode</strong><small class="muted block">Challenge known bad bots.</small></span></label>
+    <label class="check"><input type="checkbox" name="browser_check" value="1" <?= $security['browser_check'] ? 'checked' : '' ?>><span><strong>Browser Integrity Check</strong><small class="muted block">Block requests with spoofed or abusive headers.</small></span></label>
+    <label class="check"><input type="checkbox" name="challenge_empty_ua" value="1" <?= $security['challenge_empty_ua'] ? 'checked' : '' ?>><span><strong>Challenge empty user agents</strong><small class="muted block">Verified bots are exempt.</small></span></label>
+    <label class="field"><span>Security level</span>
+      <select name="security_level">
+        <?php foreach (['essentially_off' => 'Essentially off', 'low' => 'Low', 'medium' => 'Medium', 'high' => 'High', 'under_attack' => "I'm Under Attack!"] as $v => $label): ?>
+          <option value="<?= $v ?>" <?= $security['security_level'] === $v ? 'selected' : '' ?>><?= e($label) ?></option>
+        <?php endforeach; ?>
+      </select><?= field_error($errors, 'security_level') ?>
+    </label>
+    <label class="field"><span>Block countries</span><input name="block_countries" value="<?= e(implode(', ', $security['block_countries'])) ?>" placeholder="e.g. KP, IR"><?= field_error($errors, 'block_countries') ?></label>
+    <label class="field"><span>Challenge countries</span><input name="challenge_countries" value="<?= e(implode(', ', $security['challenge_countries'])) ?>" placeholder="two-letter codes"><?= field_error($errors, 'challenge_countries') ?></label>
+    <div class="actions span-all"><button class="btn btn-primary"><?= icon('shield') ?> Apply at Cloudflare</button></div>
+  </form>
+  <p class="hint">Rules you create yourself in the Cloudflare dashboard are kept. The Free plan allows 5 custom rules and 1 rate-limiting rule per zone.</p>
+</section>
+
+<section class="card">
+  <header class="card-head"><h3>Add record</h3></header>
+  <form method="post" action="/dns/<?= (int) $zone['id'] ?>/records" class="record-form" data-record-form>
+    <?= csrf_field() ?>
+    <label class="field"><span>Type</span>
+      <select name="type" data-record-type>
+        <?php foreach ($types as $t): ?><option <?= ($old['type'] ?? 'A') === $t ? 'selected' : '' ?>><?= $t ?></option><?php endforeach; ?>
+      </select>
+    </label>
+    <label class="field"><span>Name</span><input name="name" value="<?= e($old['name'] ?? '') ?>" placeholder="@ or www" required><?= field_error($errors, 'name') ?></label>
+    <label class="field grow"><span>Content</span><input name="content" value="<?= e($old['content'] ?? '') ?>" placeholder="IPv4 address" data-record-content required><?= field_error($errors, 'content') ?></label>
+    <label class="field" data-only="MX"><span>Priority</span><input name="priority" type="number" min="0" max="65535" value="<?= e($old['priority'] ?? '10') ?>"><?= field_error($errors, 'priority') ?></label>
+    <label class="field"><span>TTL</span>
+      <select name="ttl"><option value="1">Auto</option><option value="300">5 min</option><option value="3600">1 hour</option><option value="86400">1 day</option></select>
+    </label>
+    <label class="check proxied" data-only="A AAAA CNAME"><input type="checkbox" name="proxied" value="1" checked><span class="cf-toggle">Proxied</span></label>
+    <button class="btn btn-primary"><?= icon('plus') ?> Add</button>
+  </form>
+</section>
+
+<section class="card flush">
+  <div class="toolbar pad"><input type="search" class="search" placeholder="Filter records…" data-filter="#records-table"></div>
+  <div class="table-wrap">
+  <table class="table" id="records-table">
+    <thead><tr><th>Type</th><th>Name</th><th>Content</th><th>Proxy</th><th>TTL</th><th></th></tr></thead>
+    <tbody>
+    <?php foreach ($records as $r): $managed = in_array($r['id'], $managedIds, true); ?>
+      <tr>
+        <td><span class="chip mono"><?= e($r['type']) ?></span></td>
+        <td class="mono"><?= e($short($r['name'])) ?><?= $managed ? ' <span class="chip chip-ok" title="Points a hosted site at this server">site</span>' : '' ?></td>
+        <td class="mono small truncate" title="<?= e($r['content'] ?? '') ?>"><?= isset($r['priority']) && $r['type'] === 'MX' ? '<span class="muted">' . (int) $r['priority'] . '</span> ' : '' ?><?= e($r['content'] ?? '') ?></td>
+        <td>
+          <?php if (!empty($r['proxiable'])): ?>
+            <form method="post" action="/dns/<?= (int) $zone['id'] ?>/records/<?= e($r['id']) ?>/proxy">
+              <?= csrf_field() ?><input type="hidden" name="proxied" value="<?= $r['proxied'] ? '0' : '1' ?>">
+              <button class="proxy-pill <?= $r['proxied'] ? 'on' : '' ?>" title="Toggle Cloudflare proxy"><?= icon('cloud', 14) ?> <?= $r['proxied'] ? 'Proxied' : 'DNS only' ?></button>
+            </form>
+          <?php else: ?><span class="muted small">DNS only</span><?php endif; ?>
+        </td>
+        <td class="muted small"><?= (int) $r['ttl'] === 1 ? 'Auto' : (int) $r['ttl'] . 's' ?></td>
+        <td class="right">
+          <form method="post" action="/dns/<?= (int) $zone['id'] ?>/records/<?= e($r['id']) ?>/delete" data-confirm="<?= $managed ? 'This record serves a hosted site. Delete it anyway?' : 'Delete this ' . e($r['type']) . ' record?' ?>">
+            <?= csrf_field() ?><?php if ($managed): ?><input type="hidden" name="force" value="1"><?php endif; ?>
+            <button class="icon-btn danger" aria-label="Delete"><?= icon('trash', 16) ?></button>
+          </form>
+        </td>
+      </tr>
+    <?php endforeach; ?>
+    <?php if (!$records && !$error): ?><tr><td colspan="6" class="muted center">No records.</td></tr><?php endif; ?>
+    </tbody>
+  </table>
+  </div>
+</section>

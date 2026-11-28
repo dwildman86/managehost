@@ -1,0 +1,80 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Controllers;
+
+use ManageHost\Core\Auth;
+use ManageHost\Core\HttpException;
+use ManageHost\Core\Request;
+use ManageHost\Core\Response;
+use ManageHost\Core\Session;
+use ManageHost\Core\Totp;
+use ManageHost\Core\ValidationException;
+use ManageHost\Core\View;
+
+final class AuthController extends Controller
+{
+    public function showLogin(Request $request): Response
+    {
+        if (Auth::check()) {
+            return Response::redirect('/');
+        }
+        return Response::html(View::render('auth/login', ['title' => 'Sign in'], 'layouts/guest'));
+    }
+
+    public function login(Request $request): Response
+    {
+        $email = strtolower($request->string('email'));
+        $password = (string) ($request->post['password'] ?? '');
+        if (Auth::tooManyAttempts($email, $request->ip())) {
+            throw new HttpException(429);
+        }
+        $user = Auth::attempt($email, $password, $request->ip());
+        if ($user === null) {
+            throw new ValidationException(['email' => 'Those credentials do not match an active account.']);
+        }
+        $needs2fa = $user['totp_secret'] !== null;
+        Auth::login($user, $needs2fa);
+        if ($needs2fa) {
+            return Response::redirect('/login/2fa');
+        }
+        Auth::audit('auth.login', '', $request->ip());
+        return Response::redirect('/');
+    }
+
+    public function showTwoFactor(Request $request): Response
+    {
+        if (!Session::get('2fa_pending')) {
+            return Response::redirect('/login');
+        }
+        return Response::html(View::render('auth/two-factor', ['title' => 'Two-factor authentication'], 'layouts/guest'));
+    }
+
+    public function verifyTwoFactor(Request $request): Response
+    {
+        $userId = Session::get('user_id');
+        if (!Session::get('2fa_pending') || !is_int($userId)) {
+            return Response::redirect('/login');
+        }
+        if (Auth::tooManyAttempts('2fa:' . $userId, $request->ip())) {
+            Auth::logout();
+            throw new HttpException(429);
+        }
+        $secret = (string) $this->db()->scalar('SELECT totp_secret FROM users WHERE id = ?', [$userId]);
+        if (!Totp::verify($secret, $request->string('code'))) {
+            $this->db()->insert('login_attempts', ['email' => '2fa:' . $userId, 'ip' => $request->ip(), 'attempted_at' => gmdate('Y-m-d H:i:s')]);
+            Auth::logFailure($request->ip(), '2fa', 'user' . $userId);
+            throw new ValidationException(['code' => 'That code is not valid. Check your authenticator app and try again.']);
+        }
+        Auth::complete2fa();
+        Auth::audit('auth.login', 'with 2FA', $request->ip());
+        return Response::redirect('/');
+    }
+
+    public function logout(Request $request): Response
+    {
+        Auth::audit('auth.logout', '', $request->ip());
+        Auth::logout();
+        return Response::redirect('/login');
+    }
+}

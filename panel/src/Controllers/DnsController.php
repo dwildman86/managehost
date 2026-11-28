@@ -1,0 +1,138 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Controllers;
+
+use ManageHost\Cloudflare\Client;
+use ManageHost\Cloudflare\CloudflareException;
+use ManageHost\Core\Access;
+use ManageHost\Core\Auth;
+use ManageHost\Core\HttpException;
+use ManageHost\Core\Request;
+use ManageHost\Core\Response;
+use ManageHost\Core\ValidationException;
+use ManageHost\Services\DnsService;
+
+final class DnsController extends Controller
+{
+    private function service(): DnsService
+    {
+        return new DnsService(Client::fromConfig());
+    }
+
+    public function index(Request $request): Response
+    {
+        [$scope, $p] = Access::scope('z.user_id');
+        $zones = $this->db()->all(
+            "SELECT z.*, u.email AS owner_email, (SELECT COUNT(*) FROM sites s WHERE s.zone_id = z.id) AS site_count
+               FROM zones z JOIN users u ON u.id = z.user_id WHERE {$scope} ORDER BY z.name",
+            $p,
+        );
+        return $this->view('dns/index', ['title' => 'DNS', 'zones' => $zones]);
+    }
+
+    public function show(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        $records = [];
+        $error = null;
+        try {
+            $records = $this->service()->records($zone['cf_zone_id']);
+        } catch (CloudflareException $e) {
+            $error = $e->getMessage();
+        }
+        return $this->view('dns/show', [
+            'title' => "DNS · {$zone['name']}",
+            'zone' => $zone,
+            'records' => $records,
+            'error' => $error,
+            'nameServers' => json_decode((string) $zone['name_servers'], true) ?: [],
+            'types' => DnsService::TYPES,
+            'managedIds' => $this->managedRecordIds((int) $zone['id']),
+            'security' => \ManageHost\Security\SecurityManager::settingsFor($zone),
+        ]);
+    }
+
+    public function store(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        $record = $this->service()->buildRecord($zone['name'], $request->post);
+        try {
+            $this->service()->create($zone['cf_zone_id'], $record);
+        } catch (CloudflareException $e) {
+            throw new ValidationException(['content' => $e->getMessage()]);
+        }
+        Auth::audit('dns.create', "{$record['type']} {$record['name']}");
+        return $this->redirect("/dns/{$zone['id']}", "{$record['type']} record for {$record['name']} added.");
+    }
+
+    public function toggleProxy(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        $recordId = $this->recordId($request);
+        $this->service()->update($zone['cf_zone_id'], $recordId, ['proxied' => $request->bool('proxied')]);
+        Auth::audit('dns.proxy', "{$zone['name']} {$recordId} " . ($request->bool('proxied') ? 'on' : 'off'));
+        return $this->redirect("/dns/{$zone['id']}", 'Proxy setting updated.');
+    }
+
+    public function destroy(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        $recordId = $this->recordId($request);
+        if (in_array($recordId, $this->managedRecordIds((int) $zone['id']), true) && !$request->bool('force')) {
+            return $this->redirect("/dns/{$zone['id']}", 'That record points a hosted site at this server. Delete the site instead, or confirm the forced delete.', 'error');
+        }
+        $this->service()->delete($zone['cf_zone_id'], $recordId);
+        Auth::audit('dns.delete', "{$zone['name']} {$recordId}");
+        return $this->redirect("/dns/{$zone['id']}", 'Record deleted.');
+    }
+
+    public function refresh(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        $cfZone = Client::fromConfig()->getZone($zone['cf_zone_id']);
+        $this->db()->update('zones', [
+            'status' => (string) ($cfZone['status'] ?? $zone['status']),
+            'name_servers' => json_encode($cfZone['name_servers'] ?? []),
+        ], 'id = ?', [$zone['id']]);
+        return $this->redirect("/dns/{$zone['id']}", 'Zone status: ' . ($cfZone['status'] ?? 'unknown') . '.');
+    }
+
+    public function purge(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        Client::fromConfig()->purgeCache($zone['cf_zone_id']);
+        Auth::audit('dns.purge', $zone['name']);
+        return $this->redirect("/dns/{$zone['id']}", "Cloudflare cache purged for {$zone['name']}.");
+    }
+
+    public function security(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        $settings = \ManageHost\Security\SecurityManager::normalize($request->post);
+        $warnings = (new \ManageHost\Security\SecurityManager($this->db(), Client::fromConfig()))->sync($zone, $settings);
+        Auth::audit('zone.security', $zone['name'] . ' ' . json_encode($settings));
+        return $warnings
+            ? $this->redirect("/dns/{$zone['id']}#security", 'Saved, but Cloudflare rejected part of it: ' . implode(' | ', $warnings), 'warning')
+            : $this->redirect("/dns/{$zone['id']}#security", 'Security rules applied at Cloudflare.');
+    }
+
+    private function recordId(Request $request): string
+    {
+        $id = $request->param('record');
+        if (!preg_match('/^[a-f0-9]{32}$/', $id)) {
+            throw new HttpException(404);
+        }
+        return $id;
+    }
+
+    /** @return list<string> */
+    private function managedRecordIds(int $zoneId): array
+    {
+        $ids = [];
+        foreach ($this->db()->all('SELECT dns_record_ids FROM sites WHERE zone_id = ?', [$zoneId]) as $row) {
+            $ids = [...$ids, ...(json_decode((string) $row['dns_record_ids'], true) ?: [])];
+        }
+        return array_map('strval', $ids);
+    }
+}

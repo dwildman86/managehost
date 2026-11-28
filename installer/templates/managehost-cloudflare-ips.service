@@ -1,0 +1,6 @@
+[Unit]
+Description=Refresh Cloudflare IP ranges for ManageHost
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh cloudflare-ips {{FIREWALL_FLAG}}
