@@ -28,6 +28,12 @@ A fully managed PHP web hosting platform: a modern control panel, built in plain
 | Security | Per-zone Cloudflare rules (IP blocklist, exploit-probe blocking, login rate limiting, country block/challenge, empty-UA challenge, security level, Bot Fight Mode). An admin Firewall page manages edge bans. fail2ban bans brute force and scanners at Cloudflare and SSH attackers locally |
 | Customers & team | Built for a fully managed service: admins (the **Team**) run the panel and provision everything for **Customers**. Customer records hold company, contact details and internal notes, and own their sites, zones and databases. They can't sign in unless you switch on portal access, which is kept for a future self-service option (with optional plan limits that never block admins). Login throttling and an audit log |
 | Sign-in security | **Passkeys** (Face ID, Touch ID, Windows Hello, phone or security key) for passwordless sign-in or as a second factor, and TOTP authenticator apps with QR setup. **Admins must have a second factor** before they can use the panel. Lockout recovery: `mh reset-2fa <email>` |
+| Git deployments | Deploy keys, atomic releases built on every server and switched together, build and release (migration) commands, shared paths, instant rollback, deploy on push (GitHub/GitLab). See [docs/APPLICATIONS.md](docs/APPLICATIONS.md) |
+| Application services | Queue workers kept running by Supervisor, a scheduler that never runs twice, a private password-protected Redis per site |
+| Environments | Per-site variables, with secrets sealed so the panel can't read them back; staging copies on their own password-protected hostname |
+| Logs & metrics | Customers see their own logs (web, PHP, workers, scheduler) and per-minute metrics: traffic, errors, response times, CPU, memory, disk |
+| Servers & HA | Dedicated servers per customer and sites served from several servers behind Cloudflare Load Balancing or DNS. Nodes hold no Cloudflare credentials and reach the database through row-filtered views over TLS. See [docs/CLUSTER.md](docs/CLUSTER.md) |
+| Patch management | Update checks, security or full patching in a weekly window per server, automatic reboots, rolling patches that move traffic away from a server first |
 | Ops | Activity log with live job output, a server health dashboard, weekly refresh of Cloudflare IP ranges, a firewall that lets only Cloudflare reach 80/443 |
 
 ## Install
@@ -62,14 +68,16 @@ panel/
   src/Cloudflare/   Cloudflare API v4 client (zones, DNS, settings, Origin CA, AOP)
   src/Controllers/  panel pages
   src/Services/     job queue and site/database/DNS logic (unprivileged side)
-  src/Provisioning/ root worker: sites, databases, certificates, SFTP/SSH, templates
+  src/Provisioning/ root worker: control plane (Cloudflare, certificates, deploys, HA, patching)
+                    and node agent (sites, releases, workers, Redis, .env, metrics, logs)
+  src/Nodes/        node keys and sealed secrets, per-node database access, joining
   src/Backup/       S3 client (SigV4, multipart), streaming encryption, backup/restore
   src/Security/     Cloudflare WAF rules per zone, platform-wide IP bans
   templates/        nginx vhost and PHP-FPM pool templates
   views/            UI templates
   migrations/       panel database schema
   tests/            unit and integration tests
-docs/               architecture, Cloudflare setup, operations
+docs/               architecture, Cloudflare, operations, applications, servers and HA
 ```
 
 ## Development

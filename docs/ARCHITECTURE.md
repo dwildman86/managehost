@@ -97,6 +97,11 @@ sshd auth failures ────────────────────�
 - Ownership checks return 404 for both missing and forbidden rows, so resource IDs can't be probed.
 - An audit log records sign-ins and every change.
 
-## Scaling beyond one server
+## Several servers
 
-The job queue is the seam for adding servers. A `servers` table and a `server_id` on sites and databases would let a worker on each node claim only its own jobs (`FOR UPDATE SKIP LOCKED` already supports several workers). Percona could then move to a dedicated node, with customer DB users created for the web nodes' private addresses.
+The job queue routes work by `server_id`:
+
+- `NULL` means control-plane work: Cloudflare, certificates and orchestration.
+- `N` means work for node `N`: anything that changes that server.
+
+Each node runs the same worker as an agent and claims only its own jobs, through a database account restricted to row-filtered views. Operations that span servers fan out with a barrier: deploys build everywhere, then switch everywhere. Follow-up jobs are released by the control server once every child has succeeded, and failure jobs run if any child fails. Secrets travel sealed to each node's key. See [CLUSTER.md](CLUSTER.md).

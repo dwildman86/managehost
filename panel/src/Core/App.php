@@ -61,6 +61,29 @@ final class App
         $r->post('/firewall/reconcile', [Controllers\FirewallController::class, 'reconcile'], $admin);
         $r->post('/firewall/sync-zones', [Controllers\FirewallController::class, 'syncZones'], $admin);
 
+        $r->get('/sites/{id}/deploy', [Controllers\DeployController::class, 'show']);
+        $r->post('/sites/{id}/deploy', [Controllers\DeployController::class, 'deploy']);
+        $r->post('/sites/{id}/deploy/settings', [Controllers\DeployController::class, 'settings'], $admin);
+        $r->post('/sites/{id}/deploy/key', [Controllers\DeployController::class, 'rotateKey'], $admin);
+        $r->post('/sites/{id}/deploy/webhook', [Controllers\DeployController::class, 'rotateWebhook'], $admin);
+        $r->post('/sites/{id}/deploy/{deployment}/rollback', [Controllers\DeployController::class, 'rollback']);
+        $r->get('/deployments/{id}', [Controllers\DeployController::class, 'deployment']);
+        $r->get('/sites/{id}/metrics', [Controllers\ObserveController::class, 'metrics']);
+        $r->get('/sites/{id}/logs', [Controllers\ObserveController::class, 'logs']);
+        $r->get('/sites/{id}/app', [Controllers\AppController::class, 'show']);
+        $r->post('/sites/{id}/workers', [Controllers\AppController::class, 'saveWorker'], $admin);
+        $r->post('/sites/{id}/workers/{worker}/delete', [Controllers\AppController::class, 'deleteWorker'], $admin);
+        $r->post('/sites/{id}/scheduler', [Controllers\AppController::class, 'scheduler'], $admin);
+        $r->post('/sites/{id}/redis', [Controllers\AppController::class, 'redis'], $admin);
+        $r->get('/sites/{id}/environment', [Controllers\AppController::class, 'environment']);
+        $r->post('/sites/{id}/env', [Controllers\AppController::class, 'setVar']);
+        $r->post('/sites/{id}/env/import', [Controllers\AppController::class, 'importVars']);
+        $r->post('/sites/{id}/env/{var}/delete', [Controllers\AppController::class, 'deleteVar']);
+        $r->post('/sites/{id}/staging', [Controllers\AppController::class, 'staging'], $admin);
+        $r->post('/sites/{id}/protection', [Controllers\AppController::class, 'protection'], $admin);
+        // Push webhooks from GitHub/GitLab: authenticated by HMAC signature, not by session.
+        $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
+
         $r->get('/jobs', [Controllers\JobController::class, 'index']);
         $r->get('/jobs/{id}', [Controllers\JobController::class, 'show']);
         $r->get('/jobs/{id}/status', [Controllers\JobController::class, 'status']);
@@ -81,6 +104,17 @@ final class App
         $r->get('/users/{id}', [Controllers\UserController::class, 'edit'], $admin);
         $r->post('/users/{id}', [Controllers\UserController::class, 'update'], $admin);
 
+        $r->get('/servers', [Controllers\ServerController::class, 'index'], $admin);
+        $r->get('/servers/new', [Controllers\ServerController::class, 'create'], $admin);
+        $r->post('/servers/patch-all', [Controllers\ServerController::class, 'patchAll'], $admin);
+        $r->get('/servers/{id}', [Controllers\ServerController::class, 'show'], $admin);
+        $r->post('/servers/{id}/settings', [Controllers\ServerController::class, 'settings'], $admin);
+        $r->post('/servers/{id}/check', [Controllers\ServerController::class, 'check'], $admin);
+        $r->post('/servers/{id}/patch', [Controllers\ServerController::class, 'patch'], $admin);
+        $r->post('/servers/{id}/approve', [Controllers\ServerController::class, 'approve'], $admin);
+        $r->post('/sites/{id}/servers', [Controllers\ServerController::class, 'addToSite'], $admin);
+        $r->post('/sites/{id}/servers/{server}/remove', [Controllers\ServerController::class, 'removeFromSite'], $admin);
+
         $r->get('/settings', [Controllers\SettingsController::class, 'show'], $admin);
         $r->post('/settings/verify', [Controllers\SettingsController::class, 'verify'], $admin);
         $r->get('/audit', [Controllers\SettingsController::class, 'audit'], $admin);
@@ -92,9 +126,11 @@ final class App
     {
         try {
             [$handler, $opts] = self::routes()->match($request);
-            Session::start();
+            if ($opts['session'] ?? true) {
+                Session::start();
+            }
 
-            if ($request->method === 'POST') {
+            if ($request->method === 'POST' && ($opts['csrf'] ?? true)) {
                 Csrf::verify($request);
             }
             if (($opts['auth'] ?? true) && !Auth::check()) {

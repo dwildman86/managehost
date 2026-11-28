@@ -64,6 +64,18 @@ managed_paths() {
     done
 }
 
+# Packages added in later releases, installed on update if missing. Idempotent.
+ensure_packages() {
+    local missing=() p
+    for p in "$@"; do
+        dpkg -s "$p" > /dev/null 2>&1 || missing+=("$p")
+    done
+    if (( ${#missing[@]} )); then
+        echo "  installing ${missing[*]}"
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}" > /dev/null
+    fi
+}
+
 # Directories, groups and log files the panel and worker expect. Idempotent.
 ensure_runtime_dirs() {
     id managehost > /dev/null 2>&1 || useradd --system --home-dir /var/lib/managehost --shell /usr/sbin/nologin managehost
@@ -78,6 +90,10 @@ ensure_runtime_dirs() {
     install -d -m 0755 /home/sites
     install -d -m 0700 /var/backups/managehost
     install -d -m 0755 -o root -g root /etc/ssh/managehost_keys
+    # Root-owned agent state (git mirrors, PHP bin links, known_hosts): never inside the panel user's home.
+    install -d -m 0755 -o root -g root /var/lib/managehost-agent /var/lib/managehost-agent/php /etc/managehost-redis
+    install -d -m 0700 -o root -g root /var/lib/managehost-agent/repos
+    install -d -m 0750 -o root -g www-data /etc/nginx/managehost/htpasswd
     [[ -e /var/log/managehost/panel-auth.log ]] || install -m 0640 -o managehost -g adm /dev/null /var/log/managehost/panel-auth.log
     [[ -e /var/log/managehost/panel-access.log ]] || touch /var/log/managehost/panel-access.log
     [[ -e /etc/nginx/managehost/cloudflare-realip.conf ]] || : > /etc/nginx/managehost/cloudflare-realip.conf
@@ -149,6 +165,14 @@ reload_services() {
         svc reload-or-restart fail2ban
     fi
     svc enable --now managehost-cloudflare-ips.timer managehost-update-check.timer > /dev/null 2>&1 || true
+    # Queue workers and per-site Redis instances run under Supervisor; the distribution's
+    # shared Redis on 6379 is not used (every site gets its own, password-protected).
+    if command -v supervisord > /dev/null; then
+        svc enable --now supervisor > /dev/null 2>&1 || true
+    fi
+    if systemctl list-unit-files redis-server.service > /dev/null 2>&1; then
+        svc disable --now redis-server > /dev/null 2>&1 || true
+    fi
     if [[ "${BACKUPS_ENABLED:-false}" == "true" ]]; then
         svc enable --now managehost-backup.timer > /dev/null 2>&1 || true
     else

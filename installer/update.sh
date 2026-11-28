@@ -165,6 +165,7 @@ fail_point() { [[ "${MH_UPDATE_SIMULATE_FAILURE:-}" == "$1" ]] && rollback "simu
 
 # ------------------------------------------------------------------ update
 step "Updating v${OLD_VERSION} → v${NEW_VERSION}"
+ensure_packages supervisor redis-server acl
 ensure_runtime_dirs
 printf '{"since":"%s","from":"%s","to":"%s"}\n' "$(date -u +%FT%TZ)" "${OLD_VERSION}" "${NEW_VERSION}" > "${MH_STATE}/maintenance"
 chmod 0644 "${MH_STATE}/maintenance"
@@ -181,7 +182,10 @@ ok "system configuration re-applied and validated"
 fail_point after-config
 "${INSTALLED_MH[@]}" migrate | sed 's/^/  /'
 fail_point after-migrate
-"${INSTALLED_MH[@]}" panel-ssl --vhost-only | sed 's/^/  /'
+"${INSTALLED_MH[@]}" vault --ensure > /dev/null
+if [[ "$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null)" != "node" ]]; then
+    "${INSTALLED_MH[@]}" panel-ssl --vhost-only | sed 's/^/  /'
+fi
 reload_services
 svc start managehost-worker
 ok "services reloaded, worker started"

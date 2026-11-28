@@ -33,7 +33,7 @@ final class BackupController extends Controller
             throw new ValidationException(['site' => 'Only active sites can be backed up.']);
         }
         $this->assertIdle((int) $site['id']);
-        $this->jobs()->dispatch('site.backup', ['site_id' => (int) $site['id']], Auth::id(), (int) $site['id']);
+        $this->jobs()->dispatch('site.backup', ['site_id' => (int) $site['id']], Auth::id(), (int) $site['id'], null, (new \ManageHost\Services\Placements($this->db()))->primaryServerId((int) $site['id']));
         Auth::audit('backup.site', $site['domain']);
         return $this->redirect("/sites/{$site['id']}#backups", 'Backup started. It appears below when it finishes.');
     }
@@ -44,7 +44,7 @@ final class BackupController extends Controller
         $backup = $this->db()->first("SELECT * FROM backups WHERE id = ? AND kind = 'site' AND status = 'done'", [(int) $request->param('id')]) ?? throw new HttpException(404);
         $site = Access::site((int) $backup['site_id']);
         $this->assertIdle((int) $site['id']);
-        $this->jobs()->dispatch('site.restore', ['site_id' => (int) $site['id'], 'backup_id' => (int) $backup['id']], Auth::id(), (int) $site['id']);
+        $this->jobs()->dispatch('site.restore', ['site_id' => (int) $site['id'], 'backup_id' => (int) $backup['id']], Auth::id(), (int) $site['id'], null, (new \ManageHost\Services\Placements($this->db()))->primaryServerId((int) $site['id']));
         Auth::audit('backup.restore', "{$site['domain']} from #{$backup['id']}");
         return $this->redirect("/sites/{$site['id']}", 'Restore started. Your files and databases will be replaced shortly.');
     }
@@ -52,7 +52,9 @@ final class BackupController extends Controller
     public function backupServer(Request $request): Response
     {
         $this->requireEnabled();
-        $this->jobs()->dispatch('server.backup', [], Auth::id());
+        foreach ($this->db()->all("SELECT id FROM servers WHERE status = 'active'") as $server) {
+            $this->jobs()->dispatch('server.backup', [], Auth::id(), null, null, (int) $server['id']);
+        }
         Auth::audit('backup.server');
         return $this->redirect('/backups', 'Server backup started.');
     }
@@ -66,7 +68,7 @@ final class BackupController extends Controller
 
     private function assertIdle(int $siteId): void
     {
-        if ($this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') LIMIT 1", [$siteId])) {
+        if ($this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') AND type <> 'site.log_tail' LIMIT 1", [$siteId])) {
             throw new ValidationException(['site' => 'Another change to this site is still in progress. Try again when it finishes.']);
         }
     }

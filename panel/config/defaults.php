@@ -36,8 +36,26 @@ return [
         'webauthn_rp_id' => null,
         'webauthn_origins' => [],
     ],
+    // This server's identity in the cluster. The installer's control server is #1.
+    'node' => [
+        'server_id' => 1,
+        'role' => 'control',
+    ],
+    // How nodes reach the control plane's database.
+    'cluster' => [
+        'db_host' => '',          // control server address nodes connect to (private IP recommended)
+        'db_port' => 3306,
+        'db_require_tls' => true,
+    ],
     'cloudflare' => [
         'authenticated_origin_pulls' => true,
+        // High availability: Cloudflare Load Balancing (paid add-on) health-checks
+        // every node and stops sending traffic to failed ones. Without it, sites
+        // on several nodes get one proxied DNS record per node.
+        'load_balancing' => false,
+        'lb_monitor_path' => '/',
+        'lb_monitor_codes' => '2xx',
+        'lb_monitor_interval' => 60,
         'ratelimit_period' => 10,
         'ratelimit_timeout' => 10,
     ],
@@ -66,5 +84,9 @@ return [
         'ssl' => '/etc/managehost/ssl',
         'backups' => '/var/backups/managehost',
         'ssh_keys' => '/etc/ssh/managehost_keys',
+        'htpasswd' => '/etc/nginx/managehost/htpasswd',
+        'node_key' => '/etc/managehost/node.key',
+        'vault_key' => '/etc/managehost/vault.key',
+        'vault_pub' => '/etc/managehost/vault.pub',
     ],
 ];

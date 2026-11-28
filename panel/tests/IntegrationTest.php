@@ -29,6 +29,31 @@ final class TestSystem extends System
     }
 }
 
+/** Pretends to be apt: records what would run, changes nothing on the test machine. */
+final class AptTestSystem extends System
+{
+    /** @var list<string> */
+    public static array $ran = [];
+
+    public function run(array $command, bool $check = true, ?string $stdinFile = null, ?array $env = null): array
+    {
+        if (in_array($command[0], ['apt-get', 'apt', 'shutdown'], true)) {
+            self::$ran[] = implode(' ', $command);
+            $this->log('(test) ' . implode(' ', $command));
+            if ($command[0] === 'apt' && ($command[1] ?? '') === 'list') {
+                return [0, "Listing... Done\nopenssl/noble-updates,noble-security 3.0.13-0ubuntu3.4 amd64 [upgradable from: 3.0.13-0ubuntu3.1]\nnginx/noble-updates 1.24.0-2ubuntu7.1 amd64 [upgradable from: 1.24.0-2ubuntu7]\n"];
+            }
+            return [0, ''];
+        }
+        return parent::run($command, $check, $stdinFile, $env);
+    }
+
+    public function reloadService(string $service): void
+    {
+        $this->log("(test) reload {$service}");
+    }
+}
+
 final class Itest
 {
     public static Database $db;
@@ -64,7 +89,19 @@ final class Itest
                 'nginx_sites' => '/etc/nginx/managehost/sites',
                 'ssl' => "{$base}/ssl",
                 'backups' => "{$base}/backups",
+                'htpasswd' => "{$base}/htpasswd",
+                'node_key' => "{$base}/keys/node.key",
+                'vault_key' => "{$base}/keys/vault.key",
+                'vault_pub' => "{$base}/keys/vault.pub",
+                'run' => "{$base}/run",
+                'repo_cache' => "{$base}/repos-cache",
+                'php_bins' => "{$base}/php-bins",
+                'known_hosts' => "{$base}/known_hosts",
+                'metrics_state' => "{$base}/metrics-state",
             ],
+            'node' => ['server_id' => 1, 'role' => 'control'],
+            'deploy' => ['allow_local_repos' => true],
+            'db' => ['name' => 'managehost_itest'],
         ]);
 
         // nginx base config exactly as the installer writes it.
@@ -93,6 +130,7 @@ final class Itest
         }
         self::$db = Database::connect('', 0, 'managehost_itest', 'root', '', '/var/run/mysqld/mysqld.sock');
         Database::setConnection(self::$db);
+        self::$db->pdo()->exec('CREATE TABLE migrations (name VARCHAR(190) PRIMARY KEY, applied_at DATETIME NOT NULL) ENGINE=InnoDB');
         foreach (glob(MH_ROOT . '/migrations/*.sql') as $file) {
             $sql = (string) preg_replace('/^\s*--.*$/m', '', (string) file_get_contents($file));
             foreach (array_filter(array_map('trim', explode(';', $sql))) as $stmt) {
@@ -119,16 +157,22 @@ final class Itest
             curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => 'PUT', CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($headers), $headers)]);
             curl_exec($ch);
         }
+        // Supervisor manages workers and Redis (the installer enables it as a service).
+        exec('pgrep -x supervisord >/dev/null || supervisord -c /etc/supervisor/supervisord.conf');
+        array_map('unlink', glob('/etc/supervisor/conf.d/managehost-*.conf') ?: []);
+        array_map('unlink', glob('/etc/cron.d/managehost-*') ?: []);
+        exec('supervisorctl update >/dev/null 2>&1');
         self::$cf = new FakeCloudflare();
         self::$queue = new JobQueue(self::$db);
-        self::$worker = new Worker(self::$db, self::$queue, new TestSystem(), self::$cf->client(), self::$root);
+        (new \ManageHost\Nodes\NodeManager(self::$db))->ensureLocalKeys();
+        self::$worker = new Worker(self::$db, self::$queue, new TestSystem(), self::$cf->client(), self::$root, 1, true);
     }
 
     /** Run every queued job; return the last processed job row. */
     public static function work(): array
     {
         $last = null;
-        while ($job = self::$queue->claim()) {
+        while ($job = self::$worker->claim()) {
             ob_start();
             self::$worker->process($job);
             ob_end_clean();
@@ -241,6 +285,25 @@ test('integration: customers cannot attach to zones they do not own', function (
     assert_same('failed', $job['status']);
     assert_true(str_contains($job['log'], 'ask an administrator'), $job['log']);
     assert_same(0, count(glob('/etc/nginx/managehost/sites/*platform*') ?: []), 'no vhost written');
+});
+
+test('integration: an API site gets the API security profile (no challenges, API rate limit)', function () {
+    $id = Itest::sites()->create(Itest::$bob, 'bob-api.test', Itest::$php, false, (int) Itest::$admin['id'], 'api');
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    $createLog = (string) Itest::$db->scalar("SELECT log FROM jobs WHERE site_id = ? AND type = 'site.create'", [$id]);
+    assert_true(str_contains($createLog, 'api profile'), $createLog);
+    $zone = Itest::$db->first("SELECT * FROM zones WHERE name = 'bob-api.test'");
+    $cf = $zone['cf_zone_id'];
+    assert_same(false, Itest::$cf->botFight[$cf]);
+    assert_same('off', Itest::$cf->settings[$cf]['browser_check']);
+    assert_same('essentially_off', Itest::$cf->settings[$cf]['security_level']);
+    assert_same('on', Itest::$cf->settings[$cf]['http3']);
+    $custom = Itest::$cf->rulesets[$cf]['http_request_firewall_custom'];
+    assert_same([], array_values(array_filter($custom, fn ($r) => $r['action'] !== 'block')), 'API zones never challenge');
+    assert_same(['managehost_api_ratelimit'], array_column(Itest::$cf->rulesets[$cf]['http_ratelimit'], 'ref'));
+    assert_same('api', json_decode($zone['security'], true)['profile']);
+    assert_same('api', Itest::$db->scalar('SELECT app_type FROM sites WHERE id = ?', [$id]));
 });
 
 test('integration: managed by default — customer logins, limits and admin-created resources', function () {
@@ -496,4 +559,668 @@ test('integration: site.delete removes everything and archives files', function 
     assert_same(1, count(glob('/srv/mh-test/backups/alice-shop.test-*.tar.gz') ?: []), 'files archived');
     exec('nginx -t 2>&1', $out, $code);
     assert_same(0, $code, implode("\n", $out));
+});
+
+test('integration: a second node joins with least-privilege TLS database access and serves an HA site', function () {
+    $db = Itest::$db;
+    Itest::$root->exec('DROP DATABASE IF EXISTS managehost_itest_node_2');
+    Itest::$root->exec("DROP USER IF EXISTS 'mh_node_2'@'127.0.0.1'");
+    $manager = new \ManageHost\Nodes\NodeManager($db, Itest::$root);
+    $added = $manager->add(['name' => 'web2', 'ipv4' => '192.0.2.20', 'ipv6' => '2001:db8::20', 'private_ip' => '127.0.0.1', 'db_host' => '127.0.0.1']);
+    assert_same(2, $added['server_id']);
+    $joined = \ManageHost\Nodes\NodeManager::configFromBundle($added['bundle'], '/srv/mh-test/keys/control-ca.pem', '/srv/mh-test/keys/node2.key');
+    $nodeConfig = eval('?>' . $joined['config']);
+    assert_same(['server_id' => 2, 'role' => 'node', 'name' => 'web2'], $nodeConfig['node']);
+    assert_true(!isset($nodeConfig['cloudflare']), 'nodes never receive Cloudflare credentials');
+    assert_true(str_contains($joined['ca'], 'BEGIN CERTIFICATE'), 'bundle carries the control database CA');
+    file_put_contents('/srv/mh-test/keys/control-ca.pem', $joined['ca']);
+
+    // The node prints its key; an administrator approves it on the control server.
+    $nodeKey = \ManageHost\Nodes\Sealer::ensureKeyFile('/srv/mh-test/keys/node2.key');
+    assert_throws(InvalidArgumentException::class, fn () => $manager->approve(2, 'not-a-key'));
+    $manager->approve(2, $nodeKey);
+    assert_same('active', $db->scalar('SELECT status FROM servers WHERE id = 2'));
+
+    // The node's own connection: TLS required, views only.
+    $c = $nodeConfig['db'];
+    assert_throws(PDOException::class, fn () => \ManageHost\Core\Database::connect('127.0.0.1', 3306, $c['name'], $c['user'], $c['password']), 'plain-text connection refused');
+    $nodeDb = \ManageHost\Core\Database::connect('127.0.0.1', 3306, $c['name'], $c['user'], $c['password'], null, ['ssl_ca' => $c['ssl_ca']]);
+    assert_true((string) $nodeDb->first("SHOW SESSION STATUS LIKE 'Ssl_cipher'")['Value'] !== '', 'connection is encrypted');
+    foreach (['SELECT * FROM managehost_itest.users', 'SELECT * FROM managehost_itest.jobs', 'SELECT webhook_secret FROM sites', 'SELECT * FROM passkeys'] as $sql) {
+        assert_throws(PDOException::class, fn () => $nodeDb->all($sql), "denied: {$sql}");
+    }
+    assert_throws(PDOException::class, fn () => $nodeDb->query("INSERT INTO jobs (type, payload, status, created_at) VALUES ('site.delete', '{}', 'queued', NOW())"), 'nodes cannot queue work');
+    assert_throws(PDOException::class, fn () => $nodeDb->query("UPDATE servers SET public_key = 'x' WHERE id = 2"), 'nodes cannot swap their key');
+
+    // An HA site on both servers.
+    $id = Itest::sites()->create(Itest::$bob, 'bob-ha.test', Itest::$php, true, (int) Itest::$admin['id'], 'api', [1, 2]);
+    assert_same([1, 2], (new \ManageHost\Services\Placements($db))->serverIds($id));
+    Itest::work(); // control: zone, DNS, certificate, then installs on server 1
+    $zone = $db->first("SELECT * FROM zones WHERE name = 'bob-ha.test'");
+    $a = array_values(array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($r) => $r['name'] === 'bob-ha.test' && $r['type'] === 'A'));
+    $contents = array_column($a, 'content');
+    sort($contents);
+    assert_same(['192.0.2.10', '192.0.2.20'], $contents, 'one proxied record per node');
+    assert_same([true, true], array_column($a, 'proxied'));
+    assert_same('pending', $db->scalar('SELECT status FROM sites WHERE id = ?', [$id]), 'not live until every node has installed');
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE status = 'queued' AND server_id = 2"));
+
+    // Node 2's agent runs the real install through its restricted views.
+    $control = \ManageHost\Core\Config::all();
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($control, ['node' => ['server_id' => 2, 'role' => 'node'], 'paths' => ['node_key' => '/srv/mh-test/keys/node2.key']]));
+    try {
+        $agent = new \ManageHost\Provisioning\Worker($nodeDb, new \ManageHost\Services\JobQueue($nodeDb), new TestSystem(), null, Itest::$root, 2, false);
+        $agent->heartbeat(true);
+        $job = $agent->claim();
+        assert_same('site.install', $job['type']);
+        assert_same(null, $agent->claim(), 'a node only sees its own jobs');
+        ob_start();
+        $agent->process($job);
+        ob_end_clean();
+        $row = $db->first('SELECT * FROM jobs WHERE id = ?', [$job['id']]);
+        assert_same('done', $row['status'], (string) $row['log']);
+        assert_true(!str_contains((string) $row['payload'], 'BEGIN'), 'sealed certificate scrubbed from the payload');
+    } finally {
+        \ManageHost\Core\Config::set($control);
+    }
+    assert_true($db->scalar('SELECT last_seen_at FROM servers WHERE id = 2') !== null, 'heartbeat recorded through the view');
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM site_placements WHERE site_id = ? AND status <> 'active'", [$id]));
+    Itest::work(); // control releases the barrier
+    assert_same('active', $db->scalar('SELECT status FROM sites WHERE id = ?', [$id]));
+
+    // Cloudflare Load Balancing takes over the hostname when enabled.
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($control, ['cloudflare' => ['load_balancing' => true]]));
+    try {
+        Itest::$queue->dispatch('site.dns_sync', ['site_id' => $id], null, $id);
+        $job = Itest::work();
+        assert_same('done', $job['status'], $job['log']);
+        $pool = array_values(Itest::$cf->lb['pools'])[0];
+        assert_same(['192.0.2.10', '192.0.2.20'], array_column($pool['origins'], 'address'));
+        assert_same('bob-ha.test', array_values(Itest::$cf->lb['monitors'])[0]['header']['Host'][0]);
+        assert_same(true, array_values(Itest::$cf->lb['lbs'])[0]['proxied']);
+        $left = array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($r) => $r['name'] === 'bob-ha.test');
+        assert_same([], array_values($left), 'plain A/AAAA records removed under the load balancer');
+
+        // Draining a node disables its origin; the pool keeps serving from the other.
+        $db->update('site_placements', ['in_rotation' => 0], 'site_id = ? AND server_id = 2', [$id]);
+        Itest::$queue->dispatch('site.dns_sync', ['site_id' => $id], null, $id);
+        Itest::work();
+        $pool = array_values(Itest::$cf->lb['pools'])[0];
+        assert_same([true], array_column($pool['origins'], 'enabled'));
+        $db->update('site_placements', ['in_rotation' => 1], 'site_id = ? AND server_id = 2', [$id]);
+
+        // Without the add-on, fall back to records per node.
+        Itest::$cf->lbEntitled = false;
+        $db->update('sites', ['lb_id' => null, 'lb_pool_id' => null, 'lb_monitor_id' => null], 'id = ?', [$id]);
+        Itest::$queue->dispatch('site.dns_sync', ['site_id' => $id], null, $id);
+        $job = Itest::work();
+        assert_true(str_contains($job['log'], 'falling back'), $job['log']);
+        $a = array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($r) => $r['name'] === 'bob-ha.test' && $r['type'] === 'A');
+        assert_same(2, count($a));
+        Itest::$cf->lbEntitled = true;
+    } finally {
+        \ManageHost\Core\Config::set($control);
+    }
+
+    // A node can't be retired while it serves sites.
+    assert_throws(RuntimeException::class, fn () => $manager->retire(2));
+});
+
+/** A throwaway git repository the deploy tests push commits to. */
+function itest_repo_commit(string $message, array $files, array $delete = []): string
+{
+    $work = '/srv/mh-test/repo-work';
+    if (!is_dir('/srv/mh-test/repo.git')) {
+        exec('git init -q --bare -b main /srv/mh-test/repo.git && git init -q -b main ' . $work);
+        exec("git -C {$work} config user.email dev@example.test && git -C {$work} config user.name Dev");
+        exec("git -C {$work} remote add origin /srv/mh-test/repo.git");
+    }
+    foreach ($files as $path => $content) {
+        @mkdir(dirname("{$work}/{$path}"), 0755, true);
+        file_put_contents("{$work}/{$path}", $content);
+    }
+    foreach ($delete as $path) {
+        @unlink("{$work}/{$path}");
+    }
+    exec("git -C {$work} add -A && git -C {$work} commit -q -m " . escapeshellarg($message) . " && git -C {$work} push -q origin main 2>&1", $out, $code);
+    assert_same(0, $code, implode("\n", $out));
+    return trim((string) shell_exec("git -C {$work} rev-parse HEAD"));
+}
+
+test('integration: git deploys build atomic releases, keep shared paths, refuse broken builds and roll back instantly', function () {
+    $db = Itest::$db;
+    $deploys = new \ManageHost\Services\DeployService($db, Itest::$queue);
+    $id = Itest::sites()->create(Itest::$bob, 'bob-app.test', Itest::$php, false, (int) Itest::$admin['id']);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same('active', $site['status']);
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+
+    $v1 = itest_repo_commit('First release', [
+        'public/index.php' => "<?php echo 'v1';\n",
+        'storage/.gitkeep' => '',
+        'REVISION' => 'from the repo',
+    ]);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, ['deploy_repo' => 'https://example.com/x;rm -rf', 'deploy_branch' => 'main']));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/repo.git', 'shared_paths' => '../etc']));
+    $deploys->configure($site, [
+        'deploy_repo' => 'file:///srv/mh-test/repo.git',
+        'deploy_branch' => 'main',
+        'docroot' => 'public',
+        'build_commands' => "echo \"built \$MH_RELEASE\" > public/build.txt\nphp -r 'echo \"php \", PHP_MAJOR_VERSION, \".\", PHP_MINOR_VERSION, PHP_EOL;'\nid -un",
+        'release_commands' => 'echo migrated >> ../../shared/storage/migrations.log',
+        'shared_paths' => "storage\npublic/uploads",
+        'keep_releases' => '2',
+    ]);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_true(str_starts_with($site['deploy_key_public'], 'ssh-ed25519 '), 'deploy key generated');
+    assert_true(!str_contains($site['deploy_key_sealed'], 'PRIVATE KEY'), 'private key stored sealed');
+    assert_same(48, strlen($site['webhook_secret']));
+
+    // First deploy.
+    $d1 = $deploys->deploy($site, (int) Itest::$admin['id']);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->deploy($site, null), 'one deployment at a time');
+    Itest::work();
+    $dep = $db->first('SELECT * FROM deployments WHERE id = ?', [$d1]);
+    assert_same('active', $dep['status'], (string) $dep['error'] . ' ' . $db->scalar('SELECT log FROM deployment_nodes WHERE deployment_id = ?', [$d1]));
+    assert_same($v1, $dep['commit_sha']);
+    assert_same('First release', $dep['commit_message']);
+    $r1 = $dep['release_id'];
+    assert_same("releases/{$r1}", readlink("{$home}/current"));
+    assert_same($r1, $db->scalar('SELECT current_release FROM sites WHERE id = ?', [$id]));
+    assert_same("built {$r1}\n", file_get_contents("{$home}/current/public/build.txt"));
+    assert_same("{$v1}\n", file_get_contents("{$home}/current/REVISION"), 'REVISION written by the platform, not the repo');
+    assert_true(!is_dir("{$home}/current/.git"), 'no .git in releases');
+    assert_same($site['system_user'], posix_getpwuid(fileowner("{$home}/current/public/build.txt"))['name'], 'built as the site user');
+    $nodeLog = (string) $db->scalar('SELECT log FROM deployment_nodes WHERE deployment_id = ?', [$d1]);
+    assert_true(str_contains($nodeLog, 'php ' . Itest::$php) && str_contains($nodeLog, $site['system_user']), $nodeLog);
+    assert_same('../../shared/storage', readlink("{$home}/current/storage"));
+    assert_same('../../../shared/public/uploads', readlink("{$home}/current/public/uploads"));
+    assert_same("migrated\n", file_get_contents("{$home}/shared/storage/migrations.log"));
+    $vhost = file_get_contents('/etc/nginx/managehost/sites/bob-app.test.conf');
+    assert_true(str_contains($vhost, "root  {$home}/current/public;"), 'document root moved into the release');
+    exec('nginx -t 2>&1', $out, $code);
+    assert_same(0, $code, implode("\n", $out));
+
+    // Second deploy keeps shared data.
+    file_put_contents("{$home}/shared/storage/user-upload.txt", 'keep me');
+    $v2 = itest_repo_commit('Second release', ['public/index.php' => "<?php echo 'v2';\n"]);
+    $d2 = $deploys->deploy($site, null);
+    Itest::work();
+    $r2 = $db->scalar('SELECT release_id FROM deployments WHERE id = ?', [$d2]);
+    assert_same('active', $db->scalar('SELECT status FROM deployments WHERE id = ?', [$d2]));
+    assert_same('superseded', $db->scalar('SELECT status FROM deployments WHERE id = ?', [$d1]));
+    assert_same("<?php echo 'v2';\n", file_get_contents("{$home}/current/public/index.php"));
+    assert_same('keep me', file_get_contents("{$home}/current/storage/user-upload.txt"));
+    assert_same("migrated\nmigrated\n", file_get_contents("{$home}/shared/storage/migrations.log"), 'release commands ran once per deploy');
+
+    // A broken build never goes live.
+    $db->update('sites', ['build_commands' => "echo compiling\nexit 3"], 'id = ?', [$id]);
+    itest_repo_commit('Broken release', ['public/index.php' => "<?php echo 'v3';\n"]);
+    $d3 = $deploys->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$id]), null);
+    Itest::work();
+    $dep = $db->first('SELECT * FROM deployments WHERE id = ?', [$d3]);
+    assert_same('failed', $dep['status']);
+    assert_true(str_contains((string) $dep['error'], 'exit 3'), (string) $dep['error']);
+    assert_same("releases/{$r2}", readlink("{$home}/current"), 'still on the previous release');
+    assert_true(!is_dir("{$home}/releases/{$dep['release_id']}"), 'broken release removed');
+    assert_true(str_contains((string) $db->scalar('SELECT log FROM deployment_nodes WHERE deployment_id = ?', [$d3]), 'compiling'));
+    $db->update('sites', ['build_commands' => null], 'id = ?', [$id]);
+
+    // Instant rollback.
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same([$r2, $r1], $deploys->availableReleases($site));
+    $rb = $deploys->rollback($site, $d1, (int) Itest::$admin['id']);
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    assert_same('active', $db->scalar('SELECT status FROM deployments WHERE id = ?', [$rb]));
+    assert_same("releases/{$r1}", readlink("{$home}/current"));
+    assert_same($r1, $db->scalar('SELECT current_release FROM sites WHERE id = ?', [$id]));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->rollback($db->first('SELECT * FROM sites WHERE id = ?', [$id]), $d1, null), 'already live');
+
+    // keep_releases = 2 prunes older releases (the live one is always kept).
+    $deploys->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$id]), null);
+    Itest::work();
+    $onDisk = \ManageHost\Provisioning\Releases::onDisk($home);
+    assert_same(2, count($onDisk), implode(',', $onDisk));
+
+    // Push webhooks.
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    $v4 = itest_repo_commit('Pushed', ['public/index.php' => "<?php echo 'v4';\n"]);
+    $body = json_encode(['ref' => 'refs/heads/main', 'after' => $v4]);
+    $sig = 'sha256=' . hash_hmac('sha256', $body, $site['webhook_secret']);
+    assert_same(401, $deploys->webhook($id, ['x-hub-signature-256' => 'sha256=00', 'x-github-event' => 'push'], $body)[0]);
+    assert_same([200, 'pong'], $deploys->webhook($id, ['x-hub-signature-256' => 'sha256=' . hash_hmac('sha256', '{}', $site['webhook_secret']), 'x-github-event' => 'ping'], '{}'));
+    $other = json_encode(['ref' => 'refs/heads/feature', 'after' => $v4]);
+    assert_same(202, $deploys->webhook($id, ['x-hub-signature-256' => 'sha256=' . hash_hmac('sha256', $other, $site['webhook_secret']), 'x-github-event' => 'push'], $other)[0]);
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM deployments WHERE trigger_type = 'webhook'"), 'other branches ignored');
+    [$status] = $deploys->webhook($id, ['x-hub-signature-256' => $sig, 'x-github-event' => 'push'], $body);
+    assert_same(202, $status);
+    Itest::work();
+    $dep = $db->first("SELECT * FROM deployments WHERE trigger_type = 'webhook'");
+    assert_same(['active', $v4], [$dep['status'], $dep['commit_sha']], (string) $dep['error']);
+    assert_same("<?php echo 'v4';\n", file_get_contents("{$home}/current/public/index.php"));
+    $gitlab = json_encode(['ref' => 'refs/heads/main', 'after' => str_repeat('a', 40)]);
+    assert_same(202, $deploys->webhook($id, ['x-gitlab-token' => $site['webhook_secret'], 'x-gitlab-event' => 'Push Hook'], $gitlab)[0]);
+    Itest::work();
+    assert_true(str_contains((string) $db->scalar("SELECT error FROM deployments WHERE trigger_type = 'webhook' ORDER BY id DESC LIMIT 1"), 'not found'), 'unknown commits are refused');
+});
+
+test('integration: a multi-server deploy goes live only when every server has built it', function () {
+    $db = Itest::$db;
+    $deploys = new \ManageHost\Services\DeployService($db, Itest::$queue);
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-ha.test'");
+    $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/repo.git', 'deploy_branch' => 'main', 'docroot' => 'public', 'keep_releases' => '3']);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]);
+    $d = $deploys->deploy($site, null);
+    Itest::work(); // control resolves, server 1 builds; server 2's build waits
+    assert_same('built', $db->scalar('SELECT status FROM deployment_nodes WHERE deployment_id = ? AND server_id = 1', [$d]));
+    $job = $db->first("SELECT * FROM jobs WHERE type = 'release.build' AND server_id = 2 AND status = 'queued'");
+    assert_true($job !== null, 'server 2 has its own build job');
+    $payload = json_decode($job['payload'], true);
+    assert_true(!str_contains($payload['deploy_key'], 'PRIVATE KEY'), 'no plaintext key in the payload');
+    $opened = \ManageHost\Nodes\Sealer::open($payload['deploy_key'], \ManageHost\Nodes\Sealer::loadKeypair('/srv/mh-test/keys/node2.key'));
+    assert_true(str_contains($opened, 'BEGIN OPENSSH PRIVATE KEY'), 'sealed to server 2 only');
+    assert_same(false, $payload['run_release_commands'], 'release commands run on one server only');
+    assert_same(null, $db->scalar('SELECT current_release FROM sites WHERE id = ?', [$site['id']]));
+
+    // Server 2 fails its build: nothing switches anywhere and server 1's release is cleaned up.
+    Itest::$queue->fail((int) $job['id'], 'disk full', false);
+    $db->update('deployment_nodes', ['status' => 'failed', 'log' => "disk full\n"], 'deployment_id = ? AND server_id = 2', [$d]);
+    Itest::work();
+    $dep = $db->first('SELECT * FROM deployments WHERE id = ?', [$d]);
+    assert_same('failed', $dep['status']);
+    assert_true(str_contains((string) $dep['error'], 'web2: disk full'), (string) $dep['error']);
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'release.activate' AND site_id = ?", [$site['id']]), 'never activated');
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    assert_true(!is_dir("{$home}/releases/{$dep['release_id']}"), 'built release discarded on server 1');
+    assert_true(!is_link("{$home}/current"), 'site still serves its original files');
+});
+
+function itest_supervisor(string $pattern): string
+{
+    return (string) shell_exec('supervisorctl status ' . escapeshellarg($pattern) . ' 2>&1');
+}
+
+test('integration: environment variables and secrets reach shared/.env as the site user, never readable from the panel', function () {
+    $db = Itest::$db;
+    $env = new \ManageHost\Services\EnvironmentService($db, Itest::$queue);
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    $env->set($site, 'app_name', 'Bob\'s "App"', false, null);
+    $env->set($site, 'APP_KEY', 'base64:c2VjcmV0LWtleS0xMjM=', true, null);
+    $env->set($site, 'PRICE', 'costs $5', false, null);
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE site_id = ? AND type = 'site.env_sync' AND status = 'queued'", [$site['id']]), 'publishes are coalesced');
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $env->set($site, 'REDIS_HOST', 'x', false, null));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $env->set($site, '1BAD', 'x', false, null));
+    $stored = $db->first("SELECT * FROM site_env WHERE site_id = ? AND name = 'APP_KEY'", [$site['id']]);
+    assert_same(null, $stored['value']);
+    assert_true(!str_contains((string) $stored['sealed'], 'c2VjcmV0'), 'secret sealed in the database');
+    assert_throws(\RuntimeException::class, fn () => \ManageHost\Nodes\Sealer::open((string) $stored['sealed'], sodium_crypto_box_keypair()), 'only the vault key opens it');
+
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    $file = (string) file_get_contents("{$home}/shared/.env");
+    assert_true(str_contains($file, 'APP_NAME="Bob\'s \\"App\\""'), $file);
+    assert_true(str_contains($file, 'APP_KEY="base64:c2VjcmV0LWtleS0xMjM="'), $file);
+    assert_true(str_contains($file, 'PRICE="costs \\$5"'), $file);
+    assert_same($site['system_user'], posix_getpwuid(fileowner("{$home}/shared/.env"))['name']);
+    assert_same('0600', substr(sprintf('%o', fileperms("{$home}/shared/.env")), -4));
+    assert_same('../../shared/.env', readlink("{$home}/current/.env"), 'linked into the live release');
+    assert_true(!str_contains((string) $db->scalar("SELECT payload FROM jobs WHERE type = 'site.write_env' ORDER BY id DESC LIMIT 1"), 'c2VjcmV0'), 'payload scrubbed');
+
+    // A planted symlink can't make root write elsewhere.
+    unlink("{$home}/shared/.env");
+    symlink('/etc/managehost-should-not-exist', "{$home}/shared/.env");
+    $env->set($site, 'LOG_LEVEL', 'info', false, null);
+    Itest::work();
+    assert_true(!file_exists('/etc/managehost-should-not-exist'), 'root did not follow the link');
+    assert_true(is_file("{$home}/shared/.env") && !is_link("{$home}/shared/.env"));
+
+    $count = $env->import($site, "# comment\nexport MAIL_PASSWORD='p@ss word'\nAPP_DEBUG=false # inline\nQUOTED=\"line\\nbreak\"\n", null);
+    assert_same(3, $count);
+    assert_same('1', (string) $db->scalar("SELECT is_secret FROM site_env WHERE site_id = ? AND name = 'MAIL_PASSWORD'", [$site['id']]));
+    assert_same('false', $db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'APP_DEBUG'", [$site['id']]));
+    Itest::work();
+    assert_true(str_contains((string) file_get_contents("{$home}/shared/.env"), 'MAIL_PASSWORD="p@ss word"'));
+});
+
+test('integration: Supervisor workers, a private Redis and the scheduler', function () {
+    $db = Itest::$db;
+    $app = new \ManageHost\Services\AppConfigService($db, Itest::$queue);
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+
+    $app->saveWorker($site, 'default', 'php -r \'while (true) { echo getenv("HOME"), " ", PHP_VERSION, " 100%\\n"; sleep(2); }\'', 2, null);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $app->saveWorker($site, 'Bad Name', 'x', 1, null));
+    $app->setScheduler($site, 'php -r \'echo date("H:i"), " 50%\\n";\'', null);
+    $app->setRedis($site, true, 64, null);
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE site_id = ? AND type = 'site.app_sync' AND status = 'queued'", [$site['id']]), 'changes coalesce into one apply');
+    Itest::work();
+
+    $conf = (string) file_get_contents("/etc/supervisor/conf.d/managehost-{$user}.conf");
+    assert_true(str_contains($conf, "[program:{$user}-w-default]") && str_contains($conf, 'numprocs=2') && str_contains($conf, "user={$user}"), $conf);
+    assert_true(str_contains($conf, '100%%'), 'supervisor % expansion escaped');
+    assert_true(str_contains($conf, "directory={$home}/current"));
+    usleep(2_500_000);
+    $status = itest_supervisor("{$user}-workers:*");
+    assert_same(2, substr_count($status, 'RUNNING'), $status);
+    assert_true(str_contains((string) @file_get_contents("{$home}/logs/worker-default.log"), "{$home}/tmp " . PHP_MAJOR_VERSION), 'worker runs as the site with its PHP');
+
+    // Redis: password required, connection details published.
+    $port = 20000 + (int) $site['id'];
+    assert_true(str_contains(itest_supervisor("{$user}-redis"), 'RUNNING'), itest_supervisor("{$user}-redis"));
+    $redisConf = (string) file_get_contents("/etc/managehost-redis/{$user}.conf");
+    assert_true(str_contains($redisConf, 'bind 127.0.0.1') && str_contains($redisConf, 'maxmemory 64mb') && str_contains($redisConf, 'rename-command CONFIG ""'), $redisConf);
+    preg_match('/requirepass (\w+)/', $redisConf, $m);
+    assert_same('NOAUTH', substr(trim((string) shell_exec("redis-cli -p {$port} PING 2>&1")), 0, 6));
+    assert_same('PONG', trim((string) shell_exec("redis-cli -p {$port} --no-auth-warning -a {$m[1]} PING 2>&1")));
+    $redisUser = trim((string) shell_exec("ps -o user= -C redis-server | sort -u | grep {$user}"));
+    assert_same($user, $redisUser, 'redis runs as the site user');
+    $file = (string) file_get_contents("{$home}/shared/.env");
+    assert_true(str_contains($file, 'REDIS_HOST="127.0.0.1"') && str_contains($file, "REDIS_PORT=\"{$port}\"") && str_contains($file, "REDIS_PASSWORD=\"{$m[1]}\""), $file);
+    assert_same('1', (string) $db->scalar("SELECT is_secret FROM site_env WHERE site_id = ? AND name = 'REDIS_PASSWORD'", [$site['id']]));
+
+    // Scheduler: one cron line as the site user, % escaped for cron.
+    $cron = (string) file_get_contents(\ManageHost\Provisioning\Paths::cronFile($user));
+    assert_true(str_contains($cron, "* * * * * {$user} ") && str_contains($cron, '50\%') && str_contains($cron, "{$home}/logs/scheduler.log"), $cron);
+    preg_match('/^\* \* \* \* \* \S+ (.*)$/m', $cron, $line);
+    exec('runuser -u ' . $user . ' -- /bin/sh -c ' . escapeshellarg(str_replace('\%', '%', $line[1])), $o, $code);
+    assert_same(0, $code);
+    assert_true(str_contains((string) file_get_contents("{$home}/logs/scheduler.log"), '50%'), 'scheduler command runs');
+
+    // A deploy restarts the workers gracefully.
+    $before = itest_supervisor("{$user}-workers:*");
+    (new \ManageHost\Services\DeployService($db, Itest::$queue))->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), null);
+    Itest::work();
+    $activate = (string) $db->scalar("SELECT log FROM jobs WHERE type = 'release.activate' AND site_id = ? ORDER BY id DESC LIMIT 1", [$site['id']]);
+    assert_true(str_contains($activate, "supervisorctl restart '{$user}-workers:*'"), $activate);
+    usleep(1_500_000);
+    assert_same(2, substr_count(itest_supervisor("{$user}-workers:*"), 'RUNNING'));
+    assert_true(itest_supervisor("{$user}-workers:*") !== $before, 'new worker processes');
+
+    // Suspending stops workers and the scheduler; restoring brings them back. Redis keeps its data.
+    Itest::sites()->queue($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), 'site.suspend', 1);
+    Itest::work();
+    assert_true(!str_contains((string) file_get_contents("/etc/supervisor/conf.d/managehost-{$user}.conf"), '-w-default'), 'workers removed while suspended');
+    assert_true(!is_file(\ManageHost\Provisioning\Paths::cronFile($user)), 'scheduler off while suspended');
+    assert_true(str_contains(itest_supervisor("{$user}-redis"), 'RUNNING'));
+    Itest::sites()->queue($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), 'site.unsuspend', 1);
+    Itest::work();
+    usleep(1_500_000);
+    assert_same(2, substr_count(itest_supervisor("{$user}-workers:*"), 'RUNNING'));
+    assert_true(is_file(\ManageHost\Provisioning\Paths::cronFile($user)));
+});
+
+test('integration: staging copies settings, variables and workers behind a password, kept out of search engines', function () {
+    $db = Itest::$db;
+    $env = new \ManageHost\Services\EnvironmentService($db, Itest::$queue);
+    $parent = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $result = $env->createStaging($parent, 'staging', 'develop', (int) Itest::$admin['id']);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $env->createStaging($db->first('SELECT * FROM sites WHERE id = ?', [$result['site_id']]), 'x', 'y', 1), 'no staging of staging');
+    $job = Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$result['site_id']]);
+    assert_same(['staging.bob-app.test', 'active', 'staging', 'develop'], [$site['domain'], $site['status'], $site['environment'], $site['deploy_branch']], (string) $job['log']);
+    assert_same((int) $parent['id'], (int) $site['parent_site_id']);
+    assert_same($parent['deploy_key_sealed'], $site['deploy_key_sealed'], 'same read-only deploy key');
+    assert_true($site['webhook_secret'] !== $parent['webhook_secret'], 'own webhook secret');
+    assert_same(
+        $db->scalar("SELECT sealed FROM site_env WHERE site_id = ? AND name = 'APP_KEY'", [$parent['id']]),
+        $db->scalar("SELECT sealed FROM site_env WHERE site_id = ? AND name = 'APP_KEY'", [$site['id']]),
+        'secrets copied still sealed',
+    );
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM site_env WHERE site_id = ? AND name LIKE 'REDIS%' AND managed = 0", [$site['id']]), 'platform-managed values are not copied');
+
+    $vhost = (string) file_get_contents('/etc/nginx/managehost/sites/staging.bob-app.test.conf');
+    assert_true(str_contains($vhost, 'auth_basic "Restricted"') && str_contains($vhost, 'X-Robots-Tag "noindex, nofollow"'), $vhost);
+    $htpasswd = trim((string) file_get_contents('/srv/mh-test/htpasswd/staging.bob-app.test'));
+    [$u, $hash] = explode(':', $htpasswd, 2);
+    assert_same('staging', $u);
+    assert_true(hash_equals($hash, crypt($result['password'], $hash)), 'password matches the htpasswd entry');
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    $file = (string) file_get_contents("{$home}/shared/.env");
+    assert_true(str_contains($file, 'APP_ENV="staging"') && str_contains($file, 'APP_KEY="base64:c2VjcmV0LWtleS0xMjM="') && str_contains($file, 'REDIS_PORT="' . (20000 + (int) $site['id']) . '"'), $file);
+    usleep(1_500_000);
+    assert_same(1, substr_count(itest_supervisor($site['system_user'] . '-workers:*'), 'RUNNING'), 'workers copied with one process');
+    exec('nginx -t 2>&1', $out, $code);
+    assert_same(0, $code, implode("\n", $out));
+
+    // Password protection on any site, and off again.
+    $password = $env->setProtection($parent, true, null);
+    Itest::work();
+    assert_true(str_contains((string) file_get_contents('/etc/nginx/managehost/sites/bob-app.test.conf'), 'auth_basic'));
+    [, $hash] = explode(':', trim((string) file_get_contents('/srv/mh-test/htpasswd/bob-app.test')), 2);
+    assert_true(hash_equals($hash, crypt((string) $password, $hash)));
+    $env->setProtection($db->first('SELECT * FROM sites WHERE id = ?', [$parent['id']]), false, null);
+    Itest::work();
+    assert_true(!str_contains((string) file_get_contents('/etc/nginx/managehost/sites/bob-app.test.conf'), 'auth_basic'));
+    assert_true(!is_file('/srv/mh-test/htpasswd/bob-app.test'));
+
+    // Deleting the staging site stops and removes its services.
+    Itest::sites()->delete($site, 1);
+    Itest::work();
+    assert_true(!is_file('/etc/supervisor/conf.d/managehost-' . $site['system_user'] . '.conf') && !is_file(\ManageHost\Provisioning\Paths::cronFile($site['system_user'])));
+    assert_true(!str_contains(itest_supervisor('all'), $site['system_user']), 'its processes are gone');
+});
+
+test('integration: per-minute metrics from the access log, CPU and memory, and the log viewer', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+    $log = "{$home}/logs/access.log";
+    $metrics = new \ManageHost\Provisioning\Metrics($db, new TestSystem());
+    $now = time();
+    $line = static fn (int $status, float $rt, int $bytes, int $at) => '203.0.113.9 - - [' . date('d/M/Y:H:i:s O', $at) . "] \"GET /x HTTP/2.0\" {$status} {$bytes} \"-\" \"curl\" cf_ray=abc-LHR rt=" . sprintf('%.3f', $rt) . "\n";
+    file_put_contents($log, $line(200, 0.5, 10, $now - 3600)); // old traffic before metrics began
+    $metrics->collectSite((int) $site['id'], $user, 1, '/srv/mh-test/metrics-state', $now - 120);
+    assert_same(0, (int) $db->scalar('SELECT COALESCE(SUM(requests), 0) FROM site_metrics WHERE site_id = ?', [$site['id']]), 'no backfill of old lines');
+
+    $chunk = '';
+    foreach (range(1, 20) as $i) {
+        $chunk .= $line($i <= 17 ? 200 : ($i === 18 ? 404 : 500), $i / 100, 1000, $now - 60);
+    }
+    file_put_contents($log, $chunk . '203.0.113.9 - - [partial', FILE_APPEND);
+    $metrics->collectSite((int) $site['id'], $user, 1, '/srv/mh-test/metrics-state', $now - 60);
+    $row = $db->first('SELECT * FROM site_metrics WHERE site_id = ? AND minute = ?', [$site['id'], gmdate('Y-m-d H:i:00', $now - 60)]);
+    assert_same([20, 17, 1, 2, 20000, 100, 190], [(int) $row['requests'], (int) $row['s2xx'], (int) $row['s4xx'], (int) $row['s5xx'], (int) $row['bytes_out'], (int) $row['p50_ms'], (int) $row['p95_ms']]);
+
+    // The partial line is picked up once complete; a rotated log starts from the top.
+    file_put_contents($log, " - \"GET / HTTP/2.0\" 200 5 \"-\" \"x\" rt=0.001\n", FILE_APPEND);
+    rename($log, "{$log}.1");
+    file_put_contents($log, $line(200, 0.002, 7, $now));
+    $metrics->collectSite((int) $site['id'], $user, 1, '/srv/mh-test/metrics-state', $now);
+    $row = $db->first('SELECT * FROM site_metrics WHERE site_id = ? AND minute = ?', [$site['id'], gmdate('Y-m-d H:i:00', $now)]);
+    assert_same(1, (int) $row['requests'], 'rotated log read from the start');
+    assert_true($row['rss_mb'] !== null && (int) $row['rss_mb'] > 0, 'memory of the site processes (workers, redis)');
+    assert_true($row['cpu_pct'] !== null, 'cpu from the tick delta');
+    assert_true($row['disk_mb'] !== null);
+
+    $m = (new \ManageHost\Services\MetricsService($db))->site((int) $site['id'], '1h', $now);
+    assert_same(60, count($m['times']));
+    assert_same(21, $m['totals']['requests']);
+    assert_same(9.52, $m['totals']['error_rate']);
+    assert_same(20.0, $m['rpm'][58]);
+
+    // Log viewer: read on the server, filtered, never through a planted link.
+    Itest::$queue->dispatch('site.log_tail', ['site_id' => (int) $site['id'], 'file' => 'access.log', 'lines' => 100, 'filter' => 'cf_ray'], null, (int) $site['id'], null, 1);
+    $job = Itest::work();
+    assert_same('done', $job['status'], (string) $job['log']);
+    assert_same(1, substr_count((string) $job['log'], "\n") + 1);
+    assert_true(str_contains((string) $job['log'], 'rt=0.002'));
+    Itest::$queue->dispatch('site.log_tail', ['site_id' => (int) $site['id'], 'file' => '../../../etc/shadow'], null, (int) $site['id'], null, 1);
+    assert_same('failed', Itest::work()['status']);
+    unlink("{$home}/logs/php-error.log");
+    symlink('/etc/shadow', "{$home}/logs/php-error.log");
+    Itest::$queue->dispatch('site.log_tail', ['site_id' => (int) $site['id'], 'file' => 'php-error.log'], null, (int) $site['id'], null, 1);
+    $job = Itest::work();
+    assert_true(!str_contains((string) $job['log'], 'root:'), 'shadow not readable through a link');
+    unlink("{$home}/logs/php-error.log");
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'site.log_tail' AND log LIKE '%runuser%'"), 'output replaces the command trace');
+    // logs/ is root-owned: the site can write its own logs but cannot plant links for root to follow.
+    assert_same('root', posix_getpwuid(fileowner("{$home}/logs"))['name']);
+    exec('runuser -u ' . $user . ' -- ln -s /etc/passwd ' . escapeshellarg("{$home}/logs/nginx-error.log.x") . ' 2>&1', $o, $code);
+    assert_true($code !== 0, 'cannot create links in logs/');
+    exec('runuser -u ' . $user . ' -- sh -c ' . escapeshellarg("echo ok >> {$home}/logs/scheduler.log") . ' 2>&1', $o, $code);
+    assert_same(0, $code, 'can append to its own scheduler log');
+});
+
+/** Server 2's agent (same machine, its own restricted database account). */
+function itest_agent(): array
+{
+    $password = 'node2-test-password-' . bin2hex(random_bytes(4));
+    (new \ManageHost\Nodes\NodeAccess(Itest::$root, 'managehost_itest'))->apply(2, '127.0.0.1', $password);
+    $db = \ManageHost\Core\Database::connect('127.0.0.1', 3306, 'managehost_itest_node_2', 'mh_node_2', $password, null, ['ssl_ca' => '/srv/mh-test/keys/control-ca.pem']);
+    return [$db, new \ManageHost\Provisioning\Worker($db, new \ManageHost\Services\JobQueue($db), new AptTestSystem(), null, Itest::$root, 2, false)];
+}
+
+function itest_as_node2(callable $fn): mixed
+{
+    $control = Config::all();
+    Config::set(Config::merge($control, ['node' => ['server_id' => 2, 'role' => 'node'], 'paths' => ['node_key' => '/srv/mh-test/keys/node2.key']]));
+    try {
+        return $fn();
+    } finally {
+        Config::set($control);
+    }
+}
+
+/** Run control, server 1 and server 2 until nothing is left (delays skipped). */
+function itest_cluster_work(\ManageHost\Provisioning\Worker $agent, ?\ManageHost\Provisioning\Worker $control = null): void
+{
+    $control ??= Itest::$worker;
+    for ($round = 0; $round < 100; $round++) {
+        Itest::$db->query("UPDATE jobs SET run_after = NULL WHERE status = 'queued'");
+        $did = false;
+        while ($job = $control->claim()) {
+            ob_start(); $control->process($job); ob_end_clean(); $did = true;
+        }
+        $did = itest_as_node2(function () use ($agent, $did) {
+            while ($job = $agent->claim()) {
+                ob_start(); $agent->process($job); ob_end_clean(); $did = true;
+            }
+            return $did;
+        }) || $did;
+        if (!$did) {
+            return;
+        }
+    }
+    throw new TestFailure('cluster jobs did not settle');
+}
+
+test('integration: rolling patches drain highly available sites, wait for reboots and follow the weekly window', function () {
+    $db = Itest::$db;
+    [, $agent] = itest_agent();
+    $control = new \ManageHost\Provisioning\Worker($db, Itest::$queue, new AptTestSystem(), Itest::$cf->client(), Itest::$root, 1, true);
+    $ha = $db->first("SELECT * FROM sites WHERE domain = 'bob-ha.test'");
+    $zone = $db->first('SELECT * FROM zones WHERE id = ?', [$ha['zone_id']]);
+    $aRecords = fn () => array_values(array_map(fn ($r) => $r['content'], array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($r) => $r['name'] === 'bob-ha.test' && $r['type'] === 'A')));
+
+    // Update check on server 2 through its restricted account.
+    $db->update('servers', ['updates_checked_at' => null], 'id = 2');
+    itest_as_node2(fn () => null);
+    (new \ManageHost\Provisioning\Patching($db, Itest::$queue, new AptTestSystem()))->schedule();
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'server.patch_check' AND server_id = 2 AND status = 'queued'"));
+    itest_cluster_work($agent, $control);
+    $s2 = $db->first('SELECT * FROM servers WHERE id = 2');
+    assert_same([2, 1], [(int) $s2['pending_updates'], (int) $s2['security_updates']]);
+
+    // Rolling patch of server 2: drained from DNS while patching, back afterwards.
+    AptTestSystem::$ran = [];
+    Itest::$queue->dispatch('server.patch_rolling', ['server_id' => 2, 'mode' => 'security', 'trigger' => 'manual', 'reboot' => true, 'queue' => []], 1);
+    while ($job = $control->claim()) {
+        ob_start(); $control->process($job); ob_end_clean();
+    }
+    assert_same(['0', 'patching'], [(string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha['id']]), $db->scalar('SELECT rotation_hold FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha['id']])]);
+    assert_same(['192.0.2.10'], $aRecords(), 'traffic only goes to server 1 while server 2 is patched');
+    assert_true($db->scalar("SELECT run_after FROM jobs WHERE type = 'server.patch' AND status = 'queued'") !== null, 'patching waits for in-flight requests');
+    assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => (new \ManageHost\Provisioning\Patching($db, Itest::$queue, new AptTestSystem()))->planRolling(1, 'security', 'manual', null), 'one server at a time');
+    itest_cluster_work($agent, $control);
+    $run = $db->first('SELECT * FROM patch_runs WHERE server_id = 2 ORDER BY id DESC LIMIT 1');
+    assert_same(['done', 'openssl', 1], [$run['status'], $run['packages'], (int) $run['package_count']]);
+    assert_true(in_array('apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install --only-upgrade openssl', AptTestSystem::$ran, true), implode("\n", AptTestSystem::$ran));
+    assert_same('1', (string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha['id']]));
+    $records = $aRecords();
+    sort($records);
+    assert_same(['192.0.2.10', '192.0.2.20'], $records, 'server 2 back in rotation');
+
+    // A reboot: the server stays drained until it has booted again and is heartbeating.
+    $patching = new \ManageHost\Provisioning\Patching($db, Itest::$queue, new AptTestSystem());
+    $db->update('site_placements', ['in_rotation' => 0, 'rotation_hold' => 'patching'], 'site_id = ? AND server_id = 2', [$ha['id']]);
+    $runId = $db->insert('patch_runs', ['server_id' => 2, 'mode' => 'all', 'trigger_type' => 'manual', 'status' => 'waiting', 'reboot' => 1, 'rebooted' => 1, 'started_at' => gmdate('Y-m-d H:i:s')]);
+    $patchJob = Itest::$queue->dispatch('server.patch', ['patch_run_id' => $runId], null, null, null, 2);
+    $db->update('jobs', ['status' => 'done', 'finished_at' => gmdate('Y-m-d H:i:s', time() - 30)], 'id = ?', [$patchJob]);
+    $db->update('servers', ['booted_at' => gmdate('Y-m-d H:i:s', time() - 86400), 'last_seen_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
+    assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => $patching->finish(['patch_run_id' => $runId, 'queue' => []], null), 'still rebooting');
+    assert_same('0', (string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha['id']]));
+    $db->update('servers', ['booted_at' => gmdate('Y-m-d H:i:s', time() - 5)], 'id = 2');
+    $patching->finish(['patch_run_id' => $runId, 'queue' => []], null);
+    assert_same('done', $db->scalar('SELECT status FROM patch_runs WHERE id = ?', [$runId]));
+    assert_same('1', (string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha['id']]));
+    itest_cluster_work($agent, $control);
+
+    // The weekly window.
+    $db->update('servers', ['auto_patch' => 'security', 'patch_day' => (int) gmdate('w'), 'patch_hour' => (int) gmdate('G'), 'updates_checked_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
+    $db->update('servers', ['auto_patch' => 'off'], 'id = 1');
+    $patching->schedule();
+    $job = $db->first("SELECT * FROM jobs WHERE type = 'server.patch_rolling' AND status = 'queued'");
+    assert_true($job !== null && json_decode($job['payload'], true)['trigger'] === 'schedule');
+    $patching->schedule();
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'server.patch_rolling' AND status = 'queued'"), 'not queued twice');
+    itest_cluster_work($agent, $control);
+    $db->update('patch_runs', ['started_at' => gmdate('Y-m-d H:i:s')], "server_id = 2 AND trigger_type = 'schedule'");
+    $patching->schedule();
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'server.patch_rolling' AND status = 'queued'"), 'once per window');
+    $db->update('servers', ['auto_patch' => 'off'], 'id = 2');
+});
+
+test('integration: adding a server to a live site installs and deploys it before it takes traffic; removing drains first', function () {
+    $db = Itest::$db;
+    [, $agent] = itest_agent();
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $zone = $db->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]);
+    $aRecords = function () use ($zone) {
+        $r = array_values(array_map(fn ($r) => $r['content'], array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($r) => $r['name'] === 'bob-app.test' && $r['type'] === 'A')));
+        sort($r);
+        return $r;
+    };
+    $clusters = new \ManageHost\Provisioning\Clusters($db, Itest::$queue, new TestSystem(), Itest::$cf->client());
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $clusters->addPlacement((int) $db->scalar("SELECT id FROM sites WHERE domain = 'bob-ha.test'"), 2, null), 'already there');
+    $db->update('servers', ['user_id' => Itest::$alice['id']], 'id = 2');
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $clusters->addPlacement((int) $site['id'], 2, null), 'dedicated to someone else');
+    $db->update('servers', ['user_id' => null], 'id = 2');
+    $oldCert = $site['cf_cert_id'];
+    $deploymentsBefore = (int) $db->scalar('SELECT COUNT(*) FROM deployments WHERE site_id = ?', [$site['id']]);
+
+    Itest::$queue->dispatch('site.placement_add', ['site_id' => (int) $site['id'], 'server_id' => 2], 1, (int) $site['id']);
+    while ($job = Itest::$worker->claim()) {
+        ob_start(); Itest::$worker->process($job); ob_end_clean();
+        if ($job['type'] === 'site.placement_add') {
+            break;
+        }
+    }
+    assert_same(['0', 'joining'], [(string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$site['id']]), $db->scalar('SELECT rotation_hold FROM site_placements WHERE site_id = ? AND server_id = 2', [$site['id']])]);
+    assert_same('site.install', $db->scalar("SELECT type FROM jobs WHERE site_id = ? AND server_id = 2 AND status = 'queued'", [$site['id']]));
+    assert_same(['192.0.2.10'], $aRecords(), 'no traffic before it is ready');
+
+    itest_cluster_work($agent);
+    $placement = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 2', [$site['id']]);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]);
+    assert_same(['active', 1, null], [$placement['status'], (int) $placement['in_rotation'], $placement['rotation_hold']], (string) $db->scalar("SELECT log FROM jobs WHERE site_id = ? AND status = 'failed' ORDER BY id DESC LIMIT 1", [$site['id']]));
+    assert_same($deploymentsBefore + 1, (int) $db->scalar('SELECT COUNT(*) FROM deployments WHERE site_id = ?', [$site['id']]), 'the live commit was redeployed everywhere');
+    assert_same($site['current_release'], $placement['release_id'], 'server 2 runs the live release');
+    assert_true($site['cf_cert_id'] !== $oldCert && Itest::$cf->certificates[$oldCert]['revoked'], 'new certificate everywhere, old one revoked');
+    assert_same(['192.0.2.10', '192.0.2.20'], $aRecords(), 'both servers now take traffic');
+    assert_true((int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE site_id = ? AND type = 'site.write_env' AND server_id = 2 AND status = 'done'", [$site['id']]) >= 1, 'environment published to the new server');
+
+    // Removing: the first server can't go; others are drained before anything is deleted.
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $clusters->removePlacement((int) $site['id'], 1, null));
+    $clusters->removePlacement((int) $site['id'], 2, null);
+    assert_same(['192.0.2.10'], $aRecords(), 'drained from DNS immediately');
+    $uninstall = $db->first("SELECT * FROM jobs WHERE type = 'site.uninstall' AND server_id = 2 AND status = 'queued'");
+    assert_true($uninstall !== null && $uninstall['run_after'] !== null, 'removal waits for in-flight requests');
+    // (Not run here: server 2 shares this test machine with server 1.)
+    $db->query('DELETE FROM jobs WHERE id = ?', [$uninstall['id']]);
+    $db->query('DELETE FROM site_placements WHERE site_id = ? AND server_id = 2', [$site['id']]);
 });

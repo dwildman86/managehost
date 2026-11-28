@@ -213,6 +213,7 @@ final class BackupManager
     {
         $id = $this->db->insert('backups', [
             'site_id' => $siteId,
+            'server_id' => \ManageHost\Services\Placements::localServerId(),
             'kind' => $kind,
             'label' => $label,
             'status' => 'running',

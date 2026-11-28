@@ -18,7 +18,9 @@ final class SiteService
      * Admins provisioning on a customer's behalf are never blocked by them.
      * @param array<string, mixed> $owner
      */
-    public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId): int
+    /** @param list<int> $serverIds nodes to place the site on (default: the owner's dedicated node, else the control server) */
+    /** @param array<string, mixed> $extra further columns set atomically with the insert (staging copies) */
+    public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId, string $appType = 'website', array $serverIds = [], array $extra = []): int
     {
         $errors = [];
         $domain = Validator::domain($domainInput);
@@ -31,6 +33,9 @@ final class SiteService
         } elseif ($domain === strtolower((string) config('app.panel_domain', ''))) {
             $errors['domain'] = 'That is the control panel\'s own domain.';
         }
+        if (!in_array($appType, ['website', 'api'], true)) {
+            $errors['app_type'] = 'Choose website or API.';
+        }
         if (Validator::phpVersion($phpVersion) === null) {
             $errors['php_version'] = 'Choose one of the installed PHP versions.';
         }
@@ -42,16 +47,29 @@ final class SiteService
             throw new ValidationException($errors);
         }
 
-        return $this->db->transaction(function (Database $db) use ($owner, $domain, $phpVersion, $includeWww, $actorId): int {
-            $siteId = $db->insert('sites', [
+        $placements = new Placements($this->db);
+        $serverIds = array_values(array_unique(array_map('intval', $serverIds))) ?: [$placements->defaultServerFor((int) $owner['id'])];
+        foreach ($serverIds as $sid) {
+            if (!$this->db->scalar("SELECT 1 FROM servers WHERE id = ? AND status IN ('active','offline') AND (user_id IS NULL OR user_id = ?)", [$sid, $owner['id']])) {
+                throw new ValidationException(['server_ids' => 'Choose servers that are available to this customer.']);
+            }
+        }
+
+        return $this->db->transaction(function (Database $db) use ($owner, $domain, $phpVersion, $includeWww, $actorId, $appType, $serverIds, $placements, $extra): int {
+            $extra = array_diff_key($extra, array_flip(['id', 'user_id', 'domain', 'include_www', 'app_type', 'php_version', 'status', 'system_user', 'created_at']));
+            $siteId = $db->insert('sites', $extra + [
                 'user_id' => $owner['id'],
                 'domain' => $domain,
                 'include_www' => $includeWww ? 1 : 0,
+                'app_type' => $appType,
                 'php_version' => $phpVersion,
                 'status' => 'pending',
                 'created_at' => gmdate('Y-m-d H:i:s'),
             ]);
             $db->update('sites', ['system_user' => 'mh_site' . $siteId], 'id = ?', [$siteId]);
+            foreach ($serverIds as $sid) {
+                $placements->add($siteId, $sid);
+            }
             $this->jobs->dispatch('site.create', ['site_id' => $siteId], $actorId, $siteId);
             return $siteId;
         });
@@ -67,7 +85,8 @@ final class SiteService
             return;
         }
         $this->assertIdle($site);
-        $this->jobs->dispatch('site.php_version', ['site_id' => (int) $site['id'], 'from' => $site['php_version'], 'to' => $version], $actorId, (int) $site['id']);
+        // Workers and the scheduler are re-planned afterwards so they use the new PHP binary.
+        (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.php_version', ['from' => $site['php_version'], 'to' => $version], $actorId, $this->appSyncThen($site));
     }
 
     /** @param array<string, mixed> $site */
@@ -80,12 +99,14 @@ final class SiteService
     /** @param array<string, mixed> $site */
     public function queue(array $site, string $type, int $actorId): void
     {
-        $allowed = ['site.reissue_certificate', 'site.suspend', 'site.unsuspend', 'site.create'];
-        if (!in_array($type, $allowed, true)) {
+        $this->assertIdle($site);
+        if (in_array($type, ['site.reissue_certificate', 'site.create'], true)) {
+            $this->jobs->dispatch($type, ['site_id' => (int) $site['id']], $actorId, (int) $site['id']); // control plane
+        } elseif (in_array($type, ['site.suspend', 'site.unsuspend'], true)) {
+            (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], $type, [], $actorId, $this->appSyncThen($site));
+        } else {
             throw new \InvalidArgumentException("Unknown site action {$type}");
         }
-        $this->assertIdle($site);
-        $this->jobs->dispatch($type, ['site_id' => (int) $site['id']], $actorId, (int) $site['id']);
     }
 
     private function actorIsAdmin(int $actorId): bool
@@ -96,9 +117,21 @@ final class SiteService
     /** @param array<string, mixed> $site */
     private function assertIdle(array $site): void
     {
-        $busy = $this->db->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') LIMIT 1", [$site['id']]);
+        $busy = $this->db->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') AND type <> 'site.log_tail' LIMIT 1", [$site['id']]);
         if ($busy) {
             throw new ValidationException(['site' => 'Another change to this site is still in progress. Try again when it finishes.']);
         }
+    }
+
+    /**
+     * Follow-up job re-applying workers/scheduler/Redis, when the site has any.
+     * @param array<string, mixed> $site
+     * @return list<array<string, mixed>>
+     */
+    public function appSyncThen(array $site): array
+    {
+        $has = (int) ($site['redis_enabled'] ?? 0) === 1 || trim((string) ($site['scheduler_command'] ?? '')) !== ''
+            || $this->db->scalar('SELECT 1 FROM site_workers WHERE site_id = ? LIMIT 1', [$site['id']]);
+        return $has ? [['type' => 'site.app_sync', 'site_id' => (int) $site['id'], 'payload' => ['site_id' => (int) $site['id']]]] : [];
     }
 }

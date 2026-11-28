@@ -8,17 +8,32 @@ use ManageHost\Cloudflare\CloudflareException;
 use ManageHost\Core\Config;
 use ManageHost\Core\Database;
 use ManageHost\Services\JobQueue;
+use ManageHost\Services\Placements;
 use PDO;
 
 /**
- * The root provisioning worker (systemd unit managehost-worker.service).
- * Polls the job queue and applies changes to the server.
+ * The agent that runs on every server (systemd unit managehost-worker).
+ *
+ * On a node it claims jobs addressed to that node and applies them locally.
+ * On the control plane it additionally runs control jobs (server_id NULL):
+ * Cloudflare, certificates and orchestration across nodes. Every agent
+ * reports a heartbeat with basic health figures.
  */
 final class Worker
 {
+    /** Jobs that only the control plane can run (they need the Cloudflare API). */
+    public const CONTROL_JOBS = [
+        'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
+        'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
+        'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish',
+    ];
+
     private bool $stop = false;
     private int $lastMaintenance = 0;
-    private ?PDO $mysql = null;
+    private int $lastHeartbeat = 0;
+    private ?PDO $mysql;
+    private readonly int $serverId;
+    private readonly bool $control;
 
     public function __construct(
         private readonly Database $db,
@@ -26,8 +41,17 @@ final class Worker
         private readonly System $system,
         private ?Client $cloudflare = null,
         ?PDO $mysql = null,
+        ?int $serverId = null,
+        ?bool $control = null,
     ) {
         $this->mysql = $mysql;
+        $this->serverId = $serverId ?? Placements::localServerId();
+        $this->control = $control ?? Placements::isControl();
+    }
+
+    public function serverId(): int
+    {
+        return $this->serverId;
     }
 
     public function run(bool $once = false): void
@@ -37,13 +61,14 @@ final class Worker
             pcntl_signal(SIGTERM, fn () => $this->stop = true);
             pcntl_signal(SIGINT, fn () => $this->stop = true);
         }
-        $recovered = $this->queue->recoverStale();
+        $recovered = $this->queue->recoverStale(30, $this->serverId, $this->control);
         if ($recovered > 0) {
             fwrite(STDOUT, "recovered {$recovered} stale job(s)\n");
         }
         while (!$this->stop) {
+            $this->heartbeat();
             $this->maintenance();
-            $job = $this->queue->claim();
+            $job = $this->claim();
             if ($job === null) {
                 if ($once) {
                     return;
@@ -58,23 +83,13 @@ final class Worker
         }
     }
 
-    /** Periodic housekeeping: expire temporary IP bans at Cloudflare. */
-    private function maintenance(): void
+    /** @return array<string, mixed>|null */
+    public function claim(): ?array
     {
-        if (time() - $this->lastMaintenance < 60) {
-            return;
+        if ($this->control) {
+            $this->queue->releaseBarriers();
         }
-        $this->lastMaintenance = time();
-        try {
-            if (Config::get('cloudflare.api_token')) {
-                $expired = (new \ManageHost\Security\Firewall($this->db, $this->cloudflare ??= Client::fromConfig()))->expire();
-                if ($expired > 0) {
-                    fwrite(STDOUT, "expired {$expired} IP ban(s)\n");
-                }
-            }
-        } catch (\Throwable $e) {
-            fwrite(STDERR, "maintenance: {$e->getMessage()}\n");
-        }
+        return $this->queue->claim($this->serverId, $this->control);
     }
 
     /** @param array<string, mixed> $job */
@@ -85,16 +100,18 @@ final class Worker
         fwrite(STDOUT, sprintf("[%s] job #%d %s (attempt %d)\n", gmdate('c'), $id, $job['type'], $job['attempts']));
 
         try {
-            $this->handle($job['type'], $job['payload']);
+            $this->handle((string) $job['type'], (array) $job['payload'], $job);
             $this->queue->complete($id);
-            $this->scrubSecrets($id, $job['type']);
+            $this->scrubSecrets($id, (string) $job['type']);
+        } catch (DeferJob $e) {
+            $this->queue->defer($id, $e->seconds, $e->getMessage());
         } catch (\Throwable $e) {
             // Retry transient failures (Cloudflare/network); fail fast on validation problems.
             $transient = $e instanceof CloudflareException && ($e->httpStatus === 0 || $e->httpStatus === 429 || $e->httpStatus >= 500);
             $retry = $transient && $job['attempts'] < JobQueue::MAX_ATTEMPTS;
             $this->queue->fail($id, $e->getMessage(), $retry);
             if (!$retry) {
-                $this->scrubSecrets($id, $job['type']);
+                $this->scrubSecrets($id, (string) $job['type']);
             }
             fwrite(STDERR, "job #{$id} failed: {$e->getMessage()}\n");
             if ($retry) {
@@ -103,42 +120,138 @@ final class Worker
         }
     }
 
-    /** @param array<string, mixed> $payload */
-    private function handle(string $type, array $payload): void
+    /**
+     * @param array<string, mixed> $payload
+     * @param array<string, mixed> $job
+     */
+    private function handle(string $type, array $payload, array $job): void
     {
+        $actor = $job['created_by'] !== null ? (int) $job['created_by'] : null;
+        if (in_array($type, self::CONTROL_JOBS, true) && !$this->control) {
+            throw new ProvisioningException("{$type} can only run on the control plane");
+        }
+        $site = (int) ($payload['site_id'] ?? 0);
+
         switch ($type) {
+            // -------------------------------------------------- control plane
             case 'site.create':
-                $this->sites()->create((int) $payload['site_id']);
+                $this->controlPlane()->createSite($site, $actor);
+                break;
+            case 'site.activated':
+                $this->controlPlane()->activateSite($site);
                 break;
             case 'site.delete':
-                $this->sites()->delete((int) $payload['site_id']);
+                $this->controlPlane()->deleteSite($site, $actor);
                 break;
-            case 'site.php_version':
-                $this->sites()->changePhpVersion((int) $payload['site_id'], (string) $payload['from'], (string) $payload['to']);
+            case 'site.finalize_delete':
+                $this->controlPlane()->finalizeDelete($site);
                 break;
             case 'site.reissue_certificate':
-                $this->sites()->reissueCertificate((int) $payload['site_id']);
+                $this->controlPlane()->reissueCertificate($site, $actor);
+                break;
+            case 'certificate.revoke':
+                (new OriginCertificates($this->cf(), $this->system))->revokeId((string) $payload['cert_id']);
+                break;
+            case 'site.dns_sync':
+                $this->controlPlane()->syncDns($site);
+                break;
+            case 'site.deploy':
+                $this->deployer()->start((int) $payload['deployment_id'], $actor);
+                break;
+            case 'site.deploy_activate':
+                $this->deployer()->activateAll((int) $payload['deployment_id'], $actor);
+                break;
+            case 'site.deploy_finish':
+                $this->deployer()->finish((int) $payload['deployment_id'], (bool) ($payload['ok'] ?? false), (string) ($payload['phase'] ?? ''), isset($payload['previous']) ? (string) $payload['previous'] : null, $actor);
+                break;
+            case 'site.rollback':
+                $this->deployer()->activateAll((int) $payload['deployment_id'], $actor);
+                break;
+            case 'site.app_sync':
+                (new Applications($this->db, $this->queue, $this->system))->sync($site, $actor);
+                break;
+            case 'site.env_sync':
+                (new Environments($this->db, $this->queue, $this->system))->sync($site, $actor);
+                break;
+            case 'site.placement_add':
+                (new Clusters($this->db, $this->queue, $this->system, $this->cf()))->addPlacement($site, (int) $payload['server_id'], $actor);
+                break;
+            case 'site.placement_ready':
+                (new Clusters($this->db, $this->queue, $this->system, $this->cf()))->placementReady($site, (int) $payload['server_id'], $actor);
+                break;
+            case 'site.placement_remove':
+                (new Clusters($this->db, $this->queue, $this->system, $this->cf()))->removePlacement($site, (int) $payload['server_id'], $actor);
+                break;
+            case 'server.patch_rolling':
+                (new Patching($this->db, $this->queue, $this->system))->planRolling((int) $payload['server_id'], (string) $payload['mode'], (string) ($payload['trigger'] ?? 'manual'), $actor, (bool) ($payload['reboot'] ?? true), array_map('intval', (array) ($payload['queue'] ?? [])));
+                break;
+            case 'server.patch_finish':
+                (new Patching($this->db, $this->queue, $this->system))->finish($payload, $actor);
+                break;
+
+            // -------------------------------------------------- this node
+            case 'site.install':
+                $this->node()->install($site, (string) $payload['certificate']);
+                break;
+            case 'site.install_certificate':
+                $this->node()->installCertificate($site, (string) $payload['certificate']);
+                break;
+            case 'site.uninstall':
+                $this->node()->uninstall($site);
+                break;
+            case 'site.php_version':
+                $this->node()->changePhpVersion($site, (string) $payload['to']);
                 break;
             case 'site.suspend':
-                $this->sites()->setSuspended((int) $payload['site_id'], true);
+                $this->node()->setSuspended($site, true);
                 break;
             case 'site.unsuspend':
-                $this->sites()->setSuspended((int) $payload['site_id'], false);
+                $this->node()->setSuspended($site, false);
+                break;
+            case 'site.vhost':
+                $this->node()->refreshVhost($site, isset($payload['htpasswd']) ? (string) $payload['htpasswd'] : null);
                 break;
             case 'site.ssh_sync':
-                $this->sites()->syncSsh((int) $payload['site_id']);
+                $this->node()->syncSsh($site);
                 break;
             case 'site.ssh_password':
-                $this->sites()->setSshPassword((int) $payload['site_id'], isset($payload['hash']) && is_string($payload['hash']) ? $payload['hash'] : null);
+                $this->node()->setSshPassword($site, isset($payload['hash']) && is_string($payload['hash']) ? $payload['hash'] : null);
+                break;
+            case 'site.app_services':
+                (new AppServices($this->db, $this->system))->sync($site, ['scheduler' => (bool) ($payload['scheduler'] ?? false), 'redis' => $payload['redis'] ?? null]);
+                break;
+            case 'site.write_env':
+                (new Environments($this->db, $this->queue, $this->system))->write($site, (string) $payload['env']);
+                break;
+            case 'release.build':
+                $this->releases()->build((int) $payload['deployment_id'], $site, (string) $payload['release_id'], (string) $payload['commit'], (string) ($payload['deploy_key'] ?? ''), (bool) ($payload['run_release_commands'] ?? false));
+                break;
+            case 'release.activate':
+                $this->releases()->activate(isset($payload['deployment_id']) ? (int) $payload['deployment_id'] : null, $site, (string) $payload['release_id']);
+                break;
+            case 'release.discard':
+                $this->releases()->discard($site, (string) $payload['release_id']);
+                break;
+            case 'server.patch':
+                (new Patching($this->db, $this->queue, $this->system))->apply((int) $payload['patch_run_id'], (string) $payload['mode'], (bool) ($payload['reboot'] ?? false));
+                break;
+            case 'server.patch_check':
+                (new Patching($this->db, $this->queue, $this->system))->check();
+                break;
+            case 'site.log_tail':
+                $this->queue->setOutput((int) $job['id'], (new LogReader($this->system))->tail($site, (string) $payload['file'], (int) ($payload['lines'] ?? 200), (string) ($payload['filter'] ?? ''), $this->node()));
                 break;
             case 'site.backup':
-                \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite((int) $payload['site_id'], 'manual');
+                \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite($site, 'manual');
                 break;
             case 'site.restore':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->restoreSite((int) $payload['backup_id']);
                 break;
             case 'server.backup':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupServer('manual');
+                break;
+            case 'database.allow_hosts':
+                $this->databases()->allowHosts((int) $payload['database_id'], array_map('strval', (array) ($payload['hosts'] ?? [])));
                 break;
             case 'database.create':
                 $this->databases()->create((int) $payload['database_id'], (string) $payload['password']);
@@ -156,18 +269,95 @@ final class Worker
 
     private function scrubSecrets(int $id, string $type): void
     {
-        if (str_starts_with($type, 'database.')) {
-            $this->queue->scrub($id, ['password']);
+        $this->queue->scrub($id, ['password', 'hash', 'certificate', 'deploy_key', 'env', 'htpasswd', 'redis']);
+    }
+
+    // ------------------------------------------------------------ housekeeping
+
+    /** Report this server's health; the control plane also notices silent nodes. */
+    public function heartbeat(bool $force = false): void
+    {
+        if (!$force && time() - $this->lastHeartbeat < 60) {
+            return;
         }
-        if ($type === 'site.ssh_password') {
-            $this->queue->scrub($id, ['hash']);
+        $this->lastHeartbeat = time();
+        try {
+            $stats = Health::snapshot();
+            $this->db->update('servers', $stats + [
+                'status' => 'active',
+                'agent_version' => MH_VERSION,
+                'last_seen_at' => gmdate('Y-m-d H:i:s'),
+            ], 'id = ? AND status <> ?', [$this->serverId, 'retired']);
+            $this->db->query(
+                'INSERT INTO server_metrics (server_id, minute, load1, cpu_pct, mem_used_mb, disk_used_gb) VALUES (?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE load1 = VALUES(load1), cpu_pct = VALUES(cpu_pct), mem_used_mb = VALUES(mem_used_mb), disk_used_gb = VALUES(disk_used_gb)',
+                [$this->serverId, gmdate('Y-m-d H:i:00'), $stats['load1'], Health::cpuPercent(), $stats['mem_used_mb'], $stats['disk_used_gb']],
+            );
+            if ($this->control) {
+                $this->db->query("UPDATE servers SET status = 'offline' WHERE status = 'active' AND last_seen_at < UTC_TIMESTAMP() - INTERVAL 5 MINUTE");
+            }
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "heartbeat: {$e->getMessage()}\n");
         }
     }
 
-    private function sites(): SiteProvisioner
+    /** Periodic work: expire IP bans (control), metrics and patch schedules. */
+    private function maintenance(): void
     {
-        $cf = $this->cloudflare ??= Client::fromConfig();
-        return new SiteProvisioner($this->db, $cf, $this->system, new OriginCertificates($cf, $this->system));
+        if (time() - $this->lastMaintenance < 60) {
+            return;
+        }
+        $this->lastMaintenance = time();
+        try {
+            (new Metrics($this->db, $this->system))->collect($this->serverId);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "metrics: {$e->getMessage()}\n");
+        }
+        if (!$this->control) {
+            return;
+        }
+        try {
+            if (Config::get('cloudflare.api_token')) {
+                $expired = (new \ManageHost\Security\Firewall($this->db, $this->cf()))->expire();
+                if ($expired > 0) {
+                    fwrite(STDOUT, "expired {$expired} IP ban(s)\n");
+                }
+            }
+            (new Patching($this->db, $this->queue, $this->system))->schedule();
+            if ((int) gmdate('i') === 7) {
+                Metrics::prune($this->db);
+            }
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "maintenance: {$e->getMessage()}\n");
+        }
+    }
+
+    // ------------------------------------------------------------ collaborators
+
+    private function cf(): Client
+    {
+        return $this->cloudflare ??= Client::fromConfig();
+    }
+
+    private function controlPlane(): ControlProvisioner
+    {
+        $cf = $this->cf();
+        return new ControlProvisioner($this->db, $cf, $this->system, $this->queue, new OriginCertificates($cf, $this->system));
+    }
+
+    private function node(): NodeProvisioner
+    {
+        return new NodeProvisioner($this->db, $this->system);
+    }
+
+    private function deployer(): Deployer
+    {
+        return new Deployer($this->db, $this->queue, $this->system);
+    }
+
+    private function releases(): Releases
+    {
+        return new Releases($this->db, $this->system, $this->node());
     }
 
     private function databases(): DatabaseProvisioner

@@ -1,0 +1,145 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Nodes;
+
+use PDO;
+
+/**
+ * Least-privilege database access for node agents.
+ *
+ * A node never connects to the control plane's schema directly. It gets its
+ * own schema (`<panel db>_node_<id>`) holding views named exactly like the
+ * real tables, each filtered to that node's rows (WITH CHECK OPTION), and a
+ * MySQL user that can only reach those views, only from the node's address,
+ * only over TLS. Consequences:
+ *
+ *  - no access at all to users, passwords, 2FA secrets, passkeys, sessions,
+ *    audit, zones' owners, other customers' sites or environment variables;
+ *  - it sees and updates only its own jobs, placements, databases, backups,
+ *    metrics and patch runs; it cannot insert jobs, so it can never ask the
+ *    control plane to do anything;
+ *  - it cannot change its own identity (name, role, public key, addresses),
+ *    so it cannot redirect sealed secrets or DNS.
+ *
+ * Views are regenerated after every migration (`mh migrate`) because MySQL
+ * freezes a view's column list when it is created.
+ */
+final class NodeAccess
+{
+    /** Columns of sites a node must never read. */
+    private const SITE_HIDDEN = ['webhook_secret', 'deploy_key_sealed'];
+
+    public function __construct(private readonly PDO $admin, private readonly string $mainSchema)
+    {
+    }
+
+    public static function schemaFor(string $mainSchema, int $serverId): string
+    {
+        return $mainSchema . '_node_' . $serverId;
+    }
+
+    public static function userFor(int $serverId): string
+    {
+        return 'mh_node_' . $serverId;
+    }
+
+    /**
+     * View definitions for a node: name => [select SQL, grants].
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public function definitions(int $serverId): array
+    {
+        $m = $this->q($this->mainSchema);
+        $n = $serverId;
+        $placed = "SELECT site_id FROM {$m}.`site_placements` WHERE server_id = {$n}";
+        $siteCols = implode(', ', array_map(fn ($c) => $this->q($c), array_diff($this->columns('sites'), self::SITE_HIDDEN)));
+        $heartbeat = 'status, agent_version, os_release, kernel, load1, cpu_count, mem_used_mb, mem_total_mb, disk_used_gb, disk_total_gb, '
+            . 'pending_updates, security_updates, reboot_required, updates_checked_at, last_patched_at, last_seen_at, booted_at';
+
+        return [
+            'jobs' => ["SELECT * FROM {$m}.`jobs` WHERE server_id = {$n}", 'SELECT, UPDATE (status, attempts, started_at, finished_at, log, payload, run_after)'],
+            'migrations' => ["SELECT * FROM {$m}.`migrations`", 'SELECT'],
+            'servers' => ["SELECT * FROM {$m}.`servers` WHERE id = {$n}", "SELECT, UPDATE ({$heartbeat})"],
+            'sites' => ["SELECT {$siteCols} FROM {$m}.`sites` WHERE id IN ({$placed})", 'SELECT, UPDATE (status, status_message, php_version, current_release)'],
+            'site_placements' => ["SELECT * FROM {$m}.`site_placements` WHERE server_id = {$n}", 'SELECT, UPDATE (status, status_message, release_id), DELETE'],
+            'zones' => ["SELECT id, name, cf_zone_id, aop_enabled FROM {$m}.`zones` WHERE id IN (SELECT zone_id FROM {$m}.`sites` WHERE id IN ({$placed}))", 'SELECT'],
+            'ssh_keys' => ["SELECT * FROM {$m}.`ssh_keys` WHERE site_id IN ({$placed})", 'SELECT'],
+            'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status), DELETE'],
+            'backups' => ["SELECT * FROM {$m}.`backups` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (status, storage_key, size_bytes, encrypted, error, finished_at)'],
+            'deployments' => ["SELECT * FROM {$m}.`deployments` WHERE site_id IN ({$placed})", 'SELECT'],
+            'deployment_nodes' => ["SELECT * FROM {$m}.`deployment_nodes` WHERE server_id = {$n}", 'SELECT, UPDATE (status, log, started_at, finished_at)'],
+            'site_workers' => ["SELECT * FROM {$m}.`site_workers` WHERE site_id IN ({$placed})", 'SELECT'],
+            'site_metrics' => ["SELECT * FROM {$m}.`site_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            'server_metrics' => ["SELECT * FROM {$m}.`server_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            'patch_runs' => ["SELECT * FROM {$m}.`patch_runs` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+        ];
+    }
+
+    /** Create or refresh the node's schema, views, user and grants. Returns the generated password when the user was created. */
+    public function apply(int $serverId, string $host, ?string $password = null, bool $requireTls = true): ?string
+    {
+        $schema = $this->q(self::schemaFor($this->mainSchema, $serverId));
+        $account = $this->account($serverId, $host);
+        $this->admin->exec("CREATE DATABASE IF NOT EXISTS {$schema} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
+
+        $created = null;
+        $exists = (bool) $this->admin->query('SELECT COUNT(*) FROM mysql.user WHERE user = ' . $this->admin->quote(self::userFor($serverId)) . ' AND host = ' . $this->admin->quote($host))->fetchColumn();
+        if (!$exists) {
+            $created = $password ?? bin2hex(random_bytes(24));
+            $this->admin->exec("CREATE USER {$account} IDENTIFIED BY " . $this->admin->quote($created) . ($requireTls ? ' REQUIRE SSL' : ''));
+        } elseif ($password !== null) {
+            $this->admin->exec("ALTER USER {$account} IDENTIFIED BY " . $this->admin->quote($password));
+            $created = $password;
+        }
+
+        // Start from nothing on every apply so removed privileges really go.
+        $this->admin->exec("REVOKE ALL PRIVILEGES, GRANT OPTION FROM {$account}");
+        $this->admin->exec("GRANT USAGE ON *.* TO {$account}");
+
+        $existing = array_column($this->admin->query("SELECT table_name AS t FROM information_schema.views WHERE table_schema = " . $this->admin->quote(self::schemaFor($this->mainSchema, $serverId)))->fetchAll(PDO::FETCH_ASSOC), 't');
+        $definitions = $this->definitions($serverId);
+        foreach ($definitions as $view => [$select, $grants]) {
+            $check = str_contains($grants, 'INSERT') || str_contains($grants, 'UPDATE') || str_contains($grants, 'DELETE') ? ' WITH CASCADED CHECK OPTION' : '';
+            $this->admin->exec("CREATE OR REPLACE SQL SECURITY DEFINER VIEW {$schema}.{$this->q($view)} AS {$select}{$check}");
+            $this->admin->exec("GRANT {$grants} ON {$schema}.{$this->q($view)} TO {$account}");
+        }
+        foreach (array_diff($existing, array_keys($definitions)) as $stale) {
+            $this->admin->exec("DROP VIEW IF EXISTS {$schema}.{$this->q((string) $stale)}");
+        }
+        return $created;
+    }
+
+    /** Remove a node's user and schema (retiring a server). */
+    public function revoke(int $serverId): void
+    {
+        foreach ($this->admin->query('SELECT host FROM mysql.user WHERE user = ' . $this->admin->quote(self::userFor($serverId)))->fetchAll(PDO::FETCH_COLUMN) as $host) {
+            $this->admin->exec('DROP USER IF EXISTS ' . $this->account($serverId, (string) $host));
+        }
+        $this->admin->exec('DROP DATABASE IF EXISTS ' . $this->q(self::schemaFor($this->mainSchema, $serverId)));
+    }
+
+    /** @return list<string> */
+    private function columns(string $table): array
+    {
+        $stmt = $this->admin->prepare('SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position');
+        $stmt->execute([$this->mainSchema, $table]);
+        return $stmt->fetchAll(PDO::FETCH_COLUMN);
+    }
+
+    private function account(int $serverId, string $host): string
+    {
+        if (!preg_match('/^[0-9a-fA-F.:%]+$|^localhost$/', $host)) {
+            throw new \InvalidArgumentException("Invalid host for node database user: {$host}");
+        }
+        return $this->admin->quote(self::userFor($serverId)) . '@' . $this->admin->quote($host);
+    }
+
+    private function q(string $identifier): string
+    {
+        if (!preg_match('/^[A-Za-z0-9_]+$/', $identifier)) {
+            throw new \InvalidArgumentException("Invalid identifier {$identifier}");
+        }
+        return '`' . $identifier . '`';
+    }
+}

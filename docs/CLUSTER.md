@@ -1,0 +1,106 @@
+# Servers, dedicated nodes and high availability
+
+The server you install first is the **control server** (server #1). It runs:
+
+- the panel;
+- the database the panel uses;
+- the job queue;
+- everything that talks to Cloudflare.
+
+It also hosts sites. Add **nodes** to give a customer a **dedicated server**, or to serve a site from **several servers** for high availability.
+
+## Security model
+
+A node is trusted only with the sites placed on it:
+
+- **No Cloudflare credentials.** Nodes never receive the API token. DNS, certificates and load balancing are done by the control server.
+- **Sealed secrets.** Certificates, deploy keys, `.env` files and Redis passwords are sealed (libsodium `crypto_box_seal`) to the node's own key. Its public key reaches the control server only when an administrator approves it, so a node can never swap the key secrets are sealed to.
+- **Restricted database access.** Each node connects to the control database over TLS, from its own address only, as `mh_node_<id>`. That user can see only a per-node schema of views named like the real tables, each filtered to the node's own rows:
+  - its jobs, its placements, the sites placed on it (minus webhook secrets and sealed deploy keys), its databases, backups, metrics and patch runs;
+  - no users, passwords, 2FA secrets or passkeys, and no other customers;
+  - it can't queue jobs, so it can never ask the control server to do anything;
+  - it can't change its own name, role, addresses or key.
+
+  Views are refreshed after each migration (`mh migrate`, or `mh node refresh-access`).
+- Follow-up work in multi-server operations (barriers) is released by the control server, based on the jobs' own results. Nodes don't count it down.
+
+## Adding a node
+
+1. Create an Ubuntu 24.04 server, ideally on the same private network.
+2. On the control server, set `cluster.db_host` in `/etc/managehost/config.php` to the control server's private address.
+3. Still on the control server, register the node:
+
+   ```bash
+   sudo mh node add --name=web2 --ipv4=203.0.113.20 --private-ip=10.0.0.20 [--customer=client@example.com]
+   ```
+
+   This creates the server record, its database user and views, and opens MySQL to that address only. It prints a **join bundle**, which contains the node's database password, so treat it as a secret.
+4. On the node:
+
+   ```bash
+   sudo ./installer/install.sh --join=<bundle>
+   ```
+
+   This installs Nginx, PHP, Percona, Supervisor and Redis, writes the node's configuration (no Cloudflare credentials), generates its key and prints it.
+5. Approve the node: paste the key on the server's page in the panel (**Servers → web2**), or run `sudo mh node approve 2 --key=<key>`.
+
+`--customer` (or *Dedicated to* on the server's page) dedicates the node: that customer's new sites go there by default, and no one else's can.
+
+## Serving a site from several servers
+
+On a site's overview, administrators can **Add server**. The site must use git deployments (deploy once first): every server must run identical code.
+
+1. The site is installed on the new server, out of rotation. Every server gets a fresh Origin CA certificate, then the old one is revoked.
+2. Variables, workers and Redis are applied. The site's databases accept connections from the new server over the private network. Accounts are created with the existing password hash, and the firewall opens 3306 to that address only.
+3. The live commit is deployed to every server.
+4. Only when that deployment is live everywhere does the new server join the rotation.
+
+**Routing:**
+
+- **Without Cloudflare Load Balancing**, the hostname gets one proxied A/AAAA record per server.
+- **With it** (`cloudflare.load_balancing = true`), the control server creates a health monitor, a pool and a proxied load balancer. Unhealthy or drained servers stop receiving traffic within one interval. If the API refuses (for example, the add-on isn't active), it falls back to records per server.
+
+The monitor requests `https://<origin>/` with the site's Host header and expects `2xx`. Change `cloudflare.lb_monitor_path` and `cloudflare.lb_monitor_codes` if your app answers differently (for example, `/health`). If Authenticated Origin Pulls is on, check that your monitors are accepted by the origin. If not, point the monitor at a path that allows them, or adjust the expected codes.
+
+**Removing a server** takes it out of rotation first, then removes the site from it 30 seconds later. The first server can't be removed.
+
+**What is and isn't redundant.** The web and worker tier is redundant across servers. The site's databases, Redis and scheduler live on its first server. Point `DB_HOST` and `REDIS_HOST` at that server's private address (Redis is set for you). Database replication or clustering (for example, Percona XtraDB Cluster) is the next step for full data-tier redundancy.
+
+Token permissions for load balancing: *Account → Load Balancing: Monitors and Pools → Edit* and *Zone → Load Balancers → Edit*.
+
+## Patch management
+
+Every server reports its health each minute and checks for package updates every 6 hours. **Servers** shows:
+
+- pending and security updates;
+- whether a reboot is needed;
+- load, memory and disk, with 30 days of charts per server.
+
+| Setting (per server) | Default |
+| --- | --- |
+| Automatic updates | Security updates only (or all, or off) |
+| Window | Sunday 03:00 UTC |
+| Reboot when required | On |
+
+Patching is **rolling**, one server at a time:
+
+1. Before a server is patched, every site also served by another server is taken out of rotation on it (DNS or load balancer), and in-flight requests get 30 seconds to finish.
+2. Updates install with `needrestart` restarting affected services.
+3. If a reboot is required and allowed, the server reboots. The control server waits until it has booted again and is heartbeating (up to an hour).
+4. Its sites go back into rotation.
+
+Single-server sites stay online during patching; services restart briefly.
+
+**Patch all (security)** on the Servers page patches every server in turn, with the control server last. Each run's packages and outcome are kept in the server's patch history.
+
+## CLI
+
+```
+mh node list
+mh node add --name= --ipv4= [--ipv6=] [--private-ip=] [--db-host=] [--customer=<email>]
+mh node join <bundle> [--force]       (on the node; the installer runs this)
+mh node approve <id> --key=<key>
+mh node retire <id>                   (after its sites are moved; drops its database access)
+mh node refresh-access
+mh vault --ensure
+```

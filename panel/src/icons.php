@@ -27,6 +27,12 @@ function icon(string $name, int $size = 18): string
         'pause' => '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
         'play' => '<polygon points="6 3 20 12 6 21 6 3"/>',
         'zap' => '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+        'git' => '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="8" r="3"/><path d="M6 9v6"/><path d="M18 11a6 6 0 0 1-6 6H9"/>',
+        'rewind' => '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+        'terminal' => '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
+        'chart' => '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>',
+        'file' => '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+        'layers' => '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
         'list' => '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
         'sun' => '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
         'moon' => '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
@@ -40,14 +46,14 @@ function status_badge(string $status, ?string $label = null): string
     $tone = match ($status) {
         'active', 'done' => 'success',
         'pending', 'queued', 'initializing' => 'neutral',
-        'running', 'deleting' => 'info',
+        'running', 'deleting', 'building', 'built' => 'info',
         'error', 'failed' => 'danger',
         'suspended', 'moved', 'ssh' => 'warning',
         'sftp' => 'info',
         'off' => 'neutral',
         default => 'neutral',
     };
-    $pulse = in_array($status, ['running', 'queued', 'pending', 'deleting'], true) ? ' badge-pulse' : '';
+    $pulse = in_array($status, ['running', 'queued', 'pending', 'deleting', 'building'], true) ? ' badge-pulse' : '';
     return '<span class="badge badge-' . $tone . $pulse . '">' . e($label ?? ucfirst($status)) . '</span>';
 }
 
@@ -69,6 +75,31 @@ function job_label(string $type): string
         'site.restore' => 'Restore backup',
         'server.backup' => 'Back up server',
         'zone.security' => 'Sync Cloudflare security',
+        'site.install' => 'Install on server',
+        'site.log_tail' => 'Read logs',
+        'site.app_sync' => 'Plan workers, scheduler and Redis',
+        'site.activated' => 'Mark site live',
+        'site.uninstall' => 'Remove from server',
+        'site.finalize_delete' => 'Finish deleting site',
+        'site.install_certificate' => 'Install certificate',
+        'certificate.revoke' => 'Revoke old certificate',
+        'site.dns_sync' => 'Update DNS / load balancer',
+        'site.vhost' => 'Update web server config',
+        'site.deploy' => 'Start deployment',
+        'release.build' => 'Build release',
+        'site.deploy_activate' => 'Switch servers to release',
+        'release.activate' => 'Activate release',
+        'site.deploy_finish' => 'Finish deployment',
+        'release.discard' => 'Remove failed release',
+        'site.rollback' => 'Roll back',
+        'site.app_services' => 'Apply workers, scheduler and Redis',
+        'site.env_sync' => 'Publish environment variables',
+        'site.write_env' => 'Write .env',
+        'site.placement_add' => 'Add server to site',
+        'site.placement_remove' => 'Remove server from site',
+        'server.patch' => 'Install updates',
+        'server.patch_check' => 'Check for updates',
+        'server.patch_rolling' => 'Rolling update',
         default => $type,
     };
 }

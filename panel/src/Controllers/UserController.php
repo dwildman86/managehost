@@ -48,7 +48,7 @@ final class UserController extends Controller
             'sites' => $this->db()->all('SELECT * FROM sites WHERE user_id = ? ORDER BY domain', [$id]),
             'databases' => $this->db()->all('SELECT d.*, s.domain FROM `databases` d LEFT JOIN sites s ON s.id = d.site_id WHERE d.user_id = ? ORDER BY d.name', [$id]),
             'zones' => $this->db()->all('SELECT * FROM zones WHERE user_id = ? ORDER BY name', [$id]),
-            'activity' => $this->db()->all('SELECT j.*, s.domain FROM jobs j JOIN sites s ON s.id = j.site_id WHERE s.user_id = ? ORDER BY j.id DESC LIMIT 10', [$id]),
+            'activity' => $this->db()->all("SELECT j.*, s.domain FROM jobs j JOIN sites s ON s.id = j.site_id WHERE s.user_id = ? AND j.type <> 'site.log_tail' ORDER BY j.id DESC LIMIT 10", [$id]),
         ]);
     }
 

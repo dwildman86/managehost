@@ -50,16 +50,19 @@ final class DatabaseService
         }
 
         $password = random_password(28);
-        $id = $this->db->transaction(function (Database $db) use ($owner, $siteId, $name, $password, $actorId): int {
+        $placements = new Placements($this->db);
+        $serverId = $siteId !== null ? $placements->primaryServerId($siteId) : $placements->defaultServerFor((int) $owner['id']);
+        $id = $this->db->transaction(function (Database $db) use ($owner, $siteId, $name, $password, $actorId, $serverId): int {
             $id = $db->insert('databases', [
                 'user_id' => $owner['id'],
                 'site_id' => $siteId,
+                'server_id' => $serverId,
                 'name' => $name,
                 'db_user' => $name,
                 'status' => 'pending',
                 'created_at' => gmdate('Y-m-d H:i:s'),
             ]);
-            $this->jobs->dispatch('database.create', ['database_id' => $id, 'password' => $password], $actorId, $siteId, $id);
+            $this->jobs->dispatch('database.create', ['database_id' => $id, 'password' => $password], $actorId, $siteId, $id, $serverId);
             return $id;
         });
         return [$id, $name, $name, $password];
@@ -69,7 +72,7 @@ final class DatabaseService
     public function resetPassword(array $database, int $actorId): string
     {
         $password = random_password(28);
-        $this->jobs->dispatch('database.password', ['database_id' => (int) $database['id'], 'password' => $password], $actorId, null, (int) $database['id']);
+        $this->jobs->dispatch('database.password', ['database_id' => (int) $database['id'], 'password' => $password], $actorId, null, (int) $database['id'], (int) $database['server_id']);
         return $password;
     }
 
@@ -77,6 +80,6 @@ final class DatabaseService
     public function delete(array $database, int $actorId): void
     {
         $this->db->update('databases', ['status' => 'deleting'], 'id = ?', [$database['id']]);
-        $this->jobs->dispatch('database.delete', ['database_id' => (int) $database['id']], $actorId, null, (int) $database['id']);
+        $this->jobs->dispatch('database.delete', ['database_id' => (int) $database['id']], $actorId, null, (int) $database['id'], (int) $database['server_id']);
     }
 }

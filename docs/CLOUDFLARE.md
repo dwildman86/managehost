@@ -21,6 +21,8 @@ Go to *My Profile → API Tokens → Create Token → Custom token*. An account-
 | Zone | Zone WAF | Edit | Custom security rules and the login rate-limiting rule |
 | Zone | Bot Management | Edit | Bot Fight Mode (optional; skipped with a warning if missing) |
 | Account | Account Filter Lists | Edit | The platform-wide IP blocklist that fail2ban and admins add to |
+| Account | Load Balancing: Monitors and Pools | Edit | Optional: high availability with Cloudflare Load Balancing |
+| Zone | Load Balancers | Edit | Optional: as above (falls back to DNS records per server without it) |
 
 **Resources:** *Account → your account* and *Zone → All zones from an account → your account*. The second is needed because zones created later must also be covered.
 
@@ -70,6 +72,20 @@ Every zone gets these rules through the Rulesets API when it's first linked, and
 - **Plan limits.** Free zones allow 5 custom rules and 1 rate-limiting rule with a 10-second period. Each part is applied independently, so if Cloudflare rejects one part (for example, the zone already uses its rate-limit rule), the rest still applies. The warning is shown on the zone page and the Firewall page. Pro and higher can use longer windows via `cloudflare.ratelimit_period` / `ratelimit_timeout`.
 - **The blocklist** is one account-level IP list (`managehost_blocklist`) shared by every zone. A ban therefore protects every site at once. Add entries on the *Firewall* page, with `mh firewall ban <ip>`, or automatically from fail2ban.
 - **Under attack?** Set the zone's security level to *I'm Under Attack!* on its DNS page.
+
+### Website and API profiles
+
+Each zone uses one of two profiles, chosen on its DNS page. For a new zone, the profile comes from the site's *Application* type when it's created.
+
+| | Website | API / app backend |
+| --- | --- | --- |
+| Blocklist, exploit-probe blocking, country blocking | ✓ | ✓ |
+| Challenges (country challenge, empty user agent) | optional | never |
+| Bot Fight Mode, Browser Integrity Check | on | off |
+| Security level | your choice | *essentially off* |
+| Rate limiting | login pages | the API path (default `/`), per client IP |
+
+API clients (servers, mobile apps, webhook senders) can't solve a challenge page, and every security level except *essentially off* challenges IPs with a poor reputation. The API profile therefore never challenges; it relies on blocking and rate limiting. Bot Fight Mode and Browser Integrity Check are zone-wide, so a zone that serves both a website and an API on the same hostname should use the API profile, or put the API on its own zone or hostname.
 
 ## Why Origin CA and not Let's Encrypt?
 

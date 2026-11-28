@@ -69,3 +69,26 @@ test('firewall: address normalisation and protected ranges', function () {
     assert_same(null, Firewall::protectedReason('192.0.2.200') === 'private or reserved address' ? null : Firewall::protectedReason('8.8.4.4'));
     Config::set([]);
 });
+
+test('security: API profile never challenges and rate-limits the API path instead of logins', function () {
+    $s = SecurityManager::defaults('api');
+    assert_same('api', $s['profile']);
+    assert_same(false, $s['bot_fight_mode']);
+    assert_same(false, $s['browser_check']);
+    assert_same('essentially_off', $s['security_level']);
+    $custom = SecurityManager::customRules(['challenge_empty_ua' => true, 'challenge_countries' => ['RU']] + $s);
+    assert_same([], array_values(array_filter($custom, fn ($r) => $r['action'] !== 'block')), 'no challenge actions in the API profile');
+    $rl = SecurityManager::rateLimitRules($s);
+    assert_same(['managehost_api_ratelimit'], array_column($rl, 'ref'));
+    assert_same('true', $rl[0]['expression'], 'whole host by default');
+    assert_same(200, $rl[0]['ratelimit']['requests_per_period']);
+
+    $n = SecurityManager::normalize(['profile' => 'api', 'api_rate_limit' => '1', 'api_requests' => '500', 'api_path' => '/v1/', 'block_probes' => '1', 'security_level' => 'low', 'bot_fight_mode' => '1', 'browser_check' => '1']);
+    assert_same(false, $n['bot_fight_mode'], 'forced off for APIs');
+    assert_same(false, $n['browser_check'], 'forced off for APIs');
+    assert_same('(starts_with(http.request.uri.path, "/v1/"))', SecurityManager::rateLimitRules($n)[0]['expression']);
+    assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['profile' => 'api', 'challenge_countries' => 'RU']));
+    assert_same('essentially_off', SecurityManager::normalize(['profile' => 'api', 'security_level' => 'under_attack'])['security_level'], 'any challenging level is overridden for APIs');
+    assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['profile' => 'api', 'api_path' => '/v1/" or true or "']));
+    assert_same('website', SecurityManager::settingsFor(['security' => null])['profile'], 'existing zones stay on the website profile');
+});

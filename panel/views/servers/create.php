@@ -1,0 +1,34 @@
+<?php /** @var array $customers @var array $q @var array $user */
+$cmd = '';
+if (($q['name'] ?? '') !== '' && ($q['ipv4'] ?? '') !== '') {
+    $cmd = 'sudo mh node add --name=' . escapeshellarg($q['name']) . ' --ipv4=' . escapeshellarg($q['ipv4'])
+        . (($q['ipv6'] ?? '') !== '' ? ' --ipv6=' . escapeshellarg($q['ipv6']) : '')
+        . (($q['private_ip'] ?? '') !== '' ? ' --private-ip=' . escapeshellarg($q['private_ip']) : '')
+        . (($q['customer'] ?? '') !== '' ? ' --customer=' . escapeshellarg($q['customer']) : '');
+}
+?>
+<div class="narrow">
+<section class="card">
+  <header class="card-head"><h3><?= icon('server') ?> Add a server</h3></header>
+  <p class="muted">A node runs your customers' sites; the control server keeps the panel, Cloudflare credentials and the database. Nodes never receive Cloudflare credentials and reach the database over TLS with access limited to their own work.</p>
+  <ol class="steps">
+    <li><strong>Create the server</strong> – Ubuntu 24.04, ideally on the same private network as this one.</li>
+    <li><strong>Register it here</strong> (on the control server, as root):
+      <form method="get" class="stack mt">
+        <div class="grid-2 tight">
+          <label class="field"><span>Name</span><input name="name" value="<?= e($q['name'] ?? '') ?>" placeholder="web2" spellcheck="false"></label>
+          <label class="field"><span>Public IPv4</span><input name="ipv4" value="<?= e($q['ipv4'] ?? '') ?>" placeholder="203.0.113.20" spellcheck="false"></label>
+          <label class="field"><span>Private IP <small class="muted">(recommended)</small></span><input name="private_ip" value="<?= e($q['private_ip'] ?? '') ?>" placeholder="10.0.0.20" spellcheck="false"></label>
+          <label class="field"><span>Public IPv6</span><input name="ipv6" value="<?= e($q['ipv6'] ?? '') ?>" spellcheck="false"></label>
+        </div>
+        <label class="field"><span>Dedicated to</span><select name="customer"><option value="">Nobody – shared node</option>
+          <?php foreach ($customers as $c): ?><option value="<?= e($c['email']) ?>" <?= ($q['customer'] ?? '') === $c['email'] ? 'selected' : '' ?>><?= e($c['company'] ?: $c['name']) ?></option><?php endforeach; ?></select></label>
+        <div><button class="btn btn-sm">Show the command</button></div>
+      </form>
+      <?php if ($cmd): ?><code class="copyable block mt" data-copy="<?= e($cmd) ?>"><?= e($cmd) ?></code><?php endif; ?>
+      <p class="hint">It prints a one-time join bundle (it contains the node's database password) and opens MySQL to that address only. Set <code>cluster.db_host</code> in the config to this server's private address first.</p></li>
+    <li><strong>Install the node</strong> with the bundle: <code>sudo bash install.sh --join=&lt;bundle&gt;</code></li>
+    <li><strong>Approve it</strong>: the installer prints a public key – paste it on the server's page here.</li>
+  </ol>
+</section>
+</div>

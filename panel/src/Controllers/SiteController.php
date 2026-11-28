@@ -46,7 +46,7 @@ final class SiteController extends Controller
         if (Auth::isAdmin() && $request->int('user_id') > 0) {
             $owner = $this->db()->first('SELECT * FROM users WHERE id = ? AND is_active = 1', [$request->int('user_id')]) ?? throw new HttpException(422, 'Unknown owner');
         }
-        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id());
+        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id(), $request->string('app_type', 'website'));
         Auth::audit('site.create', $request->string('domain'));
         return $this->redirect("/sites/{$id}", 'Site queued. Provisioning usually takes under a minute.');
     }
@@ -71,10 +71,16 @@ final class SiteController extends Controller
             'zone' => $zone,
             'nameServers' => $zone ? (json_decode((string) $zone['name_servers'], true) ?: []) : [],
             'databases' => $this->db()->all('SELECT * FROM `databases` WHERE site_id = ? ORDER BY name', [$site['id']]),
-            'jobs' => $this->db()->all('SELECT * FROM jobs WHERE site_id = ? ORDER BY id DESC LIMIT 10', [$site['id']]),
+            'jobs' => $this->db()->all("SELECT * FROM jobs WHERE site_id = ? AND type <> 'site.log_tail' ORDER BY id DESC LIMIT 10", [$site['id']]),
             'phpVersions' => Validator::phpVersions(),
             'home' => rtrim((string) config('paths.sites_root', '/home/sites'), '/') . '/' . $site['system_user'],
-            'busy' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') LIMIT 1", [$site['id']]),
+            'placements' => (new \ManageHost\Services\Placements($this->db()))->forSite((int) $site['id'], true),
+            'candidateServers' => Auth::isAdmin() ? $this->db()->all(
+                "SELECT id, name FROM servers WHERE status = 'active' AND public_key IS NOT NULL AND (user_id IS NULL OR user_id = ?)
+                   AND id NOT IN (SELECT server_id FROM site_placements WHERE site_id = ?) ORDER BY id",
+                [$site['user_id'], $site['id']],
+            ) : [],
+            'busy' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') AND type <> 'site.log_tail' LIMIT 1", [$site['id']]),
         ]);
     }
 

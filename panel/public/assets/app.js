@@ -97,6 +97,25 @@
       setTimeout(poll, 1500);
     }
 
+    // Zone security: show the controls for the chosen profile (website / API).
+    const secForm = $('[data-security-form]');
+    if (secForm) {
+      const syncProfile = () => {
+        const checked = secForm.querySelector('input[name="profile"]:checked');
+        const profile = checked ? checked.value : 'website';
+        $$('[data-profile]', secForm).forEach((el) => { el.hidden = el.dataset.profile !== profile; });
+        $$('option[data-challenges]', secForm).forEach((o) => { o.disabled = profile === 'api'; });
+      };
+      const apiLimit = secForm.querySelector('input[name="api_rate_limit"]');
+      if (apiLimit) apiLimit.addEventListener('change', () => { secForm.dataset.apiTouched = '1'; });
+      $$('input[name="profile"]', secForm).forEach((r) => r.addEventListener('change', () => {
+        // Moving a zone to the API profile: start with the API rate limit on.
+        if (r.value === 'api' && r.checked && apiLimit && !secForm.dataset.apiTouched) apiLimit.checked = true;
+        syncProfile();
+      }));
+      syncProfile();
+    }
+
     // Passkeys (WebAuthn).
     const supportsPasskeys = !!(window.PublicKeyCredential && navigator.credentials);
     $$('[data-passkey-only]').forEach((el) => { el.hidden = !supportsPasskeys; });
@@ -151,6 +170,44 @@
         location.href = result.redirect || '/account';
       } catch (err) { showError(btn, err); btn.disabled = false; }
     }));
+
+    // Chart crosshair: one tooltip listing every series at the nearest point.
+    document.querySelectorAll('figure.chart[data-chart]').forEach((fig) => {
+      const d = JSON.parse(fig.dataset.chart);
+      const svg = fig.querySelector('svg');
+      const hit = fig.querySelector('.chart-hit');
+      const cross = fig.querySelector('.chart-cross');
+      const tip = fig.querySelector('.chart-tip');
+      if (!svg || !hit || !d.t.length) return;
+      const fmtNum = (v) => v === null || v === undefined ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: v < 10 ? Math.max(d.dec, 1) : 0 }) + d.unit;
+      const fmtTime = (t) => { const dt = new Date(t * 1000); return dt.toLocaleString('en-GB', Object.assign({ timeZone: 'UTC', hour: '2-digit', minute: '2-digit' }, d.fmt === 'day' ? { day: 'numeric', month: 'short' } : {})) + ' UTC'; };
+      const show = (clientX) => {
+        const r = svg.getBoundingClientRect();
+        const x = (clientX - r.left) * (d.w / r.width);
+        const n = d.t.length - 1;
+        const i = Math.max(0, Math.min(n, Math.round((x - d.x0) / (d.x1 - d.x0) * n)));
+        const sx = d.x0 + (d.x1 - d.x0) * (n ? i / n : 0);
+        cross.setAttribute('x1', sx); cross.setAttribute('x2', sx); cross.removeAttribute('hidden');
+        tip.replaceChildren();
+        const head = document.createElement('div'); head.className = 'tip-time'; head.textContent = fmtTime(d.t[i]); tip.appendChild(head);
+        d.s.forEach((s, si) => {
+          const row = document.createElement('div'); row.className = 'tip-row';
+          const key = document.createElement('span'); key.className = 'chart-key series-' + (si + 1);
+          const val = document.createElement('strong'); val.textContent = fmtNum(s.v[i]);
+          row.append(key, val);
+          if (d.s.length > 1) { const name = document.createElement('span'); name.textContent = s.n; row.appendChild(name); }
+          tip.appendChild(row);
+        });
+        tip.hidden = false;
+        const px = sx * (r.width / d.w);
+        const left = Math.min(Math.max(px + 12, 0), r.width - tip.offsetWidth);
+        tip.style.left = (px + 12 + tip.offsetWidth > r.width ? px - tip.offsetWidth - 12 : left) + 'px';
+      };
+      const hide = () => { tip.hidden = true; cross.setAttribute('hidden', ''); };
+      hit.addEventListener('pointermove', (e) => show(e.clientX));
+      hit.addEventListener('pointerdown', (e) => show(e.clientX));
+      hit.addEventListener('pointerleave', hide);
+    });
 
     // Auto-refresh pages with in-progress work.
     const auto = $('[data-autorefresh]');

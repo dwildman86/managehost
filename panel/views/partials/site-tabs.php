@@ -1,0 +1,16 @@
+<?php /** @var array $site @var string $active */
+$base = '/sites/' . (int) $site['id'];
+$tabs = [
+    'overview' => [$base, 'globe', 'Overview'],
+    'deploy' => ["{$base}/deploy", 'git', 'Deployments'],
+    'app' => ["{$base}/app", 'layers', 'Application'],
+    'environment' => ["{$base}/environment", 'key', 'Environment'],
+    'metrics' => ["{$base}/metrics", 'chart', 'Metrics'],
+    'logs' => ["{$base}/logs", 'file', 'Logs'],
+];
+?>
+<nav class="site-tabs" aria-label="Site sections">
+  <?php foreach ($tabs as $key => [$href, $ic, $label]): ?>
+    <a href="<?= e($href) ?>"<?= $key === $active ? ' aria-current="page"' : '' ?>><?= icon($ic, 16) ?> <?= e($label) ?></a>
+  <?php endforeach; ?>
+</nav>

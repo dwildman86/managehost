@@ -22,6 +22,31 @@ final class SshKey
     ) {
     }
 
+    /**
+     * Generate an Ed25519 key pair (deploy keys). Returns the OpenSSH private
+     * key (unencrypted, as ssh-keygen writes it) and the public key line.
+     * @return array{private: string, public: string}
+     */
+    public static function generateEd25519(string $comment): array
+    {
+        $kp = sodium_crypto_sign_keypair();
+        $pk = sodium_crypto_sign_publickey($kp);
+        $sk = sodium_crypto_sign_secretkey($kp); // seed || public key, the layout OpenSSH stores
+        $str = static fn (string $v): string => pack('N', strlen($v)) . $v;
+        $pubBlob = $str('ssh-ed25519') . $str($pk);
+        $check = random_bytes(4);
+        $private = $check . $check . $str('ssh-ed25519') . $str($pk) . $str($sk) . $str($comment);
+        for ($i = 1; strlen($private) % 8 !== 0; $i++) {
+            $private .= chr($i);
+        }
+        $body = "openssh-key-v1\0" . $str('none') . $str('none') . $str('') . pack('N', 1) . $str($pubBlob) . $str($private);
+        sodium_memzero($sk);
+        return [
+            'private' => "-----BEGIN OPENSSH PRIVATE KEY-----\n" . chunk_split(base64_encode($body), 70, "\n") . "-----END OPENSSH PRIVATE KEY-----\n",
+            'public' => 'ssh-ed25519 ' . base64_encode($pubBlob) . ' ' . $comment,
+        ];
+    }
+
     public static function parse(string $line): ?self
     {
         $line = trim(str_replace(["\r", "\n"], ' ', $line));

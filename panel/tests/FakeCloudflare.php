@@ -27,6 +27,9 @@ final class FakeCloudflare
     public array $listItems = [];
     /** @var array<string, bool> */
     public array $botFight = [];
+    /** Load balancing objects by kind (monitors, pools, lbs) => id => body. @var array<string, array<string, array<string, mixed>>> */
+    public array $lb = ['monitors' => [], 'pools' => [], 'lbs' => []];
+    public bool $lbEntitled = true;
     /** Phases that reject writes, to simulate plan limits. @var list<string> */
     public array $failPhases = [];
     private mixed $caKey = null;
@@ -95,6 +98,24 @@ final class FakeCloudflare
                 case 'DELETE':
                     unset($this->records[$zone][$id]);
                     return $ok(['id' => $id]);
+            }
+        }
+        if (preg_match('#^/accounts/acct/load_balancers/(monitors|pools)(?:/(\w+))?$#', $path, $m) || preg_match('#^/zones/\w+/(load_balancers)(?:/(\w+))?$#', $path, $m)) {
+            if (!$this->lbEntitled) {
+                return $err(403, 1002, 'Load Balancing is not enabled for this account');
+            }
+            $kind = $m[1] === 'load_balancers' ? 'lbs' : $m[1];
+            $id = $m[2] ?? bin2hex(random_bytes(8));
+            switch ($method) {
+                case 'POST':
+                case 'PUT':
+                    $this->lb[$kind][$id] = ['id' => $id] + $body;
+                    return $ok($this->lb[$kind][$id]);
+                case 'DELETE':
+                    unset($this->lb[$kind][$id]);
+                    return $ok(['id' => $id]);
+                case 'GET':
+                    return isset($this->lb[$kind][$id]) ? $ok($this->lb[$kind][$id]) : $err(404, 1000, 'not found');
             }
         }
         if (preg_match('#^/zones/(\w+)/bot_management$#', $path, $m)) {
