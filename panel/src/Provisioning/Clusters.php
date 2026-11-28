@@ -119,7 +119,10 @@ final class Clusters
     {
         $placements = (new Placements($this->db))->forSite($siteId);
         $hosts = [];
-        if (count($placements) > 1) {
+        // Clustered databases are reached through each server's local endpoint, which connects from
+        // that server's own address, so even a single-server site needs its address allowed.
+        $clustered = (bool) $this->db->scalar("SELECT 1 FROM `databases` d JOIN servers s ON s.id = d.server_id WHERE d.site_id = ? AND s.db_cluster_id IS NOT NULL LIMIT 1", [$siteId]);
+        if (count($placements) > 1 || $clustered) {
             foreach ($placements as $p) {
                 $hosts[] = (string) ($p['private_ip'] ?: Placements::addresses($p)['ipv4']);
             }

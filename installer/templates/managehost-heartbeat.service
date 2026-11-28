@@ -1,0 +1,20 @@
+[Unit]
+Description=ManageHost heartbeat (health, database replication state, lease fencing)
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh heartbeat --interval=5
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

@@ -120,6 +120,23 @@ final class Patching
         if ($this->db->scalar("SELECT 1 FROM patch_runs WHERE status IN ('queued','draining','running','waiting') LIMIT 1")) {
             throw new DeferJob(300, 'another server is being patched; servers are patched one at a time');
         }
+        // A database primary hands its role to its standby first, so patching (and rebooting) costs no database downtime.
+        $cluster = $this->db->first('SELECT * FROM db_clusters WHERE primary_server_id = ?', [$serverId]);
+        if ($cluster !== null) {
+            if (in_array($cluster['status'], ['provisioning', 'switching', 'failing_over'], true)) {
+                throw new DeferJob(20, "waiting for database cluster {$cluster['name']} to settle");
+            }
+            $switched = false;
+            try {
+                (new DbClusters($this->db, $this->jobs, $this->system))->switchover((int) $cluster['id'], $actor);
+                $switched = true;
+            } catch (ProvisioningException $e) {
+                $this->system->log("database cluster {$cluster['name']}: {$e->getMessage()} – patching the primary in place");
+            }
+            if ($switched) {
+                throw new DeferJob(20, "moving the primary database of {$cluster['name']} to its standby first");
+            }
+        }
         $runId = $this->db->insert('patch_runs', [
             'server_id' => $serverId, 'mode' => $mode, 'trigger_type' => $trigger === 'schedule' ? 'schedule' : 'manual',
             'status' => 'draining', 'reboot' => $reboot ? 1 : 0, 'created_by' => $actor, 'started_at' => gmdate('Y-m-d H:i:s'),

@@ -1224,3 +1224,250 @@ test('integration: adding a server to a live site installs and deploys it before
     $db->query('DELETE FROM jobs WHERE id = ?', [$uninstall['id']]);
     $db->query('DELETE FROM site_placements WHERE site_id = ? AND server_id = 2', [$site['id']]);
 });
+
+/** A throwaway MySQL instance (n = 2, 3 …) on port 3305+n, under mysqld_safe so clone can restart it. */
+function itest_mysql(int $n, bool $fresh = false): string
+{
+    $sock = "/run/mysqld{$n}/mysqld.sock";
+    if ($fresh) {
+        itest_mysql_stop($n);
+        exec("rm -rf /srv/mysql{$n}");
+    }
+    if (!is_dir("/srv/mysql{$n}/mysql")) {
+        exec("install -d -o mysql -g mysql /srv/mysql{$n} /run/mysqld{$n} /var/log/mysql{$n}");
+        exec("install -o mysql -g mysql -m 640 /dev/null /var/log/mysql{$n}/error.log");
+        exec("mysqld --initialize-insecure --datadir=/srv/mysql{$n} --user=mysql 2>&1", $o, $code);
+        assert_same(0, $code, implode("\n", $o));
+        file_put_contents("/srv/mysql{$n}.cnf", "[mysqld]\ndatadir=/srv/mysql{$n}\nsocket={$sock}\npid-file=/run/mysqld{$n}/mysqld.pid\nport=" . (3305 + $n)
+            . "\nbind-address=127.0.0.1\nmysqlx=OFF\nserver-id={$n}\nlog-error=/var/log/mysql{$n}/error.log\nuser=mysql\n");
+    }
+    if (!file_exists($sock)) {
+        exec("install -d -o mysql -g mysql /run/mysqld{$n}");
+        exec("nohup mysqld_safe --defaults-file=/srv/mysql{$n}.cnf > /dev/null 2>&1 &");
+        for ($i = 0; $i < 240 && !file_exists($sock); $i++) {
+            usleep(250_000);
+        }
+        usleep(500_000);
+    }
+    assert_true(file_exists($sock), "mysql instance {$n} is running");
+    return $sock;
+}
+
+function itest_mysql_stop(int $n): void
+{
+    // mysqld_safe ignores SIGTERM: remove the supervisor first, then stop mysqld cleanly.
+    exec("pkill -9 -f 'mysqld_safe --defaults-file=/srv/mysql{$n}.cnf'");
+    exec("pkill -f -- '--datadir=/srv/mysql{$n} '");
+    for ($i = 0; $i < 120 && trim((string) shell_exec("pgrep -f -- '--datadir=/srv/mysql{$n} '")) !== ''; $i++) {
+        usleep(250_000);
+    }
+    exec("pkill -9 -f -- '--datadir=/srv/mysql{$n} '");
+    @unlink("/run/mysqld{$n}/mysqld.sock");
+}
+
+function itest_mysql_pdo(int $n): PDO
+{
+    return \ManageHost\Core\Database::connect('', 0, null, 'root', '', "/run/mysqld{$n}/mysqld.sock")->pdo();
+}
+
+/** Agent for server $id (same machine) using MySQL instance $n. */
+function itest_agent_for(int $id, int $n): array
+{
+    $password = "node{$id}-test-password-" . bin2hex(random_bytes(4));
+    (new \ManageHost\Nodes\NodeAccess(Itest::$root, 'managehost_itest'))->apply($id, '127.0.0.1', $password);
+    $db = \ManageHost\Core\Database::connect('127.0.0.1', 3306, "managehost_itest_node_{$id}", "mh_node_{$id}", $password, null, ['ssl_ca' => '/srv/mh-test/keys/control-ca.pem']);
+    $worker = new \ManageHost\Provisioning\Worker($db, new \ManageHost\Services\JobQueue($db), new AptTestSystem(), null, fn () => itest_mysql_pdo($n), $id, false);
+    return [$db, $worker];
+}
+
+function itest_as_node(int $id, int $n, callable $fn): mixed
+{
+    $control = Config::all();
+    Config::set(Config::merge($control, ['node' => ['server_id' => $id, 'role' => 'node'], 'paths' => ['node_key' => "/srv/mh-test/keys/node{$id}.key"], 'provisioner' => ['mysql_socket' => "/run/mysqld{$n}/mysqld.sock"]]));
+    try {
+        return $fn();
+    } finally {
+        Config::set($control);
+    }
+}
+
+/** Control + agents [id => [n, worker]] until idle. */
+function itest_ha_work(array $agents, int $rounds = 200): void
+{
+    for ($round = 0; $round < $rounds; $round++) {
+        Itest::$db->query("UPDATE jobs SET run_after = NULL WHERE status = 'queued'");
+        $did = false;
+        while ($job = Itest::$worker->claim()) {
+            ob_start(); Itest::$worker->process($job); ob_end_clean(); $did = true;
+        }
+        foreach ($agents as $id => [$n, $worker]) {
+            $did = itest_as_node($id, $n, function () use ($worker) {
+                $any = false;
+                while ($job = $worker->claim()) {
+                    ob_start(); $worker->process($job); ob_end_clean(); $any = true;
+                }
+                return $any;
+            }) || $did;
+        }
+        if (!$did) {
+            return;
+        }
+    }
+    throw new TestFailure('jobs did not settle');
+}
+
+function itest_beat(int $id, int $n, \ManageHost\Core\Database $db, ?\ManageHost\Provisioning\Heartbeat &$hb = null): void
+{
+    itest_as_node($id, $n, function () use ($id, $n, $db, &$hb) {
+        $hb ??= new \ManageHost\Provisioning\Heartbeat($db, new \ManageHost\Provisioning\MysqlAdmin(fn () => itest_mysql_pdo($n), new AptTestSystem()), $id, false);
+        $hb->beat();
+    });
+}
+
+function itest_cluster(int $id): array
+{
+    return Itest::$db->first('SELECT * FROM db_clusters WHERE id = ?', [$id]);
+}
+
+test('integration: database clusters replicate, switch over without loss, fail over, fence and rejoin', function () {
+    $db = Itest::$db;
+    itest_mysql(2, true);
+    itest_mysql(3, true);
+    $manager = new \ManageHost\Nodes\NodeManager($db, Itest::$root);
+    Itest::$root->exec('DROP DATABASE IF EXISTS managehost_itest_node_3');
+    Itest::$root->exec("DROP USER IF EXISTS 'mh_node_3'@'127.0.0.1'");
+    $added = $manager->add(['name' => 'db3', 'ipv4' => '192.0.2.30', 'private_ip' => '127.0.0.1', 'db_host' => '127.0.0.1']);
+    $manager->approve($added['server_id'], \ManageHost\Nodes\Sealer::ensureKeyFile('/srv/mh-test/keys/node3.key'));
+    $db->update('servers', ['mysql_port' => 3307], 'id = 2');
+    $db->update('servers', ['mysql_port' => 3308], 'id = 3');
+    [$db2, $w2] = itest_agent_for(2, 2);
+    [$db3, $w3] = itest_agent_for(3, 3);
+    $agents = [2 => [2, $w2], 3 => [3, $w3]];
+    $hb2 = $hb3 = null;
+    $beat = function () use ($db2, $db3, &$hb2, &$hb3) { itest_beat(2, 2, $db2, $hb2); itest_beat(3, 3, $db3, $hb3); };
+    $beat();
+
+    // A site whose first server is web2.
+    $siteId = Itest::sites()->create(Itest::$bob, 'dana-db.test', Itest::$php, false, (int) Itest::$admin['id'], 'api', [2]);
+    itest_ha_work($agents);
+    assert_same('active', $db->scalar('SELECT status FROM sites WHERE id = ?', [$siteId]));
+
+    $clusters = new \ManageHost\Provisioning\DbClusters($db, Itest::$queue, new TestSystem());
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $clusters->validate('bad', 1, 2), 'never the control server');
+    $db->update('servers', ['user_id' => Itest::$alice['id']], 'id = 3');
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $clusters->validate('bad', 2, 3), 'same customer only');
+    $db->update('servers', ['user_id' => null], 'id = 3');
+
+    // Create: GTIDs on, the standby cloned from the primary and replicating over TLS.
+    Itest::$queue->dispatch('db.cluster_action', ['action' => 'create', 'name' => 'dana', 'primary' => 2, 'replica' => 3], 1);
+    itest_ha_work($agents);
+    $cid = (int) $db->scalar("SELECT id FROM db_clusters WHERE name = 'dana'");
+    $c = itest_cluster($cid);
+    assert_same('healthy', $c['status'], (string) $c['status_message'] . ' ' . (string) $db->scalar("SELECT log FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 1"));
+    assert_same(['primary', 'replica'], [$db->scalar('SELECT db_role FROM servers WHERE id = 2'), $db->scalar('SELECT db_role FROM servers WHERE id = 3')]);
+    assert_true(!str_contains((string) $db->scalar("SELECT payload FROM jobs WHERE type = 'mysql.clone_from' ORDER BY id DESC LIMIT 1"), (string) $c['repl_password_sealed']), 'payload scrubbed');
+    $beat();
+    $s3 = $db->first('SELECT * FROM servers WHERE id = 3');
+    assert_same(['Yes', 'Yes', 1, 0], [$s3['db_replica_io'], $s3['db_replica_sql'], (int) $s3['db_read_only'], (int) $s3['db_lag_seconds']], (string) $s3['db_last_error']);
+    assert_same('1', (string) itest_mysql_pdo(3)->query('SELECT @@super_read_only')->fetchColumn());
+
+    // A database for the site lands on the primary, replicates, and is reached through the local endpoint.
+    [, $name, $user, $password] = (new \ManageHost\Services\DatabaseService($db, Itest::$queue))->create(Itest::$bob, 'orders', $siteId, (int) Itest::$admin['id']);
+    itest_ha_work($agents);
+    assert_same(2, (int) $db->scalar('SELECT server_id FROM `databases` WHERE name = ?', [$name]));
+    $port = 13300 + $cid;
+    $env = $db->first("SELECT GROUP_CONCAT(CONCAT(name, '=', value) ORDER BY name) AS e FROM site_env WHERE site_id = ? AND name IN ('DB_HOST','DB_PORT')", [$siteId])['e'];
+    assert_same("DB_HOST=127.0.0.1,DB_PORT={$port}", $env);
+    $home = '/srv/mh-test/sites/' . $db->scalar('SELECT system_user FROM sites WHERE id = ?', [$siteId]);
+    assert_true(str_contains((string) file_get_contents("{$home}/shared/.env"), "DB_PORT=\"{$port}\""));
+    $cfg = (string) file_get_contents('/etc/managehost-dbproxy/haproxy.cfg');
+    assert_true(str_contains($cfg, "bind 127.0.0.1:{$port}") && str_contains($cfg, 'server primary 127.0.0.1:3307'), $cfg);
+    usleep(1_500_000);
+    $viaProxy = fn () => new PDO("mysql:host=127.0.0.1;port={$port};dbname={$name}", $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $app = $viaProxy();
+    $app->exec('CREATE TABLE orders (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(50))');
+    $app->exec("INSERT INTO orders (note) VALUES ('first')");
+    assert_same('3307', (string) $app->query('SELECT @@port')->fetchColumn(), 'endpoint reaches the primary');
+    usleep(500_000);
+    assert_same(['first'], itest_mysql_pdo(3)->query("SELECT note FROM `{$name}`.orders")->fetchAll(PDO::FETCH_COLUMN), 'replicated to the standby');
+
+    // Planned switchover: no transaction lost, endpoint follows, old primary becomes the standby.
+    $beat();
+    Itest::$queue->dispatch('db.cluster_action', ['action' => 'switchover', 'cluster_id' => $cid], 1);
+    itest_ha_work($agents);
+    $c = itest_cluster($cid);
+    assert_same(['healthy', 3], [$c['status'], (int) $c['primary_server_id']], (string) $c['status_message']);
+    assert_same(3, (int) $db->scalar('SELECT server_id FROM `databases` WHERE name = ?', [$name]));
+    assert_true(str_contains((string) file_get_contents('/etc/managehost-dbproxy/haproxy.cfg'), 'server primary 127.0.0.1:3308'));
+    usleep(1_500_000);
+    $app = $viaProxy();
+    assert_same('3308', (string) $app->query('SELECT @@port')->fetchColumn());
+    $app->exec("INSERT INTO orders (note) VALUES ('after switchover')");
+    usleep(500_000);
+    assert_same(['first', 'after switchover'], itest_mysql_pdo(2)->query("SELECT note FROM `{$name}`.orders ORDER BY id")->fetchAll(PDO::FETCH_COLUMN), 'old primary follows the new one');
+    assert_same('1', (string) itest_mysql_pdo(2)->query('SELECT @@super_read_only')->fetchColumn());
+
+    // Unplanned: the primary (db3) dies. After the delay, the standby is promoted automatically.
+    $beat();
+    itest_mysql_stop(3);
+    itest_beat(3, 3, $db3, $hb3);
+    assert_same(0, (int) $db->scalar('SELECT db_healthy FROM servers WHERE id = 3'));
+    itest_beat(2, 2, $db2, $hb2);
+    $clusters->monitor();
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'db.cluster_step' AND status = 'queued'"), 'waits for the failover delay');
+    $db->update('servers', ['db_unhealthy_since' => gmdate('Y-m-d H:i:s', time() - 120)], 'id = 3');
+    $clusters->monitor();
+    itest_ha_work($agents);
+    $c = itest_cluster($cid);
+    assert_same(2, (int) $c['primary_server_id'], (string) $c['status_message']);
+    assert_same('failed', $db->scalar('SELECT db_role FROM servers WHERE id = 3'));
+    assert_true(str_contains((string) file_get_contents('/etc/managehost-dbproxy/haproxy.cfg'), 'server primary 127.0.0.1:3307'));
+    usleep(1_500_000);
+    $app = $viaProxy();
+    $app->exec("INSERT INTO orders (note) VALUES ('after failover')");
+    assert_same('0', (string) itest_mysql_pdo(2)->query('SELECT @@super_read_only')->fetchColumn(), 'promoted standby accepts writes');
+    assert_true((bool) $db->scalar("SELECT 1 FROM db_cluster_events WHERE cluster_id = ? AND kind = 'failover'", [$cid]));
+
+    // The old primary comes back writable: its heartbeat fences it, then it rejoins with a fresh copy.
+    itest_mysql(3);
+    itest_as_node(3, 3, fn () => itest_mysql_pdo(3)->exec('SET PERSIST super_read_only = OFF, PERSIST read_only = OFF'));
+    itest_beat(3, 3, $db3, $hb3);
+    assert_same('1', (string) itest_mysql_pdo(3)->query('SELECT @@super_read_only')->fetchColumn(), 'a failed primary never takes writes again');
+    itest_beat(2, 2, $db2, $hb2);
+    $clusters->monitor();
+    itest_ha_work($agents);
+    $beat();
+    assert_same('replica', $db->scalar('SELECT db_role FROM servers WHERE id = 3'));
+    usleep(500_000);
+    assert_same(['first', 'after switchover', 'after failover'], itest_mysql_pdo(3)->query("SELECT note FROM `{$name}`.orders ORDER BY id")->fetchAll(PDO::FETCH_COLUMN), 'rejoined standby has everything');
+    $clusters->monitor();
+    assert_same('healthy', itest_cluster($cid)['status'], (string) itest_cluster($cid)['status_message']);
+
+    // Lease: a primary that can't report in fences itself, and lifts the fence when it can again.
+    itest_as_node(2, 2, function () use ($hb2) {
+        $hb2->setLastOk(time() - 100);
+        assert_true($hb2->leaseCheck(), 'fenced after half the failover delay');
+    });
+    assert_same('1', (string) itest_mysql_pdo(2)->query('SELECT @@super_read_only')->fetchColumn());
+    itest_beat(2, 2, $db2, $hb2);
+    assert_same('0', (string) itest_mysql_pdo(2)->query('SELECT @@super_read_only')->fetchColumn(), 'still the primary: fence lifted');
+
+    // Patching the primary moves the database to the standby first.
+    $beat();
+    $patching = new \ManageHost\Provisioning\Patching($db, Itest::$queue, new AptTestSystem());
+    assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => $patching->planRolling(2, 'security', 'manual', 1));
+    assert_same('switching', itest_cluster($cid)['status']);
+    itest_ha_work($agents);
+    assert_same(3, (int) itest_cluster($cid)['primary_server_id']);
+
+    // Dissolve: the standby stops replicating and the site connects to the primary directly.
+    Itest::$queue->dispatch('db.cluster_action', ['action' => 'remove', 'cluster_id' => $cid], 1);
+    itest_ha_work($agents);
+    assert_same(null, $db->first('SELECT id FROM db_clusters WHERE id = ?', [$cid]));
+    assert_same(['standalone', 'standalone'], [$db->scalar('SELECT db_role FROM servers WHERE id = 2'), $db->scalar('SELECT db_role FROM servers WHERE id = 3')]);
+    assert_same('3308', $db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'DB_PORT'", [$siteId]));
+    assert_true(!is_file('/etc/managehost-dbproxy/haproxy.cfg'), 'endpoints removed');
+    assert_same(false, itest_mysql_pdo(2)->query('SHOW REPLICA STATUS')->fetch(), 'no longer replicating');
+    itest_mysql_stop(2);
+    itest_mysql_stop(3);
+});

@@ -125,7 +125,7 @@ flock -n 9 || die "a backup is running right now; try again when it finishes"
 step "Snapshotting the current installation"
 SNAP="/var/backups/managehost/updates/$(date -u +%Y%m%d-%H%M%S)-v${OLD_VERSION}-to-v${NEW_VERSION}"
 install -d -m 0700 "${SNAP}"
-mysqldump --single-transaction --add-drop-database --routines --databases "${DB_NAME}" | gzip > "${SNAP}/panel-db.sql.gz"
+mysqldump --single-transaction --set-gtid-purged=OFF --add-drop-database --routines --databases "${DB_NAME}" | gzip > "${SNAP}/panel-db.sql.gz"
 tar -czf "${SNAP}/code.tar.gz" -C "${INSTALL_DIR}" .
 mapfile -t MANAGED < <(managed_paths)
 existing=()
@@ -152,6 +152,7 @@ rollback() {
     tar -xzf "${SNAP}/system.tar.gz" -C / && ok "system configuration restored"
     reload_services > /dev/null 2>&1
     svc start managehost-worker > /dev/null 2>&1
+    svc start managehost-agent > /dev/null 2>&1 || true
     rm -f "${MH_STATE}/maintenance"
     "${INSTALLED_MH[@]}" audit panel.update_failed "v${OLD_VERSION} -> v${NEW_VERSION}: ${reason}" > /dev/null 2>&1
     echo
@@ -171,6 +172,7 @@ printf '{"since":"%s","from":"%s","to":"%s"}\n' "$(date -u +%FT%TZ)" "${OLD_VERS
 chmod 0644 "${MH_STATE}/maintenance"
 ok "panel in maintenance mode (hosted sites are not affected)"
 svc stop managehost-worker
+svc stop managehost-agent > /dev/null 2>&1 || true
 ok "worker stopped (any running job was allowed to finish)"
 
 deploy_code "${REPO_DIR}/panel" "${INSTALL_DIR}"
@@ -188,6 +190,7 @@ if [[ "$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null)" != "node" ]]; t
 fi
 reload_services
 svc start managehost-worker
+[[ -f /etc/systemd/system/managehost-agent.service ]] && svc start managehost-agent
 ok "services reloaded, worker started"
 
 # ------------------------------------------------------------------- health

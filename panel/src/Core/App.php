@@ -105,6 +105,11 @@ final class App
         $r->post('/users/{id}', [Controllers\UserController::class, 'update'], $admin);
 
         $r->get('/servers', [Controllers\ServerController::class, 'index'], $admin);
+        $r->get('/db-clusters', [Controllers\DbClusterController::class, 'index'], $admin);
+        $r->post('/db-clusters', [Controllers\DbClusterController::class, 'store'], $admin);
+        $r->get('/db-clusters/{id}', [Controllers\DbClusterController::class, 'show'], $admin);
+        $r->post('/db-clusters/{id}/action', [Controllers\DbClusterController::class, 'action'], $admin);
+        $r->post('/db-clusters/{id}/settings', [Controllers\DbClusterController::class, 'settings'], $admin);
         $r->get('/servers/new', [Controllers\ServerController::class, 'create'], $admin);
         $r->post('/servers/patch-all', [Controllers\ServerController::class, 'patchAll'], $admin);
         $r->get('/servers/{id}', [Controllers\ServerController::class, 'show'], $admin);

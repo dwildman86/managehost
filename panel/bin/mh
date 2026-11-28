@@ -7,7 +7,8 @@ declare(strict_types=1);
  *
  *   mh migrate                         Apply database migrations
  *   mh create-admin --email= --name=   Create an administrator (prints a generated password)
- *   mh worker [--once]                 Run the provisioning worker (root)
+ *   mh worker [--once] [--scope=all|control|node]   Run the provisioning worker (root)
+ *   mh heartbeat [--interval=5]        Report health and database state; database lease fencing (root)
  *   mh panel-ssl                       Issue the panel's Origin CA cert + DNS record and write its vhost (root)
  *   mh cloudflare-ips                  Refresh Cloudflare IP ranges for nginx real_ip and the firewall (root)
  *   mh check                           Check config, database and the Cloudflare token
@@ -273,7 +274,42 @@ try {
             if (Placements::isControl() && is_file(Sealer::vaultKeyPath()) === false) {
                 (new NodeManager($db))->ensureLocalKeys();
             }
-            (new Worker($db, new JobQueue($db), $system))->run(isset($opts['once']));
+            $worker = new Worker($db, new JobQueue($db), $system);
+            // On the control server, `--scope=control` and `--scope=node` run as two services so
+            // control-plane work (failovers, DNS) never waits behind a long build on this server.
+            $worker->setScope((string) ($opts['scope'] ?? 'all'));
+            $worker->run(isset($opts['once']));
+            break;
+
+        case 'heartbeat':
+            requireRoot();
+            requireConfig();
+            $db = Database::connection();
+            $system = new System();
+            $interval = max(2, (int) ($opts['interval'] ?? 5));
+            $worker = new Worker($db, new JobQueue($db), $system);
+            $beat = new \ManageHost\Provisioning\Heartbeat($db, $worker->mysqlAdmin(), Placements::localServerId(), Placements::isControl(), $system);
+            $clusters = Placements::isControl() ? new \ManageHost\Provisioning\DbClusters($db, new JobQueue($db), $system) : null;
+            $stop = false;
+            if (function_exists('pcntl_async_signals')) {
+                pcntl_async_signals(true);
+                pcntl_signal(SIGTERM, function () use (&$stop) { $stop = true; });
+                pcntl_signal(SIGINT, function () use (&$stop) { $stop = true; });
+            }
+            do {
+                $beat->beat();
+                if ($clusters !== null) {
+                    try {
+                        $clusters->monitor();
+                    } catch (Throwable $e) {
+                        fwrite(STDERR, "monitor: {$e->getMessage()}\n");
+                    }
+                }
+                if (isset($opts['once'])) {
+                    break;
+                }
+                sleep($interval);
+            } while (!$stop);
             break;
 
         case 'panel-ssl':

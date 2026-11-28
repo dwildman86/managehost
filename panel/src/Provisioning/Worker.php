@@ -7,6 +7,7 @@ use ManageHost\Cloudflare\Client;
 use ManageHost\Cloudflare\CloudflareException;
 use ManageHost\Core\Config;
 use ManageHost\Core\Database;
+use ManageHost\Nodes\Sealer;
 use ManageHost\Services\JobQueue;
 use ManageHost\Services\Placements;
 use PDO;
@@ -25,28 +26,36 @@ final class Worker
     public const CONTROL_JOBS = [
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
-        'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish',
+        'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action',
     ];
 
     private bool $stop = false;
     private int $lastMaintenance = 0;
     private int $lastHeartbeat = 0;
-    private ?PDO $mysql;
+    private PDO|\Closure|null $mysql;
     private readonly int $serverId;
     private readonly bool $control;
+    private ?Heartbeat $heartbeat = null;
+    /** 'all' | 'control' (control-plane jobs only) | 'node' (this server's own jobs only) */
+    private string $scope = 'all';
 
     public function __construct(
         private readonly Database $db,
         private readonly JobQueue $queue,
         private readonly System $system,
         private ?Client $cloudflare = null,
-        ?PDO $mysql = null,
+        PDO|\Closure|null $mysql = null,
         ?int $serverId = null,
         ?bool $control = null,
     ) {
         $this->mysql = $mysql;
         $this->serverId = $serverId ?? Placements::localServerId();
         $this->control = $control ?? Placements::isControl();
+    }
+
+    public function setScope(string $scope): void
+    {
+        $this->scope = in_array($scope, ['all', 'control', 'node'], true) ? $scope : 'all';
     }
 
     public function serverId(): int
@@ -86,10 +95,11 @@ final class Worker
     /** @return array<string, mixed>|null */
     public function claim(): ?array
     {
-        if ($this->control) {
+        $control = $this->control && $this->scope !== 'node';
+        if ($control) {
             $this->queue->releaseBarriers();
         }
-        return $this->queue->claim($this->serverId, $this->control);
+        return $this->queue->claim($this->serverId, $control, $this->scope !== 'control');
     }
 
     /** @param array<string, mixed> $job */
@@ -238,6 +248,63 @@ final class Worker
             case 'server.patch_check':
                 (new Patching($this->db, $this->queue, $this->system))->check();
                 break;
+            case 'db.cluster_step':
+                (new DbClusters($this->db, $this->queue, $this->system))->step((int) $payload['cluster_id'], (string) $payload['step'], $payload, $actor);
+                break;
+            case 'db.cluster_action':
+                $clusters = new DbClusters($this->db, $this->queue, $this->system);
+                match ((string) $payload['action']) {
+                    'create' => $clusters->create((string) $payload['name'], (int) $payload['primary'], (int) $payload['replica'], $actor),
+                    'switchover' => $clusters->switchover((int) $payload['cluster_id'], $actor),
+                    'failover' => $clusters->failover((int) $payload['cluster_id'], 'requested by an administrator', $actor),
+                    'rejoin' => $clusters->rejoin((int) $payload['cluster_id'], (int) $payload['server_id'], $actor),
+                    'remove' => $clusters->remove((int) $payload['cluster_id'], $actor),
+                    default => throw new ProvisioningException('Unknown cluster action'),
+                };
+                break;
+            case 'db.cluster_sync':
+                (new DbClusters($this->db, $this->queue, $this->system))->syncAccess($actor);
+                break;
+            case 'mysql.prepare_primary':
+                $m = $this->mysqlAdmin();
+                $m->ensureGtid($this->serverId);
+                $m->ensureClonePlugin();
+                $peers = array_map('strval', (array) $payload['peers']);
+                $m->replicationUser($peers, Sealer::fromNode((string) $payload['password']));
+                $this->firewallMysql($peers);
+                break;
+            case 'mysql.clone_from':
+                $m = $this->mysqlAdmin();
+                if (empty($payload['force']) && ($own = $m->userDatabases()) !== []) {
+                    throw new ProvisioningException('This server already holds databases (' . implode(', ', array_slice($own, 0, 5)) . '); a standby is replaced by a copy of the primary');
+                }
+                $m->ensureGtid($this->serverId);
+                $m->cloneFrom((string) $payload['source_ip'], (int) $payload['source_port'], Sealer::fromNode((string) $payload['password']), $this->serverId);
+                $this->db->update('servers', ['db_fenced' => 0], 'id = ?', [$this->serverId]);
+                break;
+            case 'mysql.fence':
+                $gtid = $this->mysqlAdmin()->fence();
+                $this->db->update('servers', ['db_gtid_executed' => $gtid, 'db_read_only' => 1, 'db_fenced' => 1], 'id = ?', [$this->serverId]);
+                break;
+            case 'mysql.promote':
+                $m = $this->mysqlAdmin();
+                $gtid = $m->promote(isset($payload['wait_gtid']) ? (string) $payload['wait_gtid'] : null);
+                $m->replicationUser(array_map('strval', (array) $payload['peers']), Sealer::fromNode((string) $payload['password']));
+                $this->firewallMysql(array_map('strval', (array) $payload['peers']));
+                $this->db->update('servers', ['db_gtid_executed' => $gtid, 'db_read_only' => 0, 'db_fenced' => 0, 'db_replica_io' => null, 'db_replica_sql' => null, 'db_lag_seconds' => null], 'id = ?', [$this->serverId]);
+                break;
+            case 'mysql.follow':
+                $this->mysqlAdmin()->follow((string) $payload['source_ip'], (int) $payload['source_port'], Sealer::fromNode((string) $payload['password']));
+                break;
+            case 'mysql.leave':
+                $this->mysqlAdmin()->leave();
+                break;
+            case 'mysql.firewall':
+                $this->firewallMysql(array_map('strval', (array) ($payload['allow'] ?? [])));
+                break;
+            case 'server.dbproxy':
+                (new DbProxy($this->system))->apply(array_values((array) ($payload['frontends'] ?? [])));
+                break;
             case 'site.log_tail':
                 $this->queue->setOutput((int) $job['id'], (new LogReader($this->system))->tail($site, (string) $payload['file'], (int) ($payload['lines'] ?? 200), (string) ($payload['filter'] ?? ''), $this->node()));
                 break;
@@ -267,6 +334,19 @@ final class Worker
         }
     }
 
+    /** @param list<string> $ips */
+    private function firewallMysql(array $ips): void
+    {
+        if (!is_executable('/usr/sbin/ufw')) {
+            return;
+        }
+        foreach ($ips as $ip) {
+            if (filter_var($ip, FILTER_VALIDATE_IP)) {
+                $this->system->run(['/usr/sbin/ufw', 'allow', 'proto', 'tcp', 'from', $ip, 'to', 'any', 'port', '3306', 'comment', 'managehost database cluster'], false);
+            }
+        }
+    }
+
     private function scrubSecrets(int $id, string $type): void
     {
         $this->queue->scrub($id, ['password', 'hash', 'certificate', 'deploy_key', 'env', 'htpasswd', 'redis']);
@@ -274,31 +354,38 @@ final class Worker
 
     // ------------------------------------------------------------ housekeeping
 
-    /** Report this server's health; the control plane also notices silent nodes. */
+    /** Report this server's health and database state (also run by `mh heartbeat` every few seconds). */
     public function heartbeat(bool $force = false): void
     {
         if (!$force && time() - $this->lastHeartbeat < 60) {
             return;
         }
         $this->lastHeartbeat = time();
-        try {
-            $stats = Health::snapshot();
-            $this->db->update('servers', $stats + [
-                'status' => 'active',
-                'agent_version' => MH_VERSION,
-                'last_seen_at' => gmdate('Y-m-d H:i:s'),
-            ], 'id = ? AND status <> ?', [$this->serverId, 'retired']);
-            $this->db->query(
-                'INSERT INTO server_metrics (server_id, minute, load1, cpu_pct, mem_used_mb, disk_used_gb) VALUES (?, ?, ?, ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE load1 = VALUES(load1), cpu_pct = VALUES(cpu_pct), mem_used_mb = VALUES(mem_used_mb), disk_used_gb = VALUES(disk_used_gb)',
-                [$this->serverId, gmdate('Y-m-d H:i:00'), $stats['load1'], Health::cpuPercent(), $stats['mem_used_mb'], $stats['disk_used_gb']],
-            );
-            if ($this->control) {
-                $this->db->query("UPDATE servers SET status = 'offline' WHERE status = 'active' AND last_seen_at < UTC_TIMESTAMP() - INTERVAL 5 MINUTE");
-            }
-        } catch (\Throwable $e) {
-            fwrite(STDERR, "heartbeat: {$e->getMessage()}\n");
+        $this->heartbeat ??= new Heartbeat($this->db, $this->mysqlAdmin(), $this->serverId, $this->control, $this->system);
+        $this->heartbeat->beat();
+    }
+
+    public function mysqlAdmin(): MysqlAdmin
+    {
+        return new MysqlAdmin(fn (): PDO => $this->mysqlPdo(true), $this->system);
+    }
+
+    private function mysqlPdo(bool $fresh = false): PDO
+    {
+        if ($this->mysql instanceof \Closure) {
+            return ($this->mysql)();
         }
+        if ($this->mysql === null || $fresh) {
+            $socket = (string) Config::get('provisioner.mysql_socket', '/var/run/mysqld/mysqld.sock');
+            $user = (string) Config::get('provisioner.mysql_user', 'root');
+            $password = (string) Config::get('provisioner.mysql_password', '');
+            $pdo = Database::connect('', 0, null, $user, $password, $socket)->pdo();
+            if ($fresh) {
+                return $pdo;
+            }
+            $this->mysql = $pdo;
+        }
+        return $this->mysql;
     }
 
     /** Periodic work: expire IP bans (control), metrics and patch schedules. */
@@ -362,12 +449,6 @@ final class Worker
 
     private function databases(): DatabaseProvisioner
     {
-        if ($this->mysql === null) {
-            $socket = (string) Config::get('provisioner.mysql_socket', '/var/run/mysqld/mysqld.sock');
-            $user = (string) Config::get('provisioner.mysql_user', 'root');
-            $password = (string) Config::get('provisioner.mysql_password', '');
-            $this->mysql = Database::connect('', 0, null, $user, $password, $socket)->pdo();
-        }
-        return new DatabaseProvisioner($this->db, $this->mysql, $this->system);
+        return new DatabaseProvisioner($this->db, $this->mysqlPdo(), $this->system);
     }
 }
