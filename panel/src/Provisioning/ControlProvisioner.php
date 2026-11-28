@@ -99,6 +99,20 @@ final class ControlProvisioner
     }
 
     /**
+     * Install the site on one more server: a fresh certificate goes to every
+     * server (full install on the new one), then the old one is revoked.
+     * @param list<array<string, mixed>> $then
+     */
+    public function extendToServer(int $siteId, int $serverId, ?int $actor, array $then): void
+    {
+        $site = $this->load($siteId);
+        $old = $site['cf_cert_id'];
+        $material = $this->issueCertificate($site);
+        $revoke = $old ? [['type' => 'certificate.revoke', 'payload' => ['cert_id' => $old], 'site_id' => $siteId]] : [];
+        $this->fanOutCertificate($siteId, $material, 'site.install_certificate', $actor, [...$revoke, ...$then], [$serverId => 'site.install']);
+    }
+
+    /**
      * Point DNS at the nodes serving the site: a Cloudflare load balancer when
      * the site has several placements, otherwise proxied A/AAAA records.
      */
@@ -183,7 +197,7 @@ final class ControlProvisioner
      * @param array{certificate: string, private_key: string} $m
      * @param list<array<string, mixed>> $then
      */
-    private function fanOutCertificate(int $siteId, array $m, string $type, ?int $actor, array $then): void
+    private function fanOutCertificate(int $siteId, array $m, string $type, ?int $actor, array $then, array $typeFor = []): void
     {
         $children = [];
         $bundle = json_encode(['certificate' => $m['certificate'], 'private_key' => $m['private_key']], JSON_THROW_ON_ERROR);
@@ -191,7 +205,7 @@ final class ControlProvisioner
             if (!$p['public_key']) {
                 throw new ProvisioningException("Node {$p['server_name']} has not registered its key yet");
             }
-            $children[] = ['type' => $type, 'payload' => ['site_id' => $siteId, 'certificate' => Sealer::seal($bundle, $p['public_key'])], 'server_id' => (int) $p['server_id'], 'site_id' => $siteId];
+            $children[] = ['type' => $typeFor[(int) $p['server_id']] ?? $type, 'payload' => ['site_id' => $siteId, 'certificate' => Sealer::seal($bundle, $p['public_key'])], 'server_id' => (int) $p['server_id'], 'site_id' => $siteId];
         }
         $this->jobs->fanOut($children, $then, $actor);
     }

@@ -1,4 +1,4 @@
-<?php /** @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
+<?php /** @var array $placements @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
 $isAdmin = $user['role'] === 'admin';
 ?>
 <section class="site-head card">
@@ -151,6 +151,39 @@ $isAdmin = $user['role'] === 'admin';
   </form>
 </section>
 </div>
+
+<?php if ($isAdmin || count($placements) > 1): ?>
+<section class="card" id="servers">
+  <header class="card-head"><h3><?= icon('server') ?> Servers</h3><?= count($placements) > 1 ? '<span class="chip chip-ok">Highly available</span>' : '' ?></header>
+  <ul class="list">
+    <?php foreach ($placements as $i => $p): ?>
+      <li class="list-row"><span class="grow"><?= $isAdmin ? '<a class="link" href="/servers/' . (int) $p['server_id'] . '">' . e($p['server_name']) . '</a>' : e($p['server_name']) ?>
+        <small class="muted"><?= $i === 0 ? 'first server: databases, Redis, scheduler' : 'web and workers' ?><?= $p['release_id'] ? ' · release ' . e($p['release_id']) : '' ?></small></span>
+        <?php if ($p['status'] === 'removing'): ?><?= status_badge('deleting', 'Removing') ?>
+        <?php elseif (!(int) $p['in_rotation']): ?><?= status_badge('pending', $p['rotation_hold'] === 'joining' ? 'Joining' : ($p['rotation_hold'] === 'patching' ? 'Patching' : 'Out of rotation')) ?>
+        <?php else: ?><?= status_badge($p['status']) ?><?php endif; ?>
+        <?php if ($isAdmin && $i > 0 && $p['status'] !== 'removing'): ?>
+          <form method="post" action="/sites/<?= (int) $site['id'] ?>/servers/<?= (int) $p['server_id'] ?>/remove" data-confirm="Take <?= e($site['domain']) ?> off <?= e($p['server_name']) ?>? Traffic moves to the other servers first."><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove server"><?= icon('trash', 16) ?></button></form>
+        <?php endif; ?>
+      </li>
+    <?php endforeach; ?>
+  </ul>
+  <?php if ($isAdmin): ?>
+    <?php if (!$candidateServers): ?>
+      <p class="hint">Add servers on the <a class="link" href="/servers">Servers</a> page to serve this site from several machines.</p>
+    <?php elseif (!$site['current_release']): ?>
+      <p class="hint">To serve this site from several servers, connect a repository and deploy it once: every server then runs the same release.</p>
+    <?php else: ?>
+      <form method="post" action="/sites/<?= (int) $site['id'] ?>/servers" class="inline-form mt">
+        <?= csrf_field() ?>
+        <select name="server_id"><?php foreach ($candidateServers as $c): ?><option value="<?= (int) $c['id'] ?>"><?= e($c['name']) ?></option><?php endforeach; ?></select>
+        <button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>><?= icon('plus', 15) ?> Add server</button>
+      </form>
+      <p class="hint">The site is installed and deployed on the new server before it receives traffic. With several servers, connect to databases with <code>DB_HOST</code> set to the first server's private address.</p>
+    <?php endif; ?>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
 
 <section class="card" id="backups">
   <header class="card-head"><h3><?= icon('cloud') ?> Backups</h3>

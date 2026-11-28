@@ -1,0 +1,158 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Controllers;
+
+use ManageHost\Core\Access;
+use ManageHost\Core\Auth;
+use ManageHost\Core\HttpException;
+use ManageHost\Core\Request;
+use ManageHost\Core\Response;
+use ManageHost\Core\ValidationException;
+use ManageHost\Nodes\NodeManager;
+use ManageHost\Services\MetricsService;
+
+/** Servers: dedicated and high-availability nodes, their health and patching (administrators). */
+final class ServerController extends Controller
+{
+    public function index(Request $request): Response
+    {
+        return $this->view('servers/index', [
+            'title' => 'Servers',
+            'servers' => $this->db()->all(
+                "SELECT s.*, COALESCE(u.company, u.name) AS customer,
+                        (SELECT COUNT(*) FROM site_placements p WHERE p.server_id = s.id AND p.status <> 'removing') AS sites
+                   FROM servers s LEFT JOIN users u ON u.id = s.user_id WHERE s.status <> 'retired' ORDER BY s.id",
+            ),
+            'patching' => $this->db()->first("SELECT r.*, s.name FROM patch_runs r JOIN servers s ON s.id = r.server_id WHERE r.status IN ('queued','draining','running','waiting') ORDER BY r.id DESC LIMIT 1"),
+        ]);
+    }
+
+    public function show(Request $request): Response
+    {
+        $server = $this->server($request);
+        $range = array_key_exists($request->string('range'), MetricsService::RANGES) ? $request->string('range') : '24h';
+        return $this->view('servers/show', [
+            'title' => $server['name'],
+            'server' => $server,
+            'range' => $range,
+            'm' => (new MetricsService($this->db()))->server((int) $server['id'], $range),
+            'sites' => $this->db()->all(
+                "SELECT st.id, st.domain, st.status, p.status AS placement_status, p.in_rotation, p.rotation_hold, p.release_id,
+                        (SELECT COUNT(*) FROM site_placements p2 WHERE p2.site_id = st.id AND p2.status <> 'removing') AS servers
+                   FROM site_placements p JOIN sites st ON st.id = p.site_id WHERE p.server_id = ? ORDER BY st.domain",
+                [$server['id']],
+            ),
+            'runs' => $this->db()->all('SELECT r.*, u.name AS user_name FROM patch_runs r LEFT JOIN users u ON u.id = r.created_by WHERE r.server_id = ? ORDER BY r.id DESC LIMIT 10', [$server['id']]),
+            'customers' => $this->db()->all("SELECT id, name, company FROM users WHERE role = 'customer' AND is_active = 1 ORDER BY COALESCE(company, name)"),
+            'busy' => (bool) $this->db()->scalar("SELECT 1 FROM patch_runs WHERE status IN ('queued','draining','running','waiting') LIMIT 1")
+                || (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE type IN ('server.patch_rolling','server.patch','server.patch_check','server.patch_finish') AND status IN ('queued','running') AND (server_id = ? OR server_id IS NULL) LIMIT 1", [$server['id']]),
+        ]);
+    }
+
+    public function settings(Request $request): Response
+    {
+        $server = $this->server($request);
+        $mode = $request->string('auto_patch');
+        $day = $request->int('patch_day', -1);
+        $hour = $request->int('patch_hour', -1);
+        $errors = [];
+        if (!in_array($mode, ['off', 'security', 'all'], true)) {
+            $errors['auto_patch'] = 'Choose a policy.';
+        }
+        if ($day < 0 || $day > 6) {
+            $errors['patch_day'] = 'Choose a day.';
+        }
+        if ($hour < 0 || $hour > 23) {
+            $errors['patch_hour'] = 'Choose an hour.';
+        }
+        $userId = $request->int('user_id') ?: null;
+        if ($userId !== null && !$this->db()->scalar("SELECT 1 FROM users WHERE id = ? AND role = 'customer'", [$userId])) {
+            $errors['user_id'] = 'Unknown customer.';
+        }
+        if ($server['role'] === 'control' && $userId !== null) {
+            $errors['user_id'] = 'The control server is shared by design.';
+        }
+        if ($errors) {
+            throw new ValidationException($errors);
+        }
+        $this->db()->update('servers', ['auto_patch' => $mode, 'patch_day' => $day, 'patch_hour' => $hour, 'auto_reboot' => $request->bool('auto_reboot') ? 1 : 0, 'user_id' => $userId], 'id = ?', [$server['id']]);
+        Auth::audit('server.settings', "{$server['name']} patch={$mode} day={$day} hour={$hour}" . ($userId ? " dedicated={$userId}" : ''));
+        return $this->redirect("/servers/{$server['id']}", 'Saved.');
+    }
+
+    public function check(Request $request): Response
+    {
+        $server = $this->server($request);
+        $this->jobs()->dispatch('server.patch_check', [], Auth::id(), null, null, (int) $server['id']);
+        return $this->redirect("/servers/{$server['id']}", 'Checking for updates…');
+    }
+
+    public function patch(Request $request): Response
+    {
+        $server = $this->server($request);
+        $mode = $request->string('mode') === 'all' ? 'all' : 'security';
+        $this->jobs()->dispatch('server.patch_rolling', ['server_id' => (int) $server['id'], 'mode' => $mode, 'trigger' => 'manual', 'reboot' => $request->bool('reboot'), 'queue' => []], Auth::id());
+        Auth::audit('server.patch', "{$server['name']} {$mode}");
+        return $this->redirect("/servers/{$server['id']}", "Patching {$server['name']}. Highly available sites move to their other servers first.");
+    }
+
+    public function patchAll(Request $request): Response
+    {
+        $ids = array_map('intval', array_column($this->db()->all("SELECT id FROM servers WHERE status = 'active' ORDER BY role = 'control', id"), 'id'));
+        if ($ids === []) {
+            return $this->redirect('/servers');
+        }
+        $mode = $request->string('mode') === 'all' ? 'all' : 'security';
+        $first = array_shift($ids);
+        $this->jobs()->dispatch('server.patch_rolling', ['server_id' => $first, 'mode' => $mode, 'trigger' => 'manual', 'reboot' => $request->bool('reboot'), 'queue' => $ids], Auth::id());
+        Auth::audit('server.patch_all', $mode);
+        return $this->redirect('/servers', 'Rolling update started: one server at a time, the control server last.');
+    }
+
+    public function approve(Request $request): Response
+    {
+        $server = $this->server($request);
+        try {
+            (new NodeManager($this->db()))->approve((int) $server['id'], trim($request->string('public_key')));
+        } catch (\InvalidArgumentException $e) {
+            throw new ValidationException(['public_key' => $e->getMessage()]);
+        }
+        Auth::audit('server.approve', $server['name']);
+        return $this->redirect("/servers/{$server['id']}", "{$server['name']} approved. It will show as online at its next heartbeat.");
+    }
+
+    public function create(Request $request): Response
+    {
+        return $this->view('servers/create', [
+            'title' => 'Add a server',
+            'customers' => $this->db()->all("SELECT id, name, company, email FROM users WHERE role = 'customer' AND is_active = 1 ORDER BY COALESCE(company, name)"),
+            'q' => array_map('strval', array_intersect_key($request->query, array_flip(['name', 'ipv4', 'ipv6', 'private_ip', 'customer']))),
+        ]);
+    }
+
+    /** Add or remove a server for a site (HA). */
+    public function addToSite(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $serverId = $request->int('server_id');
+        $this->jobs()->dispatch('site.placement_add', ['site_id' => (int) $site['id'], 'server_id' => $serverId], Auth::id(), (int) $site['id']);
+        Auth::audit('site.placement_add', "{$site['domain']} server={$serverId}");
+        return $this->redirect("/sites/{$site['id']}#servers", 'Adding the server. It joins the rotation once the live release is deployed on it.');
+    }
+
+    public function removeFromSite(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $serverId = (int) $request->param('server');
+        $this->jobs()->dispatch('site.placement_remove', ['site_id' => (int) $site['id'], 'server_id' => $serverId], Auth::id(), (int) $site['id']);
+        Auth::audit('site.placement_remove', "{$site['domain']} server={$serverId}");
+        return $this->redirect("/sites/{$site['id']}#servers", 'Draining the server, then removing the site from it.');
+    }
+
+    /** @return array<string, mixed> */
+    private function server(Request $request): array
+    {
+        return $this->db()->first('SELECT s.*, COALESCE(u.company, u.name) AS customer FROM servers s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = ?', [(int) $request->param('id')]) ?? throw new HttpException(404);
+    }
+}

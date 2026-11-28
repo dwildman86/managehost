@@ -34,6 +34,11 @@
 #   --backup-schedule SPEC    systemd OnCalendar (default: "*-*-* 03:30:00")
 #   --backup-retention DAYS   Days to keep backups (default: 14)
 #
+# Joining a cluster as a node (dedicated or high-availability server):
+#   sudo ./installer/install.sh --join <bundle>
+#   The bundle comes from `mh node add` on the control server. A node runs sites only:
+#   no panel, no Cloudflare credentials; it prints a key to approve on the control server.
+#
 # Every variable can also be passed through the environment (e.g. CF_API_TOKEN).
 #
 set -Eeuo pipefail
@@ -62,6 +67,7 @@ S3_SECRET_KEY="${S3_SECRET_KEY:-}"
 S3_PREFIX="${S3_PREFIX:-managehost}"
 BACKUP_SCHEDULE="${BACKUP_SCHEDULE:-*-*-* 03:30:00}"
 BACKUP_RETENTION="${BACKUP_RETENTION:-14}"
+JOIN="${JOIN:-}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -88,6 +94,8 @@ while [[ $# -gt 0 ]]; do
         --s3-prefix) S3_PREFIX="$2"; shift 2 ;;
         --backup-schedule) BACKUP_SCHEDULE="$2"; shift 2 ;;
         --backup-retention) BACKUP_RETENTION="$2"; shift 2 ;;
+        --join) JOIN="$2"; shift 2 ;;
+        --join=*) JOIN="${1#--join=}"; shift ;;
         -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
@@ -108,11 +116,20 @@ step "Checking the server"
 . /etc/os-release
 [[ "${ID}" == "ubuntu" && ( "${VERSION_ID}" == "24.04" || "${VERSION_ID}" == "22.04" ) ]] \
     || die "Ubuntu 24.04 or 22.04 is required (found ${PRETTY_NAME})"
+if [[ -n "${JOIN}" ]]; then
+    bundle_field() { python3 -c 'import base64,json,sys; print(json.loads(base64.b64decode(sys.argv[1]))[sys.argv[2]])' "${JOIN}" "$1" 2>/dev/null; }
+    [[ "$(bundle_field v)" == "1" ]] || die "that join bundle is not valid (run mh node add on the control server)"
+    PUBLIC_IPV4="${PUBLIC_IPV4:-$(bundle_field ipv4)}"
+    PUBLIC_IPV6="${PUBLIC_IPV6:-$(bundle_field ipv6)}"
+    PANEL_DOMAIN="$(bundle_field panel_domain)"
+    NODE_NAME="$(bundle_field name)"
+else
 [[ -n "${PANEL_DOMAIN}" ]] || die "--panel-domain is required"
 [[ -n "${ADMIN_EMAIL}" ]] || die "--admin-email is required"
 [[ -n "${CF_ACCOUNT_ID}" ]] || die "--cf-account-id is required"
 [[ -n "${CF_API_TOKEN}" ]] || die "--cf-api-token is required"
 [[ "${PANEL_DOMAIN}" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die "invalid panel domain: ${PANEL_DOMAIN}"
+fi
 for v in "${PHP_LIST[@]}"; do [[ "${v}" =~ ^[0-9]\.[0-9]$ ]] || die "invalid PHP version: ${v}"; done
 
 if [[ -z "${PUBLIC_IPV4}" ]]; then
@@ -133,11 +150,13 @@ if [[ -n "${S3_BUCKET}" ]]; then
 fi
 for a in ${ALLOWLIST}; do [[ "${a}" =~ ^[0-9a-fA-F:.]+(/[0-9]{1,3})?$ ]] || die "invalid allowlist entry: ${a}"; done
 
+if [[ -z "${JOIN}" ]]; then
 step "Verifying the Cloudflare API token"
 verify="$(curl -fsS -H "Authorization: Bearer ${CF_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/tokens/verify" 2>/dev/null \
     || curl -fsS -H "Authorization: Bearer ${CF_API_TOKEN}" "https://api.cloudflare.com/client/v4/user/tokens/verify" 2>/dev/null || true)"
 grep -q '"status":"active"' <<< "${verify}" || die "the Cloudflare API token is not valid or not active"
 ok "token is active"
+fi
 
 # --------------------------------------------------------------- base system
 step "Installing base packages"
@@ -203,6 +222,21 @@ systemctl restart mysql
 mysql -e "SELECT 1" > /dev/null || die "cannot connect to Percona Server as root over the socket"
 ok "$(mysql -Nse 'SELECT CONCAT(VERSION(), " · ", @@version_comment)'), buffer pool ${BUFFER_POOL_MB}M"
 
+# MySQL listens on every interface; the firewall (default deny) decides who may connect:
+# nodes to the control database, app servers to a multi-server site's databases.
+printf '[mysqld]\nbind-address = *\nmysqlx = OFF\n' > /etc/mysql/mysql.conf.d/zz-managehost.cnf 2>/dev/null \
+    || printf '[mysqld]\nbind-address = *\n' > /etc/mysql/conf.d/zz-managehost.cnf
+svc restart mysql > /dev/null 2>&1 || true
+
+if [[ -n "${JOIN}" ]]; then
+step "Joining the cluster as ${NODE_NAME}"
+ensure_runtime_dirs
+deploy_code "${REPO_DIR}/panel" "${INSTALL_DIR}"
+MH="/usr/bin/php${PANEL_PHP} ${INSTALL_DIR}/bin/mh"
+JOIN_OUTPUT="$(MH_CONFIG=/etc/managehost/config.php ${MH} node join "${JOIN}" --force --php-versions="${PHP_VERSIONS}")"
+echo "${JOIN_OUTPUT}" | sed 's/^/  /'
+${MH} check > /dev/null 2>&1 || echo "  note: could not reach the control database yet (approve the node, check the firewall on the control server)"
+else
 # ---------------------------------------------------------- panel database
 step "Creating the panel database"
 DB_PASSWORD="$(openssl rand -base64 36 | tr -dc 'A-Za-z0-9' | head -c 32)"
@@ -298,6 +332,7 @@ umask 022
 chown root:managehost /etc/managehost/config.php
 chmod 0640 /etc/managehost/config.php
 ok "config written to /etc/managehost/config.php"
+fi
 
 # ------------------------------------------------------------ nginx config
 step "Configuring Nginx for Cloudflare"
@@ -317,6 +352,7 @@ ok "nginx, PHP-FPM (panel pool on PHP ${PANEL_PHP}), sshd and fail2ban configure
 ok "real visitor IPs restored from CF-Connecting-IP; unknown hosts rejected"
 
 # ------------------------------------------------------------ app bootstrap
+if [[ -z "${JOIN}" ]]; then
 step "Setting up the panel database and administrator"
 MH="/usr/bin/php${PANEL_PHP} ${INSTALL_DIR}/bin/mh"
 ${MH} migrate
@@ -326,6 +362,7 @@ echo "${ADMIN_OUTPUT}" | sed 's/^/  /'
 
 step "Issuing the panel's Cloudflare Origin CA certificate"
 ${MH} panel-ssl
+fi
 
 # ---------------------------------------------------------------- services
 step "Starting background services"
@@ -354,6 +391,18 @@ fi
 
 # ------------------------------------------------------------------- done
 trap - ERR
+if [[ -n "${JOIN}" ]]; then
+cat <<NODE
+
+${c_ok}${NODE_NAME} is installed as a node.${c_off}
+
+$(echo "${JOIN_OUTPUT}" | sed 's/^/  /')
+
+  Or paste the key on the server's page in the panel (Servers → ${NODE_NAME}).
+  Worker: systemctl status managehost-worker   ·   journalctl -u managehost-worker -f
+NODE
+exit 0
+fi
 cat <<DONE
 
 ${c_ok}ManageHost is installed.${c_off}

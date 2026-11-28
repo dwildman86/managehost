@@ -21,6 +21,8 @@ Go to *My Profile → API Tokens → Create Token → Custom token*. An account-
 | Zone | Zone WAF | Edit | Custom security rules and the login rate-limiting rule |
 | Zone | Bot Management | Edit | Bot Fight Mode (optional; skipped with a warning if missing) |
 | Account | Account Filter Lists | Edit | The platform-wide IP blocklist that fail2ban and admins add to |
+| Account | Load Balancing: Monitors and Pools | Edit | Optional: high availability with Cloudflare Load Balancing |
+| Zone | Load Balancers | Edit | Optional: as above (falls back to DNS records per server without it) |
 
 **Resources:** *Account → your account* and *Zone → All zones from an account → your account*. The second is needed because zones created later must also be covered.
 

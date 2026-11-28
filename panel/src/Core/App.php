@@ -104,6 +104,17 @@ final class App
         $r->get('/users/{id}', [Controllers\UserController::class, 'edit'], $admin);
         $r->post('/users/{id}', [Controllers\UserController::class, 'update'], $admin);
 
+        $r->get('/servers', [Controllers\ServerController::class, 'index'], $admin);
+        $r->get('/servers/new', [Controllers\ServerController::class, 'create'], $admin);
+        $r->post('/servers/patch-all', [Controllers\ServerController::class, 'patchAll'], $admin);
+        $r->get('/servers/{id}', [Controllers\ServerController::class, 'show'], $admin);
+        $r->post('/servers/{id}/settings', [Controllers\ServerController::class, 'settings'], $admin);
+        $r->post('/servers/{id}/check', [Controllers\ServerController::class, 'check'], $admin);
+        $r->post('/servers/{id}/patch', [Controllers\ServerController::class, 'patch'], $admin);
+        $r->post('/servers/{id}/approve', [Controllers\ServerController::class, 'approve'], $admin);
+        $r->post('/sites/{id}/servers', [Controllers\ServerController::class, 'addToSite'], $admin);
+        $r->post('/sites/{id}/servers/{server}/remove', [Controllers\ServerController::class, 'removeFromSite'], $admin);
+
         $r->get('/settings', [Controllers\SettingsController::class, 'show'], $admin);
         $r->post('/settings/verify', [Controllers\SettingsController::class, 'verify'], $admin);
         $r->get('/audit', [Controllers\SettingsController::class, 'audit'], $admin);

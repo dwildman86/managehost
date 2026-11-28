@@ -85,3 +85,11 @@ test('charts: clean ticks, compact numbers, legend only for several series, a ta
     assert_true(str_contains($empty, 'No data in this period yet'));
     assert_true(!str_contains(\ManageHost\Core\Chart::line($times, [['name' => '<b>', 'values' => [1, 2, 3]]], ['title' => '<script>']), '<script>'), 'escaped');
 });
+
+test('patching: apt upgradable output is parsed and security updates recognised', function () {
+    $out = "Listing... Done\nopenssl/noble-updates,noble-security 3.0.13-0ubuntu3.4 amd64 [upgradable from: 3.0.13-0ubuntu3.1]\n"
+        . "nginx/noble-updates 1.24.0-2ubuntu7.1 amd64 [upgradable from: 1.24.0-2ubuntu7]\nlinux-image-6.8.0-45-generic/noble-security 6.8.0-45.45 amd64 [upgradable from: 6.8.0-44.44]\nWARNING: apt does not have a stable CLI interface.\n";
+    $list = \ManageHost\Provisioning\Patching::parseUpgradable($out);
+    assert_same(['openssl', 'nginx', 'linux-image-6.8.0-45-generic'], array_column($list, 'name'));
+    assert_same([true, false, true], array_column($list, 'security'));
+});

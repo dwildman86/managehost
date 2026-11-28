@@ -29,6 +29,31 @@ final class TestSystem extends System
     }
 }
 
+/** Pretends to be apt: records what would run, changes nothing on the test machine. */
+final class AptTestSystem extends System
+{
+    /** @var list<string> */
+    public static array $ran = [];
+
+    public function run(array $command, bool $check = true, ?string $stdinFile = null, ?array $env = null): array
+    {
+        if (in_array($command[0], ['apt-get', 'apt', 'shutdown'], true)) {
+            self::$ran[] = implode(' ', $command);
+            $this->log('(test) ' . implode(' ', $command));
+            if ($command[0] === 'apt' && ($command[1] ?? '') === 'list') {
+                return [0, "Listing... Done\nopenssl/noble-updates,noble-security 3.0.13-0ubuntu3.4 amd64 [upgradable from: 3.0.13-0ubuntu3.1]\nnginx/noble-updates 1.24.0-2ubuntu7.1 amd64 [upgradable from: 1.24.0-2ubuntu7]\n"];
+            }
+            return [0, ''];
+        }
+        return parent::run($command, $check, $stdinFile, $env);
+    }
+
+    public function reloadService(string $service): void
+    {
+        $this->log("(test) reload {$service}");
+    }
+}
+
 final class Itest
 {
     public static Database $db;
@@ -1039,4 +1064,163 @@ test('integration: per-minute metrics from the access log, CPU and memory, and t
     assert_true($code !== 0, 'cannot create links in logs/');
     exec('runuser -u ' . $user . ' -- sh -c ' . escapeshellarg("echo ok >> {$home}/logs/scheduler.log") . ' 2>&1', $o, $code);
     assert_same(0, $code, 'can append to its own scheduler log');
+});
+
+/** Server 2's agent (same machine, its own restricted database account). */
+function itest_agent(): array
+{
+    $password = 'node2-test-password-' . bin2hex(random_bytes(4));
+    (new \ManageHost\Nodes\NodeAccess(Itest::$root, 'managehost_itest'))->apply(2, '127.0.0.1', $password);
+    $db = \ManageHost\Core\Database::connect('127.0.0.1', 3306, 'managehost_itest_node_2', 'mh_node_2', $password, null, ['ssl_ca' => '/srv/mh-test/keys/control-ca.pem']);
+    return [$db, new \ManageHost\Provisioning\Worker($db, new \ManageHost\Services\JobQueue($db), new AptTestSystem(), null, Itest::$root, 2, false)];
+}
+
+function itest_as_node2(callable $fn): mixed
+{
+    $control = Config::all();
+    Config::set(Config::merge($control, ['node' => ['server_id' => 2, 'role' => 'node'], 'paths' => ['node_key' => '/srv/mh-test/keys/node2.key']]));
+    try {
+        return $fn();
+    } finally {
+        Config::set($control);
+    }
+}
+
+/** Run control, server 1 and server 2 until nothing is left (delays skipped). */
+function itest_cluster_work(\ManageHost\Provisioning\Worker $agent, ?\ManageHost\Provisioning\Worker $control = null): void
+{
+    $control ??= Itest::$worker;
+    for ($round = 0; $round < 100; $round++) {
+        Itest::$db->query("UPDATE jobs SET run_after = NULL WHERE status = 'queued'");
+        $did = false;
+        while ($job = $control->claim()) {
+            ob_start(); $control->process($job); ob_end_clean(); $did = true;
+        }
+        $did = itest_as_node2(function () use ($agent, $did) {
+            while ($job = $agent->claim()) {
+                ob_start(); $agent->process($job); ob_end_clean(); $did = true;
+            }
+            return $did;
+        }) || $did;
+        if (!$did) {
+            return;
+        }
+    }
+    throw new TestFailure('cluster jobs did not settle');
+}
+
+test('integration: rolling patches drain highly available sites, wait for reboots and follow the weekly window', function () {
+    $db = Itest::$db;
+    [, $agent] = itest_agent();
+    $control = new \ManageHost\Provisioning\Worker($db, Itest::$queue, new AptTestSystem(), Itest::$cf->client(), Itest::$root, 1, true);
+    $ha = $db->first("SELECT * FROM sites WHERE domain = 'bob-ha.test'");
+    $zone = $db->first('SELECT * FROM zones WHERE id = ?', [$ha['zone_id']]);
+    $aRecords = fn () => array_values(array_map(fn ($r) => $r['content'], array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($r) => $r['name'] === 'bob-ha.test' && $r['type'] === 'A')));
+
+    // Update check on server 2 through its restricted account.
+    $db->update('servers', ['updates_checked_at' => null], 'id = 2');
+    itest_as_node2(fn () => null);
+    (new \ManageHost\Provisioning\Patching($db, Itest::$queue, new AptTestSystem()))->schedule();
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'server.patch_check' AND server_id = 2 AND status = 'queued'"));
+    itest_cluster_work($agent, $control);
+    $s2 = $db->first('SELECT * FROM servers WHERE id = 2');
+    assert_same([2, 1], [(int) $s2['pending_updates'], (int) $s2['security_updates']]);
+
+    // Rolling patch of server 2: drained from DNS while patching, back afterwards.
+    AptTestSystem::$ran = [];
+    Itest::$queue->dispatch('server.patch_rolling', ['server_id' => 2, 'mode' => 'security', 'trigger' => 'manual', 'reboot' => true, 'queue' => []], 1);
+    while ($job = $control->claim()) {
+        ob_start(); $control->process($job); ob_end_clean();
+    }
+    assert_same(['0', 'patching'], [(string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha['id']]), $db->scalar('SELECT rotation_hold FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha['id']])]);
+    assert_same(['192.0.2.10'], $aRecords(), 'traffic only goes to server 1 while server 2 is patched');
+    assert_true($db->scalar("SELECT run_after FROM jobs WHERE type = 'server.patch' AND status = 'queued'") !== null, 'patching waits for in-flight requests');
+    assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => (new \ManageHost\Provisioning\Patching($db, Itest::$queue, new AptTestSystem()))->planRolling(1, 'security', 'manual', null), 'one server at a time');
+    itest_cluster_work($agent, $control);
+    $run = $db->first('SELECT * FROM patch_runs WHERE server_id = 2 ORDER BY id DESC LIMIT 1');
+    assert_same(['done', 'openssl', 1], [$run['status'], $run['packages'], (int) $run['package_count']]);
+    assert_true(in_array('apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install --only-upgrade openssl', AptTestSystem::$ran, true), implode("\n", AptTestSystem::$ran));
+    assert_same('1', (string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha['id']]));
+    $records = $aRecords();
+    sort($records);
+    assert_same(['192.0.2.10', '192.0.2.20'], $records, 'server 2 back in rotation');
+
+    // A reboot: the server stays drained until it has booted again and is heartbeating.
+    $patching = new \ManageHost\Provisioning\Patching($db, Itest::$queue, new AptTestSystem());
+    $db->update('site_placements', ['in_rotation' => 0, 'rotation_hold' => 'patching'], 'site_id = ? AND server_id = 2', [$ha['id']]);
+    $runId = $db->insert('patch_runs', ['server_id' => 2, 'mode' => 'all', 'trigger_type' => 'manual', 'status' => 'waiting', 'reboot' => 1, 'rebooted' => 1, 'started_at' => gmdate('Y-m-d H:i:s')]);
+    $patchJob = Itest::$queue->dispatch('server.patch', ['patch_run_id' => $runId], null, null, null, 2);
+    $db->update('jobs', ['status' => 'done', 'finished_at' => gmdate('Y-m-d H:i:s', time() - 30)], 'id = ?', [$patchJob]);
+    $db->update('servers', ['booted_at' => gmdate('Y-m-d H:i:s', time() - 86400), 'last_seen_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
+    assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => $patching->finish(['patch_run_id' => $runId, 'queue' => []], null), 'still rebooting');
+    assert_same('0', (string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha['id']]));
+    $db->update('servers', ['booted_at' => gmdate('Y-m-d H:i:s', time() - 5)], 'id = 2');
+    $patching->finish(['patch_run_id' => $runId, 'queue' => []], null);
+    assert_same('done', $db->scalar('SELECT status FROM patch_runs WHERE id = ?', [$runId]));
+    assert_same('1', (string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha['id']]));
+    itest_cluster_work($agent, $control);
+
+    // The weekly window.
+    $db->update('servers', ['auto_patch' => 'security', 'patch_day' => (int) gmdate('w'), 'patch_hour' => (int) gmdate('G'), 'updates_checked_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
+    $db->update('servers', ['auto_patch' => 'off'], 'id = 1');
+    $patching->schedule();
+    $job = $db->first("SELECT * FROM jobs WHERE type = 'server.patch_rolling' AND status = 'queued'");
+    assert_true($job !== null && json_decode($job['payload'], true)['trigger'] === 'schedule');
+    $patching->schedule();
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'server.patch_rolling' AND status = 'queued'"), 'not queued twice');
+    itest_cluster_work($agent, $control);
+    $db->update('patch_runs', ['started_at' => gmdate('Y-m-d H:i:s')], "server_id = 2 AND trigger_type = 'schedule'");
+    $patching->schedule();
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'server.patch_rolling' AND status = 'queued'"), 'once per window');
+    $db->update('servers', ['auto_patch' => 'off'], 'id = 2');
+});
+
+test('integration: adding a server to a live site installs and deploys it before it takes traffic; removing drains first', function () {
+    $db = Itest::$db;
+    [, $agent] = itest_agent();
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $zone = $db->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]);
+    $aRecords = function () use ($zone) {
+        $r = array_values(array_map(fn ($r) => $r['content'], array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($r) => $r['name'] === 'bob-app.test' && $r['type'] === 'A')));
+        sort($r);
+        return $r;
+    };
+    $clusters = new \ManageHost\Provisioning\Clusters($db, Itest::$queue, new TestSystem(), Itest::$cf->client());
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $clusters->addPlacement((int) $db->scalar("SELECT id FROM sites WHERE domain = 'bob-ha.test'"), 2, null), 'already there');
+    $db->update('servers', ['user_id' => Itest::$alice['id']], 'id = 2');
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $clusters->addPlacement((int) $site['id'], 2, null), 'dedicated to someone else');
+    $db->update('servers', ['user_id' => null], 'id = 2');
+    $oldCert = $site['cf_cert_id'];
+    $deploymentsBefore = (int) $db->scalar('SELECT COUNT(*) FROM deployments WHERE site_id = ?', [$site['id']]);
+
+    Itest::$queue->dispatch('site.placement_add', ['site_id' => (int) $site['id'], 'server_id' => 2], 1, (int) $site['id']);
+    while ($job = Itest::$worker->claim()) {
+        ob_start(); Itest::$worker->process($job); ob_end_clean();
+        if ($job['type'] === 'site.placement_add') {
+            break;
+        }
+    }
+    assert_same(['0', 'joining'], [(string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$site['id']]), $db->scalar('SELECT rotation_hold FROM site_placements WHERE site_id = ? AND server_id = 2', [$site['id']])]);
+    assert_same('site.install', $db->scalar("SELECT type FROM jobs WHERE site_id = ? AND server_id = 2 AND status = 'queued'", [$site['id']]));
+    assert_same(['192.0.2.10'], $aRecords(), 'no traffic before it is ready');
+
+    itest_cluster_work($agent);
+    $placement = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 2', [$site['id']]);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]);
+    assert_same(['active', 1, null], [$placement['status'], (int) $placement['in_rotation'], $placement['rotation_hold']], (string) $db->scalar("SELECT log FROM jobs WHERE site_id = ? AND status = 'failed' ORDER BY id DESC LIMIT 1", [$site['id']]));
+    assert_same($deploymentsBefore + 1, (int) $db->scalar('SELECT COUNT(*) FROM deployments WHERE site_id = ?', [$site['id']]), 'the live commit was redeployed everywhere');
+    assert_same($site['current_release'], $placement['release_id'], 'server 2 runs the live release');
+    assert_true($site['cf_cert_id'] !== $oldCert && Itest::$cf->certificates[$oldCert]['revoked'], 'new certificate everywhere, old one revoked');
+    assert_same(['192.0.2.10', '192.0.2.20'], $aRecords(), 'both servers now take traffic');
+    assert_true((int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE site_id = ? AND type = 'site.write_env' AND server_id = 2 AND status = 'done'", [$site['id']]) >= 1, 'environment published to the new server');
+
+    // Removing: the first server can't go; others are drained before anything is deleted.
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $clusters->removePlacement((int) $site['id'], 1, null));
+    $clusters->removePlacement((int) $site['id'], 2, null);
+    assert_same(['192.0.2.10'], $aRecords(), 'drained from DNS immediately');
+    $uninstall = $db->first("SELECT * FROM jobs WHERE type = 'site.uninstall' AND server_id = 2 AND status = 'queued'");
+    assert_true($uninstall !== null && $uninstall['run_after'] !== null, 'removal waits for in-flight requests');
+    // (Not run here: server 2 shares this test machine with server 1.)
+    $db->query('DELETE FROM jobs WHERE id = ?', [$uninstall['id']]);
+    $db->query('DELETE FROM site_placements WHERE site_id = ? AND server_id = 2', [$site['id']]);
 });

@@ -162,7 +162,8 @@ try {
                         fail("{$configPath} already exists; pass --force to replace it with the node configuration");
                     }
                     $dir = dirname($configPath);
-                    $result = NodeManager::configFromBundle($bundle, "{$dir}/control-ca.pem", "{$dir}/node.key");
+                    $php = isset($opts['php-versions']) ? array_values(array_filter(explode(' ', (string) $opts['php-versions']), static fn ($v) => preg_match('/^\d\.\d$/', $v) === 1)) : [];
+                    $result = NodeManager::configFromBundle($bundle, "{$dir}/control-ca.pem", "{$dir}/node.key", $php);
                     if ($result['ca'] !== '') {
                         file_put_contents("{$dir}/control-ca.pem", $result['ca']);
                         chmod("{$dir}/control-ca.pem", 0644);
@@ -192,6 +193,10 @@ try {
                         'hostname' => isset($opts['hostname']) ? (string) $opts['hostname'] : null,
                         'user_id' => $userId !== null ? (int) $userId : null,
                     ]);
+                    $bind = (string) adminPdo()->query('SELECT @@bind_address')->fetchColumn();
+                    if (in_array($bind, ['127.0.0.1', 'localhost', '::1'], true)) {
+                        out("warning: MySQL only listens on {$bind}. Set bind-address = * (the firewall still decides who connects) and restart MySQL.");
+                    }
                     $from = (string) ($opts['private-ip'] ?? $opts['ipv4']);
                     if (is_executable('/usr/sbin/ufw')) {
                         exec('/usr/sbin/ufw allow proto tcp from ' . escapeshellarg($from) . ' to any port ' . (int) Config::get('cluster.db_port', 3306) . ' comment ' . escapeshellarg("managehost node {$result['server_id']}") . ' 2>&1');

@@ -419,3 +419,6 @@ details > summary { cursor: pointer; }
   .chart-end { font-size: 17px; }
   .chart-svg { margin-right: 18px; width: calc(100% - 18px); }
 }
+.steps { margin: 0; padding-left: 20px; display: grid; gap: 16px; }
+.steps li::marker { color: var(--muted); font-weight: 600; }
+.badge-warning svg, .badge-success svg { vertical-align: -2px; }

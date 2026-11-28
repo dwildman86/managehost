@@ -122,6 +122,7 @@ final class Deployer
                 $db->update('sites', ['current_release' => $d['release_id']], 'id = ?', [$siteId]);
             });
             $this->system->log("release {$d['release_id']} is live on every server");
+            (new Clusters($this->db, $this->jobs, $this->system))->releaseJoining($siteId);
             return;
         }
 

@@ -25,7 +25,7 @@ final class JobQueue
     }
 
     /** @param array<string, mixed> $payload */
-    public function dispatch(string $type, array $payload, ?int $createdBy, ?int $siteId = null, ?int $databaseId = null, ?int $serverId = null, ?int $barrierId = null): int
+    public function dispatch(string $type, array $payload, ?int $createdBy, ?int $siteId = null, ?int $databaseId = null, ?int $serverId = null, ?int $barrierId = null, int $delaySeconds = 0): int
     {
         return $this->db->insert('jobs', [
             'type' => $type,
@@ -36,6 +36,7 @@ final class JobQueue
             'database_id' => $databaseId,
             'server_id' => $serverId,
             'barrier_id' => $barrierId,
+            'run_after' => $delaySeconds > 0 ? gmdate('Y-m-d H:i:s', time() + $delaySeconds) : null,
             'created_at' => gmdate('Y-m-d H:i:s'),
         ]);
     }
@@ -81,6 +82,7 @@ final class JobQueue
             isset($spec['database_id']) ? (int) $spec['database_id'] : null,
             isset($spec['server_id']) ? (int) $spec['server_id'] : null,
             $barrierId,
+            (int) ($spec['delay'] ?? 0),
         );
     }
 
@@ -93,7 +95,8 @@ final class JobQueue
     {
         return $this->db->transaction(function (Database $db) use ($serverId, $control): ?array {
             $job = $db->first(
-                "SELECT * FROM jobs WHERE status = 'queued' AND (server_id = ? OR (? AND server_id IS NULL)) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
+                "SELECT * FROM jobs WHERE status = 'queued' AND (run_after IS NULL OR run_after <= UTC_TIMESTAMP())
+                   AND (server_id = ? OR (? AND server_id IS NULL)) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
                 [$serverId, $control ? 1 : 0],
             );
             if ($job === null) {
@@ -127,6 +130,16 @@ final class JobQueue
     public function complete(int $jobId): void
     {
         $this->db->update('jobs', ['status' => 'done', 'finished_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$jobId]);
+    }
+
+    /** Put a job back to run again later (waiting for a server to reboot, a drain to settle…). */
+    public function defer(int $jobId, int $seconds, string $reason): void
+    {
+        $this->log($jobId, "waiting {$seconds}s: {$reason}");
+        $this->db->query(
+            "UPDATE jobs SET status = 'queued', attempts = GREATEST(attempts - 1, 0), run_after = UTC_TIMESTAMP() + INTERVAL ? SECOND WHERE id = ?",
+            [max(1, $seconds), $jobId],
+        );
     }
 
     public function fail(int $jobId, string $error, bool $retry): void

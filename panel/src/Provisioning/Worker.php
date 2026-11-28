@@ -25,7 +25,7 @@ final class Worker
     public const CONTROL_JOBS = [
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
-        'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'server.patch_rolling',
+        'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish',
     ];
 
     private bool $stop = false;
@@ -103,6 +103,8 @@ final class Worker
             $this->handle((string) $job['type'], (array) $job['payload'], $job);
             $this->queue->complete($id);
             $this->scrubSecrets($id, (string) $job['type']);
+        } catch (DeferJob $e) {
+            $this->queue->defer($id, $e->seconds, $e->getMessage());
         } catch (\Throwable $e) {
             // Retry transient failures (Cloudflare/network); fail fast on validation problems.
             $transient = $e instanceof CloudflareException && ($e->httpStatus === 0 || $e->httpStatus === 429 || $e->httpStatus >= 500);
@@ -174,11 +176,17 @@ final class Worker
             case 'site.placement_add':
                 (new Clusters($this->db, $this->queue, $this->system, $this->cf()))->addPlacement($site, (int) $payload['server_id'], $actor);
                 break;
+            case 'site.placement_ready':
+                (new Clusters($this->db, $this->queue, $this->system, $this->cf()))->placementReady($site, (int) $payload['server_id'], $actor);
+                break;
             case 'site.placement_remove':
                 (new Clusters($this->db, $this->queue, $this->system, $this->cf()))->removePlacement($site, (int) $payload['server_id'], $actor);
                 break;
             case 'server.patch_rolling':
-                (new Patching($this->db, $this->queue, $this->system))->planRolling((int) $payload['server_id'], (string) $payload['mode'], (string) ($payload['trigger'] ?? 'manual'), $actor);
+                (new Patching($this->db, $this->queue, $this->system))->planRolling((int) $payload['server_id'], (string) $payload['mode'], (string) ($payload['trigger'] ?? 'manual'), $actor, (bool) ($payload['reboot'] ?? true), array_map('intval', (array) ($payload['queue'] ?? [])));
+                break;
+            case 'server.patch_finish':
+                (new Patching($this->db, $this->queue, $this->system))->finish($payload, $actor);
                 break;
 
             // -------------------------------------------------- this node
@@ -241,6 +249,9 @@ final class Worker
                 break;
             case 'server.backup':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupServer('manual');
+                break;
+            case 'database.allow_hosts':
+                $this->databases()->allowHosts((int) $payload['database_id'], array_map('strval', (array) ($payload['hosts'] ?? [])));
                 break;
             case 'database.create':
                 $this->databases()->create((int) $payload['database_id'], (string) $payload['password']);

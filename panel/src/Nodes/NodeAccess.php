@@ -55,10 +55,10 @@ final class NodeAccess
         $placed = "SELECT site_id FROM {$m}.`site_placements` WHERE server_id = {$n}";
         $siteCols = implode(', ', array_map(fn ($c) => $this->q($c), array_diff($this->columns('sites'), self::SITE_HIDDEN)));
         $heartbeat = 'status, agent_version, os_release, kernel, load1, cpu_count, mem_used_mb, mem_total_mb, disk_used_gb, disk_total_gb, '
-            . 'pending_updates, security_updates, reboot_required, updates_checked_at, last_patched_at, last_seen_at';
+            . 'pending_updates, security_updates, reboot_required, updates_checked_at, last_patched_at, last_seen_at, booted_at';
 
         return [
-            'jobs' => ["SELECT * FROM {$m}.`jobs` WHERE server_id = {$n}", 'SELECT, UPDATE (status, attempts, started_at, finished_at, log, payload)'],
+            'jobs' => ["SELECT * FROM {$m}.`jobs` WHERE server_id = {$n}", 'SELECT, UPDATE (status, attempts, started_at, finished_at, log, payload, run_after)'],
             'migrations' => ["SELECT * FROM {$m}.`migrations`", 'SELECT'],
             'servers' => ["SELECT * FROM {$m}.`servers` WHERE id = {$n}", "SELECT, UPDATE ({$heartbeat})"],
             'sites' => ["SELECT {$siteCols} FROM {$m}.`sites` WHERE id IN ({$placed})", 'SELECT, UPDATE (status, status_message, php_version, current_release)'],

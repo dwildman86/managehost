@@ -36,6 +36,7 @@ final class Health
             'os_release' => mb_substr($os, 0, 100),
             'kernel' => mb_substr(php_uname('r'), 0, 100),
             'reboot_required' => is_file('/var/run/reboot-required') ? 1 : 0,
+            'booted_at' => preg_match('/^btime (\d+)/m', (string) @file_get_contents('/proc/stat'), $b) ? gmdate('Y-m-d H:i:s', (int) $b[1]) : null,
         ];
     }
 

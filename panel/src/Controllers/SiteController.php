@@ -74,6 +74,12 @@ final class SiteController extends Controller
             'jobs' => $this->db()->all("SELECT * FROM jobs WHERE site_id = ? AND type <> 'site.log_tail' ORDER BY id DESC LIMIT 10", [$site['id']]),
             'phpVersions' => Validator::phpVersions(),
             'home' => rtrim((string) config('paths.sites_root', '/home/sites'), '/') . '/' . $site['system_user'],
+            'placements' => (new \ManageHost\Services\Placements($this->db()))->forSite((int) $site['id'], true),
+            'candidateServers' => Auth::isAdmin() ? $this->db()->all(
+                "SELECT id, name FROM servers WHERE status = 'active' AND public_key IS NOT NULL AND (user_id IS NULL OR user_id = ?)
+                   AND id NOT IN (SELECT server_id FROM site_placements WHERE site_id = ?) ORDER BY id",
+                [$site['user_id'], $site['id']],
+            ) : [],
             'busy' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') AND type <> 'site.log_tail' LIMIT 1", [$site['id']]),
         ]);
     }

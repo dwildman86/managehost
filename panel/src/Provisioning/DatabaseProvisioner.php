@@ -50,7 +50,7 @@ final class DatabaseProvisioner
     {
         $row = $this->load($databaseId);
         $this->assertPassword($password);
-        foreach (self::HOSTS as $host) {
+        foreach ($this->hostsOf($row['db_user']) as $host) {
             $this->mysql->exec('ALTER USER ' . $this->account($row['db_user'], $host) . ' IDENTIFIED BY ' . $this->mysql->quote($password));
         }
         $this->system->log("password changed for {$row['db_user']}");
@@ -60,11 +60,57 @@ final class DatabaseProvisioner
     {
         $row = $this->load($databaseId);
         $this->mysql->exec("DROP DATABASE IF EXISTS `{$row['name']}`");
-        foreach (self::HOSTS as $host) {
+        foreach (array_unique([...self::HOSTS, ...$this->hostsOf($row['db_user'])]) as $host) {
             $this->mysql->exec('DROP USER IF EXISTS ' . $this->account($row['db_user'], $host));
         }
         $this->panel->query('DELETE FROM `databases` WHERE id = ?', [$databaseId]);
         $this->system->log("database {$row['name']} dropped");
+    }
+
+    /**
+     * Multi-server sites: let the app servers reach this database over the
+     * private network. Accounts for the given addresses are created with the
+     * existing password hash (the password itself is never needed), accounts
+     * for addresses no longer serving the site are dropped, and the firewall
+     * opens MySQL to exactly those addresses.
+     * @param list<string> $hosts
+     */
+    public function allowHosts(int $databaseId, array $hosts): void
+    {
+        $row = $this->load($databaseId);
+        $hosts = array_values(array_unique(array_filter($hosts, static fn ($h) => filter_var($h, FILTER_VALIDATE_IP) !== false)));
+        $user = $row['db_user'];
+        $auth = $this->mysql->prepare("SELECT plugin, authentication_string FROM mysql.user WHERE user = ? AND host = 'localhost'");
+        $auth->execute([$user]);
+        $source = $auth->fetch(PDO::FETCH_ASSOC);
+        if (!$source) {
+            throw new ProvisioningException("Database user {$user} does not exist yet");
+        }
+        foreach ($this->hostsOf($user) as $host) {
+            if (!in_array($host, self::HOSTS, true) && !in_array($host, $hosts, true)) {
+                $this->mysql->exec('DROP USER IF EXISTS ' . $this->account($user, $host));
+                $this->system->log("removed access for {$user} from {$host}");
+            }
+        }
+        foreach ($hosts as $host) {
+            $account = $this->account($user, $host);
+            if (!in_array($host, $this->hostsOf($user), true)) {
+                $this->mysql->exec("CREATE USER {$account} IDENTIFIED WITH " . $this->mysql->quote((string) $source['plugin']) . ' AS ' . $this->mysql->quote((string) $source['authentication_string']));
+            }
+            $this->mysql->exec("GRANT ALL PRIVILEGES ON `{$row['name']}`.* TO {$account}");
+            if (is_executable('/usr/sbin/ufw')) {
+                $this->system->run(['/usr/sbin/ufw', 'allow', 'proto', 'tcp', 'from', $host, 'to', 'any', 'port', '3306', 'comment', 'managehost app server'], false);
+            }
+        }
+        $this->system->log("{$user} reachable from " . ($hosts ? implode(', ', $hosts) : 'this server only'));
+    }
+
+    /** @return list<string> */
+    private function hostsOf(string $user): array
+    {
+        $stmt = $this->mysql->prepare('SELECT host FROM mysql.user WHERE user = ?');
+        $stmt->execute([$user]);
+        return array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN));
     }
 
     /** @return array<string, mixed> */

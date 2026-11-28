@@ -35,8 +35,11 @@ final class NodeManager
      */
     public function ensureLocalKeys(): array
     {
-        $vault = Sealer::ensureKeyFile(Sealer::vaultKeyPath(), Sealer::vaultPublicPath());
         $node = Sealer::ensureKeyFile(Sealer::nodeKeyPath());
+        if (Config::get('node.role', 'control') !== 'control') {
+            return ['vault' => '', 'node' => $node]; // nodes never hold the vault
+        }
+        $vault = Sealer::ensureKeyFile(Sealer::vaultKeyPath(), Sealer::vaultPublicPath());
         if (Config::get('node.role', 'control') === 'control') {
             $this->db->update('servers', ['public_key' => $node], 'id = ?', [(int) Config::get('node.server_id', 1)]);
         }
@@ -100,6 +103,8 @@ final class NodeManager
                 'password' => $password,
                 'ca' => $this->mysqlCa($admin),
             ],
+            // Site backups run on the server holding the site, so nodes need the backup target (never Cloudflare).
+            'backups' => (bool) Config::get('backups.enabled', false) ? Config::get('backups') : null,
         ];
         return ['server_id' => $id, 'bundle' => base64_encode(json_encode($bundle, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES))];
     }
@@ -145,7 +150,8 @@ final class NodeManager
      * Node side: turn a join bundle into this server's configuration.
      * @return array{config: string, server_id: int}
      */
-    public static function configFromBundle(string $bundleB64, string $caPath, string $nodeKeyPath): array
+    /** @param list<string> $phpVersions */
+    public static function configFromBundle(string $bundleB64, string $caPath, string $nodeKeyPath, array $phpVersions = []): array
     {
         $bundle = json_decode((string) base64_decode(trim($bundleB64), true), true);
         if (!is_array($bundle) || ($bundle['v'] ?? null) !== 1 || !isset($bundle['server_id'], $bundle['db']['host'])) {
@@ -168,6 +174,12 @@ final class NodeManager
             'server' => ['ipv4' => (string) $bundle['ipv4'], 'ipv6' => (string) $bundle['ipv6']],
             'paths' => ['node_key' => $nodeKeyPath],
         ];
+        if ($phpVersions !== []) {
+            $config['php'] = ['versions' => array_values($phpVersions), 'max_children' => 10];
+        }
+        if (is_array($bundle['backups'] ?? null)) {
+            $config['backups'] = $bundle['backups'];
+        }
         $php = "<?php\n// ManageHost node agent. Written by `mh node join`; holds no Cloudflare credentials.\nreturn " . var_export($config, true) . ";\n";
         return ['config' => $php, 'server_id' => (int) $bundle['server_id'], 'ca' => (string) ($bundle['db']['ca'] ?? '')];
     }

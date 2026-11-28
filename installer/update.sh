@@ -183,7 +183,9 @@ fail_point after-config
 "${INSTALLED_MH[@]}" migrate | sed 's/^/  /'
 fail_point after-migrate
 "${INSTALLED_MH[@]}" vault --ensure > /dev/null
-"${INSTALLED_MH[@]}" panel-ssl --vhost-only | sed 's/^/  /'
+if [[ "$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null)" != "node" ]]; then
+    "${INSTALLED_MH[@]}" panel-ssl --vhost-only | sed 's/^/  /'
+fi
 reload_services
 svc start managehost-worker
 ok "services reloaded, worker started"

@@ -31,6 +31,7 @@ CREATE TABLE servers (
     auto_reboot      TINYINT(1)    NOT NULL DEFAULT 1,
     last_patched_at  DATETIME      NULL,
     last_seen_at     DATETIME      NULL,
+    booted_at        DATETIME      NULL,
     created_at       DATETIME      NOT NULL,
     UNIQUE KEY uq_servers_name (name),
     CONSTRAINT fk_servers_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
@@ -45,6 +46,7 @@ CREATE TABLE site_placements (
     status          ENUM('pending','active','error','removing') NOT NULL DEFAULT 'pending',
     status_message  VARCHAR(500)  NULL,
     in_rotation     TINYINT(1)    NOT NULL DEFAULT 1,  -- receives traffic (false while drained for patching)
+    rotation_hold   ENUM('joining','patching','manual') NULL,  -- why it is out of rotation
     release_id      VARCHAR(32)   NULL,                -- active git release on this node
     created_at      DATETIME      NOT NULL,
     UNIQUE KEY uq_placement (site_id, server_id),
@@ -178,7 +180,10 @@ CREATE TABLE patch_runs (
     server_id       INT UNSIGNED  NOT NULL,
     mode            ENUM('security','all') NOT NULL,
     trigger_type    ENUM('schedule','manual') NOT NULL DEFAULT 'manual',
-    status          ENUM('queued','running','done','failed') NOT NULL DEFAULT 'queued',
+    status          ENUM('queued','draining','running','waiting','done','failed') NOT NULL DEFAULT 'queued',
+    reboot          TINYINT(1)    NOT NULL DEFAULT 0,
+    created_by      INT UNSIGNED  NULL,
+    log             MEDIUMTEXT    NULL,
     packages        TEXT          NULL,
     package_count   INT UNSIGNED  NOT NULL DEFAULT 0,
     rebooted        TINYINT(1)    NOT NULL DEFAULT 0,
@@ -204,4 +209,5 @@ CREATE TABLE job_barriers (
 
 ALTER TABLE jobs
     ADD COLUMN barrier_id BIGINT UNSIGNED NULL AFTER next_jobs,
+    ADD COLUMN run_after DATETIME NULL AFTER barrier_id,
     ADD KEY idx_jobs_barrier (barrier_id)
