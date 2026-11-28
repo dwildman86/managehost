@@ -22,7 +22,7 @@ final class Auth
             return null;
         }
         self::$user = Database::connection()->first(
-            'SELECT id, name, email, role, max_sites, max_databases, totp_secret IS NOT NULL AS has_2fa FROM users WHERE id = ? AND is_active = 1',
+            "SELECT id, name, email, role, max_sites, max_databases, totp_secret IS NOT NULL AS has_2fa FROM users WHERE id = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)",
             [$id],
         );
         return self::$user;
@@ -59,7 +59,8 @@ final class Auth
     public static function attempt(string $email, string $password, string $ip): ?array
     {
         $db = Database::connection();
-        $user = $db->first('SELECT * FROM users WHERE email = ? AND is_active = 1', [strtolower($email)]);
+        // Admins always sign in; customers only when portal access is switched on for them.
+        $user = $db->first("SELECT * FROM users WHERE email = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)", [strtolower($email)]);
 
         // Always run a hash verification to keep timing consistent.
         $hash = $user['password_hash'] ?? '$argon2id$v=19$m=65536,t=4,p=1$c29tZXNhbHRzb21lc2FsdA$Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFy';

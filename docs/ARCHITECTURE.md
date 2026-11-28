@@ -11,6 +11,12 @@
 | **Percona Server 8.4** | `mysql` | Panel database (`managehost`) and customer databases (`u<user>_<name>`) |
 | **Cloudflare** | — | DNS, proxy and WAF, Universal SSL at the edge, Origin CA, Authenticated Origin Pulls |
 
+## Accounts
+
+The panel is operated by **administrators**, who create and manage everything for customers. A **customer** account is a record (company, contact, internal notes) that owns sites, DNS zones and databases. By default it can't sign in (`portal_access = 0`).
+
+The customer role and its restrictions are kept intact for a possible future self-service offering. Switching on portal access lets a customer sign in and see only their own resources: ownership checks return 404, shell access stays admin-only, and plan limits apply. Limits are checked against the *acting* user, so an admin provisioning for a customer is never blocked. A database linked to a site always belongs to that site's customer.
+
 ## Privilege separation
 
 The web-facing panel never runs anything as root. Every change to the system follows this path:

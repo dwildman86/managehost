@@ -68,6 +68,8 @@ final class App
         $r->post('/account/2fa/enable', [Controllers\AccountController::class, 'enableTwoFactor']);
         $r->post('/account/2fa/disable', [Controllers\AccountController::class, 'disableTwoFactor']);
 
+        $r->get('/customers', [Controllers\UserController::class, 'customers'], $admin);
+        $r->get('/customers/{id}', [Controllers\UserController::class, 'customer'], $admin);
         $r->get('/users', [Controllers\UserController::class, 'index'], $admin);
         $r->post('/users', [Controllers\UserController::class, 'store'], $admin);
         $r->get('/users/{id}', [Controllers\UserController::class, 'edit'], $admin);

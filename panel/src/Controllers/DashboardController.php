@@ -20,6 +20,7 @@ final class DashboardController extends Controller
             'sites_active' => (int) $db->scalar("SELECT COUNT(*) FROM sites WHERE status = 'active' AND {$siteScope}", $p),
             'databases' => (int) $db->scalar("SELECT COUNT(*) FROM `databases` WHERE {$siteScope}", $p),
             'zones' => (int) $db->scalar("SELECT COUNT(*) FROM zones WHERE {$siteScope}", $p),
+            'customers' => (int) $db->scalar("SELECT COUNT(*) FROM users WHERE role = 'customer' AND is_active = 1"),
             'jobs_pending' => (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running') AND {$jobScope}", $jp),
             'jobs_failed' => (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE status = 'failed' AND finished_at > UTC_TIMESTAMP() - INTERVAL 1 DAY AND {$jobScope}", $jp),
         ];

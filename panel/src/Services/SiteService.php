@@ -13,7 +13,11 @@ final class SiteService
     {
     }
 
-    /** @param array<string, mixed> $owner */
+    /**
+     * Plan limits only restrict customers acting on their own account (self-service).
+     * Admins provisioning on a customer's behalf are never blocked by them.
+     * @param array<string, mixed> $owner
+     */
     public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId): int
     {
         $errors = [];
@@ -31,7 +35,7 @@ final class SiteService
             $errors['php_version'] = 'Choose one of the installed PHP versions.';
         }
         $count = (int) $this->db->scalar("SELECT COUNT(*) FROM sites WHERE user_id = ? AND status <> 'deleting'", [$owner['id']]);
-        if ($owner['role'] !== 'admin' && $count >= (int) $owner['max_sites']) {
+        if (!$this->actorIsAdmin($actorId) && $count >= (int) $owner['max_sites']) {
             $errors['domain'] = "This account has reached its limit of {$owner['max_sites']} sites.";
         }
         if ($errors) {
@@ -82,6 +86,11 @@ final class SiteService
         }
         $this->assertIdle($site);
         $this->jobs->dispatch($type, ['site_id' => (int) $site['id']], $actorId, (int) $site['id']);
+    }
+
+    private function actorIsAdmin(int $actorId): bool
+    {
+        return $this->db->scalar('SELECT role FROM users WHERE id = ?', [$actorId]) === 'admin';
     }
 
     /** @param array<string, mixed> $site */

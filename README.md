@@ -1,6 +1,6 @@
 # ManageHost
 
-A managed PHP web hosting platform with a modern control panel, built in plain PHP (no framework).
+A fully managed PHP web hosting platform: a modern control panel, built in plain PHP (no framework), that your admin team uses to set up and run customer websites.
 
 - **Web:** Nginx + PHP-FPM, one Linux user and FPM pool per site, PHP 8.5 / 8.4 / 8.3 side by side
 - **Database:** Percona Server 8.4 LTS (per-customer databases and users, Percona Toolkit and XtraBackup installed)
@@ -26,7 +26,7 @@ A managed PHP web hosting platform with a modern control panel, built in plain P
 | SFTP / SSH | Per-site SFTP chrooted to the site, key and password login, optional shell (admin only). Keys live in a root-owned file; passwords are hashed in the panel and only the hash reaches the server |
 | Backups | Daily encrypted backups (XChaCha20-Poly1305, key never leaves the server) of site files, databases and server config to any S3-compatible storage (AWS S3, Cloudflare R2, B2, Wasabi), with retention and one-click restore |
 | Security | Per-zone Cloudflare rules (IP blocklist, exploit-probe blocking, login rate limiting, country block/challenge, empty-UA challenge, security level, Bot Fight Mode). An admin Firewall page manages edge bans. fail2ban bans brute force and scanners at Cloudflare and SSH attackers locally |
-| Accounts | Admin and customer roles, per-account site and database limits, TOTP two-factor auth with QR setup, login throttling, audit log |
+| Customers & team | Built for a fully managed service: admins (the **Team**) run the panel and provision everything for **Customers**. Customer records hold company, contact details and internal notes, and own their sites, zones and databases. They can't sign in unless you switch on portal access, which is kept for a future self-service option (with optional plan limits that never block admins). TOTP 2FA with QR setup, login throttling, audit log |
 | Ops | Activity log with live job output, a server health dashboard, weekly refresh of Cloudflare IP ranges, a firewall that lets only Cloudflare reach 80/443 |
 
 ## Install

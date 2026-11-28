@@ -1,4 +1,4 @@
-<?php /** @var array $databases @var array $sites @var string $prefix @var ?array $secret @var string $host @var array $user @var array $errors @var array $old */ ?>
+<?php /** @var array $customers @var array $databases @var array $sites @var string $prefix @var ?array $secret @var string $host @var array $user @var array $errors @var array $old */ ?>
 <?php if ($secret): ?>
 <section class="card secret-card">
   <header class="card-head"><h3><?= icon('key') ?> <?= e($secret['title']) ?></h3></header>
@@ -20,13 +20,13 @@
     <?php else: ?>
     <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>Database / user</th><th>Site</th><?php if ($user['role'] === 'admin'): ?><th>Owner</th><?php endif; ?><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Database / user</th><th>Site</th><?php if ($user['role'] === 'admin'): ?><th>Customer</th><?php endif; ?><th>Status</th><th></th></tr></thead>
       <tbody>
       <?php foreach ($databases as $d): ?>
         <tr>
           <td class="mono"><strong><?= e($d['name']) ?></strong></td>
           <td><?= $d['domain'] ? '<a class="link" href="/sites/' . (int) $d['site_id'] . '">' . e($d['domain']) . '</a>' : '<span class="muted">—</span>' ?></td>
-          <?php if ($user['role'] === 'admin'): ?><td class="muted small"><?= e($d['owner_email']) ?></td><?php endif; ?>
+          <?php if ($user['role'] === 'admin'): ?><td class="small"><?= $d['owner_role'] === 'customer' ? '<a class="link" href="/customers/' . (int) $d['user_id'] . '">' . e($d['owner_name']) . '</a>' : '<span class="muted">Internal</span>' ?></td><?php endif; ?>
           <td><?= status_badge($d['status']) ?></td>
           <td class="right nowrap">
             <details class="menu">
@@ -57,18 +57,27 @@
       <?= csrf_field() ?>
       <label class="field">
         <span>Name</span>
-        <div class="input-prefix"><span><?= e($prefix) ?></span><input name="name" value="<?= e($old['name'] ?? '') ?>" placeholder="shop" pattern="[a-z][a-z0-9_]{0,15}" maxlength="16" required></div>
-        <small class="hint">The database and its user share this name.</small>
+        <div class="input-prefix"><span><?= ($user['role'] ?? '') === 'admin' ? 'u&lt;id&gt;_' : e($prefix) ?></span><input name="name" value="<?= e($old['name'] ?? '') ?>" placeholder="shop" pattern="[a-z][a-z0-9_]{0,15}" maxlength="16" required></div>
+        <small class="hint">The database and its user share this name<?= ($user['role'] ?? '') === 'admin' ? ", prefixed with the owning customer's ID" : '' ?>.</small>
         <?= field_error($errors, 'name') ?>
       </label>
       <label class="field">
         <span>Link to site <small class="muted">(optional)</small></span>
         <select name="site_id">
           <option value="">None</option>
-          <?php foreach ($sites as $s): ?><option value="<?= (int) $s['id'] ?>"><?= e($s['domain']) ?></option><?php endforeach; ?>
+          <?php foreach ($sites as $s): ?><option value="<?= (int) $s['id'] ?>"><?= e($s['domain']) ?><?= ($user['role'] ?? '') === 'admin' && $s['owner_role'] === 'customer' ? ' — ' . e($s['owner_name']) : '' ?></option><?php endforeach; ?>
         </select>
         <?= field_error($errors, 'site_id') ?>
       </label>
+      <?php if ($customers): ?>
+      <label class="field">
+        <span>Or owned by customer <small class="muted">(when not linked to a site)</small></span>
+        <select name="owner_id">
+          <option value="">Internal — no customer</option>
+          <?php foreach ($customers as $c): ?><option value="<?= (int) $c['id'] ?>"><?= e($c['company'] ?: $c['name']) ?></option><?php endforeach; ?>
+        </select>
+      </label>
+      <?php endif; ?>
       <button class="btn btn-primary"><?= icon('plus') ?> Create database</button>
       <p class="hint">utf8mb4 · InnoDB · user granted all privileges on this database only.</p>
     </form>

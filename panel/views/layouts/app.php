@@ -2,15 +2,16 @@
 /** @var string $content @var string $title @var array $user @var array $flash @var string $currentPath */
 $nav = [
     ['/', 'Dashboard', 'dashboard'],
+    ...((($user['role'] ?? '') === 'admin') ? [['/customers', 'Customers', 'users']] : []),
     ['/sites', 'Sites', 'globe'],
     ['/databases', 'Databases', 'database'],
     ['/dns', 'DNS & Cloudflare', 'cloud'],
     ['/jobs', 'Activity', 'activity'],
 ];
 $adminNav = [
-    ['/users', 'Users', 'users'],
+    ['/users', 'Team', 'shield'],
     ['/backups', 'Backups', 'cloud'],
-    ['/firewall', 'Firewall', 'shield'],
+    ['/firewall', 'Firewall', 'lock'],
     ['/settings', 'Server', 'server'],
     ['/audit', 'Audit log', 'list'],
 ];
