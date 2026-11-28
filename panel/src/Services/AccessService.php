@@ -77,7 +77,7 @@ final class AccessService
         $salt = substr(strtr(base64_encode(random_bytes(12)), '+', '.'), 0, 16);
         $hash = crypt($password, '$6$rounds=100000$' . $salt . '$');
         $this->db->update('sites', ['ssh_password_set' => 1], 'id = ?', [$site['id']]);
-        $this->jobs->dispatch('site.ssh_password', ['site_id' => (int) $site['id'], 'hash' => $hash], $actorId, (int) $site['id']);
+        (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.ssh_password', ['hash' => $hash], $actorId);
         return $password;
     }
 
@@ -85,12 +85,12 @@ final class AccessService
     public function removePassword(array $site, int $actorId): void
     {
         $this->db->update('sites', ['ssh_password_set' => 0], 'id = ?', [$site['id']]);
-        $this->jobs->dispatch('site.ssh_password', ['site_id' => (int) $site['id'], 'hash' => null], $actorId, (int) $site['id']);
+        (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.ssh_password', ['hash' => null], $actorId);
     }
 
     /** @param array<string, mixed> $site */
     private function sync(array $site, int $actorId): void
     {
-        $this->jobs->dispatch('site.ssh_sync', ['site_id' => (int) $site['id']], $actorId, (int) $site['id']);
+        (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.ssh_sync', [], $actorId);
     }
 }

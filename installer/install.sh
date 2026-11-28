@@ -319,6 +319,7 @@ ok "real visitor IPs restored from CF-Connecting-IP; unknown hosts rejected"
 step "Setting up the panel database and administrator"
 MH="/usr/bin/php${PANEL_PHP} ${INSTALL_DIR}/bin/mh"
 ${MH} migrate
+${MH} vault --ensure > /dev/null
 ADMIN_OUTPUT="$(${MH} create-admin --email="${ADMIN_EMAIL}" --name="${ADMIN_NAME}" 2>&1 || true)"
 echo "${ADMIN_OUTPUT}" | sed 's/^/  /'
 

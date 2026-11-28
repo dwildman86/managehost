@@ -18,7 +18,8 @@ final class SiteService
      * Admins provisioning on a customer's behalf are never blocked by them.
      * @param array<string, mixed> $owner
      */
-    public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId, string $appType = 'website'): int
+    /** @param list<int> $serverIds nodes to place the site on (default: the owner's dedicated node, else the control server) */
+    public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId, string $appType = 'website', array $serverIds = []): int
     {
         $errors = [];
         $domain = Validator::domain($domainInput);
@@ -45,7 +46,15 @@ final class SiteService
             throw new ValidationException($errors);
         }
 
-        return $this->db->transaction(function (Database $db) use ($owner, $domain, $phpVersion, $includeWww, $actorId, $appType): int {
+        $placements = new Placements($this->db);
+        $serverIds = array_values(array_unique(array_map('intval', $serverIds))) ?: [$placements->defaultServerFor((int) $owner['id'])];
+        foreach ($serverIds as $sid) {
+            if (!$this->db->scalar("SELECT 1 FROM servers WHERE id = ? AND status IN ('active','offline') AND (user_id IS NULL OR user_id = ?)", [$sid, $owner['id']])) {
+                throw new ValidationException(['server_ids' => 'Choose servers that are available to this customer.']);
+            }
+        }
+
+        return $this->db->transaction(function (Database $db) use ($owner, $domain, $phpVersion, $includeWww, $actorId, $appType, $serverIds, $placements): int {
             $siteId = $db->insert('sites', [
                 'user_id' => $owner['id'],
                 'domain' => $domain,
@@ -56,6 +65,9 @@ final class SiteService
                 'created_at' => gmdate('Y-m-d H:i:s'),
             ]);
             $db->update('sites', ['system_user' => 'mh_site' . $siteId], 'id = ?', [$siteId]);
+            foreach ($serverIds as $sid) {
+                $placements->add($siteId, $sid);
+            }
             $this->jobs->dispatch('site.create', ['site_id' => $siteId], $actorId, $siteId);
             return $siteId;
         });
@@ -71,7 +83,7 @@ final class SiteService
             return;
         }
         $this->assertIdle($site);
-        $this->jobs->dispatch('site.php_version', ['site_id' => (int) $site['id'], 'from' => $site['php_version'], 'to' => $version], $actorId, (int) $site['id']);
+        (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.php_version', ['from' => $site['php_version'], 'to' => $version], $actorId);
     }
 
     /** @param array<string, mixed> $site */
@@ -84,12 +96,14 @@ final class SiteService
     /** @param array<string, mixed> $site */
     public function queue(array $site, string $type, int $actorId): void
     {
-        $allowed = ['site.reissue_certificate', 'site.suspend', 'site.unsuspend', 'site.create'];
-        if (!in_array($type, $allowed, true)) {
+        $this->assertIdle($site);
+        if (in_array($type, ['site.reissue_certificate', 'site.create'], true)) {
+            $this->jobs->dispatch($type, ['site_id' => (int) $site['id']], $actorId, (int) $site['id']); // control plane
+        } elseif (in_array($type, ['site.suspend', 'site.unsuspend'], true)) {
+            (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], $type, [], $actorId);
+        } else {
             throw new \InvalidArgumentException("Unknown site action {$type}");
         }
-        $this->assertIdle($site);
-        $this->jobs->dispatch($type, ['site_id' => (int) $site['id']], $actorId, (int) $site['id']);
     }
 
     private function actorIsAdmin(int $actorId): bool

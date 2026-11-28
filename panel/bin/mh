@@ -21,6 +21,10 @@ declare(strict_types=1);
  *   mh health                          Post-update health check (exit 1 on failure)
  *   mh version | mh config-get <key>   Version / read one config value
  *   mh reset-2fa <email>               Lockout recovery: remove a user's authenticator app and passkeys
+ *   mh vault --ensure                  Create the control vault and node keys (root)
+ *   mh node list | add --name= --ipv4= [--ipv6=] [--private-ip=] [--db-host=] [--customer=<email>]
+ *           | join <bundle> [--force] | approve <id> --key= | retire <id> | refresh-access
+ *                                      Servers in the cluster (dedicated / high-availability nodes)
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -34,11 +38,14 @@ use ManageHost\Core\Auth;
 use ManageHost\Core\Config;
 use ManageHost\Core\Database;
 use ManageHost\Core\Validator;
+use ManageHost\Nodes\NodeManager;
+use ManageHost\Nodes\Sealer;
 use ManageHost\Provisioning\OriginCertificates;
 use ManageHost\Provisioning\Paths;
 use ManageHost\Provisioning\System;
 use ManageHost\Provisioning\Worker;
 use ManageHost\Services\JobQueue;
+use ManageHost\Services\Placements;
 
 $args = $argv;
 array_shift($args);
@@ -68,6 +75,26 @@ function requireRoot(): void
     }
 }
 
+/** Root's MySQL connection (auth_socket by default) for creating node users and views. */
+function adminPdo(): PDO
+{
+    return Database::connect(
+        '127.0.0.1',
+        3306,
+        null,
+        (string) Config::get('provisioner.mysql_user', 'root'),
+        (string) Config::get('provisioner.mysql_password', ''),
+        (string) Config::get('provisioner.mysql_socket', '/var/run/mysqld/mysqld.sock'),
+    )->pdo();
+}
+
+function requireControl(): void
+{
+    if (Config::get('node.role', 'control') !== 'control') {
+        fail('run this on the control server');
+    }
+}
+
 function requireConfig(): void
 {
     if (!Config::loaded()) {
@@ -79,6 +106,10 @@ try {
     switch ($command) {
         case 'migrate':
             requireConfig();
+            if (Config::get('node.role', 'control') !== 'control') {
+                out('node agent: migrations run on the control server');
+                break;
+            }
             $db = Database::connection();
             $db->pdo()->exec('CREATE TABLE IF NOT EXISTS migrations (name VARCHAR(190) PRIMARY KEY, applied_at DATETIME NOT NULL) ENGINE=InnoDB');
             $applied = array_column($db->all('SELECT name FROM migrations'), 'name');
@@ -100,6 +131,105 @@ try {
                 $count++;
             }
             out($count ? "{$count} migration(s) applied" : 'nothing to migrate');
+            if ($count && $db->scalar("SELECT COUNT(*) FROM servers WHERE role = 'node' AND status <> 'retired'")) {
+                try {
+                    out('refreshed database access for ' . (new NodeManager($db, adminPdo()))->refreshAccess() . ' node(s)');
+                } catch (Throwable $e) {
+                    out("warning: could not refresh node database access ({$e->getMessage()}); run: mh node refresh-access");
+                }
+            }
+            break;
+
+        case 'vault':
+            requireRoot();
+            requireConfig();
+            $keys = (new NodeManager(Database::connection()))->ensureLocalKeys();
+            out('vault public key: ' . $keys['vault']);
+            out('node public key:  ' . $keys['node']);
+            break;
+
+        case 'node':
+            requireRoot();
+            $sub = $args[0] ?? 'list';
+            if ($sub !== 'join') {
+                requireConfig();
+            }
+            switch ($sub) {
+                case 'join':
+                    $bundle = $args[1] ?? fail('usage: mh node join <bundle>');
+                    $configPath = getenv('MH_CONFIG') ?: '/etc/managehost/config.php';
+                    if (is_file($configPath) && !isset($opts['force'])) {
+                        fail("{$configPath} already exists; pass --force to replace it with the node configuration");
+                    }
+                    $dir = dirname($configPath);
+                    $result = NodeManager::configFromBundle($bundle, "{$dir}/control-ca.pem", "{$dir}/node.key");
+                    if ($result['ca'] !== '') {
+                        file_put_contents("{$dir}/control-ca.pem", $result['ca']);
+                        chmod("{$dir}/control-ca.pem", 0644);
+                    }
+                    file_put_contents($configPath, $result['config']);
+                    chmod($configPath, 0640);
+                    @chgrp($configPath, 'managehost');
+                    $public = Sealer::ensureKeyFile("{$dir}/node.key");
+                    out("joined as server #{$result['server_id']}");
+                    out('Now run on the control server:');
+                    out("  mh node approve {$result['server_id']} --key={$public}");
+                    break;
+
+                case 'add':
+                    requireControl();
+                    $db = Database::connection();
+                    $userId = null;
+                    if (!empty($opts['customer'])) {
+                        $userId = $db->scalar("SELECT id FROM users WHERE email = ? AND role = 'customer'", [$opts['customer']]) ?? fail('no such customer');
+                    }
+                    $result = (new NodeManager($db, adminPdo()))->add([
+                        'name' => (string) ($opts['name'] ?? ''),
+                        'ipv4' => (string) ($opts['ipv4'] ?? ''),
+                        'ipv6' => isset($opts['ipv6']) ? (string) $opts['ipv6'] : null,
+                        'private_ip' => isset($opts['private-ip']) ? (string) $opts['private-ip'] : null,
+                        'db_host' => isset($opts['db-host']) ? (string) $opts['db-host'] : null,
+                        'hostname' => isset($opts['hostname']) ? (string) $opts['hostname'] : null,
+                        'user_id' => $userId !== null ? (int) $userId : null,
+                    ]);
+                    $from = (string) ($opts['private-ip'] ?? $opts['ipv4']);
+                    if (is_executable('/usr/sbin/ufw')) {
+                        exec('/usr/sbin/ufw allow proto tcp from ' . escapeshellarg($from) . ' to any port ' . (int) Config::get('cluster.db_port', 3306) . ' comment ' . escapeshellarg("managehost node {$result['server_id']}") . ' 2>&1');
+                        out("firewall: MySQL opened to {$from} only");
+                    }
+                    out("server #{$result['server_id']} created (pending). On the new server, as root:");
+                    out('');
+                    out("  bash install.sh --join={$result['bundle']}");
+                    out('');
+                    out('The bundle contains a database password: treat it as a secret.');
+                    break;
+
+                case 'approve':
+                    requireControl();
+                    (new NodeManager(Database::connection()))->approve((int) ($args[1] ?? 0), (string) ($opts['key'] ?? ''));
+                    out('node approved; it will be marked online at its next heartbeat');
+                    break;
+
+                case 'retire':
+                    requireControl();
+                    (new NodeManager(Database::connection(), adminPdo()))->retire((int) ($args[1] ?? 0));
+                    out('node retired and its database access removed');
+                    break;
+
+                case 'refresh-access':
+                    requireControl();
+                    out('refreshed ' . (new NodeManager(Database::connection(), adminPdo()))->refreshAccess() . ' node(s)');
+                    break;
+
+                case 'list':
+                    foreach (Database::connection()->all('SELECT s.*, u.email FROM servers s LEFT JOIN users u ON u.id = s.user_id ORDER BY s.id') as $s) {
+                        out(sprintf('#%-3d %-16s %-7s %-8s %-15s %s%s', $s['id'], $s['name'], $s['role'], $s['status'], $s['public_ipv4'] ?? '-', $s['public_key'] ? 'key ok' : 'no key', $s['email'] ? "  dedicated: {$s['email']}" : ''));
+                    }
+                    break;
+
+                default:
+                    fail("unknown node command {$sub}");
+            }
             break;
 
         case 'create-admin':
@@ -135,6 +265,9 @@ try {
             requireConfig();
             $db = Database::connection();
             $system = new System();
+            if (Placements::isControl() && is_file(Sealer::vaultKeyPath()) === false) {
+                (new NodeManager($db))->ensureLocalKeys();
+            }
             (new Worker($db, new JobQueue($db), $system))->run(isset($opts['once']));
             break;
 

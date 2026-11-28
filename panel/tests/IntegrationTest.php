@@ -64,7 +64,13 @@ final class Itest
                 'nginx_sites' => '/etc/nginx/managehost/sites',
                 'ssl' => "{$base}/ssl",
                 'backups' => "{$base}/backups",
+                'htpasswd' => "{$base}/htpasswd",
+                'node_key' => "{$base}/keys/node.key",
+                'vault_key' => "{$base}/keys/vault.key",
+                'vault_pub' => "{$base}/keys/vault.pub",
             ],
+            'node' => ['server_id' => 1, 'role' => 'control'],
+            'db' => ['name' => 'managehost_itest'],
         ]);
 
         // nginx base config exactly as the installer writes it.
@@ -93,6 +99,7 @@ final class Itest
         }
         self::$db = Database::connect('', 0, 'managehost_itest', 'root', '', '/var/run/mysqld/mysqld.sock');
         Database::setConnection(self::$db);
+        self::$db->pdo()->exec('CREATE TABLE migrations (name VARCHAR(190) PRIMARY KEY, applied_at DATETIME NOT NULL) ENGINE=InnoDB');
         foreach (glob(MH_ROOT . '/migrations/*.sql') as $file) {
             $sql = (string) preg_replace('/^\s*--.*$/m', '', (string) file_get_contents($file));
             foreach (array_filter(array_map('trim', explode(';', $sql))) as $stmt) {
@@ -121,14 +128,15 @@ final class Itest
         }
         self::$cf = new FakeCloudflare();
         self::$queue = new JobQueue(self::$db);
-        self::$worker = new Worker(self::$db, self::$queue, new TestSystem(), self::$cf->client(), self::$root);
+        (new \ManageHost\Nodes\NodeManager(self::$db))->ensureLocalKeys();
+        self::$worker = new Worker(self::$db, self::$queue, new TestSystem(), self::$cf->client(), self::$root, 1, true);
     }
 
     /** Run every queued job; return the last processed job row. */
     public static function work(): array
     {
         $last = null;
-        while ($job = self::$queue->claim()) {
+        while ($job = self::$worker->claim()) {
             ob_start();
             self::$worker->process($job);
             ob_end_clean();
@@ -247,7 +255,8 @@ test('integration: an API site gets the API security profile (no challenges, API
     $id = Itest::sites()->create(Itest::$bob, 'bob-api.test', Itest::$php, false, (int) Itest::$admin['id'], 'api');
     $job = Itest::work();
     assert_same('done', $job['status'], $job['log']);
-    assert_true(str_contains($job['log'], 'api profile'), $job['log']);
+    $createLog = (string) Itest::$db->scalar("SELECT log FROM jobs WHERE site_id = ? AND type = 'site.create'", [$id]);
+    assert_true(str_contains($createLog, 'api profile'), $createLog);
     $zone = Itest::$db->first("SELECT * FROM zones WHERE name = 'bob-api.test'");
     $cf = $zone['cf_zone_id'];
     assert_same(false, Itest::$cf->botFight[$cf]);
@@ -514,4 +523,109 @@ test('integration: site.delete removes everything and archives files', function 
     assert_same(1, count(glob('/srv/mh-test/backups/alice-shop.test-*.tar.gz') ?: []), 'files archived');
     exec('nginx -t 2>&1', $out, $code);
     assert_same(0, $code, implode("\n", $out));
+});
+
+test('integration: a second node joins with least-privilege TLS database access and serves an HA site', function () {
+    $db = Itest::$db;
+    Itest::$root->exec('DROP DATABASE IF EXISTS managehost_itest_node_2');
+    Itest::$root->exec("DROP USER IF EXISTS 'mh_node_2'@'127.0.0.1'");
+    $manager = new \ManageHost\Nodes\NodeManager($db, Itest::$root);
+    $added = $manager->add(['name' => 'web2', 'ipv4' => '192.0.2.20', 'ipv6' => '2001:db8::20', 'private_ip' => '127.0.0.1', 'db_host' => '127.0.0.1']);
+    assert_same(2, $added['server_id']);
+    $joined = \ManageHost\Nodes\NodeManager::configFromBundle($added['bundle'], '/srv/mh-test/keys/control-ca.pem', '/srv/mh-test/keys/node2.key');
+    $nodeConfig = eval('?>' . $joined['config']);
+    assert_same(['server_id' => 2, 'role' => 'node', 'name' => 'web2'], $nodeConfig['node']);
+    assert_true(!isset($nodeConfig['cloudflare']), 'nodes never receive Cloudflare credentials');
+    assert_true(str_contains($joined['ca'], 'BEGIN CERTIFICATE'), 'bundle carries the control database CA');
+    file_put_contents('/srv/mh-test/keys/control-ca.pem', $joined['ca']);
+
+    // The node prints its key; an administrator approves it on the control server.
+    $nodeKey = \ManageHost\Nodes\Sealer::ensureKeyFile('/srv/mh-test/keys/node2.key');
+    assert_throws(InvalidArgumentException::class, fn () => $manager->approve(2, 'not-a-key'));
+    $manager->approve(2, $nodeKey);
+    assert_same('active', $db->scalar('SELECT status FROM servers WHERE id = 2'));
+
+    // The node's own connection: TLS required, views only.
+    $c = $nodeConfig['db'];
+    assert_throws(PDOException::class, fn () => \ManageHost\Core\Database::connect('127.0.0.1', 3306, $c['name'], $c['user'], $c['password']), 'plain-text connection refused');
+    $nodeDb = \ManageHost\Core\Database::connect('127.0.0.1', 3306, $c['name'], $c['user'], $c['password'], null, ['ssl_ca' => $c['ssl_ca']]);
+    assert_true((string) $nodeDb->first("SHOW SESSION STATUS LIKE 'Ssl_cipher'")['Value'] !== '', 'connection is encrypted');
+    foreach (['SELECT * FROM managehost_itest.users', 'SELECT * FROM managehost_itest.jobs', 'SELECT webhook_secret FROM sites', 'SELECT * FROM passkeys'] as $sql) {
+        assert_throws(PDOException::class, fn () => $nodeDb->all($sql), "denied: {$sql}");
+    }
+    assert_throws(PDOException::class, fn () => $nodeDb->query("INSERT INTO jobs (type, payload, status, created_at) VALUES ('site.delete', '{}', 'queued', NOW())"), 'nodes cannot queue work');
+    assert_throws(PDOException::class, fn () => $nodeDb->query("UPDATE servers SET public_key = 'x' WHERE id = 2"), 'nodes cannot swap their key');
+
+    // An HA site on both servers.
+    $id = Itest::sites()->create(Itest::$bob, 'bob-ha.test', Itest::$php, true, (int) Itest::$admin['id'], 'api', [1, 2]);
+    assert_same([1, 2], (new \ManageHost\Services\Placements($db))->serverIds($id));
+    Itest::work(); // control: zone, DNS, certificate, then installs on server 1
+    $zone = $db->first("SELECT * FROM zones WHERE name = 'bob-ha.test'");
+    $a = array_values(array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($r) => $r['name'] === 'bob-ha.test' && $r['type'] === 'A'));
+    $contents = array_column($a, 'content');
+    sort($contents);
+    assert_same(['192.0.2.10', '192.0.2.20'], $contents, 'one proxied record per node');
+    assert_same([true, true], array_column($a, 'proxied'));
+    assert_same('pending', $db->scalar('SELECT status FROM sites WHERE id = ?', [$id]), 'not live until every node has installed');
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE status = 'queued' AND server_id = 2"));
+
+    // Node 2's agent runs the real install through its restricted views.
+    $control = \ManageHost\Core\Config::all();
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($control, ['node' => ['server_id' => 2, 'role' => 'node'], 'paths' => ['node_key' => '/srv/mh-test/keys/node2.key']]));
+    try {
+        $agent = new \ManageHost\Provisioning\Worker($nodeDb, new \ManageHost\Services\JobQueue($nodeDb), new TestSystem(), null, Itest::$root, 2, false);
+        $agent->heartbeat(true);
+        $job = $agent->claim();
+        assert_same('site.install', $job['type']);
+        assert_same(null, $agent->claim(), 'a node only sees its own jobs');
+        ob_start();
+        $agent->process($job);
+        ob_end_clean();
+        $row = $db->first('SELECT * FROM jobs WHERE id = ?', [$job['id']]);
+        assert_same('done', $row['status'], (string) $row['log']);
+        assert_true(!str_contains((string) $row['payload'], 'BEGIN'), 'sealed certificate scrubbed from the payload');
+    } finally {
+        \ManageHost\Core\Config::set($control);
+    }
+    assert_true($db->scalar('SELECT last_seen_at FROM servers WHERE id = 2') !== null, 'heartbeat recorded through the view');
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM site_placements WHERE site_id = ? AND status <> 'active'", [$id]));
+    Itest::work(); // control releases the barrier
+    assert_same('active', $db->scalar('SELECT status FROM sites WHERE id = ?', [$id]));
+
+    // Cloudflare Load Balancing takes over the hostname when enabled.
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($control, ['cloudflare' => ['load_balancing' => true]]));
+    try {
+        Itest::$queue->dispatch('site.dns_sync', ['site_id' => $id], null, $id);
+        $job = Itest::work();
+        assert_same('done', $job['status'], $job['log']);
+        $pool = array_values(Itest::$cf->lb['pools'])[0];
+        assert_same(['192.0.2.10', '192.0.2.20'], array_column($pool['origins'], 'address'));
+        assert_same('bob-ha.test', array_values(Itest::$cf->lb['monitors'])[0]['header']['Host'][0]);
+        assert_same(true, array_values(Itest::$cf->lb['lbs'])[0]['proxied']);
+        $left = array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($r) => $r['name'] === 'bob-ha.test');
+        assert_same([], array_values($left), 'plain A/AAAA records removed under the load balancer');
+
+        // Draining a node disables its origin; the pool keeps serving from the other.
+        $db->update('site_placements', ['in_rotation' => 0], 'site_id = ? AND server_id = 2', [$id]);
+        Itest::$queue->dispatch('site.dns_sync', ['site_id' => $id], null, $id);
+        Itest::work();
+        $pool = array_values(Itest::$cf->lb['pools'])[0];
+        assert_same([true], array_column($pool['origins'], 'enabled'));
+        $db->update('site_placements', ['in_rotation' => 1], 'site_id = ? AND server_id = 2', [$id]);
+
+        // Without the add-on, fall back to records per node.
+        Itest::$cf->lbEntitled = false;
+        $db->update('sites', ['lb_id' => null, 'lb_pool_id' => null, 'lb_monitor_id' => null], 'id = ?', [$id]);
+        Itest::$queue->dispatch('site.dns_sync', ['site_id' => $id], null, $id);
+        $job = Itest::work();
+        assert_true(str_contains($job['log'], 'falling back'), $job['log']);
+        $a = array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($r) => $r['name'] === 'bob-ha.test' && $r['type'] === 'A');
+        assert_same(2, count($a));
+        Itest::$cf->lbEntitled = true;
+    } finally {
+        \ManageHost\Core\Config::set($control);
+    }
+
+    // A node can't be retired while it serves sites.
+    assert_throws(RuntimeException::class, fn () => $manager->retire(2));
 });

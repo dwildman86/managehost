@@ -1,0 +1,306 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Provisioning;
+
+use ManageHost\Cloudflare\Client;
+use ManageHost\Core\Config;
+use ManageHost\Core\Database;
+use ManageHost\Core\Validator;
+use ManageHost\Nodes\Sealer;
+use ManageHost\Services\JobQueue;
+use ManageHost\Services\Placements;
+
+/**
+ * Control-plane side of a site's lifecycle: everything that needs the
+ * Cloudflare API (zone, security rules, DNS, load balancing, certificates),
+ * plus orchestration of the node jobs that do the local work. Nodes never
+ * hold the Cloudflare token.
+ */
+final class ControlProvisioner
+{
+    private readonly Placements $placements;
+
+    public function __construct(
+        private readonly Database $db,
+        private readonly Client $cf,
+        private readonly System $system,
+        private readonly JobQueue $jobs,
+        private readonly OriginCertificates $certs,
+    ) {
+        $this->placements = new Placements($db);
+    }
+
+    public function createSite(int $siteId, ?int $actor): void
+    {
+        $site = $this->load($siteId);
+        try {
+            if ($this->placements->serverIds($siteId) === []) {
+                $this->placements->add($siteId, $this->placements->defaultServerFor((int) $site['user_id']));
+            }
+            $zone = $this->ensureZone($site);
+            $this->ensureSecurity($zone, (string) ($site['app_type'] ?? 'website'));
+            $this->syncDns($siteId);
+            $material = $this->issueCertificate($site);
+            $this->system->log('installing on ' . count($this->placements->serverIds($siteId)) . ' node(s)');
+            $this->fanOutCertificate($siteId, $material, 'site.install', $actor, [
+                ['type' => 'site.activated', 'payload' => ['site_id' => $siteId], 'site_id' => $siteId],
+            ]);
+        } catch (\Throwable $e) {
+            $this->db->update('sites', ['status' => 'error', 'status_message' => mb_substr($e->getMessage(), 0, 500)], 'id = ?', [$siteId]);
+            throw $e;
+        }
+    }
+
+    /** All placements installed: the site is live. */
+    public function activateSite(int $siteId): void
+    {
+        $site = $this->db->first('SELECT status, domain FROM sites WHERE id = ?', [$siteId]);
+        if ($site !== null && in_array($site['status'], ['pending', 'error'], true)) {
+            $this->db->update('sites', ['status' => 'active', 'status_message' => null], 'id = ?', [$siteId]);
+        }
+        $this->system->log("site {$site['domain']} is active on every node");
+    }
+
+    public function deleteSite(int $siteId, ?int $actor): void
+    {
+        $site = $this->load($siteId);
+        $this->certs->revokeId($site['cf_cert_id']);
+        $this->deleteDnsRecords($site);
+        (new LoadBalancer($this->db, $this->cf, $this->system))->remove($site);
+        $this->db->query("UPDATE site_placements SET status = 'removing' WHERE site_id = ?", [$siteId]);
+        $children = [];
+        foreach ($this->placements->forSite($siteId, true) as $p) {
+            $children[] = ['type' => 'site.uninstall', 'payload' => ['site_id' => $siteId], 'server_id' => (int) $p['server_id'], 'site_id' => $siteId];
+        }
+        $this->jobs->fanOut($children, [['type' => 'site.finalize_delete', 'payload' => ['site_id' => $siteId, 'domain' => $site['domain']]]], $actor);
+    }
+
+    public function finalizeDelete(int $siteId): void
+    {
+        $this->db->query('UPDATE `databases` SET site_id = NULL WHERE site_id = ?', [$siteId]);
+        $this->db->query('DELETE FROM sites WHERE id = ?', [$siteId]);
+        $this->system->log("site #{$siteId} deleted from every node");
+    }
+
+    public function reissueCertificate(int $siteId, ?int $actor): void
+    {
+        $site = $this->load($siteId);
+        $old = $site['cf_cert_id'];
+        $material = $this->issueCertificate($site);
+        // Only revoke the old certificate once every node has the new one.
+        $this->fanOutCertificate($siteId, $material, 'site.install_certificate', $actor, $old ? [
+            ['type' => 'certificate.revoke', 'payload' => ['cert_id' => $old], 'site_id' => $siteId],
+        ] : []);
+    }
+
+    /**
+     * Point DNS at the nodes serving the site: a Cloudflare load balancer when
+     * the site has several placements, otherwise proxied A/AAAA records.
+     */
+    public function syncDns(int $siteId): void
+    {
+        $site = $this->load($siteId);
+        $zone = $this->zoneFor($site) ?? throw new ProvisioningException('The site has no DNS zone yet');
+        $placements = array_values(array_filter($this->placements->forSite($siteId), static fn ($p) => (int) $p['in_rotation'] === 1));
+        if ($placements === []) {
+            throw new ProvisioningException('No node is in rotation for this site');
+        }
+        $lb = new LoadBalancer($this->db, $this->cf, $this->system);
+        $comment = 'Managed by ManageHost';
+        $ids = [];
+        if (count($this->placements->forSite($siteId)) > 1 && $lb->sync($site, $zone, $placements)) {
+            // Load balancer owns the hostname; remove plain records that would shadow it.
+            foreach (json_decode((string) $site['dns_record_ids'], true) ?: [] as $recordId) {
+                try {
+                    $this->cf->deleteDnsRecord($zone['cf_zone_id'], (string) $recordId);
+                } catch (\Throwable) {
+                }
+            }
+        } else {
+            $lb->remove($site);
+            $want = [];
+            foreach ($placements as $p) {
+                $addr = Placements::addresses($p);
+                if ($addr['ipv4']) {
+                    $want[] = ['type' => 'A', 'content' => $addr['ipv4']];
+                }
+                if ($addr['ipv6']) {
+                    $want[] = ['type' => 'AAAA', 'content' => $addr['ipv6']];
+                }
+            }
+            if (!array_filter($want, static fn ($r) => $r['type'] === 'A')) {
+                throw new ProvisioningException('No public IPv4 address is known for the node(s) serving this site');
+            }
+            // Replace this hostname's A/AAAA records with exactly the wanted set.
+            foreach (['A', 'AAAA'] as $type) {
+                $existing = $this->cf->listDnsRecords($zone['cf_zone_id'], ['name' => $site['domain'], 'type' => $type]);
+                $wantContents = array_column(array_filter($want, static fn ($r) => $r['type'] === $type), 'content');
+                foreach ($existing as $rec) {
+                    if (in_array($rec['content'], $wantContents, true)) {
+                        $ids[] = (string) $rec['id'];
+                        $wantContents = array_values(array_diff($wantContents, [$rec['content']]));
+                    } else {
+                        $this->cf->deleteDnsRecord($zone['cf_zone_id'], (string) $rec['id']);
+                    }
+                }
+                foreach ($wantContents as $content) {
+                    $ids[] = (string) $this->cf->createDnsRecord($zone['cf_zone_id'], ['type' => $type, 'name' => $site['domain'], 'content' => $content, 'proxied' => true, 'ttl' => 1, 'comment' => $comment])['id'];
+                }
+            }
+        }
+        if ((int) $site['include_www']) {
+            $ids[] = $this->cf->upsertDnsRecord($zone['cf_zone_id'], ['type' => 'CNAME', 'name' => 'www.' . $site['domain'], 'content' => $site['domain'], 'proxied' => true, 'ttl' => 1, 'comment' => $comment]);
+        }
+        $this->db->update('sites', ['dns_record_ids' => json_encode(array_values(array_unique($ids)))], 'id = ?', [$siteId]);
+        $this->system->log('DNS points at ' . count($placements) . ' node(s), proxied through Cloudflare');
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    /** @return array{id: string, expires_on: string, certificate: string, private_key: string} */
+    private function issueCertificate(array $site): array
+    {
+        $hostnames = [$site['domain']];
+        if ((int) $site['include_www']) {
+            $hostnames[] = 'www.' . $site['domain'];
+        }
+        $m = $this->certs->issueMaterial($hostnames);
+        $this->db->update('sites', [
+            'cf_cert_id' => $m['id'],
+            'cert_expires_at' => $m['expires_on'] !== '' ? gmdate('Y-m-d H:i:s', strtotime($m['expires_on'])) : null,
+        ], 'id = ?', [$site['id']]);
+        return $m;
+    }
+
+    /**
+     * Send the certificate to every node serving the site, sealed to each
+     * node's own key.
+     * @param array{certificate: string, private_key: string} $m
+     * @param list<array<string, mixed>> $then
+     */
+    private function fanOutCertificate(int $siteId, array $m, string $type, ?int $actor, array $then): void
+    {
+        $children = [];
+        $bundle = json_encode(['certificate' => $m['certificate'], 'private_key' => $m['private_key']], JSON_THROW_ON_ERROR);
+        foreach ($this->placements->forSite($siteId) as $p) {
+            if (!$p['public_key']) {
+                throw new ProvisioningException("Node {$p['server_name']} has not registered its key yet");
+            }
+            $children[] = ['type' => $type, 'payload' => ['site_id' => $siteId, 'certificate' => Sealer::seal($bundle, $p['public_key'])], 'server_id' => (int) $p['server_id'], 'site_id' => $siteId];
+        }
+        $this->jobs->fanOut($children, $then, $actor);
+    }
+
+    private function deleteDnsRecords(array $site): void
+    {
+        $zone = $this->zoneFor($site);
+        if ($zone === null) {
+            return;
+        }
+        foreach (json_decode((string) $site['dns_record_ids'], true) ?: [] as $recordId) {
+            try {
+                $this->cf->deleteDnsRecord($zone['cf_zone_id'], (string) $recordId);
+                $this->system->log("deleted DNS record {$recordId}");
+            } catch (\Throwable $e) {
+                $this->system->log("could not delete DNS record {$recordId} (continuing): {$e->getMessage()}");
+            }
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function load(int $siteId): array
+    {
+        $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+        if ($site === null) {
+            throw new ProvisioningException("Site {$siteId} no longer exists");
+        }
+        if (Validator::domain($site['domain']) !== $site['domain'] || !Validator::systemUser((string) $site['system_user'])) {
+            throw new ProvisioningException("Site {$siteId} has invalid stored values; refusing to provision");
+        }
+        return $site;
+    }
+
+    /**
+     * Find or create the Cloudflare zone for the site and make sure the
+     * site's owner is allowed to use it.
+     * @param array<string, mixed> $site
+     * @return array<string, mixed>
+     */
+    private function ensureZone(array $site): array
+    {
+        $domain = $site['domain'];
+        $tracked = $site['zone_id'] ? $this->db->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]) : null;
+        if ($tracked === null) {
+            $labels = explode('.', $domain);
+            while ($tracked === null && count($labels) >= 2) {
+                $tracked = $this->db->first('SELECT * FROM zones WHERE name = ?', [implode('.', $labels)]);
+                array_shift($labels);
+            }
+        }
+
+        if ($tracked !== null) {
+            if ((int) $tracked['user_id'] !== (int) $site['user_id'] && !$this->isAdmin((int) $site['user_id'])) {
+                throw new ProvisioningException("The DNS zone {$tracked['name']} belongs to another account");
+            }
+            $zone = $tracked;
+        } else {
+            $cfZone = $this->cf->findZoneForHost($domain);
+            if ($cfZone !== null) {
+                // In the platform's Cloudflare account but not tracked by the panel: admins only.
+                if (!$this->isAdmin((int) $site['user_id'])) {
+                    throw new ProvisioningException("The zone {$cfZone['name']} already exists in the Cloudflare account; ask an administrator to assign it");
+                }
+                $this->system->log("using existing Cloudflare zone {$cfZone['name']}");
+            } else {
+                $this->system->log("creating Cloudflare zone {$domain}");
+                $cfZone = $this->cf->createZone($domain);
+            }
+            $id = $this->db->insert('zones', [
+                'user_id' => $site['user_id'],
+                'name' => $cfZone['name'],
+                'cf_zone_id' => $cfZone['id'],
+                'status' => $cfZone['status'] ?? 'pending',
+                'name_servers' => json_encode($cfZone['name_servers'] ?? []),
+                'created_at' => gmdate('Y-m-d H:i:s'),
+            ]);
+            $zone = $this->db->first('SELECT * FROM zones WHERE id = ?', [$id]);
+            $this->cf->hardenZone($cfZone['id']);
+            $this->system->log('zone set to Full (strict) SSL, Always Use HTTPS, TLS 1.2+, HTTP/3');
+        }
+
+        if ((int) $site['zone_id'] !== (int) $zone['id']) {
+            $this->db->update('sites', ['zone_id' => $zone['id']], 'id = ?', [$site['id']]);
+        }
+        if (Config::get('cloudflare.authenticated_origin_pulls', true) && !(int) $zone['aop_enabled']) {
+            $this->cf->setAuthenticatedOriginPulls($zone['cf_zone_id'], true);
+            $this->db->update('zones', ['aop_enabled' => 1], 'id = ?', [$zone['id']]);
+            $zone['aop_enabled'] = 1;
+            $this->system->log('enabled Authenticated Origin Pulls on the zone');
+        }
+        return $zone;
+    }
+
+    /** Apply Cloudflare WAF rules the first time a zone is linked; plan limits only warn. */
+    private function ensureSecurity(array $zone, string $appType = 'website'): void
+    {
+        if ($zone['security_synced_at'] ?? null) {
+            return;
+        }
+        $profile = $appType === 'api' ? 'api' : 'website';
+        $settings = \ManageHost\Security\SecurityManager::defaults($profile);
+        $warnings = (new \ManageHost\Security\SecurityManager($this->db, $this->cf))->sync($zone, $settings);
+        $this->system->log("Cloudflare security rules applied ({$profile} profile)" . ($warnings ? ' with warnings: ' . implode(' | ', $warnings) : ''));
+    }
+
+    /** @param array<string, mixed> $site @return array<string, mixed>|null */
+    private function zoneFor(array $site): ?array
+    {
+        return $site['zone_id'] ? $this->db->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]) : null;
+    }
+
+    private function isAdmin(int $userId): bool
+    {
+        return $this->db->scalar('SELECT role FROM users WHERE id = ?', [$userId]) === 'admin';
+    }
+}

@@ -57,6 +57,12 @@ final class Config
         self::$items = $items;
     }
 
+    /** @return array<string, mixed> */
+    public static function all(): array
+    {
+        return self::$items;
+    }
+
     public static function loaded(): bool
     {
         return self::$items !== [];

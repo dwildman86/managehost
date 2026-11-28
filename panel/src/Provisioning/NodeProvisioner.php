@@ -1,0 +1,380 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Provisioning;
+
+use ManageHost\Core\Config;
+use ManageHost\Core\Database;
+use ManageHost\Core\Validator;
+use ManageHost\Nodes\Sealer;
+use ManageHost\Services\Placements;
+
+/**
+ * Node side of a site's lifecycle: everything local to one server (Linux
+ * user, directory layout, PHP-FPM pool, nginx vhost, certificate files,
+ * SFTP/SSH). Runs on every node a site is placed on. Never talks to
+ * Cloudflare; secrets arrive sealed to this node's key.
+ */
+final class NodeProvisioner
+{
+    private readonly int $serverId;
+
+    public function __construct(
+        private readonly Database $db,
+        private readonly System $system,
+    ) {
+        $this->serverId = Placements::localServerId();
+    }
+
+    public function install(int $siteId, string $sealedCertificate): void
+    {
+        $site = $this->load($siteId);
+        try {
+            $this->ensureSystemUser($site);
+            $this->writePool($site, $site['php_version']);
+            $this->writeCertificate($site, $sealedCertificate);
+            $this->writeVhost($site, $site['status'] === 'suspended');
+            $this->syncSsh($siteId);
+            (new AppServices($this->db, $this->system))->sync($siteId);
+            $this->reloadFail2ban();
+            $this->setPlacement($siteId, 'active');
+            $this->system->log("site {$site['domain']} is installed on this node");
+        } catch (\Throwable $e) {
+            $this->setPlacement($siteId, 'error', $e->getMessage());
+            $this->db->update('sites', ['status' => 'error', 'status_message' => mb_substr($e->getMessage(), 0, 500)], 'id = ?', [$siteId]);
+            throw $e;
+        }
+    }
+
+    public function installCertificate(int $siteId, string $sealedCertificate): void
+    {
+        $site = $this->load($siteId);
+        $this->writeCertificate($site, $sealedCertificate);
+        $this->testAndReloadNginx();
+        $this->system->log('new Origin CA certificate installed');
+    }
+
+    public function uninstall(int $siteId): void
+    {
+        $site = $this->load($siteId, false);
+        $domain = $site['domain'];
+        $user = $site['system_user'];
+
+        (new AppServices($this->db, $this->system))->remove($site);
+        $this->system->removeFile(Paths::nginxSite($domain));
+        $this->system->removeFile(Paths::htpasswd($domain));
+        $this->testAndReloadNginx();
+
+        foreach (Validator::phpVersions() as $version) {
+            $pool = Paths::fpmPool($version, $user);
+            if (is_file($pool)) {
+                $this->system->removeFile($pool);
+                $this->system->reloadService("php{$version}-fpm");
+            }
+        }
+        OriginCertificates::removeFiles($this->system, $domain);
+        $this->system->removeFile(Paths::sshKeys($user));
+
+        if ($this->system->userExists($user)) {
+            $this->system->run(['pkill', '-KILL', '-u', $user], false); // end SFTP/SSH sessions
+            $home = Paths::siteHome($user);
+            if (is_dir($home) && Config::get('sites.backup_on_delete', true)) {
+                $this->system->ensureDir(Paths::backups(), 0700, 'root', 'root');
+                $archive = Paths::backups() . "/{$domain}-" . gmdate('Ymd-His') . '.tar.gz';
+                $this->system->run(['tar', '-czf', $archive, '-C', Paths::sitesRoot(), $user]);
+                chmod($archive, 0600);
+                $this->system->log("archived site files to {$archive}");
+            }
+            $this->system->run(['pkill', '-u', $user], false);
+            $this->system->run(['userdel', '--remove', $user], false);
+            if (is_dir($home)) {
+                $this->system->run(['rm', '-rf', '--one-file-system', $home]);
+            }
+        }
+        $this->db->query('DELETE FROM site_placements WHERE site_id = ? AND server_id = ?', [$siteId, $this->serverId]);
+        $this->reloadFail2ban();
+        $this->system->log("site {$domain} removed from this node");
+    }
+
+    public function changePhpVersion(int $siteId, string $to): void
+    {
+        $site = $this->load($siteId);
+        if (Validator::phpVersion($to) === null) {
+            throw new ProvisioningException("PHP {$to} is not installed on this server");
+        }
+        // Stop the old pool first: both versions would otherwise fight over the socket.
+        foreach (Validator::phpVersions() as $version) {
+            $pool = Paths::fpmPool($version, $site['system_user']);
+            if ($version !== $to && is_file($pool)) {
+                $this->system->removeFile($pool);
+                $this->system->reloadService("php{$version}-fpm");
+            }
+        }
+        $this->db->update('sites', ['php_version' => $to], 'id = ?', [$siteId]);
+        $site['php_version'] = $to;
+        $this->writePool($site, $to);
+        (new AppServices($this->db, $this->system))->sync($siteId); // workers/scheduler use the new PHP binary
+        $this->system->log("site {$site['domain']} now runs PHP {$to}");
+    }
+
+    public function setSuspended(int $siteId, bool $suspended): void
+    {
+        $site = $this->load($siteId);
+        $this->writeVhost($site, $suspended);
+        $this->db->update('sites', ['status' => $suspended ? 'suspended' : 'active'], 'id = ?', [$siteId]);
+        $this->syncSsh($siteId);
+        (new AppServices($this->db, $this->system))->sync($siteId); // workers stop while suspended
+        $this->system->log($suspended ? "site {$site['domain']} suspended" : "site {$site['domain']} restored");
+    }
+
+    /** Re-render the vhost (e.g. after the first release, or basic-auth changes). */
+    public function refreshVhost(int $siteId, ?string $htpasswd = null): void
+    {
+        $site = $this->load($siteId);
+        if ($htpasswd !== null) {
+            $this->writeHtpasswd($site, $htpasswd);
+        }
+        $this->writeVhost($site, $site['status'] === 'suspended');
+    }
+
+    /**
+     * Apply the site's SFTP/SSH settings: login shell, chroot group and the
+     * root-owned authorized_keys file sshd reads (users cannot edit it).
+     */
+    public function syncSsh(int $siteId): void
+    {
+        $site = $this->load($siteId);
+        $user = $site['system_user'];
+        $mode = $site['status'] === 'suspended' ? 'disabled' : (string) $site['ssh_mode'];
+        $this->ensureLayout($user);
+
+        foreach (['mh-sftp', 'mh-ssh'] as $group) {
+            if ($this->system->run(['getent', 'group', $group], false)[0] !== 0) {
+                $this->system->run(['groupadd', '--system', $group]);
+            }
+        }
+        [$shell, $groups] = match ($mode) {
+            'ssh' => ['/bin/bash', 'mh-ssh'],
+            'sftp' => ['/usr/sbin/nologin', 'mh-sftp'],
+            default => ['/usr/sbin/nologin', ''],
+        };
+        $this->system->run(['usermod', '--shell', $shell, '-G', $groups, $user]);
+
+        $keyFile = Paths::sshKeys($user);
+        $lines = [];
+        if ($mode !== 'disabled') {
+            foreach ($this->db->all('SELECT public_key FROM ssh_keys WHERE site_id = ? ORDER BY id', [$siteId]) as $row) {
+                $key = \ManageHost\Core\SshKey::parse((string) $row['public_key']);
+                if ($key !== null) {
+                    $lines[] = $key->line();
+                }
+            }
+        }
+        if ($lines === []) {
+            $this->system->removeFile($keyFile);
+        } else {
+            $this->system->ensureDir(Paths::sshKeysDir(), 0755, 'root', 'root');
+            $this->system->writeFile($keyFile, "# Managed by ManageHost\n" . implode("\n", $lines) . "\n", 0644, 'root', 'root');
+        }
+        if ($mode === 'disabled') {
+            $this->system->run(['pkill', '-KILL', '-u', $user, 'sshd'], false);
+        }
+        $this->system->log(sprintf('access for %s: %s, %d key(s)', $user, $mode, count($lines)));
+    }
+
+    public function setSshPassword(int $siteId, ?string $hash): void
+    {
+        $site = $this->load($siteId);
+        if ($hash !== null && !preg_match('#^\$6\$(rounds=\d{4,9}\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}$#', $hash)) {
+            throw new ProvisioningException('Refusing to set a password hash with an unexpected format');
+        }
+        $this->system->run(['usermod', '-p', $hash ?? '*', $site['system_user']]);
+        $this->system->log($hash === null ? 'SFTP/SSH password removed' : 'SFTP/SSH password set');
+    }
+
+    // ------------------------------------------------------------------ steps
+
+    /** @return array<string, mixed> */
+    public function load(int $siteId, bool $requirePhp = true): array
+    {
+        $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+        if ($site === null) {
+            throw new ProvisioningException("Site {$siteId} no longer exists");
+        }
+        // Re-validate everything coming from the database before it touches the system.
+        if (Validator::domain($site['domain']) !== $site['domain'] || !Validator::systemUser((string) $site['system_user'])) {
+            throw new ProvisioningException("Site {$siteId} has invalid stored values; refusing to provision");
+        }
+        if (!preg_match('#^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,3}$#', (string) $site['docroot']) || str_contains((string) $site['docroot'], '..')) {
+            throw new ProvisioningException("Site {$siteId} has an invalid document root");
+        }
+        if ($requirePhp && Validator::phpVersion($site['php_version']) === null) {
+            throw new ProvisioningException("PHP {$site['php_version']} is not installed on this server");
+        }
+        return $site;
+    }
+
+    private function setPlacement(int $siteId, string $status, ?string $message = null): void
+    {
+        $this->db->update('site_placements', ['status' => $status, 'status_message' => $message !== null ? mb_substr($message, 0, 500) : null], 'site_id = ? AND server_id = ?', [$siteId, $this->serverId]);
+    }
+
+    /** @param array<string, mixed> $site */
+    private function writeCertificate(array $site, string $sealed): void
+    {
+        $bundle = json_decode(Sealer::fromNode($sealed), true);
+        if (!is_array($bundle)) {
+            throw new ProvisioningException('Certificate bundle is unreadable');
+        }
+        OriginCertificates::write($this->system, $site['domain'], (string) $bundle['certificate'], (string) $bundle['private_key']);
+    }
+
+    /** @param array<string, mixed> $site */
+    private function ensureSystemUser(array $site): void
+    {
+        $user = $site['system_user'];
+        $home = Paths::siteHome($user);
+        $this->system->ensureDir(Paths::sitesRoot(), 0755, 'root', 'root');
+
+        if (!$this->system->userExists($user)) {
+            $this->system->run([
+                'useradd', '--home-dir', $home, '--no-create-home', '--user-group',
+                '--shell', '/usr/sbin/nologin', '--comment', "ManageHost {$site['domain']}", $user,
+            ]);
+            $this->system->run(['usermod', '-p', '*', $user]); // no password until one is set
+        }
+        $this->ensureLayout($user);
+
+        if (!$site['deploy_repo'] && !glob("{$home}/public/*")) {
+            $index = (string) file_get_contents(MH_ROOT . '/templates/default-index.php');
+            $this->system->writeFile("{$home}/public/index.php", $index, 0640, $user, 'www-data');
+        }
+    }
+
+    /**
+     * Site home layout. The home is root-owned (OpenSSH requires that for
+     * ChrootDirectory); listing it only reveals the standard folder names.
+     *
+     *   /home/sites/mh_siteN          root:root         0755  SFTP chroot
+     *   ├── public                    mh_siteN:www-data 2750  document root (sites without git deploys)
+     *   ├── releases/<id>             mh_siteN:www-data 2750  git deploys: one directory per release
+     *   ├── shared                    mh_siteN:www-data 2750  storage/, .env … linked into every release
+     *   ├── current -> releases/<id>                          switched atomically on deploy/rollback
+     *   ├── logs                      mh_siteN:www-data 0750  (+ read ACL for the panel's log viewer)
+     *   ├── run                       mh_siteN          0700  Redis socket
+     *   └── tmp                       mh_siteN          0700  uploads + sessions
+     */
+    public function ensureLayout(string $user): void
+    {
+        $home = Paths::siteHome($user);
+        $this->system->ensureDir($home, 0755, 'root', 'root');
+        $this->system->ensureDir("{$home}/public", 02750, $user, 'www-data');
+        $this->system->ensureDir("{$home}/logs", 0750, $user, 'www-data');
+        $this->system->ensureDir("{$home}/tmp", 0700, $user, $user);
+        $this->system->ensureDir("{$home}/tmp/sessions", 0700, $user, $user);
+        $this->system->ensureDir("{$home}/run", 0700, $user, $user);
+        // Let the panel (group managehost) read logs, without access to anything else.
+        $this->system->run(['setfacl', '-m', 'g:managehost:rx', "{$home}/logs"], false);
+        $this->system->run(['setfacl', '-d', '-m', 'g:managehost:r', "{$home}/logs"], false);
+    }
+
+    /** @param array<string, mixed> $site */
+    private function writePool(array $site, string $version): void
+    {
+        $user = $site['system_user'];
+        $config = Templates::render('fpm-pool.conf', [
+            'domain' => $site['domain'],
+            'user' => $user,
+            'home' => Paths::siteHome($user),
+            'socket' => Paths::fpmSocket($user),
+            'phpVersion' => $version,
+            'maxChildren' => (int) Config::get('php.max_children', 10),
+        ]);
+        $path = Paths::fpmPool($version, $user);
+        $this->system->writeFile($path, $config, 0644, 'root', 'root');
+        [$code, $out] = $this->system->run(["php-fpm{$version}", '-t'], false);
+        if ($code !== 0) {
+            $this->system->removeFile($path);
+            throw new ProvisioningException("PHP-FPM {$version} rejected the pool config: " . trim($out));
+        }
+        $this->system->reloadService("php{$version}-fpm");
+    }
+
+    /** Document root: the active git release once there is one, otherwise public/. @param array<string, mixed> $site */
+    public static function documentRoot(array $site): string
+    {
+        $home = Paths::siteHome($site['system_user']);
+        if ($site['deploy_repo'] && is_link("{$home}/current")) {
+            return "{$home}/current/" . $site['docroot'];
+        }
+        return "{$home}/public";
+    }
+
+    /** @param array<string, mixed> $site */
+    private function writeHtpasswd(array $site, string $htpasswd): void
+    {
+        $path = Paths::htpasswd($site['domain']);
+        if ($htpasswd === '') {
+            $this->system->removeFile($path);
+            return;
+        }
+        if (!preg_match('#^[A-Za-z0-9._-]{1,64}:\$6\$[./A-Za-z0-9$=]{20,200}$#', trim($htpasswd))) {
+            throw new ProvisioningException('Refusing to write a malformed htpasswd entry');
+        }
+        $this->system->ensureDir(dirname($path), 0750, 'root', 'www-data');
+        $this->system->writeFile($path, trim($htpasswd) . "\n", 0640, 'root', 'www-data');
+    }
+
+    /** @param array<string, mixed> $site */
+    private function writeVhost(array $site, bool $suspended): void
+    {
+        $user = $site['system_user'];
+        $home = Paths::siteHome($user);
+        $names = [$site['domain']];
+        if ((int) $site['include_www']) {
+            $names[] = 'www.' . $site['domain'];
+        }
+        $zone = $site['zone_id'] ? $this->db->first('SELECT aop_enabled FROM zones WHERE id = ?', [$site['zone_id']]) : null;
+        $originPulls = $zone !== null && (int) $zone['aop_enabled'] === 1 && is_file(Paths::originPullCa());
+        $htpasswd = Paths::htpasswd($site['domain']);
+
+        $config = Templates::render('nginx-site.conf', [
+            'domain' => $site['domain'],
+            'serverNames' => $names,
+            'root' => self::documentRoot($site),
+            'socket' => Paths::fpmSocket($user),
+            'certificate' => Paths::certificate($site['domain']),
+            'privateKey' => Paths::privateKey($site['domain']),
+            'logDir' => "{$home}/logs",
+            'originPulls' => $originPulls,
+            'originPullCa' => Paths::originPullCa(),
+            'suspended' => $suspended,
+            'http2Directive' => $this->system->nginxHasHttp2Directive(),
+            'ipv6' => $this->system->ipv6Available(),
+            'basicAuthFile' => $site['basic_auth_user'] && is_file($htpasswd) ? $htpasswd : '',
+        ]);
+
+        $path = Paths::nginxSite($site['domain']);
+        $previous = is_file($path) ? file_get_contents($path) : null;
+        $this->system->writeFile($path, $config, 0644, 'root', 'root');
+        try {
+            $this->testAndReloadNginx();
+        } catch (\Throwable $e) {
+            // Roll back so one broken vhost can never take down every site.
+            $previous === null ? $this->system->removeFile($path) : $this->system->writeFile($path, $previous, 0644, 'root', 'root');
+            throw $e;
+        }
+    }
+
+    /** fail2ban expands log globs at load time; reload so new sites' logs are watched. */
+    private function reloadFail2ban(): void
+    {
+        $this->system->run(['systemctl', 'try-reload-or-restart', 'fail2ban'], false);
+    }
+
+    private function testAndReloadNginx(): void
+    {
+        $this->system->run(['nginx', '-t', '-q']);
+        $this->system->reloadService('nginx');
+    }
+}

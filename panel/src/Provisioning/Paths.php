@@ -63,6 +63,26 @@ final class Paths
         return self::sshKeysDir() . '/' . $systemUser;
     }
 
+    public static function htpasswd(string $domain): string
+    {
+        return rtrim((string) Config::get('paths.htpasswd', '/etc/nginx/managehost/htpasswd'), '/') . "/{$domain}";
+    }
+
+    public static function supervisorConf(string $systemUser): string
+    {
+        return rtrim((string) Config::get('paths.supervisor', '/etc/supervisor/conf.d'), '/') . "/managehost-{$systemUser}.conf";
+    }
+
+    public static function cronFile(string $systemUser): string
+    {
+        return rtrim((string) Config::get('paths.cron', '/etc/cron.d'), '/') . '/managehost-' . str_replace('_', '-', $systemUser);
+    }
+
+    public static function redisConf(string $systemUser): string
+    {
+        return rtrim((string) Config::get('paths.redis', '/etc/managehost/redis'), '/') . "/{$systemUser}.conf";
+    }
+
     public static function backups(): string
     {
         return rtrim((string) Config::get('paths.backups', '/var/backups/managehost'), '/');

@@ -27,6 +27,7 @@ final class Database
                 (string) Config::get('db.user', 'managehost'),
                 (string) Config::get('db.password', ''),
                 Config::get('db.socket'),
+                Config::get('db.ssl_ca') ? ['ssl_ca' => (string) Config::get('db.ssl_ca'), 'ssl_verify' => (bool) Config::get('db.ssl_verify', false)] : [],
             );
         }
         return self::$instance;
@@ -37,7 +38,8 @@ final class Database
         self::$instance = $db;
     }
 
-    public static function connect(string $host, int $port, ?string $name, string $user, string $password, ?string $socket = null): self
+    /** @param array{ssl_ca?: string, ssl_verify?: bool} $tls TLS to a remote control-plane database (node agents) */
+    public static function connect(string $host, int $port, ?string $name, string $user, string $password, ?string $socket = null, array $tls = []): self
     {
         $dsn = $socket
             ? "mysql:unix_socket={$socket};charset=utf8mb4"
@@ -45,12 +47,17 @@ final class Database
         if ($name !== null && $name !== '') {
             $dsn .= ";dbname={$name}";
         }
-        $pdo = new PDO($dsn, $user, $password, [
+        $options = [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
             PDO::ATTR_STRINGIFY_FETCHES => false,
-        ]);
+        ];
+        if (!empty($tls['ssl_ca'])) {
+            $options[PDO::MYSQL_ATTR_SSL_CA] = $tls['ssl_ca'];
+            $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = (bool) ($tls['ssl_verify'] ?? false);
+        }
+        $pdo = new PDO($dsn, $user, $password, $options);
         $pdo->exec("SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO', time_zone = '+00:00'");
         return new self($pdo);
     }

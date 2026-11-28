@@ -12,9 +12,11 @@
  * @var bool $suspended
  * @var bool $http2Directive
  * @var bool $ipv6
+ * @var string $basicAuthFile
  */
 $http2Directive ??= true;
 $ipv6 ??= true;
+$basicAuthFile ??= '';
 $names = implode(' ', $serverNames);
 ?>
 # Managed by ManageHost — changes will be overwritten.
@@ -63,6 +65,12 @@ server {
     client_max_body_size 64m;
 
     include /etc/nginx/managehost/snippets/security-headers.conf;
+<?php if ($basicAuthFile !== ''): ?>
+
+    # Staging environment: password protected.
+    auth_basic "Staging";
+    auth_basic_user_file <?= $basicAuthFile ?>;
+<?php endif; ?>
 <?php if ($suspended): ?>
 
     location / {

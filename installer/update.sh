@@ -181,6 +181,7 @@ ok "system configuration re-applied and validated"
 fail_point after-config
 "${INSTALLED_MH[@]}" migrate | sed 's/^/  /'
 fail_point after-migrate
+"${INSTALLED_MH[@]}" vault --ensure > /dev/null
 "${INSTALLED_MH[@]}" panel-ssl --vhost-only | sed 's/^/  /'
 reload_services
 svc start managehost-worker
