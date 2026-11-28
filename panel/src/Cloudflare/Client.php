@@ -1,0 +1,283 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Cloudflare;
+
+use ManageHost\Core\Config;
+
+/**
+ * Minimal Cloudflare API v4 client for the platform's own Cloudflare account.
+ *
+ * Required API token permissions (see docs/CLOUDFLARE.md):
+ *   Account  · Account Settings : Read
+ *   Zone     · Zone              : Edit   (create zones for new customer domains)
+ *   Zone     · Zone Settings     : Edit   (SSL mode, Always Use HTTPS, TLS 1.2+)
+ *   Zone     · DNS               : Edit
+ *   Zone     · SSL and Certificates : Edit (Origin CA certificates, Authenticated Origin Pulls)
+ */
+final class Client
+{
+    private const BASE = 'https://api.cloudflare.com/client/v4';
+
+    /** @var callable|null fn(string $method, string $url, array $headers, ?string $body): array{int, string} */
+    private $transport;
+
+    public function __construct(
+        private readonly string $apiToken,
+        private readonly string $accountId,
+        private readonly ?string $originCaKey = null,
+        ?callable $transport = null,
+    ) {
+        $this->transport = $transport;
+    }
+
+    public static function fromConfig(): self
+    {
+        $token = (string) Config::get('cloudflare.api_token', '');
+        $account = (string) Config::get('cloudflare.account_id', '');
+        if ($token === '' || $account === '') {
+            throw new CloudflareException('Cloudflare is not configured: set cloudflare.api_token and cloudflare.account_id in /etc/managehost/config.php');
+        }
+        $caKey = Config::get('cloudflare.origin_ca_key');
+        return new self($token, $account, is_string($caKey) && $caKey !== '' ? $caKey : null);
+    }
+
+    public function accountId(): string
+    {
+        return $this->accountId;
+    }
+
+    // ---------------------------------------------------------------- token
+
+    /** @return array<string, mixed> */
+    public function verifyToken(): array
+    {
+        try {
+            return $this->request('GET', "/accounts/{$this->accountId}/tokens/verify");
+        } catch (CloudflareException) {
+            // User-owned tokens verify on a different endpoint.
+            return $this->request('GET', '/user/tokens/verify');
+        }
+    }
+
+    // ---------------------------------------------------------------- zones
+
+    /** @return array<string, mixed>|null */
+    public function findZone(string $name): ?array
+    {
+        $zones = $this->request('GET', '/zones', null, ['name' => $name, 'account.id' => $this->accountId]);
+        return $zones[0] ?? null;
+    }
+
+    /**
+     * Find the zone in the account that a hostname belongs to by walking up its
+     * labels: blog.shop.example.com -> shop.example.com -> example.com.
+     * @return array<string, mixed>|null
+     */
+    public function findZoneForHost(string $host): ?array
+    {
+        $labels = explode('.', $host);
+        while (count($labels) >= 2) {
+            $zone = $this->findZone(implode('.', $labels));
+            if ($zone !== null) {
+                return $zone;
+            }
+            array_shift($labels);
+        }
+        return null;
+    }
+
+    /** @return array<string, mixed> */
+    public function getZone(string $zoneId): array
+    {
+        return $this->request('GET', "/zones/{$zoneId}");
+    }
+
+    /** @return array<string, mixed> */
+    public function createZone(string $name): array
+    {
+        return $this->request('POST', '/zones', [
+            'name' => $name,
+            'account' => ['id' => $this->accountId],
+            'type' => 'full',
+        ]);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function listZones(): array
+    {
+        return $this->paginate('/zones', ['account.id' => $this->accountId]);
+    }
+
+    public function setZoneSetting(string $zoneId, string $setting, mixed $value): void
+    {
+        $this->request('PATCH', "/zones/{$zoneId}/settings/{$setting}", ['value' => $value]);
+    }
+
+    /** Apply the platform's security baseline to a zone. */
+    public function hardenZone(string $zoneId): void
+    {
+        $this->setZoneSetting($zoneId, 'ssl', 'strict');            // Full (strict): validates our Origin CA cert
+        $this->setZoneSetting($zoneId, 'always_use_https', 'on');
+        $this->setZoneSetting($zoneId, 'min_tls_version', '1.2');
+        $this->setZoneSetting($zoneId, 'automatic_https_rewrites', 'on');
+    }
+
+    public function setAuthenticatedOriginPulls(string $zoneId, bool $enabled): void
+    {
+        $this->request('PUT', "/zones/{$zoneId}/origin_tls_client_auth/settings", ['enabled' => $enabled]);
+    }
+
+    public function purgeCache(string $zoneId, ?array $hosts = null): void
+    {
+        $this->request('POST', "/zones/{$zoneId}/purge_cache", $hosts ? ['hosts' => $hosts] : ['purge_everything' => true]);
+    }
+
+    // ---------------------------------------------------------------- DNS
+
+    /** @return list<array<string, mixed>> */
+    public function listDnsRecords(string $zoneId, array $filter = []): array
+    {
+        return $this->paginate("/zones/{$zoneId}/dns_records", $filter);
+    }
+
+    /** @param array<string, mixed> $record @return array<string, mixed> */
+    public function createDnsRecord(string $zoneId, array $record): array
+    {
+        return $this->request('POST', "/zones/{$zoneId}/dns_records", $record);
+    }
+
+    /** @param array<string, mixed> $record @return array<string, mixed> */
+    public function updateDnsRecord(string $zoneId, string $recordId, array $record): array
+    {
+        return $this->request('PATCH', "/zones/{$zoneId}/dns_records/{$recordId}", $record);
+    }
+
+    public function deleteDnsRecord(string $zoneId, string $recordId): void
+    {
+        $this->request('DELETE', "/zones/{$zoneId}/dns_records/{$recordId}");
+    }
+
+    /**
+     * Create the record, or update it in place when one of the same name and
+     * type already exists. Returns the record ID.
+     * @param array<string, mixed> $record
+     */
+    public function upsertDnsRecord(string $zoneId, array $record): string
+    {
+        $existing = $this->listDnsRecords($zoneId, ['name' => $record['name'], 'type' => $record['type']]);
+        if ($existing !== []) {
+            return (string) $this->updateDnsRecord($zoneId, (string) $existing[0]['id'], $record)['id'];
+        }
+        return (string) $this->createDnsRecord($zoneId, $record)['id'];
+    }
+
+    // ---------------------------------------------------------------- Origin CA
+
+    /**
+     * Issue a Cloudflare Origin CA certificate for the given CSR.
+     * @param list<string> $hostnames
+     * @return array{id: string, certificate: string, expires_on: string}
+     */
+    public function createOriginCertificate(string $csr, array $hostnames, int $validityDays = 5475, string $type = 'origin-ecc'): array
+    {
+        $result = $this->request('POST', '/certificates', [
+            'csr' => $csr,
+            'hostnames' => $hostnames,
+            'requested_validity' => $validityDays,
+            'request_type' => $type,
+        ], [], true);
+        return [
+            'id' => (string) $result['id'],
+            'certificate' => (string) $result['certificate'],
+            'expires_on' => (string) ($result['expires_on'] ?? ''),
+        ];
+    }
+
+    public function revokeOriginCertificate(string $certificateId): void
+    {
+        $this->request('DELETE', "/certificates/{$certificateId}", null, [], true);
+    }
+
+    // ---------------------------------------------------------------- transport
+
+    /**
+     * @param array<string, mixed>|null $body
+     * @param array<string, scalar> $query
+     */
+    public function request(string $method, string $path, ?array $body = null, array $query = [], bool $originCa = false): mixed
+    {
+        return $this->send($method, $path, $body, $query, $originCa)['result'] ?? null;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function paginate(string $path, array $query = []): array
+    {
+        $all = [];
+        $page = 1;
+        do {
+            $response = $this->send('GET', $path, null, [...$query, 'page' => $page, 'per_page' => 100]);
+            $all = [...$all, ...($response['result'] ?? [])];
+            $totalPages = (int) ($response['result_info']['total_pages'] ?? 1);
+            $page++;
+        } while ($page <= $totalPages && $page <= 50);
+        return $all;
+    }
+
+    /** @return array<string, mixed> */
+    private function send(string $method, string $path, ?array $body, array $query, bool $originCa = false): array
+    {
+        $url = self::BASE . $path . ($query ? '?' . http_build_query($query) : '');
+        $headers = ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: ManageHost/' . (defined('MH_VERSION') ? MH_VERSION : 'dev')];
+        if ($originCa && $this->originCaKey !== null) {
+            // Legacy Origin CA Key, only needed for tokens that lack "SSL and Certificates: Edit".
+            $headers[] = 'X-Auth-User-Service-Key: ' . $this->originCaKey;
+        } else {
+            $headers[] = 'Authorization: Bearer ' . $this->apiToken;
+        }
+        $payload = $body === null ? null : json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+
+        [$status, $raw] = $this->transport !== null
+            ? ($this->transport)($method, $url, $headers, $payload)
+            : $this->curl($method, $url, $headers, $payload);
+
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded)) {
+            throw new CloudflareException("Cloudflare returned an unreadable response (HTTP {$status}) for {$method} {$path}", $status);
+        }
+        if (($decoded['success'] ?? false) !== true) {
+            $errors = $decoded['errors'] ?? [];
+            $messages = array_map(static fn ($e) => ($e['message'] ?? 'error') . (isset($e['code']) ? " ({$e['code']})" : ''), $errors);
+            throw new CloudflareException(
+                "Cloudflare API error on {$method} {$path}: " . ($messages ? implode('; ', $messages) : "HTTP {$status}"),
+                $status,
+                $errors,
+            );
+        }
+        return $decoded;
+    }
+
+    /** @return array{int, string} */
+    private function curl(string $method, string $url, array $headers, ?string $payload): array
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 30,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+        ]);
+        if ($payload !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
+        }
+        $raw = curl_exec($ch);
+        if ($raw === false) {
+            $err = curl_error($ch);
+            throw new CloudflareException("Could not reach the Cloudflare API: {$err}");
+        }
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        return [$status, (string) $raw];
+    }
+}

@@ -1,0 +1,56 @@
+<?php
+/**
+ * @var string $domain
+ * @var string $user
+ * @var string $home
+ * @var string $socket
+ * @var string $phpVersion
+ * @var int $maxChildren
+ */
+?>
+; Managed by ManageHost — changes will be overwritten.
+; Site: <?= $domain ?>
+
+[managehost-<?= $user ?>]
+user = <?= $user ?>
+
+group = <?= $user ?>
+
+
+listen = <?= $socket ?>
+
+listen.owner = www-data
+listen.group = www-data
+listen.mode = 0660
+
+pm = ondemand
+pm.max_children = <?= (int) $maxChildren ?>
+
+pm.process_idle_timeout = 30s
+pm.max_requests = 1000
+
+chdir = <?= $home ?>/public
+catch_workers_output = yes
+slowlog = <?= $home ?>/logs/php-slow.log
+request_slowlog_timeout = 10s
+request_terminate_timeout = 300s
+
+env[TMPDIR] = <?= $home ?>/tmp
+env[TMP] = <?= $home ?>/tmp
+env[TEMP] = <?= $home ?>/tmp
+
+; Isolation: each site can only see its own files.
+php_admin_value[open_basedir] = <?= $home ?>/:/usr/share/php/:/dev/urandom
+php_admin_value[upload_tmp_dir] = <?= $home ?>/tmp
+php_admin_value[session.save_path] = <?= $home ?>/tmp/sessions
+php_admin_value[sys_temp_dir] = <?= $home ?>/tmp
+php_admin_value[error_log] = <?= $home ?>/logs/php-error.log
+php_admin_flag[log_errors] = on
+php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec,dl
+php_admin_flag[expose_php] = off
+php_admin_flag[allow_url_include] = off
+
+php_value[memory_limit] = 256M
+php_value[upload_max_filesize] = 64M
+php_value[post_max_size] = 64M
+php_value[max_execution_time] = 120

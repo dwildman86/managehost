@@ -1,0 +1,24 @@
+# Managed by ManageHost installer -> /etc/mysql/mysql.conf.d/zz-managehost.cnf
+# Tuned for a shared web + database host. Adjust innodb_buffer_pool_size
+# if the server runs only databases.
+[mysqld]
+bind-address                   = 127.0.0.1
+mysqlx                         = OFF
+skip-name-resolve
+character-set-server           = utf8mb4
+collation-server               = utf8mb4_0900_ai_ci
+default-time-zone              = '+00:00'
+
+max_connections                = 300
+innodb_buffer_pool_size        = {{BUFFER_POOL}}
+innodb_redo_log_capacity       = 1G
+innodb_flush_log_at_trx_commit = 1
+innodb_flush_method            = O_DIRECT
+innodb_file_per_table          = ON
+
+slow_query_log                 = ON
+slow_query_log_file            = /var/log/mysql/slow.log
+long_query_time                = 2
+
+# Percona Server extras
+userstat                       = ON

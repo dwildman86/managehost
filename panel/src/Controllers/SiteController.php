@@ -1,0 +1,109 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Controllers;
+
+use ManageHost\Core\Access;
+use ManageHost\Core\Auth;
+use ManageHost\Core\HttpException;
+use ManageHost\Core\Request;
+use ManageHost\Core\Response;
+use ManageHost\Core\Validator;
+use ManageHost\Services\SiteService;
+
+final class SiteController extends Controller
+{
+    private function service(): SiteService
+    {
+        return new SiteService($this->db(), $this->jobs());
+    }
+
+    public function index(Request $request): Response
+    {
+        [$scope, $p] = Access::scope('s.user_id');
+        $sites = $this->db()->all(
+            "SELECT s.*, u.email AS owner_email, z.status AS zone_status
+               FROM sites s JOIN users u ON u.id = s.user_id LEFT JOIN zones z ON z.id = s.zone_id
+              WHERE {$scope} ORDER BY s.domain",
+            $p,
+        );
+        return $this->view('sites/index', ['title' => 'Sites', 'sites' => $sites]);
+    }
+
+    public function create(Request $request): Response
+    {
+        return $this->view('sites/create', [
+            'title' => 'New site',
+            'phpVersions' => Validator::phpVersions(),
+            'owners' => Auth::isAdmin() ? $this->db()->all('SELECT id, name, email FROM users WHERE is_active = 1 ORDER BY name') : [],
+        ]);
+    }
+
+    public function store(Request $request): Response
+    {
+        $owner = $this->user();
+        if (Auth::isAdmin() && $request->int('user_id') > 0) {
+            $owner = $this->db()->first('SELECT * FROM users WHERE id = ? AND is_active = 1', [$request->int('user_id')]) ?? throw new HttpException(422, 'Unknown owner');
+        }
+        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id());
+        Auth::audit('site.create', $request->string('domain'));
+        return $this->redirect("/sites/{$id}", 'Site queued. Provisioning usually takes under a minute.');
+    }
+
+    public function show(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $zone = $site['zone_id'] ? $this->db()->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]) : null;
+        return $this->view('sites/show', [
+            'title' => $site['domain'],
+            'site' => $site,
+            'zone' => $zone,
+            'nameServers' => $zone ? (json_decode((string) $zone['name_servers'], true) ?: []) : [],
+            'databases' => $this->db()->all('SELECT * FROM `databases` WHERE site_id = ? ORDER BY name', [$site['id']]),
+            'jobs' => $this->db()->all('SELECT * FROM jobs WHERE site_id = ? ORDER BY id DESC LIMIT 10', [$site['id']]),
+            'phpVersions' => Validator::phpVersions(),
+            'home' => rtrim((string) config('paths.sites_root', '/home/sites'), '/') . '/' . $site['system_user'],
+            'busy' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') LIMIT 1", [$site['id']]),
+        ]);
+    }
+
+    public function php(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $this->service()->changePhpVersion($site, $request->string('php_version'), Auth::id());
+        Auth::audit('site.php_version', "{$site['domain']} -> {$request->string('php_version')}");
+        return $this->redirect("/sites/{$site['id']}", 'PHP version change queued.');
+    }
+
+    public function action(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $action = $request->string('action');
+        $map = [
+            'reissue' => ['site.reissue_certificate', 'A new Origin CA certificate is being issued.'],
+            'retry' => ['site.create', 'Provisioning restarted.'],
+        ];
+        if (Auth::isAdmin()) {
+            $map['suspend'] = ['site.suspend', 'Site will be suspended.'];
+            $map['unsuspend'] = ['site.unsuspend', 'Site will be restored.'];
+        }
+        if (!isset($map[$action])) {
+            throw new HttpException(403);
+        }
+        [$type, $message] = $map[$action];
+        $this->service()->queue($site, $type, Auth::id());
+        Auth::audit($type, $site['domain']);
+        return $this->redirect("/sites/{$site['id']}", $message);
+    }
+
+    public function destroy(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        if ($request->string('confirm') !== $site['domain']) {
+            return $this->redirect("/sites/{$site['id']}", 'Type the domain name exactly to confirm deletion.', 'error');
+        }
+        $this->service()->delete($site, Auth::id());
+        Auth::audit('site.delete', $site['domain']);
+        return $this->redirect('/sites', "{$site['domain']} is being deleted. Its files will be archived first.");
+    }
+}

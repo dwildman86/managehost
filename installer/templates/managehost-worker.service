@@ -1,0 +1,20 @@
+[Unit]
+Description=ManageHost provisioning worker
+After=network-online.target mysql.service nginx.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh worker
+Restart=always
+RestartSec=5
+# The worker needs root for useradd, nginx and php-fpm; keep the rest locked down.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target
