@@ -68,8 +68,13 @@ final class Itest
                 'node_key' => "{$base}/keys/node.key",
                 'vault_key' => "{$base}/keys/vault.key",
                 'vault_pub' => "{$base}/keys/vault.pub",
+                'run' => "{$base}/run",
+                'repo_cache' => "{$base}/repos-cache",
+                'php_bins' => "{$base}/php-bins",
+                'known_hosts' => "{$base}/known_hosts",
             ],
             'node' => ['server_id' => 1, 'role' => 'control'],
+            'deploy' => ['allow_local_repos' => true],
             'db' => ['name' => 'managehost_itest'],
         ]);
 
@@ -628,4 +633,175 @@ test('integration: a second node joins with least-privilege TLS database access 
 
     // A node can't be retired while it serves sites.
     assert_throws(RuntimeException::class, fn () => $manager->retire(2));
+});
+
+/** A throwaway git repository the deploy tests push commits to. */
+function itest_repo_commit(string $message, array $files, array $delete = []): string
+{
+    $work = '/srv/mh-test/repo-work';
+    if (!is_dir('/srv/mh-test/repo.git')) {
+        exec('git init -q --bare -b main /srv/mh-test/repo.git && git init -q -b main ' . $work);
+        exec("git -C {$work} config user.email dev@example.test && git -C {$work} config user.name Dev");
+        exec("git -C {$work} remote add origin /srv/mh-test/repo.git");
+    }
+    foreach ($files as $path => $content) {
+        @mkdir(dirname("{$work}/{$path}"), 0755, true);
+        file_put_contents("{$work}/{$path}", $content);
+    }
+    foreach ($delete as $path) {
+        @unlink("{$work}/{$path}");
+    }
+    exec("git -C {$work} add -A && git -C {$work} commit -q -m " . escapeshellarg($message) . " && git -C {$work} push -q origin main 2>&1", $out, $code);
+    assert_same(0, $code, implode("\n", $out));
+    return trim((string) shell_exec("git -C {$work} rev-parse HEAD"));
+}
+
+test('integration: git deploys build atomic releases, keep shared paths, refuse broken builds and roll back instantly', function () {
+    $db = Itest::$db;
+    $deploys = new \ManageHost\Services\DeployService($db, Itest::$queue);
+    $id = Itest::sites()->create(Itest::$bob, 'bob-app.test', Itest::$php, false, (int) Itest::$admin['id']);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same('active', $site['status']);
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+
+    $v1 = itest_repo_commit('First release', [
+        'public/index.php' => "<?php echo 'v1';\n",
+        'storage/.gitkeep' => '',
+        'REVISION' => 'from the repo',
+    ]);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, ['deploy_repo' => 'https://example.com/x;rm -rf', 'deploy_branch' => 'main']));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/repo.git', 'shared_paths' => '../etc']));
+    $deploys->configure($site, [
+        'deploy_repo' => 'file:///srv/mh-test/repo.git',
+        'deploy_branch' => 'main',
+        'docroot' => 'public',
+        'build_commands' => "echo \"built \$MH_RELEASE\" > public/build.txt\nphp -r 'echo \"php \", PHP_MAJOR_VERSION, \".\", PHP_MINOR_VERSION, PHP_EOL;'\nid -un",
+        'release_commands' => 'echo migrated >> ../../shared/storage/migrations.log',
+        'shared_paths' => "storage\npublic/uploads",
+        'keep_releases' => '2',
+    ]);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_true(str_starts_with($site['deploy_key_public'], 'ssh-ed25519 '), 'deploy key generated');
+    assert_true(!str_contains($site['deploy_key_sealed'], 'PRIVATE KEY'), 'private key stored sealed');
+    assert_same(48, strlen($site['webhook_secret']));
+
+    // First deploy.
+    $d1 = $deploys->deploy($site, (int) Itest::$admin['id']);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->deploy($site, null), 'one deployment at a time');
+    Itest::work();
+    $dep = $db->first('SELECT * FROM deployments WHERE id = ?', [$d1]);
+    assert_same('active', $dep['status'], (string) $dep['error'] . ' ' . $db->scalar('SELECT log FROM deployment_nodes WHERE deployment_id = ?', [$d1]));
+    assert_same($v1, $dep['commit_sha']);
+    assert_same('First release', $dep['commit_message']);
+    $r1 = $dep['release_id'];
+    assert_same("releases/{$r1}", readlink("{$home}/current"));
+    assert_same($r1, $db->scalar('SELECT current_release FROM sites WHERE id = ?', [$id]));
+    assert_same("built {$r1}\n", file_get_contents("{$home}/current/public/build.txt"));
+    assert_same("{$v1}\n", file_get_contents("{$home}/current/REVISION"), 'REVISION written by the platform, not the repo');
+    assert_true(!is_dir("{$home}/current/.git"), 'no .git in releases');
+    assert_same($site['system_user'], posix_getpwuid(fileowner("{$home}/current/public/build.txt"))['name'], 'built as the site user');
+    $nodeLog = (string) $db->scalar('SELECT log FROM deployment_nodes WHERE deployment_id = ?', [$d1]);
+    assert_true(str_contains($nodeLog, 'php ' . Itest::$php) && str_contains($nodeLog, $site['system_user']), $nodeLog);
+    assert_same('../../shared/storage', readlink("{$home}/current/storage"));
+    assert_same('../../../shared/public/uploads', readlink("{$home}/current/public/uploads"));
+    assert_same("migrated\n", file_get_contents("{$home}/shared/storage/migrations.log"));
+    $vhost = file_get_contents('/etc/nginx/managehost/sites/bob-app.test.conf');
+    assert_true(str_contains($vhost, "root  {$home}/current/public;"), 'document root moved into the release');
+    exec('nginx -t 2>&1', $out, $code);
+    assert_same(0, $code, implode("\n", $out));
+
+    // Second deploy keeps shared data.
+    file_put_contents("{$home}/shared/storage/user-upload.txt", 'keep me');
+    $v2 = itest_repo_commit('Second release', ['public/index.php' => "<?php echo 'v2';\n"]);
+    $d2 = $deploys->deploy($site, null);
+    Itest::work();
+    $r2 = $db->scalar('SELECT release_id FROM deployments WHERE id = ?', [$d2]);
+    assert_same('active', $db->scalar('SELECT status FROM deployments WHERE id = ?', [$d2]));
+    assert_same('superseded', $db->scalar('SELECT status FROM deployments WHERE id = ?', [$d1]));
+    assert_same("<?php echo 'v2';\n", file_get_contents("{$home}/current/public/index.php"));
+    assert_same('keep me', file_get_contents("{$home}/current/storage/user-upload.txt"));
+    assert_same("migrated\nmigrated\n", file_get_contents("{$home}/shared/storage/migrations.log"), 'release commands ran once per deploy');
+
+    // A broken build never goes live.
+    $db->update('sites', ['build_commands' => "echo compiling\nexit 3"], 'id = ?', [$id]);
+    itest_repo_commit('Broken release', ['public/index.php' => "<?php echo 'v3';\n"]);
+    $d3 = $deploys->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$id]), null);
+    Itest::work();
+    $dep = $db->first('SELECT * FROM deployments WHERE id = ?', [$d3]);
+    assert_same('failed', $dep['status']);
+    assert_true(str_contains((string) $dep['error'], 'exit 3'), (string) $dep['error']);
+    assert_same("releases/{$r2}", readlink("{$home}/current"), 'still on the previous release');
+    assert_true(!is_dir("{$home}/releases/{$dep['release_id']}"), 'broken release removed');
+    assert_true(str_contains((string) $db->scalar('SELECT log FROM deployment_nodes WHERE deployment_id = ?', [$d3]), 'compiling'));
+    $db->update('sites', ['build_commands' => null], 'id = ?', [$id]);
+
+    // Instant rollback.
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same([$r2, $r1], $deploys->availableReleases($site));
+    $rb = $deploys->rollback($site, $d1, (int) Itest::$admin['id']);
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    assert_same('active', $db->scalar('SELECT status FROM deployments WHERE id = ?', [$rb]));
+    assert_same("releases/{$r1}", readlink("{$home}/current"));
+    assert_same($r1, $db->scalar('SELECT current_release FROM sites WHERE id = ?', [$id]));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->rollback($db->first('SELECT * FROM sites WHERE id = ?', [$id]), $d1, null), 'already live');
+
+    // keep_releases = 2 prunes older releases (the live one is always kept).
+    $deploys->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$id]), null);
+    Itest::work();
+    $onDisk = \ManageHost\Provisioning\Releases::onDisk($home);
+    assert_same(2, count($onDisk), implode(',', $onDisk));
+
+    // Push webhooks.
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    $v4 = itest_repo_commit('Pushed', ['public/index.php' => "<?php echo 'v4';\n"]);
+    $body = json_encode(['ref' => 'refs/heads/main', 'after' => $v4]);
+    $sig = 'sha256=' . hash_hmac('sha256', $body, $site['webhook_secret']);
+    assert_same(401, $deploys->webhook($id, ['x-hub-signature-256' => 'sha256=00', 'x-github-event' => 'push'], $body)[0]);
+    assert_same([200, 'pong'], $deploys->webhook($id, ['x-hub-signature-256' => 'sha256=' . hash_hmac('sha256', '{}', $site['webhook_secret']), 'x-github-event' => 'ping'], '{}'));
+    $other = json_encode(['ref' => 'refs/heads/feature', 'after' => $v4]);
+    assert_same(202, $deploys->webhook($id, ['x-hub-signature-256' => 'sha256=' . hash_hmac('sha256', $other, $site['webhook_secret']), 'x-github-event' => 'push'], $other)[0]);
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM deployments WHERE trigger_type = 'webhook'"), 'other branches ignored');
+    [$status] = $deploys->webhook($id, ['x-hub-signature-256' => $sig, 'x-github-event' => 'push'], $body);
+    assert_same(202, $status);
+    Itest::work();
+    $dep = $db->first("SELECT * FROM deployments WHERE trigger_type = 'webhook'");
+    assert_same(['active', $v4], [$dep['status'], $dep['commit_sha']], (string) $dep['error']);
+    assert_same("<?php echo 'v4';\n", file_get_contents("{$home}/current/public/index.php"));
+    $gitlab = json_encode(['ref' => 'refs/heads/main', 'after' => str_repeat('a', 40)]);
+    assert_same(202, $deploys->webhook($id, ['x-gitlab-token' => $site['webhook_secret'], 'x-gitlab-event' => 'Push Hook'], $gitlab)[0]);
+    Itest::work();
+    assert_true(str_contains((string) $db->scalar("SELECT error FROM deployments WHERE trigger_type = 'webhook' ORDER BY id DESC LIMIT 1"), 'not found'), 'unknown commits are refused');
+});
+
+test('integration: a multi-server deploy goes live only when every server has built it', function () {
+    $db = Itest::$db;
+    $deploys = new \ManageHost\Services\DeployService($db, Itest::$queue);
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-ha.test'");
+    $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/repo.git', 'deploy_branch' => 'main', 'docroot' => 'public', 'keep_releases' => '3']);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]);
+    $d = $deploys->deploy($site, null);
+    Itest::work(); // control resolves, server 1 builds; server 2's build waits
+    assert_same('built', $db->scalar('SELECT status FROM deployment_nodes WHERE deployment_id = ? AND server_id = 1', [$d]));
+    $job = $db->first("SELECT * FROM jobs WHERE type = 'release.build' AND server_id = 2 AND status = 'queued'");
+    assert_true($job !== null, 'server 2 has its own build job');
+    $payload = json_decode($job['payload'], true);
+    assert_true(!str_contains($payload['deploy_key'], 'PRIVATE KEY'), 'no plaintext key in the payload');
+    $opened = \ManageHost\Nodes\Sealer::open($payload['deploy_key'], \ManageHost\Nodes\Sealer::loadKeypair('/srv/mh-test/keys/node2.key'));
+    assert_true(str_contains($opened, 'BEGIN OPENSSH PRIVATE KEY'), 'sealed to server 2 only');
+    assert_same(false, $payload['run_release_commands'], 'release commands run on one server only');
+    assert_same(null, $db->scalar('SELECT current_release FROM sites WHERE id = ?', [$site['id']]));
+
+    // Server 2 fails its build: nothing switches anywhere and server 1's release is cleaned up.
+    Itest::$queue->fail((int) $job['id'], 'disk full', false);
+    $db->update('deployment_nodes', ['status' => 'failed', 'log' => "disk full\n"], 'deployment_id = ? AND server_id = 2', [$d]);
+    Itest::work();
+    $dep = $db->first('SELECT * FROM deployments WHERE id = ?', [$d]);
+    assert_same('failed', $dep['status']);
+    assert_true(str_contains((string) $dep['error'], 'web2: disk full'), (string) $dep['error']);
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'release.activate' AND site_id = ?", [$site['id']]), 'never activated');
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    assert_true(!is_dir("{$home}/releases/{$dep['release_id']}"), 'built release discarded on server 1');
+    assert_true(!is_link("{$home}/current"), 'site still serves its original files');
 });

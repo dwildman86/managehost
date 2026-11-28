@@ -160,10 +160,10 @@ final class Worker
                 $this->deployer()->activateAll((int) $payload['deployment_id'], $actor);
                 break;
             case 'site.deploy_finish':
-                $this->deployer()->finish((int) $payload['deployment_id']);
+                $this->deployer()->finish((int) $payload['deployment_id'], (bool) ($payload['ok'] ?? false), (string) ($payload['phase'] ?? ''), isset($payload['previous']) ? (string) $payload['previous'] : null, $actor);
                 break;
             case 'site.rollback':
-                $this->deployer()->rollback($site, (string) $payload['release_id'], $actor);
+                $this->deployer()->activateAll((int) $payload['deployment_id'], $actor);
                 break;
             case 'site.env_sync':
                 (new Environments($this->db, $this->queue, $this->system))->sync($site, $actor);
@@ -213,10 +213,10 @@ final class Worker
                 (new Environments($this->db, $this->queue, $this->system))->write($site, (string) $payload['env']);
                 break;
             case 'release.build':
-                $this->releases()->build((int) $payload['deployment_id'], $site, (string) $payload['release_id'], (string) ($payload['deploy_key'] ?? ''), (bool) ($payload['run_release_commands'] ?? false));
+                $this->releases()->build((int) $payload['deployment_id'], $site, (string) $payload['release_id'], (string) $payload['commit'], (string) ($payload['deploy_key'] ?? ''), (bool) ($payload['run_release_commands'] ?? false));
                 break;
             case 'release.activate':
-                $this->releases()->activate((int) $payload['deployment_id'], $site, (string) $payload['release_id']);
+                $this->releases()->activate(isset($payload['deployment_id']) ? (int) $payload['deployment_id'] : null, $site, (string) $payload['release_id']);
                 break;
             case 'release.discard':
                 $this->releases()->discard($site, (string) $payload['release_id']);
@@ -337,7 +337,7 @@ final class Worker
 
     private function releases(): Releases
     {
-        return new Releases($this->db, $this->system);
+        return new Releases($this->db, $this->system, $this->node());
     }
 
     private function databases(): DatabaseProvisioner

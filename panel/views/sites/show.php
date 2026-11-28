@@ -19,6 +19,8 @@ $isAdmin = $user['role'] === 'admin';
   </div>
 </section>
 
+<?= \ManageHost\Core\View::capture('partials/site-tabs', ['site' => $site, 'active' => 'overview']) ?>
+
 <?php if ($secret): ?>
 <section class="card secret-card">
   <header class="card-head"><h3><?= icon('key') ?> <?= e($secret['title']) ?></h3></header>
@@ -48,7 +50,9 @@ $isAdmin = $user['role'] === 'admin';
   <section class="card">
     <header class="card-head"><h3><?= icon('server') ?> Hosting</h3></header>
     <dl class="kv">
-      <dt>Document root</dt><dd><code class="copyable" data-copy="<?= e($home) ?>/public"><?= e($home) ?>/public</code></dd>
+      <?php $docroot = $site['current_release'] ? "{$home}/current/{$site['docroot']}" : "{$home}/public"; ?>
+      <dt>Document root</dt><dd><code class="copyable" data-copy="<?= e($docroot) ?>"><?= e($docroot) ?></code></dd>
+      <?php if ($site['current_release']): ?><dt>Release</dt><dd><a class="link" href="/sites/<?= (int) $site['id'] ?>/deploy"><?= e($site['current_release']) ?></a></dd><?php endif; ?>
       <dt>Logs</dt><dd><code><?= e($home) ?>/logs</code></dd>
       <dt>Application</dt><dd><?= ($site['app_type'] ?? 'website') === 'api' ? 'API / app backend' : 'Website' ?></dd>
       <dt>Web server</dt><dd>Nginx → PHP-FPM (ondemand)</dd>

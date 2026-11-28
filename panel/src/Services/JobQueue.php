@@ -45,8 +45,9 @@ final class JobQueue
      * Each job spec: ['type' => …, 'payload' => […], 'server_id' => ?int, 'site_id' => ?int, 'database_id' => ?int]
      * @param list<array<string, mixed>> $children
      * @param list<array<string, mixed>> $then
+     * @param list<array<string, mixed>> $onFail jobs queued instead when any child fails for good
      */
-    public function fanOut(array $children, array $then, ?int $createdBy): ?int
+    public function fanOut(array $children, array $then, ?int $createdBy, array $onFail = []): ?int
     {
         if ($children === []) {
             foreach ($then as $job) {
@@ -54,10 +55,11 @@ final class JobQueue
             }
             return null;
         }
-        return $this->db->transaction(function () use ($children, $then, $createdBy): int {
+        return $this->db->transaction(function () use ($children, $then, $createdBy, $onFail): int {
             $barrier = $this->db->insert('job_barriers', [
                 'remaining' => count($children),
                 'then_jobs' => json_encode($then, JSON_THROW_ON_ERROR),
+                'fail_jobs' => $onFail ? json_encode($onFail, JSON_THROW_ON_ERROR) : null,
                 'created_by' => $createdBy,
                 'created_at' => gmdate('Y-m-d H:i:s'),
             ]);
@@ -150,7 +152,13 @@ final class JobQueue
                     $counts[in_array($c['status'], ['done', 'failed'], true) ? $c['status'] : 'other'] += (int) $c['n'];
                 }
                 if ($counts['failed'] > 0) {
-                    $db->update('job_barriers', ['failed' => 1], 'id = ?', [$barrier['id']]);
+                    if ($counts['other'] > 0) {
+                        return 0; // let the siblings finish before reacting
+                    }
+                    $db->update('job_barriers', ['failed' => 1, 'remaining' => 0], 'id = ?', [$barrier['id']]);
+                    foreach (json_decode((string) ($barrier['fail_jobs'] ?? ''), true) ?: [] as $spec) {
+                        $this->dispatchSpec($spec, $barrier['created_by'] !== null ? (int) $barrier['created_by'] : null);
+                    }
                     return 0;
                 }
                 if ($counts['other'] > 0) {

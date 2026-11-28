@@ -3,18 +3,286 @@ declare(strict_types=1);
 
 namespace ManageHost\Provisioning;
 
-/** Placeholder: implemented in a later phase of this change. */
+use ManageHost\Core\Config;
+use ManageHost\Core\Database;
+use ManageHost\Nodes\Sealer;
+use ManageHost\Services\Placements;
+
+/**
+ * Node side of a deployment: atomic releases.
+ *
+ *   <home>/releases/<id>/   one directory per release (exported from git, built as the site user)
+ *   <home>/shared/          persistent paths linked into every release (storage, uploads, .env…)
+ *   <home>/current          relative symlink to the live release, swapped with rename(2)
+ *
+ * The home directory is root-owned (SFTP chroot), so only the platform can
+ * move `current`; the customer's code can't repoint it.
+ */
 final class Releases
 {
-    public function __construct(mixed ...$deps)
-    {
+    public const BUILD_TIMEOUT = 1800;
+
+    /** Output of the build so far, kept for the deployment log even when a command fails. */
+    private string $buildLog = '';
+
+    public function __construct(
+        private readonly Database $db,
+        private readonly System $system,
+        private readonly NodeProvisioner $node,
+    ) {
     }
 
-    public function __call(string $name, array $args): mixed
+    public function build(int $deploymentId, int $siteId, string $releaseId, string $commit, string $sealedKey, bool $runReleaseCommands): void
     {
-        if (in_array($name, ['collect', 'schedule'], true)) {
-            return null;
+        self::assertRelease($releaseId);
+        if (!preg_match('/^[0-9a-f]{40}$/', $commit)) {
+            throw new ProvisioningException('Invalid commit');
         }
-        throw new ProvisioningException("Releases::{$name} is not available yet");
+        $site = $this->node->load($siteId);
+        $user = (string) $site['system_user'];
+        $home = Paths::siteHome($user);
+        $dir = "{$home}/releases/{$releaseId}";
+        $this->markNode($deploymentId, 'building', null, true);
+        $this->buildLog = '';
+        try {
+            $this->node->ensureLayout($user);
+            $this->system->ensureDir("{$home}/releases", 0755, 'root', 'root');
+            $this->system->ensureDir("{$home}/shared", 02750, $user, 'www-data');
+            if (file_exists($dir)) {
+                $this->remove($home, $releaseId);
+            }
+            $this->system->ensureDir($dir, 02750, 'root', 'root');
+
+            $key = $sealedKey !== '' ? Sealer::fromNode($sealedKey) : null;
+            $git = new Git($this->system);
+            $cache = Paths::repoCache($user);
+            $git->mirror($cache, (string) $site['deploy_repo'], $key);
+            if ($key !== null) {
+                sodium_memzero($key);
+            }
+            $git->export($cache, $commit, $dir);
+            // releases/<id> is still root-owned here, so nothing can race us; never write through a link the repo shipped.
+            @unlink("{$dir}/REVISION");
+            file_put_contents("{$dir}/REVISION", $commit . "\n");
+            $this->system->run(['chown', '-R', "{$user}:www-data", $dir]);
+            $this->system->run(['chmod', '-R', 'u+rwX,g+rX,g-w,o-rwx', $dir]);
+            $this->system->run(['chmod', '2750', $dir]);
+
+            $this->linkShared($site, $dir);
+
+            if (trim((string) $site['build_commands']) !== '') {
+                $this->system->log('build: running build commands as ' . $user);
+                $this->runAsSite($site, $dir, (string) $site['build_commands'], $releaseId);
+            }
+            if ($runReleaseCommands && trim((string) $site['release_commands']) !== '') {
+                $this->system->log('build: running release commands (once per deploy)');
+                $this->runAsSite($site, $dir, (string) $site['release_commands'], $releaseId);
+            }
+            $this->markNode($deploymentId, 'built', $this->buildLog . "release {$releaseId} built\n");
+        } catch (\Throwable $e) {
+            $this->markNode($deploymentId, 'failed', $this->buildLog . $e->getMessage() . "\n");
+            if (is_dir($dir)) {
+                $this->remove($home, $releaseId);
+            }
+            throw $e;
+        }
+    }
+
+    /** Point `current` at the release – atomically – and tidy up old releases. */
+    public function activate(?int $deploymentId, int $siteId, string $releaseId): void
+    {
+        self::assertRelease($releaseId);
+        $site = $this->node->load($siteId);
+        $home = Paths::siteHome((string) $site['system_user']);
+        if (!is_dir("{$home}/releases/{$releaseId}")) {
+            throw new ProvisioningException("Release {$releaseId} is not on this server");
+        }
+        $firstRelease = !is_link("{$home}/current");
+        $tmp = "{$home}/.current-" . bin2hex(random_bytes(4));
+        if (!symlink("releases/{$releaseId}", $tmp) || !rename($tmp, "{$home}/current")) {
+            @unlink($tmp);
+            throw new ProvisioningException('Could not switch the current release');
+        }
+        $this->system->log("current → releases/{$releaseId}");
+        if ($firstRelease || !str_contains((string) @file_get_contents(Paths::nginxSite((string) $site['domain'])), '/current/')) {
+            // The first release moves the document root from public/ into current/<docroot>.
+            $this->node->refreshVhost($siteId);
+        }
+        (new AppServices($this->db, $this->system))->restartWorkers($siteId);
+
+        $this->db->update('site_placements', ['release_id' => $releaseId], 'site_id = ? AND server_id = ?', [$siteId, Placements::localServerId()]);
+        if ($deploymentId !== null) {
+            $this->markNode($deploymentId, 'active', null, false, true);
+        }
+        $this->prune($site, $releaseId);
+    }
+
+    public function discard(int $siteId, string $releaseId): void
+    {
+        self::assertRelease($releaseId);
+        $site = $this->node->load($siteId);
+        $home = Paths::siteHome((string) $site['system_user']);
+        if (self::currentRelease($home) === $releaseId) {
+            $this->system->log("release {$releaseId} is live here; keeping it");
+            return;
+        }
+        if (is_dir("{$home}/releases/{$releaseId}")) {
+            $this->remove($home, $releaseId);
+        }
+    }
+
+    /** @return list<string> release ids on disk, newest first */
+    public static function onDisk(string $home): array
+    {
+        $ids = array_values(array_filter(array_map('basename', glob("{$home}/releases/*", GLOB_ONLYDIR) ?: []), static fn ($id) => preg_match('/^\d{14}-\d+$/', $id) === 1));
+        rsort($ids, SORT_STRING);
+        return $ids;
+    }
+
+    public static function currentRelease(string $home): ?string
+    {
+        $target = @readlink("{$home}/current");
+        return $target !== false && preg_match('#^releases/(\d{14}-\d+)$#', $target, $m) ? $m[1] : null;
+    }
+
+    /** @param array<string, mixed> $site */
+    private function prune(array $site, string $current): void
+    {
+        $home = Paths::siteHome((string) $site['system_user']);
+        $keep = max(2, (int) ($site['keep_releases'] ?? 5));
+        $kept = 0;
+        foreach (self::onDisk($home) as $id) {
+            if ($id === $current || ++$kept <= $keep - 1) {
+                continue;
+            }
+            $this->remove($home, $id);
+            $this->system->log("pruned release {$id}");
+        }
+    }
+
+    /**
+     * Link persistent paths into the release. Runs as the site user, never as
+     * root: shared/ belongs to the customer, so root must not follow anything
+     * inside it.
+     * @param array<string, mixed> $site
+     */
+    private function linkShared(array $site, string $dir): void
+    {
+        $user = (string) $site['system_user'];
+        $home = Paths::siteHome($user);
+        $paths = self::sharedPaths((string) $site['shared_paths']);
+        if ((is_file("{$home}/shared/.env") || is_link("{$home}/shared/.env")) && !in_array('.env', $paths, true)) {
+            $paths[] = '.env'; // managed from the environment variables screen
+        }
+        if ($paths === []) {
+            return;
+        }
+        $rel = 'releases/' . basename($dir);
+        $script = "set -e\ncd " . escapeshellarg($home) . "\numask 027\n";
+        foreach ($paths as $path) {
+            $p = escapeshellarg($path);
+            $fileLike = preg_match('/(^|\/)\.[^\/]+$|\.[a-z0-9]{1,8}$/i', $path) === 1;
+            $up = escapeshellarg(str_repeat('../', substr_count($path, '/') + 2) . 'shared/' . $path);
+            $script .= "if [ ! -e shared/{$p} ] && [ ! -L shared/{$p} ]; then\n"
+                . "  mkdir -p \"\$(dirname shared/{$p})\"\n"
+                . "  if [ -e {$rel}/{$p} ] && [ ! -L {$rel}/{$p} ]; then cp -a {$rel}/{$p} shared/{$p}\n"
+                . ($fileLike ? "  else : > shared/{$p}; chmod 640 shared/{$p}\n" : "  else mkdir -p shared/{$p}; chmod 2770 shared/{$p}\n")
+                . "  fi\nfi\n"
+                . "rm -rf {$rel}/{$p}\nmkdir -p \"\$(dirname {$rel}/{$p})\"\nln -s {$up} {$rel}/{$p}\n"
+                . "echo linked {$p}\n";
+        }
+        [$code, $out] = $this->system->run(['runuser', '-u', $user, '--', 'env', '-i', 'PATH=/usr/bin:/bin', '/bin/bash', '-c', $script], false);
+        if ($code !== 0) {
+            throw new ProvisioningException('Linking shared paths failed: ' . trim($out));
+        }
+        $this->system->log('shared: ' . implode(', ', $paths));
+    }
+
+    /** @return list<string> */
+    public static function sharedPaths(string $value): array
+    {
+        $paths = [];
+        foreach (preg_split('/[\s,]+/', trim($value)) ?: [] as $p) {
+            $p = trim($p, '/');
+            if ($p === '') {
+                continue;
+            }
+            if (!preg_match('#^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){0,5}$#', $p) || preg_match('#(^|/)\.\.?(/|$)#', $p) || preg_match('#(^|/)\.git(/|$)#', $p)) {
+                throw new ProvisioningException("Invalid shared path: {$p}");
+            }
+            $paths[] = $p;
+        }
+        return array_values(array_unique($paths));
+    }
+
+    /** @param array<string, mixed> $site */
+    private function runAsSite(array $site, string $dir, string $commands, string $releaseId): void
+    {
+        $user = (string) $site['system_user'];
+        $home = Paths::siteHome($user);
+        $phpDir = Paths::phpBinDir((string) $site['php_version']);
+        $this->system->ensureDir($phpDir, 0755, 'root', 'root');
+        if (!is_link("{$phpDir}/php")) {
+            @symlink("/usr/bin/php{$site['php_version']}", "{$phpDir}/php");
+        }
+        $this->system->ensureDir("{$home}/tmp/.cache", 0700, $user, $user);
+        $script = "cd " . escapeshellarg($dir) . "\n" . str_replace("\r", '', $commands) . "\n";
+        [$code, $out] = $this->system->run([
+            'timeout', '--kill-after=30', (string) (int) Config::get('deploy.build_timeout', self::BUILD_TIMEOUT),
+            'runuser', '-u', $user, '--',
+            'env', '-i',
+            "HOME={$home}/tmp",
+            "PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin",
+            "COMPOSER_HOME={$home}/tmp/.cache/composer",
+            'COMPOSER_NO_INTERACTION=1',
+            "npm_config_cache={$home}/tmp/.cache/npm",
+            'LANG=C.UTF-8',
+            "MH_RELEASE={$releaseId}",
+            "MH_RELEASE_PATH={$dir}",
+            '/bin/bash', '-eo', 'pipefail', '-c', $script,
+        ], false);
+        $tail = mb_substr($out, -8000);
+        foreach (array_slice(explode("\n", rtrim($tail)), -40) as $line) {
+            $this->system->log('  | ' . $line);
+        }
+        if ($tail !== '') {
+            $this->buildLog .= rtrim($tail) . "\n";
+        }
+        if ($code !== 0) {
+            throw new ProvisioningException($code === 124 ? 'Build timed out' : "Build command failed (exit {$code})");
+        }
+    }
+
+    private function remove(string $home, string $releaseId): void
+    {
+        self::assertRelease($releaseId);
+        $path = "{$home}/releases/{$releaseId}";
+        if (realpath(dirname($path)) !== realpath("{$home}/releases")) {
+            throw new ProvisioningException('Refusing to remove a path outside releases/');
+        }
+        $this->system->run(['rm', '-rf', '--one-file-system', '--', $path]);
+        clearstatcache();
+    }
+
+    private function markNode(int $deploymentId, string $status, ?string $log, bool $start = false, bool $finish = false): void
+    {
+        $data = ['status' => $status];
+        if ($log !== null) {
+            $data['log'] = mb_substr($log, -60000);
+        }
+        if ($start) {
+            $data['started_at'] = gmdate('Y-m-d H:i:s');
+        }
+        if ($finish || in_array($status, ['built', 'failed'], true)) {
+            $data['finished_at'] = gmdate('Y-m-d H:i:s');
+        }
+        $this->db->update('deployment_nodes', $data, 'deployment_id = ? AND server_id = ?', [$deploymentId, Placements::localServerId()]);
+    }
+
+    private static function assertRelease(string $id): void
+    {
+        if (!preg_match('/^\d{14}-\d+$/', $id)) {
+            throw new ProvisioningException('Invalid release id');
+        }
     }
 }

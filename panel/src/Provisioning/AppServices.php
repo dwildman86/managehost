@@ -16,6 +16,11 @@ final class AppServices
     {
     }
 
+    /** Gracefully restart the site's queue workers after a release switch. */
+    public function restartWorkers(int $siteId): void
+    {
+    }
+
     /** @param array<string, mixed> $site */
     public function remove(array $site): void
     {

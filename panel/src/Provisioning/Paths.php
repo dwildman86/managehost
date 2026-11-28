@@ -83,6 +83,24 @@ final class Paths
         return rtrim((string) Config::get('paths.redis', '/etc/managehost/redis'), '/') . "/{$systemUser}.conf";
     }
 
+    /** Root-only working directory for short-lived secrets (deploy keys during a fetch). */
+    public static function runDir(): string
+    {
+        return rtrim((string) Config::get('paths.run', '/run/managehost'), '/');
+    }
+
+    /** Root-owned bare mirrors of deploy repositories (never inside a customer home). */
+    public static function repoCache(string $systemUser): string
+    {
+        return rtrim((string) Config::get('paths.repo_cache', '/var/lib/managehost/repos'), '/') . '/' . $systemUser . '.git';
+    }
+
+    /** A directory whose `php` is the site's PHP version, put first on PATH for builds. */
+    public static function phpBinDir(string $phpVersion): string
+    {
+        return rtrim((string) Config::get('paths.php_bins', '/var/lib/managehost/php'), '/') . '/' . $phpVersion;
+    }
+
     public static function backups(): string
     {
         return rtrim((string) Config::get('paths.backups', '/var/backups/managehost'), '/');

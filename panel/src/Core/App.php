@@ -61,6 +61,16 @@ final class App
         $r->post('/firewall/reconcile', [Controllers\FirewallController::class, 'reconcile'], $admin);
         $r->post('/firewall/sync-zones', [Controllers\FirewallController::class, 'syncZones'], $admin);
 
+        $r->get('/sites/{id}/deploy', [Controllers\DeployController::class, 'show']);
+        $r->post('/sites/{id}/deploy', [Controllers\DeployController::class, 'deploy']);
+        $r->post('/sites/{id}/deploy/settings', [Controllers\DeployController::class, 'settings'], $admin);
+        $r->post('/sites/{id}/deploy/key', [Controllers\DeployController::class, 'rotateKey'], $admin);
+        $r->post('/sites/{id}/deploy/webhook', [Controllers\DeployController::class, 'rotateWebhook'], $admin);
+        $r->post('/sites/{id}/deploy/{deployment}/rollback', [Controllers\DeployController::class, 'rollback']);
+        $r->get('/deployments/{id}', [Controllers\DeployController::class, 'deployment']);
+        // Push webhooks from GitHub/GitLab: authenticated by HMAC signature, not by session.
+        $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
+
         $r->get('/jobs', [Controllers\JobController::class, 'index']);
         $r->get('/jobs/{id}', [Controllers\JobController::class, 'show']);
         $r->get('/jobs/{id}/status', [Controllers\JobController::class, 'status']);
@@ -92,9 +102,11 @@ final class App
     {
         try {
             [$handler, $opts] = self::routes()->match($request);
-            Session::start();
+            if ($opts['session'] ?? true) {
+                Session::start();
+            }
 
-            if ($request->method === 'POST') {
+            if ($request->method === 'POST' && ($opts['csrf'] ?? true)) {
                 Csrf::verify($request);
             }
             if (($opts['auth'] ?? true) && !Auth::check()) {

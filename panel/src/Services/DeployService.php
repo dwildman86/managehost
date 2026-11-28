@@ -1,0 +1,233 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Services;
+
+use ManageHost\Core\Database;
+use ManageHost\Core\SshKey;
+use ManageHost\Core\ValidationException;
+use ManageHost\Nodes\Sealer;
+use ManageHost\Provisioning\Git;
+use ManageHost\Provisioning\ProvisioningException;
+use ManageHost\Provisioning\Releases;
+
+/**
+ * Git deployments from the panel's side: repository settings, deploy keys,
+ * starting deploys and rollbacks, and verifying push webhooks.
+ */
+final class DeployService
+{
+    public const MAX_WEBHOOK_BYTES = 2_000_000;
+
+    public function __construct(private readonly Database $db, private readonly JobQueue $jobs)
+    {
+    }
+
+    /**
+     * @param array<string, mixed> $site
+     * @param array<string, string> $in
+     */
+    public function configure(array $site, array $in): void
+    {
+        $repo = trim($in['deploy_repo'] ?? '');
+        $branch = trim($in['deploy_branch'] ?? '') ?: 'main';
+        $docroot = trim($in['docroot'] ?? '', " /") ?: 'public';
+        $errors = [];
+        if ($repo !== '' && !Git::validRepo($repo)) {
+            $errors['deploy_repo'] = 'Use an SSH (git@host:org/repo.git) or HTTPS repository URL.';
+        }
+        if (!Git::validBranch($branch)) {
+            $errors['deploy_branch'] = 'That is not a valid branch name.';
+        }
+        if (!preg_match('#^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,3}$#', $docroot) || preg_match('#(^|/)\.\.?(/|$)#', $docroot)) {
+            $errors['docroot'] = 'A relative folder such as public or web.';
+        }
+        try {
+            $shared = Releases::sharedPaths($in['shared_paths'] ?? '');
+        } catch (ProvisioningException $e) {
+            $errors['shared_paths'] = $e->getMessage();
+            $shared = [];
+        }
+        $keep = (int) ($in['keep_releases'] ?? 5);
+        if ($keep < 2 || $keep > 20) {
+            $errors['keep_releases'] = 'Keep between 2 and 20 releases.';
+        }
+        foreach (['build_commands', 'release_commands'] as $f) {
+            if (strlen($in[$f] ?? '') > 4000) {
+                $errors[$f] = 'Keep commands under 4,000 characters; put longer logic in a script in the repository.';
+            }
+        }
+        if ($errors) {
+            throw new ValidationException($errors);
+        }
+
+        $data = [
+            'deploy_repo' => $repo ?: null,
+            'deploy_branch' => $branch,
+            'docroot' => $docroot,
+            'build_commands' => trim(str_replace("\r", '', $in['build_commands'] ?? '')) ?: null,
+            'release_commands' => trim(str_replace("\r", '', $in['release_commands'] ?? '')) ?: null,
+            'shared_paths' => $shared ? implode("\n", $shared) : null,
+            'keep_releases' => $keep,
+        ];
+        if ($repo !== '' && (!$site['deploy_key_public'] || $repo !== $site['deploy_repo'])) {
+            $data += $this->newKey($site);
+        }
+        if ($repo !== '' && !$site['webhook_secret']) {
+            $data['webhook_secret'] = bin2hex(random_bytes(24));
+        }
+        $this->db->update('sites', $data, 'id = ?', [$site['id']]);
+        if ($docroot !== $site['docroot'] && $site['current_release']) {
+            (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.vhost', [], null);
+        }
+    }
+
+    /** @param array<string, mixed> $site */
+    public function rotateKey(array $site): void
+    {
+        $this->db->update('sites', $this->newKey($site), 'id = ?', [$site['id']]);
+    }
+
+    /** @param array<string, mixed> $site */
+    public function rotateWebhookSecret(array $site): void
+    {
+        $this->db->update('sites', ['webhook_secret' => bin2hex(random_bytes(24))], 'id = ?', [$site['id']]);
+    }
+
+    /**
+     * @param array<string, mixed> $site
+     * @return array{deploy_key_public: string, deploy_key_sealed: string}
+     */
+    private function newKey(array $site): array
+    {
+        $key = SshKey::generateEd25519('managehost-deploy@' . $site['domain']);
+        $sealed = Sealer::toVault($key['private']);
+        sodium_memzero($key['private']);
+        return ['deploy_key_public' => $key['public'], 'deploy_key_sealed' => $sealed];
+    }
+
+    /** @param array<string, mixed> $site */
+    public function deploy(array $site, ?int $actorId, string $trigger = 'panel', ?string $commit = null): int
+    {
+        if (!$site['deploy_repo']) {
+            throw new ValidationException(['deploy' => 'Connect a repository first.']);
+        }
+        if (!in_array($site['status'], ['active', 'suspended'], true)) {
+            throw new ValidationException(['deploy' => 'The site must finish provisioning before it can be deployed.']);
+        }
+        if ($commit !== null && !preg_match('/^[0-9a-f]{40}$/', $commit)) {
+            throw new ValidationException(['deploy' => 'Invalid commit.']);
+        }
+        return $this->db->transaction(function (Database $db) use ($site, $actorId, $trigger, $commit): int {
+            $db->first('SELECT id FROM sites WHERE id = ? FOR UPDATE', [$site['id']]);
+            if ($db->scalar("SELECT 1 FROM deployments WHERE site_id = ? AND status IN ('queued','building','built') LIMIT 1", [$site['id']])) {
+                throw new ValidationException(['deploy' => 'A deployment is already in progress.']);
+            }
+            $id = $db->insert('deployments', [
+                'site_id' => $site['id'],
+                'release_id' => 'pending',
+                'kind' => 'deploy',
+                'commit_sha' => $commit,
+                'branch' => $site['deploy_branch'],
+                'status' => 'queued',
+                'trigger_type' => $trigger,
+                'triggered_by' => $actorId,
+                'started_at' => gmdate('Y-m-d H:i:s'),
+            ]);
+            $db->update('deployments', ['release_id' => gmdate('YmdHis') . '-' . $id], 'id = ?', [$id]);
+            $this->jobs->dispatch('site.deploy', ['site_id' => (int) $site['id'], 'deployment_id' => $id], $actorId, (int) $site['id']);
+            return $id;
+        });
+    }
+
+    /**
+     * Instant rollback to an earlier release still kept on the servers.
+     * @param array<string, mixed> $site
+     */
+    public function rollback(array $site, int $deploymentId, ?int $actorId): int
+    {
+        $target = $this->db->first("SELECT * FROM deployments WHERE id = ? AND site_id = ? AND status IN ('active','superseded')", [$deploymentId, $site['id']]);
+        if ($target === null || !in_array($target['release_id'], $this->availableReleases($site), true)) {
+            throw new ValidationException(['deploy' => 'That release is no longer available to roll back to.']);
+        }
+        if ($target['release_id'] === $site['current_release']) {
+            throw new ValidationException(['deploy' => 'That release is already live.']);
+        }
+        return $this->db->transaction(function (Database $db) use ($site, $target, $actorId): int {
+            $db->first('SELECT id FROM sites WHERE id = ? FOR UPDATE', [$site['id']]);
+            if ($db->scalar("SELECT 1 FROM deployments WHERE site_id = ? AND status IN ('queued','building','built') LIMIT 1", [$site['id']])) {
+                throw new ValidationException(['deploy' => 'A deployment is already in progress.']);
+            }
+            $id = $db->insert('deployments', [
+                'site_id' => $site['id'],
+                'release_id' => $target['release_id'],
+                'kind' => 'rollback',
+                'commit_sha' => $target['commit_sha'],
+                'commit_message' => $target['commit_message'],
+                'branch' => $target['branch'],
+                'status' => 'built',
+                'trigger_type' => 'panel',
+                'triggered_by' => $actorId,
+                'started_at' => gmdate('Y-m-d H:i:s'),
+            ]);
+            $this->jobs->dispatch('site.rollback', ['site_id' => (int) $site['id'], 'deployment_id' => $id], $actorId, (int) $site['id']);
+            return $id;
+        });
+    }
+
+    /**
+     * Releases still on disk: the newest keep_releases distinct successful releases.
+     * @param array<string, mixed> $site
+     * @return list<string>
+     */
+    public function availableReleases(array $site): array
+    {
+        // Mirrors Releases::prune(): the live release plus the newest (keep - 1) others.
+        $rows = $this->db->all("SELECT DISTINCT release_id FROM deployments WHERE site_id = ? AND status IN ('active','superseded') AND release_id <> ? ORDER BY release_id DESC LIMIT " . (max(2, (int) $site['keep_releases']) - 1), [$site['id'], (string) $site['current_release']]);
+        $ids = array_column($rows, 'release_id');
+        return $site['current_release'] ? [(string) $site['current_release'], ...$ids] : $ids;
+    }
+
+    /**
+     * Handle a push webhook (GitHub, GitLab, Bitbucket-compatible or generic).
+     * @param array<string, string> $headers lower-cased header names
+     * @return array{int, string}
+     */
+    public function webhook(int $siteId, array $headers, string $body): array
+    {
+        $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+        if ($site === null || !$site['deploy_repo'] || !$site['webhook_secret'] || strlen($body) > self::MAX_WEBHOOK_BYTES) {
+            return [404, 'not found'];
+        }
+        $secret = (string) $site['webhook_secret'];
+        $signature = $headers['x-hub-signature-256'] ?? $headers['x-managehost-signature'] ?? '';
+        $verified = ($signature !== '' && hash_equals('sha256=' . hash_hmac('sha256', $body, $secret), $signature))
+            || (isset($headers['x-gitlab-token']) && hash_equals($secret, $headers['x-gitlab-token']));
+        if (!$verified) {
+            return [401, 'invalid signature'];
+        }
+        $event = $headers['x-github-event'] ?? $headers['x-gitlab-event'] ?? 'push';
+        if ($event === 'ping') {
+            return [200, 'pong'];
+        }
+        if (!in_array($event, ['push', 'Push Hook'], true)) {
+            return [202, 'ignored event'];
+        }
+        $payload = json_decode($body, true);
+        if (!is_array($payload)) {
+            return [400, 'invalid payload'];
+        }
+        $ref = (string) ($payload['ref'] ?? '');
+        if ($ref !== '' && $ref !== 'refs/heads/' . $site['deploy_branch']) {
+            return [202, 'not the deploy branch'];
+        }
+        $after = (string) ($payload['after'] ?? '');
+        $commit = preg_match('/^[0-9a-f]{40}$/', $after) && trim($after, '0') !== '' ? $after : null;
+        try {
+            $id = $this->deploy($site, null, 'webhook', $commit);
+        } catch (ValidationException $e) {
+            return [409, implode(' ', $e->errors)];
+        }
+        return [202, "deployment {$id} queued"];
+    }
+}

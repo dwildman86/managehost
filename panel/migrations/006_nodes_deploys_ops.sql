@@ -197,6 +197,7 @@ CREATE TABLE job_barriers (
     remaining       INT UNSIGNED  NOT NULL,
     failed          TINYINT(1)    NOT NULL DEFAULT 0,
     then_jobs       JSON          NOT NULL,
+    fail_jobs       JSON          NULL,
     created_by      INT UNSIGNED  NULL,
     created_at      DATETIME      NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
