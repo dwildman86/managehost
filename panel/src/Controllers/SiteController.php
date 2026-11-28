@@ -71,10 +71,10 @@ final class SiteController extends Controller
             'zone' => $zone,
             'nameServers' => $zone ? (json_decode((string) $zone['name_servers'], true) ?: []) : [],
             'databases' => $this->db()->all('SELECT * FROM `databases` WHERE site_id = ? ORDER BY name', [$site['id']]),
-            'jobs' => $this->db()->all('SELECT * FROM jobs WHERE site_id = ? ORDER BY id DESC LIMIT 10', [$site['id']]),
+            'jobs' => $this->db()->all("SELECT * FROM jobs WHERE site_id = ? AND type <> 'site.log_tail' ORDER BY id DESC LIMIT 10", [$site['id']]),
             'phpVersions' => Validator::phpVersions(),
             'home' => rtrim((string) config('paths.sites_root', '/home/sites'), '/') . '/' . $site['system_user'],
-            'busy' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') LIMIT 1", [$site['id']]),
+            'busy' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') AND type <> 'site.log_tail' LIMIT 1", [$site['id']]),
         ]);
     }
 

@@ -72,6 +72,7 @@ final class Itest
                 'repo_cache' => "{$base}/repos-cache",
                 'php_bins' => "{$base}/php-bins",
                 'known_hosts' => "{$base}/known_hosts",
+                'metrics_state' => "{$base}/metrics-state",
             ],
             'node' => ['server_id' => 1, 'role' => 'control'],
             'deploy' => ['allow_local_repos' => true],
@@ -976,4 +977,66 @@ test('integration: staging copies settings, variables and workers behind a passw
     Itest::work();
     assert_true(!is_file('/etc/supervisor/conf.d/managehost-' . $site['system_user'] . '.conf') && !is_file(\ManageHost\Provisioning\Paths::cronFile($site['system_user'])));
     assert_true(!str_contains(itest_supervisor('all'), $site['system_user']), 'its processes are gone');
+});
+
+test('integration: per-minute metrics from the access log, CPU and memory, and the log viewer', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+    $log = "{$home}/logs/access.log";
+    $metrics = new \ManageHost\Provisioning\Metrics($db, new TestSystem());
+    $now = time();
+    $line = static fn (int $status, float $rt, int $bytes, int $at) => '203.0.113.9 - - [' . date('d/M/Y:H:i:s O', $at) . "] \"GET /x HTTP/2.0\" {$status} {$bytes} \"-\" \"curl\" cf_ray=abc-LHR rt=" . sprintf('%.3f', $rt) . "\n";
+    file_put_contents($log, $line(200, 0.5, 10, $now - 3600)); // old traffic before metrics began
+    $metrics->collectSite((int) $site['id'], $user, 1, '/srv/mh-test/metrics-state', $now - 120);
+    assert_same(0, (int) $db->scalar('SELECT COALESCE(SUM(requests), 0) FROM site_metrics WHERE site_id = ?', [$site['id']]), 'no backfill of old lines');
+
+    $chunk = '';
+    foreach (range(1, 20) as $i) {
+        $chunk .= $line($i <= 17 ? 200 : ($i === 18 ? 404 : 500), $i / 100, 1000, $now - 60);
+    }
+    file_put_contents($log, $chunk . '203.0.113.9 - - [partial', FILE_APPEND);
+    $metrics->collectSite((int) $site['id'], $user, 1, '/srv/mh-test/metrics-state', $now - 60);
+    $row = $db->first('SELECT * FROM site_metrics WHERE site_id = ? AND minute = ?', [$site['id'], gmdate('Y-m-d H:i:00', $now - 60)]);
+    assert_same([20, 17, 1, 2, 20000, 100, 190], [(int) $row['requests'], (int) $row['s2xx'], (int) $row['s4xx'], (int) $row['s5xx'], (int) $row['bytes_out'], (int) $row['p50_ms'], (int) $row['p95_ms']]);
+
+    // The partial line is picked up once complete; a rotated log starts from the top.
+    file_put_contents($log, " - \"GET / HTTP/2.0\" 200 5 \"-\" \"x\" rt=0.001\n", FILE_APPEND);
+    rename($log, "{$log}.1");
+    file_put_contents($log, $line(200, 0.002, 7, $now));
+    $metrics->collectSite((int) $site['id'], $user, 1, '/srv/mh-test/metrics-state', $now);
+    $row = $db->first('SELECT * FROM site_metrics WHERE site_id = ? AND minute = ?', [$site['id'], gmdate('Y-m-d H:i:00', $now)]);
+    assert_same(1, (int) $row['requests'], 'rotated log read from the start');
+    assert_true($row['rss_mb'] !== null && (int) $row['rss_mb'] > 0, 'memory of the site processes (workers, redis)');
+    assert_true($row['cpu_pct'] !== null, 'cpu from the tick delta');
+    assert_true($row['disk_mb'] !== null);
+
+    $m = (new \ManageHost\Services\MetricsService($db))->site((int) $site['id'], '1h', $now);
+    assert_same(60, count($m['times']));
+    assert_same(21, $m['totals']['requests']);
+    assert_same(9.52, $m['totals']['error_rate']);
+    assert_same(20.0, $m['rpm'][58]);
+
+    // Log viewer: read on the server, filtered, never through a planted link.
+    Itest::$queue->dispatch('site.log_tail', ['site_id' => (int) $site['id'], 'file' => 'access.log', 'lines' => 100, 'filter' => 'cf_ray'], null, (int) $site['id'], null, 1);
+    $job = Itest::work();
+    assert_same('done', $job['status'], (string) $job['log']);
+    assert_same(1, substr_count((string) $job['log'], "\n") + 1);
+    assert_true(str_contains((string) $job['log'], 'rt=0.002'));
+    Itest::$queue->dispatch('site.log_tail', ['site_id' => (int) $site['id'], 'file' => '../../../etc/shadow'], null, (int) $site['id'], null, 1);
+    assert_same('failed', Itest::work()['status']);
+    unlink("{$home}/logs/php-error.log");
+    symlink('/etc/shadow', "{$home}/logs/php-error.log");
+    Itest::$queue->dispatch('site.log_tail', ['site_id' => (int) $site['id'], 'file' => 'php-error.log'], null, (int) $site['id'], null, 1);
+    $job = Itest::work();
+    assert_true(!str_contains((string) $job['log'], 'root:'), 'shadow not readable through a link');
+    unlink("{$home}/logs/php-error.log");
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'site.log_tail' AND log LIKE '%runuser%'"), 'output replaces the command trace');
+    // logs/ is root-owned: the site can write its own logs but cannot plant links for root to follow.
+    assert_same('root', posix_getpwuid(fileowner("{$home}/logs"))['name']);
+    exec('runuser -u ' . $user . ' -- ln -s /etc/passwd ' . escapeshellarg("{$home}/logs/nginx-error.log.x") . ' 2>&1', $o, $code);
+    assert_true($code !== 0, 'cannot create links in logs/');
+    exec('runuser -u ' . $user . ' -- sh -c ' . escapeshellarg("echo ok >> {$home}/logs/scheduler.log") . ' 2>&1', $o, $code);
+    assert_same(0, $code, 'can append to its own scheduler log');
 });

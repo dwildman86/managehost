@@ -68,6 +68,8 @@ final class App
         $r->post('/sites/{id}/deploy/webhook', [Controllers\DeployController::class, 'rotateWebhook'], $admin);
         $r->post('/sites/{id}/deploy/{deployment}/rollback', [Controllers\DeployController::class, 'rollback']);
         $r->get('/deployments/{id}', [Controllers\DeployController::class, 'deployment']);
+        $r->get('/sites/{id}/metrics', [Controllers\ObserveController::class, 'metrics']);
+        $r->get('/sites/{id}/logs', [Controllers\ObserveController::class, 'logs']);
         $r->get('/sites/{id}/app', [Controllers\AppController::class, 'show']);
         $r->post('/sites/{id}/workers', [Controllers\AppController::class, 'saveWorker'], $admin);
         $r->post('/sites/{id}/workers/{worker}/delete', [Controllers\AppController::class, 'deleteWorker'], $admin);

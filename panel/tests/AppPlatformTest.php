@@ -59,3 +59,29 @@ test('apps: commands and shared paths are validated', function () {
     $hash = EnvironmentService::hashPassword('s3cret-pass');
     assert_true(str_starts_with($hash, '$6$rounds=50000$') && hash_equals($hash, crypt('s3cret-pass', $hash)));
 });
+
+test('metrics: summarise counts status classes, bytes and percentiles', function () {
+    $entries = [];
+    foreach (range(1, 100) as $i) {
+        $entries[] = [$i <= 90 ? 200 : ($i <= 95 ? 404 : 502), $i / 1000, 1000];
+    }
+    $s = \ManageHost\Provisioning\Metrics::summarise($entries);
+    assert_same([100, 90, 0, 5, 5, 100000], [$s['requests'], $s['s2xx'], $s['s3xx'], $s['s4xx'], $s['s5xx'], $s['bytes']]);
+    assert_same([50, 95], [$s['p50'], $s['p95']]);
+    assert_same([0, null, null], [\ManageHost\Provisioning\Metrics::summarise([])['requests'], \ManageHost\Provisioning\Metrics::summarise([])['p50'], \ManageHost\Provisioning\Metrics::summarise([])['p95']]);
+});
+
+test('charts: clean ticks, compact numbers, legend only for several series, a table always', function () {
+    assert_same([100.0, [0.0, 25.0, 50.0, 75.0, 100.0]], \ManageHost\Core\Chart::niceScale(87));
+    assert_same([8.0, [0.0, 2.0, 4.0, 6.0, 8.0]], \ManageHost\Core\Chart::niceScale(7.2));
+    assert_same(['950', '12.5K', '1.2M', '0.25'], array_map([\ManageHost\Core\Chart::class, 'compact'], [950.0, 12500.0, 1200000.0, 0.25]));
+    $times = [0, 60, 120];
+    $one = \ManageHost\Core\Chart::line($times, [['name' => 'Requests', 'values' => [1, null, 3]]], ['title' => 'Requests']);
+    assert_true(!str_contains($one, 'chart-legend') && str_contains($one, 'chart-area') && str_contains($one, 'Data table'));
+    $two = \ManageHost\Core\Chart::line($times, [['name' => 'p95', 'values' => [10, 20, 30]], ['name' => 'p50', 'values' => [5, 6, 7]]], ['title' => 'Latency', 'unit' => ' ms']);
+    assert_true(str_contains($two, 'chart-legend') && !str_contains($two, 'chart-area'), 'two series: legend, no area wash');
+    assert_true(str_contains($two, 'p95 30 ms') && str_contains($two, 'p50 7 ms'), 'direct end labels');
+    $empty = \ManageHost\Core\Chart::line($times, [['name' => 'x', 'values' => [null, null, null]]], ['title' => 'Nothing']);
+    assert_true(str_contains($empty, 'No data in this period yet'));
+    assert_true(!str_contains(\ManageHost\Core\Chart::line($times, [['name' => '<b>', 'values' => [1, 2, 3]]], ['title' => '<script>']), '<script>'), 'escaped');
+});

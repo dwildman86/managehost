@@ -5,6 +5,8 @@ $tabs = [
     'deploy' => ["{$base}/deploy", 'git', 'Deployments'],
     'app' => ["{$base}/app", 'layers', 'Application'],
     'environment' => ["{$base}/environment", 'key', 'Environment'],
+    'metrics' => ["{$base}/metrics", 'chart', 'Metrics'],
+    'logs' => ["{$base}/logs", 'file', 'Logs'],
 ];
 ?>
 <nav class="site-tabs" aria-label="Site sections">

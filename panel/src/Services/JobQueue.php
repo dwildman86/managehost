@@ -118,6 +118,12 @@ final class JobQueue
         );
     }
 
+    /** Replace a job's log with its output (log viewer results). */
+    public function setOutput(int $jobId, string $output): void
+    {
+        $this->db->update('jobs', ['log' => $output], 'id = ?', [$jobId]);
+    }
+
     public function complete(int $jobId): void
     {
         $this->db->update('jobs', ['status' => 'done', 'finished_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$jobId]);

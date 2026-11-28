@@ -257,8 +257,8 @@ final class NodeProvisioner
      *   ├── releases/<id>             mh_siteN:www-data 2750  git deploys: one directory per release
      *   ├── shared                    mh_siteN:www-data 2750  storage/, .env … linked into every release
      *   ├── current -> releases/<id>                          switched atomically on deploy/rollback
-     *   ├── logs                      mh_siteN:www-data 0750  (+ read ACL for the panel's log viewer)
-     *   ├── run                       mh_siteN          0700  Redis socket
+     *   ├── logs                      root:mh_siteN     0750  root-owned (nginx/Supervisor open files here); default read ACL for the site
+     *   ├── run                       mh_siteN          0700  runtime files
      *   └── tmp                       mh_siteN          0700  uploads + sessions
      */
     public function ensureLayout(string $user): void
@@ -266,13 +266,27 @@ final class NodeProvisioner
         $home = Paths::siteHome($user);
         $this->system->ensureDir($home, 0755, 'root', 'root');
         $this->system->ensureDir("{$home}/public", 02750, $user, 'www-data');
-        $this->system->ensureDir("{$home}/logs", 0750, $user, 'www-data');
+        // logs/ is root-owned: nginx and Supervisor (root) open files here, so the site user must not be
+        // able to swap a log for a symlink. The few files the site writes itself are pre-created for it.
+        $this->system->ensureDir("{$home}/logs", 0750, 'root', $user);
         $this->system->ensureDir("{$home}/tmp", 0700, $user, $user);
         $this->system->ensureDir("{$home}/tmp/sessions", 0700, $user, $user);
         $this->system->ensureDir("{$home}/run", 0700, $user, $user);
-        // Let the panel (group managehost) read logs, without access to anything else.
-        $this->system->run(['setfacl', '-m', 'g:managehost:rx', "{$home}/logs"], false);
-        $this->system->run(['setfacl', '-d', '-m', 'g:managehost:r', "{$home}/logs"], false);
+        foreach (['php-error.log', 'scheduler.log'] as $own) {
+            $path = "{$home}/logs/{$own}";
+            if (is_link($path)) {
+                unlink($path); // left over from when logs/ belonged to the site user
+            }
+            if (!is_file($path)) {
+                touch($path);
+            }
+            chown($path, $user);
+            chgrp($path, $user);
+            chmod($path, 0640);
+        }
+        // Files root creates later (access logs, worker logs) stay readable by the site user.
+        $this->system->run(['setfacl', '-d', '-m', "u:{$user}:r", "{$home}/logs"], false);
+        $this->system->run(['setfacl', '-m', 'm::rx', "{$home}/logs"], false);
     }
 
     /** @param array<string, mixed> $site */

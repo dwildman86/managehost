@@ -230,6 +230,9 @@ final class Worker
             case 'server.patch_check':
                 (new Patching($this->db, $this->queue, $this->system))->check();
                 break;
+            case 'site.log_tail':
+                $this->queue->setOutput((int) $job['id'], (new LogReader($this->system))->tail($site, (string) $payload['file'], (int) ($payload['lines'] ?? 200), (string) ($payload['filter'] ?? ''), $this->node()));
+                break;
             case 'site.backup':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite($site, 'manual');
                 break;
@@ -310,6 +313,9 @@ final class Worker
                 }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
+            if ((int) gmdate('i') === 7) {
+                Metrics::prune($this->db);
+            }
         } catch (\Throwable $e) {
             fwrite(STDERR, "maintenance: {$e->getMessage()}\n");
         }

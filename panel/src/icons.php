@@ -76,6 +76,8 @@ function job_label(string $type): string
         'server.backup' => 'Back up server',
         'zone.security' => 'Sync Cloudflare security',
         'site.install' => 'Install on server',
+        'site.log_tail' => 'Read logs',
+        'site.app_sync' => 'Plan workers, scheduler and Redis',
         'site.activated' => 'Mark site live',
         'site.uninstall' => 'Remove from server',
         'site.finalize_delete' => 'Finish deleting site',

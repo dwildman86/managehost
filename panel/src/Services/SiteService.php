@@ -117,7 +117,7 @@ final class SiteService
     /** @param array<string, mixed> $site */
     private function assertIdle(array $site): void
     {
-        $busy = $this->db->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') LIMIT 1", [$site['id']]);
+        $busy = $this->db->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') AND type <> 'site.log_tail' LIMIT 1", [$site['id']]);
         if ($busy) {
             throw new ValidationException(['site' => 'Another change to this site is still in progress. Try again when it finishes.']);
         }

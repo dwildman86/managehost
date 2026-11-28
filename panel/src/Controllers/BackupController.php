@@ -68,7 +68,7 @@ final class BackupController extends Controller
 
     private function assertIdle(int $siteId): void
     {
-        if ($this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') LIMIT 1", [$siteId])) {
+        if ($this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') AND type <> 'site.log_tail' LIMIT 1", [$siteId])) {
             throw new ValidationException(['site' => 'Another change to this site is still in progress. Try again when it finishes.']);
         }
     }

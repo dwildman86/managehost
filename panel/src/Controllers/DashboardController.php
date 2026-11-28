@@ -21,7 +21,7 @@ final class DashboardController extends Controller
             'databases' => (int) $db->scalar("SELECT COUNT(*) FROM `databases` WHERE {$siteScope}", $p),
             'zones' => (int) $db->scalar("SELECT COUNT(*) FROM zones WHERE {$siteScope}", $p),
             'customers' => (int) $db->scalar("SELECT COUNT(*) FROM users WHERE role = 'customer' AND is_active = 1"),
-            'jobs_pending' => (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running') AND {$jobScope}", $jp),
+            'jobs_pending' => (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running') AND type <> 'site.log_tail' AND {$jobScope}", $jp),
             'jobs_failed' => (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE status = 'failed' AND finished_at > UTC_TIMESTAMP() - INTERVAL 1 DAY AND {$jobScope}", $jp),
         ];
 
@@ -29,7 +29,7 @@ final class DashboardController extends Controller
             'title' => 'Dashboard',
             'stats' => $stats,
             'sites' => $db->all("SELECT * FROM sites WHERE {$siteScope} ORDER BY id DESC LIMIT 6", $p),
-            'jobs' => $db->all("SELECT * FROM jobs WHERE {$jobScope} ORDER BY id DESC LIMIT 8", $jp),
+            'jobs' => $db->all("SELECT * FROM jobs WHERE type <> 'site.log_tail' AND {$jobScope} ORDER BY id DESC LIMIT 8", $jp),
             'server' => $this->serverStats(),
         ]);
     }
