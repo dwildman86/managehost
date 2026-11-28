@@ -1,0 +1,61 @@
+<?php
+declare(strict_types=1);
+
+use ManageHost\Provisioning\Applications;
+use ManageHost\Provisioning\AppServices;
+use ManageHost\Provisioning\Environments;
+use ManageHost\Provisioning\Releases;
+use ManageHost\Services\EnvironmentService;
+
+test('apps: scheduler and Redis run on the first server only; Redis goes private-network with several servers', function () {
+    $site = ['id' => 7, 'scheduler_command' => 'php artisan schedule:run', 'redis_maxmemory_mb' => 128];
+    $one = [['server_id' => 1, 'private_ip' => null, 'public_ipv4' => '192.0.2.10', 'server_role' => 'control']];
+    $plan = Applications::plan($site, $one, str_repeat('a', 48));
+    assert_same(true, $plan[0]['scheduler']);
+    assert_same(['127.0.0.1'], $plan[0]['redis']['bind']);
+    assert_same(20007, $plan[0]['redis']['port']);
+    assert_same('127.0.0.1', $plan[0]['redis_host']);
+    assert_same([], $plan[0]['redis']['allow_from']);
+
+    $three = [
+        ['server_id' => 2, 'private_ip' => '10.0.0.2', 'public_ipv4' => '192.0.2.20', 'server_role' => 'node'],
+        ['server_id' => 3, 'private_ip' => '10.0.0.3', 'public_ipv4' => '192.0.2.30', 'server_role' => 'node'],
+        ['server_id' => 4, 'private_ip' => null, 'public_ipv4' => '192.0.2.40', 'server_role' => 'node'],
+    ];
+    $plan = Applications::plan($site, $three, str_repeat('b', 48));
+    assert_same([true, false, false], array_column($plan, 'scheduler'), 'scheduler runs once');
+    assert_same(['127.0.0.1', '10.0.0.2'], $plan[0]['redis']['bind']);
+    assert_same(['10.0.0.3', '192.0.2.40'], $plan[0]['redis']['allow_from'], 'firewall opened only to the other servers');
+    assert_same([null, null], [$plan[1]['redis'], $plan[2]['redis']]);
+    assert_same('10.0.0.2', $plan[0]['redis_host']);
+
+    $plan = Applications::plan(['scheduler_command' => ''] + $site, $one, null);
+    assert_same([false, null], [$plan[0]['scheduler'], $plan[0]['redis']]);
+});
+
+test('env: values are quoted for dotenv and secrets are recognised by name', function () {
+    assert_same('"plain"', Environments::quote('plain'));
+    assert_same('"a \\"quoted\\" \\$HOME \\\\ path\\nnext"', Environments::quote("a \"quoted\" \$HOME \\ path\nnext"));
+    foreach (['APP_KEY', 'STRIPE_SECRET', 'DB_PASSWORD', 'GITHUB_TOKEN', 'DATABASE_URL', 'MAIL_PASS'] as $n) {
+        assert_true(EnvironmentService::looksSecret($n), $n);
+    }
+    foreach (['APP_NAME', 'APP_URL', 'LOG_LEVEL', 'APP_DEBUG'] as $n) {
+        assert_true(!EnvironmentService::looksSecret($n), $n);
+    }
+});
+
+test('apps: commands and shared paths are validated', function () {
+    assert_same('php artisan queue:work', AppServices::validCommand('  php artisan queue:work '));
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => AppServices::validCommand("php a\nrm -rf /"));
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => AppServices::validCommand(''));
+    assert_same(['storage', 'public/uploads', '.env'], Releases::sharedPaths("storage\n/public/uploads/, .env\nstorage"));
+    foreach (['../etc', 'a/../../b', '.git', 'x/.git/hooks', 'a;b', '/'] as $bad) {
+        if ($bad === '/') {
+            assert_same([], Releases::sharedPaths($bad));
+            continue;
+        }
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => Releases::sharedPaths($bad), $bad);
+    }
+    $hash = EnvironmentService::hashPassword('s3cret-pass');
+    assert_true(str_starts_with($hash, '$6$rounds=50000$') && hash_equals($hash, crypt('s3cret-pass', $hash)));
+});

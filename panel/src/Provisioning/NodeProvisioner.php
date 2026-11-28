@@ -35,7 +35,6 @@ final class NodeProvisioner
             $this->writeCertificate($site, $sealedCertificate);
             $this->writeVhost($site, $site['status'] === 'suspended');
             $this->syncSsh($siteId);
-            (new AppServices($this->db, $this->system))->sync($siteId);
             $this->reloadFail2ban();
             $this->setPlacement($siteId, 'active');
             $this->system->log("site {$site['domain']} is installed on this node");
@@ -113,7 +112,6 @@ final class NodeProvisioner
         $this->db->update('sites', ['php_version' => $to], 'id = ?', [$siteId]);
         $site['php_version'] = $to;
         $this->writePool($site, $to);
-        (new AppServices($this->db, $this->system))->sync($siteId); // workers/scheduler use the new PHP binary
         $this->system->log("site {$site['domain']} now runs PHP {$to}");
     }
 
@@ -123,7 +121,6 @@ final class NodeProvisioner
         $this->writeVhost($site, $suspended);
         $this->db->update('sites', ['status' => $suspended ? 'suspended' : 'active'], 'id = ?', [$siteId]);
         $this->syncSsh($siteId);
-        (new AppServices($this->db, $this->system))->sync($siteId); // workers stop while suspended
         $this->system->log($suspended ? "site {$site['domain']} suspended" : "site {$site['domain']} restored");
     }
 
@@ -337,6 +334,8 @@ final class NodeProvisioner
         $zone = $site['zone_id'] ? $this->db->first('SELECT aop_enabled FROM zones WHERE id = ?', [$site['zone_id']]) : null;
         $originPulls = $zone !== null && (int) $zone['aop_enabled'] === 1 && is_file(Paths::originPullCa());
         $htpasswd = Paths::htpasswd($site['domain']);
+        // Password protection (staging sites, or on request) comes from the site record.
+        $this->writeHtpasswd($site, $site['basic_auth_user'] && $site['basic_auth_hash'] ? "{$site['basic_auth_user']}:{$site['basic_auth_hash']}" : '');
 
         $config = Templates::render('nginx-site.conf', [
             'domain' => $site['domain'],
@@ -352,6 +351,7 @@ final class NodeProvisioner
             'http2Directive' => $this->system->nginxHasHttp2Directive(),
             'ipv6' => $this->system->ipv6Available(),
             'basicAuthFile' => $site['basic_auth_user'] && is_file($htpasswd) ? $htpasswd : '',
+            'noindex' => ($site['environment'] ?? 'production') === 'staging',
         ]);
 
         $path = Paths::nginxSite($site['domain']);

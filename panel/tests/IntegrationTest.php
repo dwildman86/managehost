@@ -131,6 +131,11 @@ final class Itest
             curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => 'PUT', CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($headers), $headers)]);
             curl_exec($ch);
         }
+        // Supervisor manages workers and Redis (the installer enables it as a service).
+        exec('pgrep -x supervisord >/dev/null || supervisord -c /etc/supervisor/supervisord.conf');
+        array_map('unlink', glob('/etc/supervisor/conf.d/managehost-*.conf') ?: []);
+        array_map('unlink', glob('/etc/cron.d/managehost-*') ?: []);
+        exec('supervisorctl update >/dev/null 2>&1');
         self::$cf = new FakeCloudflare();
         self::$queue = new JobQueue(self::$db);
         (new \ManageHost\Nodes\NodeManager(self::$db))->ensureLocalKeys();
@@ -804,4 +809,171 @@ test('integration: a multi-server deploy goes live only when every server has bu
     $home = '/srv/mh-test/sites/' . $site['system_user'];
     assert_true(!is_dir("{$home}/releases/{$dep['release_id']}"), 'built release discarded on server 1');
     assert_true(!is_link("{$home}/current"), 'site still serves its original files');
+});
+
+function itest_supervisor(string $pattern): string
+{
+    return (string) shell_exec('supervisorctl status ' . escapeshellarg($pattern) . ' 2>&1');
+}
+
+test('integration: environment variables and secrets reach shared/.env as the site user, never readable from the panel', function () {
+    $db = Itest::$db;
+    $env = new \ManageHost\Services\EnvironmentService($db, Itest::$queue);
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    $env->set($site, 'app_name', 'Bob\'s "App"', false, null);
+    $env->set($site, 'APP_KEY', 'base64:c2VjcmV0LWtleS0xMjM=', true, null);
+    $env->set($site, 'PRICE', 'costs $5', false, null);
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE site_id = ? AND type = 'site.env_sync' AND status = 'queued'", [$site['id']]), 'publishes are coalesced');
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $env->set($site, 'REDIS_HOST', 'x', false, null));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $env->set($site, '1BAD', 'x', false, null));
+    $stored = $db->first("SELECT * FROM site_env WHERE site_id = ? AND name = 'APP_KEY'", [$site['id']]);
+    assert_same(null, $stored['value']);
+    assert_true(!str_contains((string) $stored['sealed'], 'c2VjcmV0'), 'secret sealed in the database');
+    assert_throws(\RuntimeException::class, fn () => \ManageHost\Nodes\Sealer::open((string) $stored['sealed'], sodium_crypto_box_keypair()), 'only the vault key opens it');
+
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    $file = (string) file_get_contents("{$home}/shared/.env");
+    assert_true(str_contains($file, 'APP_NAME="Bob\'s \\"App\\""'), $file);
+    assert_true(str_contains($file, 'APP_KEY="base64:c2VjcmV0LWtleS0xMjM="'), $file);
+    assert_true(str_contains($file, 'PRICE="costs \\$5"'), $file);
+    assert_same($site['system_user'], posix_getpwuid(fileowner("{$home}/shared/.env"))['name']);
+    assert_same('0600', substr(sprintf('%o', fileperms("{$home}/shared/.env")), -4));
+    assert_same('../../shared/.env', readlink("{$home}/current/.env"), 'linked into the live release');
+    assert_true(!str_contains((string) $db->scalar("SELECT payload FROM jobs WHERE type = 'site.write_env' ORDER BY id DESC LIMIT 1"), 'c2VjcmV0'), 'payload scrubbed');
+
+    // A planted symlink can't make root write elsewhere.
+    unlink("{$home}/shared/.env");
+    symlink('/etc/managehost-should-not-exist', "{$home}/shared/.env");
+    $env->set($site, 'LOG_LEVEL', 'info', false, null);
+    Itest::work();
+    assert_true(!file_exists('/etc/managehost-should-not-exist'), 'root did not follow the link');
+    assert_true(is_file("{$home}/shared/.env") && !is_link("{$home}/shared/.env"));
+
+    $count = $env->import($site, "# comment\nexport MAIL_PASSWORD='p@ss word'\nAPP_DEBUG=false # inline\nQUOTED=\"line\\nbreak\"\n", null);
+    assert_same(3, $count);
+    assert_same('1', (string) $db->scalar("SELECT is_secret FROM site_env WHERE site_id = ? AND name = 'MAIL_PASSWORD'", [$site['id']]));
+    assert_same('false', $db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'APP_DEBUG'", [$site['id']]));
+    Itest::work();
+    assert_true(str_contains((string) file_get_contents("{$home}/shared/.env"), 'MAIL_PASSWORD="p@ss word"'));
+});
+
+test('integration: Supervisor workers, a private Redis and the scheduler', function () {
+    $db = Itest::$db;
+    $app = new \ManageHost\Services\AppConfigService($db, Itest::$queue);
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+
+    $app->saveWorker($site, 'default', 'php -r \'while (true) { echo getenv("HOME"), " ", PHP_VERSION, " 100%\\n"; sleep(2); }\'', 2, null);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $app->saveWorker($site, 'Bad Name', 'x', 1, null));
+    $app->setScheduler($site, 'php -r \'echo date("H:i"), " 50%\\n";\'', null);
+    $app->setRedis($site, true, 64, null);
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE site_id = ? AND type = 'site.app_sync' AND status = 'queued'", [$site['id']]), 'changes coalesce into one apply');
+    Itest::work();
+
+    $conf = (string) file_get_contents("/etc/supervisor/conf.d/managehost-{$user}.conf");
+    assert_true(str_contains($conf, "[program:{$user}-w-default]") && str_contains($conf, 'numprocs=2') && str_contains($conf, "user={$user}"), $conf);
+    assert_true(str_contains($conf, '100%%'), 'supervisor % expansion escaped');
+    assert_true(str_contains($conf, "directory={$home}/current"));
+    usleep(2_500_000);
+    $status = itest_supervisor("{$user}-workers:*");
+    assert_same(2, substr_count($status, 'RUNNING'), $status);
+    assert_true(str_contains((string) @file_get_contents("{$home}/logs/worker-default.log"), "{$home}/tmp " . PHP_MAJOR_VERSION), 'worker runs as the site with its PHP');
+
+    // Redis: password required, connection details published.
+    $port = 20000 + (int) $site['id'];
+    assert_true(str_contains(itest_supervisor("{$user}-redis"), 'RUNNING'), itest_supervisor("{$user}-redis"));
+    $redisConf = (string) file_get_contents("/etc/managehost-redis/{$user}.conf");
+    assert_true(str_contains($redisConf, 'bind 127.0.0.1') && str_contains($redisConf, 'maxmemory 64mb') && str_contains($redisConf, 'rename-command CONFIG ""'), $redisConf);
+    preg_match('/requirepass (\w+)/', $redisConf, $m);
+    assert_same('NOAUTH', substr(trim((string) shell_exec("redis-cli -p {$port} PING 2>&1")), 0, 6));
+    assert_same('PONG', trim((string) shell_exec("redis-cli -p {$port} --no-auth-warning -a {$m[1]} PING 2>&1")));
+    $redisUser = trim((string) shell_exec("ps -o user= -C redis-server | sort -u | grep {$user}"));
+    assert_same($user, $redisUser, 'redis runs as the site user');
+    $file = (string) file_get_contents("{$home}/shared/.env");
+    assert_true(str_contains($file, 'REDIS_HOST="127.0.0.1"') && str_contains($file, "REDIS_PORT=\"{$port}\"") && str_contains($file, "REDIS_PASSWORD=\"{$m[1]}\""), $file);
+    assert_same('1', (string) $db->scalar("SELECT is_secret FROM site_env WHERE site_id = ? AND name = 'REDIS_PASSWORD'", [$site['id']]));
+
+    // Scheduler: one cron line as the site user, % escaped for cron.
+    $cron = (string) file_get_contents(\ManageHost\Provisioning\Paths::cronFile($user));
+    assert_true(str_contains($cron, "* * * * * {$user} ") && str_contains($cron, '50\%') && str_contains($cron, "{$home}/logs/scheduler.log"), $cron);
+    preg_match('/^\* \* \* \* \* \S+ (.*)$/m', $cron, $line);
+    exec('runuser -u ' . $user . ' -- /bin/sh -c ' . escapeshellarg(str_replace('\%', '%', $line[1])), $o, $code);
+    assert_same(0, $code);
+    assert_true(str_contains((string) file_get_contents("{$home}/logs/scheduler.log"), '50%'), 'scheduler command runs');
+
+    // A deploy restarts the workers gracefully.
+    $before = itest_supervisor("{$user}-workers:*");
+    (new \ManageHost\Services\DeployService($db, Itest::$queue))->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), null);
+    Itest::work();
+    $activate = (string) $db->scalar("SELECT log FROM jobs WHERE type = 'release.activate' AND site_id = ? ORDER BY id DESC LIMIT 1", [$site['id']]);
+    assert_true(str_contains($activate, "supervisorctl restart '{$user}-workers:*'"), $activate);
+    usleep(1_500_000);
+    assert_same(2, substr_count(itest_supervisor("{$user}-workers:*"), 'RUNNING'));
+    assert_true(itest_supervisor("{$user}-workers:*") !== $before, 'new worker processes');
+
+    // Suspending stops workers and the scheduler; restoring brings them back. Redis keeps its data.
+    Itest::sites()->queue($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), 'site.suspend', 1);
+    Itest::work();
+    assert_true(!str_contains((string) file_get_contents("/etc/supervisor/conf.d/managehost-{$user}.conf"), '-w-default'), 'workers removed while suspended');
+    assert_true(!is_file(\ManageHost\Provisioning\Paths::cronFile($user)), 'scheduler off while suspended');
+    assert_true(str_contains(itest_supervisor("{$user}-redis"), 'RUNNING'));
+    Itest::sites()->queue($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), 'site.unsuspend', 1);
+    Itest::work();
+    usleep(1_500_000);
+    assert_same(2, substr_count(itest_supervisor("{$user}-workers:*"), 'RUNNING'));
+    assert_true(is_file(\ManageHost\Provisioning\Paths::cronFile($user)));
+});
+
+test('integration: staging copies settings, variables and workers behind a password, kept out of search engines', function () {
+    $db = Itest::$db;
+    $env = new \ManageHost\Services\EnvironmentService($db, Itest::$queue);
+    $parent = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $result = $env->createStaging($parent, 'staging', 'develop', (int) Itest::$admin['id']);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $env->createStaging($db->first('SELECT * FROM sites WHERE id = ?', [$result['site_id']]), 'x', 'y', 1), 'no staging of staging');
+    $job = Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$result['site_id']]);
+    assert_same(['staging.bob-app.test', 'active', 'staging', 'develop'], [$site['domain'], $site['status'], $site['environment'], $site['deploy_branch']], (string) $job['log']);
+    assert_same((int) $parent['id'], (int) $site['parent_site_id']);
+    assert_same($parent['deploy_key_sealed'], $site['deploy_key_sealed'], 'same read-only deploy key');
+    assert_true($site['webhook_secret'] !== $parent['webhook_secret'], 'own webhook secret');
+    assert_same(
+        $db->scalar("SELECT sealed FROM site_env WHERE site_id = ? AND name = 'APP_KEY'", [$parent['id']]),
+        $db->scalar("SELECT sealed FROM site_env WHERE site_id = ? AND name = 'APP_KEY'", [$site['id']]),
+        'secrets copied still sealed',
+    );
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM site_env WHERE site_id = ? AND name LIKE 'REDIS%' AND managed = 0", [$site['id']]), 'platform-managed values are not copied');
+
+    $vhost = (string) file_get_contents('/etc/nginx/managehost/sites/staging.bob-app.test.conf');
+    assert_true(str_contains($vhost, 'auth_basic "Restricted"') && str_contains($vhost, 'X-Robots-Tag "noindex, nofollow"'), $vhost);
+    $htpasswd = trim((string) file_get_contents('/srv/mh-test/htpasswd/staging.bob-app.test'));
+    [$u, $hash] = explode(':', $htpasswd, 2);
+    assert_same('staging', $u);
+    assert_true(hash_equals($hash, crypt($result['password'], $hash)), 'password matches the htpasswd entry');
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    $file = (string) file_get_contents("{$home}/shared/.env");
+    assert_true(str_contains($file, 'APP_ENV="staging"') && str_contains($file, 'APP_KEY="base64:c2VjcmV0LWtleS0xMjM="') && str_contains($file, 'REDIS_PORT="' . (20000 + (int) $site['id']) . '"'), $file);
+    usleep(1_500_000);
+    assert_same(1, substr_count(itest_supervisor($site['system_user'] . '-workers:*'), 'RUNNING'), 'workers copied with one process');
+    exec('nginx -t 2>&1', $out, $code);
+    assert_same(0, $code, implode("\n", $out));
+
+    // Password protection on any site, and off again.
+    $password = $env->setProtection($parent, true, null);
+    Itest::work();
+    assert_true(str_contains((string) file_get_contents('/etc/nginx/managehost/sites/bob-app.test.conf'), 'auth_basic'));
+    [, $hash] = explode(':', trim((string) file_get_contents('/srv/mh-test/htpasswd/bob-app.test')), 2);
+    assert_true(hash_equals($hash, crypt((string) $password, $hash)));
+    $env->setProtection($db->first('SELECT * FROM sites WHERE id = ?', [$parent['id']]), false, null);
+    Itest::work();
+    assert_true(!str_contains((string) file_get_contents('/etc/nginx/managehost/sites/bob-app.test.conf'), 'auth_basic'));
+    assert_true(!is_file('/srv/mh-test/htpasswd/bob-app.test'));
+
+    // Deleting the staging site stops and removes its services.
+    Itest::sites()->delete($site, 1);
+    Itest::work();
+    assert_true(!is_file('/etc/supervisor/conf.d/managehost-' . $site['system_user'] . '.conf') && !is_file(\ManageHost\Provisioning\Paths::cronFile($site['system_user'])));
+    assert_true(!str_contains(itest_supervisor('all'), $site['system_user']), 'its processes are gone');
 });

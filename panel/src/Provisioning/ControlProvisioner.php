@@ -43,9 +43,13 @@ final class ControlProvisioner
             $this->syncDns($siteId);
             $material = $this->issueCertificate($site);
             $this->system->log('installing on ' . count($this->placements->serverIds($siteId)) . ' node(s)');
-            $this->fanOutCertificate($siteId, $material, 'site.install', $actor, [
-                ['type' => 'site.activated', 'payload' => ['site_id' => $siteId], 'site_id' => $siteId],
-            ]);
+            $then = [['type' => 'site.activated', 'payload' => ['site_id' => $siteId], 'site_id' => $siteId]];
+            // Sites that start with configuration (staging copies, re-provisioning) get it applied once installed.
+            $then = [...$then, ...(new \ManageHost\Services\SiteService($this->db, $this->jobs))->appSyncThen($site)];
+            if ($this->db->scalar('SELECT 1 FROM site_env WHERE site_id = ? LIMIT 1', [$siteId])) {
+                $then[] = ['type' => 'site.env_sync', 'payload' => ['site_id' => $siteId], 'site_id' => $siteId];
+            }
+            $this->fanOutCertificate($siteId, $material, 'site.install', $actor, $then);
         } catch (\Throwable $e) {
             $this->db->update('sites', ['status' => 'error', 'status_message' => mb_substr($e->getMessage(), 0, 500)], 'id = ?', [$siteId]);
             throw $e;

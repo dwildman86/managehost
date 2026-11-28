@@ -89,7 +89,7 @@ final class Git
     {
         $env = ['GIT_TERMINAL_PROMPT' => '0', 'GIT_ASKPASS' => '/bin/true'];
         $keyFile = null;
-        $known = rtrim((string) Config::get('paths.known_hosts', '/var/lib/managehost/known_hosts'), '/');
+        $known = rtrim((string) Config::get('paths.known_hosts', '/var/lib/managehost-agent/known_hosts'), '/');
         if ($privateKey !== null && $privateKey !== '') {
             $this->system->ensureDir(Paths::runDir(), 0700, 'root', 'root');
             $keyFile = Paths::runDir() . '/deploy-' . bin2hex(random_bytes(6));

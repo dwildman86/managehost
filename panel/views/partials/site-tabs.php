@@ -3,6 +3,8 @@ $base = '/sites/' . (int) $site['id'];
 $tabs = [
     'overview' => [$base, 'globe', 'Overview'],
     'deploy' => ["{$base}/deploy", 'git', 'Deployments'],
+    'app' => ["{$base}/app", 'layers', 'Application'],
+    'environment' => ["{$base}/environment", 'key', 'Environment'],
 ];
 ?>
 <nav class="site-tabs" aria-label="Site sections">

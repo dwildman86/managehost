@@ -17,6 +17,7 @@
 $http2Directive ??= true;
 $ipv6 ??= true;
 $basicAuthFile ??= '';
+$noindex ??= false;
 $names = implode(' ', $serverNames);
 ?>
 # Managed by ManageHost — changes will be overwritten.
@@ -65,10 +66,14 @@ server {
     client_max_body_size 64m;
 
     include /etc/nginx/managehost/snippets/security-headers.conf;
+<?php if ($noindex): ?>
+    # Staging: keep it out of search engines.
+    add_header X-Robots-Tag "noindex, nofollow" always;
+<?php endif; ?>
 <?php if ($basicAuthFile !== ''): ?>
 
-    # Staging environment: password protected.
-    auth_basic "Staging";
+    # Password protected (staging environments, or on request).
+    auth_basic "Restricted";
     auth_basic_user_file <?= $basicAuthFile ?>;
 <?php endif; ?>
 <?php if ($suspended): ?>

@@ -365,3 +365,8 @@ body.guest { min-height: 100vh; background: radial-gradient(1200px 600px at 10% 
 .textarea-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
 .grid-2.tight { gap: 14px; margin: 0; }
 code.block { display: block; padding: 10px 12px; word-break: break-all; white-space: normal; }
+.grid-3.tight { gap: 14px; margin: 0; grid-template-columns: 1fr 2fr 120px; }
+@media (max-width: 760px) { .grid-3.tight { grid-template-columns: 1fr; } }
+.input-affix { display: flex; align-items: center; gap: 6px; }
+.input-affix input { flex: 1; min-width: 0; }
+details > summary { cursor: pointer; }

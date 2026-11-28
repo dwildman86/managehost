@@ -19,7 +19,8 @@ final class SiteService
      * @param array<string, mixed> $owner
      */
     /** @param list<int> $serverIds nodes to place the site on (default: the owner's dedicated node, else the control server) */
-    public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId, string $appType = 'website', array $serverIds = []): int
+    /** @param array<string, mixed> $extra further columns set atomically with the insert (staging copies) */
+    public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId, string $appType = 'website', array $serverIds = [], array $extra = []): int
     {
         $errors = [];
         $domain = Validator::domain($domainInput);
@@ -54,8 +55,9 @@ final class SiteService
             }
         }
 
-        return $this->db->transaction(function (Database $db) use ($owner, $domain, $phpVersion, $includeWww, $actorId, $appType, $serverIds, $placements): int {
-            $siteId = $db->insert('sites', [
+        return $this->db->transaction(function (Database $db) use ($owner, $domain, $phpVersion, $includeWww, $actorId, $appType, $serverIds, $placements, $extra): int {
+            $extra = array_diff_key($extra, array_flip(['id', 'user_id', 'domain', 'include_www', 'app_type', 'php_version', 'status', 'system_user', 'created_at']));
+            $siteId = $db->insert('sites', $extra + [
                 'user_id' => $owner['id'],
                 'domain' => $domain,
                 'include_www' => $includeWww ? 1 : 0,
@@ -83,7 +85,8 @@ final class SiteService
             return;
         }
         $this->assertIdle($site);
-        (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.php_version', ['from' => $site['php_version'], 'to' => $version], $actorId);
+        // Workers and the scheduler are re-planned afterwards so they use the new PHP binary.
+        (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.php_version', ['from' => $site['php_version'], 'to' => $version], $actorId, $this->appSyncThen($site));
     }
 
     /** @param array<string, mixed> $site */
@@ -100,7 +103,7 @@ final class SiteService
         if (in_array($type, ['site.reissue_certificate', 'site.create'], true)) {
             $this->jobs->dispatch($type, ['site_id' => (int) $site['id']], $actorId, (int) $site['id']); // control plane
         } elseif (in_array($type, ['site.suspend', 'site.unsuspend'], true)) {
-            (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], $type, [], $actorId);
+            (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], $type, [], $actorId, $this->appSyncThen($site));
         } else {
             throw new \InvalidArgumentException("Unknown site action {$type}");
         }
@@ -118,5 +121,17 @@ final class SiteService
         if ($busy) {
             throw new ValidationException(['site' => 'Another change to this site is still in progress. Try again when it finishes.']);
         }
+    }
+
+    /**
+     * Follow-up job re-applying workers/scheduler/Redis, when the site has any.
+     * @param array<string, mixed> $site
+     * @return list<array<string, mixed>>
+     */
+    public function appSyncThen(array $site): array
+    {
+        $has = (int) ($site['redis_enabled'] ?? 0) === 1 || trim((string) ($site['scheduler_command'] ?? '')) !== ''
+            || $this->db->scalar('SELECT 1 FROM site_workers WHERE site_id = ? LIMIT 1', [$site['id']]);
+        return $has ? [['type' => 'site.app_sync', 'site_id' => (int) $site['id'], 'payload' => ['site_id' => (int) $site['id']]]] : [];
     }
 }

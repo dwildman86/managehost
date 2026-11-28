@@ -165,6 +165,7 @@ fail_point() { [[ "${MH_UPDATE_SIMULATE_FAILURE:-}" == "$1" ]] && rollback "simu
 
 # ------------------------------------------------------------------ update
 step "Updating v${OLD_VERSION} → v${NEW_VERSION}"
+ensure_packages supervisor redis-server acl
 ensure_runtime_dirs
 printf '{"since":"%s","from":"%s","to":"%s"}\n' "$(date -u +%FT%TZ)" "${OLD_VERSION}" "${NEW_VERSION}" > "${MH_STATE}/maintenance"
 chmod 0644 "${MH_STATE}/maintenance"

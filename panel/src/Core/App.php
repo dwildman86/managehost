@@ -68,6 +68,17 @@ final class App
         $r->post('/sites/{id}/deploy/webhook', [Controllers\DeployController::class, 'rotateWebhook'], $admin);
         $r->post('/sites/{id}/deploy/{deployment}/rollback', [Controllers\DeployController::class, 'rollback']);
         $r->get('/deployments/{id}', [Controllers\DeployController::class, 'deployment']);
+        $r->get('/sites/{id}/app', [Controllers\AppController::class, 'show']);
+        $r->post('/sites/{id}/workers', [Controllers\AppController::class, 'saveWorker'], $admin);
+        $r->post('/sites/{id}/workers/{worker}/delete', [Controllers\AppController::class, 'deleteWorker'], $admin);
+        $r->post('/sites/{id}/scheduler', [Controllers\AppController::class, 'scheduler'], $admin);
+        $r->post('/sites/{id}/redis', [Controllers\AppController::class, 'redis'], $admin);
+        $r->get('/sites/{id}/environment', [Controllers\AppController::class, 'environment']);
+        $r->post('/sites/{id}/env', [Controllers\AppController::class, 'setVar']);
+        $r->post('/sites/{id}/env/import', [Controllers\AppController::class, 'importVars']);
+        $r->post('/sites/{id}/env/{var}/delete', [Controllers\AppController::class, 'deleteVar']);
+        $r->post('/sites/{id}/staging', [Controllers\AppController::class, 'staging'], $admin);
+        $r->post('/sites/{id}/protection', [Controllers\AppController::class, 'protection'], $admin);
         // Push webhooks from GitHub/GitLab: authenticated by HMAC signature, not by session.
         $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
 

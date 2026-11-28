@@ -143,7 +143,8 @@ ok "token is active"
 step "Installing base packages"
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl gnupg lsb-release software-properties-common \
-    unzip acl ufw fail2ban python3-systemd logrotate cron tar gzip rsync git openssh-server > /dev/null
+    unzip acl ufw fail2ban python3-systemd logrotate cron tar gzip rsync git openssh-server \
+    supervisor redis-server > /dev/null
 ok "base packages"
 
 step "Adding package repositories (PHP, Nginx, Percona)"

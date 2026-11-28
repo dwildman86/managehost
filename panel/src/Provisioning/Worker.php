@@ -25,7 +25,7 @@ final class Worker
     public const CONTROL_JOBS = [
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
-        'site.rollback', 'site.env_sync', 'site.placement_add', 'site.placement_remove', 'server.patch_rolling',
+        'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'server.patch_rolling',
     ];
 
     private bool $stop = false;
@@ -165,6 +165,9 @@ final class Worker
             case 'site.rollback':
                 $this->deployer()->activateAll((int) $payload['deployment_id'], $actor);
                 break;
+            case 'site.app_sync':
+                (new Applications($this->db, $this->queue, $this->system))->sync($site, $actor);
+                break;
             case 'site.env_sync':
                 (new Environments($this->db, $this->queue, $this->system))->sync($site, $actor);
                 break;
@@ -207,7 +210,7 @@ final class Worker
                 $this->node()->setSshPassword($site, isset($payload['hash']) && is_string($payload['hash']) ? $payload['hash'] : null);
                 break;
             case 'site.app_services':
-                (new AppServices($this->db, $this->system))->sync($site);
+                (new AppServices($this->db, $this->system))->sync($site, ['scheduler' => (bool) ($payload['scheduler'] ?? false), 'redis' => $payload['redis'] ?? null]);
                 break;
             case 'site.write_env':
                 (new Environments($this->db, $this->queue, $this->system))->write($site, (string) $payload['env']);
@@ -252,7 +255,7 @@ final class Worker
 
     private function scrubSecrets(int $id, string $type): void
     {
-        $this->queue->scrub($id, ['password', 'hash', 'certificate', 'deploy_key', 'env', 'htpasswd']);
+        $this->queue->scrub($id, ['password', 'hash', 'certificate', 'deploy_key', 'env', 'htpasswd', 'redis']);
     }
 
     // ------------------------------------------------------------ housekeeping
