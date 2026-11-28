@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en-GB">
+<html lang="en-GB" class="no-js">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Get a quote · WILDYE</title>
-<meta name="description" content="Tell us about your website and we'll come back with a quote for fully managed hosting and a plan for moving it.">
-<meta name="theme-color" content="#f3efe6">
+<title>Book a technical call · WILDYE</title>
+<meta name="description" content="Tell us about your PHP application or API and we'll arrange a technical call, then come back with a recommendation and a quote.">
+<meta name="theme-color" content="#f4f0e8">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/newsreader-normal-400-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/hanken-normal-400-600.woff2" as="font" type="font/woff2" crossorigin>
@@ -21,10 +21,10 @@
     <button class="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
     <nav class="nav" id="nav" aria-label="Main">
       <a href="platform.html">Platform</a>
-      <a href="index.html#managed">What we do</a>
-      <a href="index.html#moving">Moving to us</a>
+      <a href="index.html#who">Who it's for</a>
+      <a href="index.html#service">Service</a>
       <a href="index.html#questions">Questions</a>
-      <a class="btn btn-small btn-solid" href="contact.html">Get a quote</a>
+      <a class="btn btn-small btn-solid" href="contact.html">Book a call</a>
     </nav>
   </div>
 </header>
@@ -33,60 +33,67 @@
 <section class="page-head">
     <div class="wrap">
       <p class="label">Contact</p>
-      <h1>Tell us about your <em>site</em>.</h1>
-      <p class="lede">Fill this in and we'll come back to you with a quote and a plan. No hard sell, and no automated emails afterwards.</p>
+      <h1 class="reveal">Tell us about your <em>application</em>.</h1>
+      <p class="lede reveal reveal-d1">A few lines are plenty. We'll arrange a call with an engineer, then come back with a recommendation and a quote. No hard sell, and no automated emails afterwards.</p>
     </div>
   </section>
 
   <div class="wrap contact-grid">
     <aside class="contact-aside">
       <p class="label">Prefer email?</p>
-      <p style="font-size: 20px; margin-top: 10px;"><a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a></p>
+      <p style="font-size: 20px; margin-top: 12px;"><a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a></p>
       <dl>
-        <dt>What happens next</dt>
-        <dd>A person reads your message. Not a bot, and not a sales script.</dd>
+        <dt>First</dt>
+        <dd>An engineer reads your message. Not a bot, and not a sales script.</dd>
         <dt>Then</dt>
-        <dd>We might ask a question or two about how your site's set up.</dd>
+        <dd>A technical call to understand how your application works and what it needs.</dd>
         <dt>Finally</dt>
-        <dd>You get a written quote, and a plan for moving the site if it's hosted elsewhere.</dd>
+        <dd>A written recommendation and a fixed quote, including how we'd move you across.</dd>
       </dl>
     </aside>
 
     <div id="form">
-      <div class="notice" data-notice="sent" hidden role="status"><strong>Thanks, that's with us.</strong> We'll be in touch soon.</div>
+      <div class="notice" data-notice="sent" hidden role="status"><strong>Thanks, that's with us.</strong> We'll be in touch to arrange a call.</div>
       <div class="notice error" data-notice="invalid" hidden role="alert">Please fill in your name, a valid email address and a short message.</div>
-      <div class="notice error" data-notice="busy" hidden role="alert">We've had a few messages from your connection in a short time. Please try again a little later, or email us.</div>
+      <div class="notice error" data-notice="busy" hidden role="alert">We've had several messages from your connection in a short time. Please try again a little later, or email us.</div>
       <div class="notice error" data-notice="failed" hidden role="alert">Sorry, your message didn't send. Please email us at <a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a> instead.</div>
 
       <form class="enquiry" method="post" action="contact.php">
         <div class="row">
           <div class="field"><label for="name">Your name</label><input type="text" id="name" name="name" autocomplete="name" required maxlength="120"></div>
-          <div class="field"><label for="email">Email address</label><input type="email" id="email" name="email" autocomplete="email" required maxlength="190"></div>
+          <div class="field"><label for="email">Work email</label><input type="email" id="email" name="email" autocomplete="email" required maxlength="190"></div>
         </div>
         <div class="row">
           <div class="field"><label for="company">Company <span class="hint">(optional)</span></label><input type="text" id="company" name="company" autocomplete="organization" maxlength="190"></div>
-          <div class="field"><label for="website">Current website <span class="hint">(optional)</span></label><input type="url" id="website" name="website" placeholder="https://" maxlength="250"></div>
+          <div class="field"><label for="website">Application URL <span class="hint">(optional)</span></label><input type="url" id="website" name="website" placeholder="https://" maxlength="250"></div>
         </div>
         <fieldset class="field">
-          <legend>What best describes you?</legend>
+          <legend>What are you running?</legend>
           <div class="choices">
-            <label><input type="radio" name="type" value="business"> Small business</label>
-            <label><input type="radio" name="type" value="shop"> Online shop</label>
-            <label><input type="radio" name="type" value="agency"> Agency or developer</label>
+            <label><input type="radio" name="type" value="product"> A product or SaaS</label>
+            <label><input type="radio" name="type" value="api"> An API or app backend</label>
+            <label><input type="radio" name="type" value="agency"> Client builds (agency)</label>
             <label><input type="radio" name="type" value="other"> Something else</label>
           </div>
         </fieldset>
         <div class="field">
-          <label for="message">About your site</label>
-          <textarea id="message" name="message" required maxlength="5000" placeholder="What it runs on (WordPress, Laravel…), where it's hosted now, roughly how busy it is, and anything that's been causing you grief."></textarea>
+          <label for="tier">Level of service you're considering <span class="hint">(optional)</span></label>
+          <select id="tier" name="tier">
+            <option value="">Not sure yet</option>
+            <option value="essential">Essential</option>
+            <option value="production">Production</option>
+            <option value="critical">Critical</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="message">About your application</label>
+          <textarea id="message" name="message" required maxlength="5000" placeholder="Framework and PHP version, where it runs today, roughly how busy it is, and anything that's been causing you grief."></textarea>
         </div>
         <div class="hp" aria-hidden="true">
           <label for="fax">Leave this empty</label><input type="text" id="fax" name="fax" tabindex="-1" autocomplete="off">
         </div>
         <input type="hidden" name="started" value="">
-        <div>
-          <button class="btn btn-solid" type="submit">Send <span class="arrow" aria-hidden="true">→</span></button>
-        </div>
+        <div><button class="btn btn-solid" type="submit">Send <span class="arrow" aria-hidden="true">→</span></button></div>
         <p class="small">We'll only use these details to reply to you. See our <a href="privacy.html">privacy notice</a>.</p>
       </form>
     </div>
@@ -98,21 +105,22 @@
     <div class="top">
       <div>
         <a class="wordmark" href="index.html">WILDYE<span class="dot" aria-hidden="true"></span></a>
-        <p class="small" style="margin-top: 14px; max-width: 26em;">Managed web hosting. Secure, fast and built for the way websites work today.</p>
+        <p class="tagline">Managed infrastructure for PHP applications and APIs.</p>
       </div>
       <div>
-        <h4>Hosting</h4>
+        <h4>Platform</h4>
         <ul>
-          <li><a href="platform.html">The platform</a></li>
-          <li><a href="index.html#managed">What we do</a></li>
-          <li><a href="index.html#moving">Moving to us</a></li>
+          <li><a href="platform.html">How it's built</a></li>
+          <li><a href="index.html#api">API protection</a></li>
+          <li><a href="index.html#service">Service levels</a></li>
           <li><a href="index.html#questions">Questions</a></li>
         </ul>
       </div>
       <div>
         <h4>Company</h4>
         <ul>
-          <li><a href="contact.html">Contact</a></li>
+          <li><a href="contact.html">Book a technical call</a></li>
+          <li><a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a></li>
           <li><a href="privacy.html">Privacy</a></li>
         </ul>
       </div>

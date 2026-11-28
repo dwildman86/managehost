@@ -1,5 +1,7 @@
 # WILDYE marketing website
 
+Positioning: fully managed infrastructure for **bespoke PHP applications and APIs** (Laravel, Symfony, Slim, Laminas, API Platform, custom PHP). WordPress and Magento are deliberately out of scope.
+
 A static site (HTML, CSS, a little JavaScript) plus one PHP file for the contact form.
 No build step, no frameworks, no third-party requests: fonts are self-hosted, and there
 are no cookies, analytics or tracking. It is deliberately **not** connected to the
@@ -26,6 +28,8 @@ Fill in or check these placeholders:
 | `privacy.html` | `[Registered company name]`, `[number]` and `[address]` |
 | Footer (all pages) | A limited company must show its registered name, number and office; see the comment in the footer |
 | `privacy.html` | The 12-month enquiry retention period is a suggested policy; confirm it's what you do |
+| `index.html` → Service | The three tiers describe commitments: **24/7 incident response**, quarterly restore tests, a named engineer, staging, and queue workers/Redis set up and monitored (done by hand until the platform supports them). Only publish what you can staff and deliver |
+| `index.html` → FAQ | "We'll tell you exactly where your data is stored before you sign": make sure you can answer that (data centre location) |
 
 ## Hosting it
 
@@ -40,4 +44,5 @@ To preview locally: `php -S 127.0.0.1:8090 -t website`
 ## Editing
 
 - Edit the homepage (`index.html`) directly. Inner pages are generated: change their content in `tools/build-pages.py` and run `python3 website/tools/build-pages.py`. A header or footer change in `index.html` is copied to every page when you run it.
-- House style: British spelling, plain English, no claims the platform can't back up (no invented uptime figures, testimonials or customer counts).
+- House style: British spelling, plain English, no claims the platform can't back up (no invented uptime figures, testimonials or customer counts). The code snippets on the site are real platform configuration and Cloudflare rules; keep them in step with the panel if those change.
+- Motion: scroll reveals and the hero's request-trace animation respect `prefers-reduced-motion`, and the page works fully without JavaScript.
