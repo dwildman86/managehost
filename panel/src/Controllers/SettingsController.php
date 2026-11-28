@@ -15,7 +15,10 @@ final class SettingsController extends Controller
         $token = (string) config('cloudflare.api_token', '');
         return $this->view('settings', [
             'title' => 'Server settings',
+            'update' => update_status(),
+            'updates' => $this->db()->all("SELECT * FROM audit_log WHERE action LIKE 'panel.update%' ORDER BY id DESC LIMIT 10"),
             'settings' => [
+                'ManageHost version' => MH_VERSION,
                 'Panel domain' => config('app.panel_domain', '—'),
                 'Server IPv4' => config('server.ipv4', '—'),
                 'Server IPv6' => config('server.ipv6') ?: 'not configured',

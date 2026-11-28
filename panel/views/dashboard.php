@@ -3,6 +3,10 @@ $memPct = $server['mem_total'] ? round($server['mem_used'] / $server['mem_total'
 $diskPct = $server['disk_total'] ? round($server['disk_used'] / $server['disk_total'] * 100) : 0;
 $loadPct = min(100, round($server['load'][0] / max(1, $server['cpus']) * 100));
 ?>
+<?php $update = ($user['role'] ?? '') === 'admin' ? update_status() : null; ?>
+<?php if ($update && $update['available']): ?>
+  <div class="alert alert-info">ManageHost v<?= e($update['latest']) ?> is available (running v<?= e(MH_VERSION) ?>). <a class="link" href="/settings#updates">How to update</a></div>
+<?php endif; ?>
 <section class="hero">
   <div>
     <h2>Welcome back, <?= e(explode(' ', $user['name'])[0]) ?></h2>

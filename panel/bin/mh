@@ -16,6 +16,10 @@ declare(strict_types=1);
  *   mh firewall ban <ip> [--reason=] [--ttl=seconds] [--source=fail2ban] | unban <ip> [--source=] | expire | reconcile | list
  *                                      Platform-wide IP bans enforced at Cloudflare's edge
  *   mh security sync [--all | <zone>]  Re-apply Cloudflare WAF rules to zones
+ *   mh self-update [--ref=v1.2.3] [--force]   Update the panel (runs installer/update.sh)
+ *   mh update-check                    Look for a newer release tag (daily timer)
+ *   mh health                          Post-update health check (exit 1 on failure)
+ *   mh version | mh config-get <key>   Version / read one config value
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -140,25 +144,34 @@ try {
             $ipv4 = (string) Config::get('server.ipv4', '');
             Validator::ipv4($ipv4) || fail('server.ipv4 is not a valid IPv4 address');
             $system = new System(static fn (string $l) => out("  {$l}"));
-            $cf = Client::fromConfig();
-            $zone = $cf->findZoneForHost($domain) ?? fail("no zone for {$domain} in the Cloudflare account — add the zone in Cloudflare first");
-            out("zone: {$zone['name']} ({$zone['status']})");
-            $cf->upsertDnsRecord($zone['id'], ['type' => 'A', 'name' => $domain, 'content' => $ipv4, 'proxied' => true, 'ttl' => 1, 'comment' => 'ManageHost panel']);
-            $ipv6 = (string) Config::get('server.ipv6', '');
-            if ($ipv6 !== '' && Validator::ipv6($ipv6)) {
-                $cf->upsertDnsRecord($zone['id'], ['type' => 'AAAA', 'name' => $domain, 'content' => $ipv6, 'proxied' => true, 'ttl' => 1, 'comment' => 'ManageHost panel']);
-            }
-            out('DNS record points the panel at this server (proxied)');
-            $cf->setZoneSetting($zone['id'], 'ssl', 'strict');
-            out('zone SSL mode: Full (strict)');
-            $aop = (bool) Config::get('cloudflare.authenticated_origin_pulls', true) && is_file(Paths::originPullCa());
-            if ($aop) {
-                $cf->setAuthenticatedOriginPulls($zone['id'], true);
-                out('Authenticated Origin Pulls enabled on the zone');
-            }
-            $certs = new OriginCertificates($cf, $system);
-            if (!$certs->exists($domain) || isset($opts['force'])) {
-                $certs->issue($domain, [$domain]);
+            if (isset($opts['vhost-only'])) {
+                // Used by updates: re-render the vhost from the current template, no Cloudflare calls.
+                if (!is_file(Paths::certificate($domain))) {
+                    out("no certificate for {$domain} yet; skipping the panel vhost");
+                    break;
+                }
+                $aop = (bool) Config::get('cloudflare.authenticated_origin_pulls', true) && is_file(Paths::originPullCa());
+            } else {
+                $cf = Client::fromConfig();
+                $zone = $cf->findZoneForHost($domain) ?? fail("no zone for {$domain} in the Cloudflare account — add the zone in Cloudflare first");
+                out("zone: {$zone['name']} ({$zone['status']})");
+                $cf->upsertDnsRecord($zone['id'], ['type' => 'A', 'name' => $domain, 'content' => $ipv4, 'proxied' => true, 'ttl' => 1, 'comment' => 'ManageHost panel']);
+                $ipv6 = (string) Config::get('server.ipv6', '');
+                if ($ipv6 !== '' && Validator::ipv6($ipv6)) {
+                    $cf->upsertDnsRecord($zone['id'], ['type' => 'AAAA', 'name' => $domain, 'content' => $ipv6, 'proxied' => true, 'ttl' => 1, 'comment' => 'ManageHost panel']);
+                }
+                out('DNS record points the panel at this server (proxied)');
+                $cf->setZoneSetting($zone['id'], 'ssl', 'strict');
+                out('zone SSL mode: Full (strict)');
+                $aop = (bool) Config::get('cloudflare.authenticated_origin_pulls', true) && is_file(Paths::originPullCa());
+                if ($aop) {
+                    $cf->setAuthenticatedOriginPulls($zone['id'], true);
+                    out('Authenticated Origin Pulls enabled on the zone');
+                }
+                $certs = new OriginCertificates($cf, $system);
+                if (!$certs->exists($domain) || isset($opts['force'])) {
+                    $certs->issue($domain, [$domain]);
+                }
             }
             $vhost = str_replace(
                 ['{{PANEL_DOMAIN}}', '{{PANEL_ROOT}}', '{{CERT}}', '{{KEY}}', '{{ORIGIN_PULL_CA}}'],
@@ -176,7 +189,9 @@ try {
             }
             $system->writeFile('/etc/nginx/managehost/panel.conf', $vhost, 0644, 'root', 'root');
             $system->run(['nginx', '-t', '-q']);
-            $system->reloadService('nginx');
+            if (!isset($opts['vhost-only'])) {
+                $system->reloadService('nginx');
+            }
             out("panel is served at https://{$domain}");
             break;
 
@@ -335,6 +350,99 @@ try {
             }
             break;
 
+        case 'version':
+            out(MH_VERSION);
+            break;
+
+        case 'config-get':
+            requireConfig();
+            $value = Config::get((string) ($args[0] ?? fail('usage: mh config-get <dot.key>')));
+            out(is_array($value) ? implode(' ', array_map('strval', $value)) : (is_bool($value) ? ($value ? 'true' : 'false') : (string) $value));
+            break;
+
+        case 'audit':
+            requireConfig();
+            Database::connection()->insert('audit_log', ['user_id' => null, 'action' => mb_substr((string) ($args[0] ?? 'cli'), 0, 64), 'details' => mb_substr((string) ($args[1] ?? ''), 0, 1000), 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+            break;
+
+        case 'self-update':
+            requireRoot();
+            $env = @parse_ini_file(dirname(getenv('MH_CONFIG') ?: '/etc/managehost/config.php') . '/install.env', false, INI_SCANNER_RAW) ?: [];
+            $repo = trim((string) ($env['REPO_DIR'] ?? ''), "'\"");
+            $script = $repo !== '' ? "{$repo}/installer/update.sh" : '';
+            is_file($script) || fail('cannot find installer/update.sh — run it from your managehost checkout instead');
+            $cmd = array_merge(['bash', $script], array_slice($argv, 2));
+            $proc = proc_open($cmd, [STDIN, STDOUT, STDERR], $pipes);
+            exit(is_resource($proc) ? proc_close($proc) : 1);
+
+        case 'update-check':
+            requireRoot();
+            $statusFile = (string) Config::get('app.update_status_file', '/var/lib/managehost-state/update-status.json');
+            $env = @parse_ini_file(dirname(getenv('MH_CONFIG') ?: '/etc/managehost/config.php') . '/install.env', false, INI_SCANNER_RAW) ?: [];
+            $repo = trim((string) ($env['REPO_DIR'] ?? ''), "'\"");
+            $status = ['current' => MH_VERSION, 'latest' => null, 'available' => false, 'checked_at' => gmdate('c'), 'error' => null];
+            if ($repo === '' || !is_dir("{$repo}/.git")) {
+                $status['error'] = 'No git checkout recorded in install.env';
+            } else {
+                $git = ['git', '-c', "safe.directory={$repo}", '-C', $repo];
+                $system = new System();
+                [$code, $output] = $system->run([...$git, 'fetch', '--tags', '--quiet', 'origin'], false);
+                if ($code !== 0) {
+                    $status['error'] = 'git fetch failed: ' . mb_substr(trim($output), 0, 300);
+                }
+                [, $tags] = $system->run([...$git, 'tag', '--list', 'v*', '--sort=-v:refname'], false);
+                $latest = trim(strtok($tags, "\n") ?: '');
+                if ($latest !== '' && preg_match('/^v(\d+\.\d+\.\d+)$/', $latest, $m)) {
+                    $status['latest'] = $m[1];
+                    $status['available'] = version_compare($m[1], MH_VERSION, '>');
+                }
+            }
+            @mkdir(dirname($statusFile), 0750, true);
+            file_put_contents($statusFile, json_encode($status, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            chmod($statusFile, 0644);
+            out($status['available'] ? "update available: {$status['current']} → {$status['latest']} (run: mh self-update)" : ($status['error'] ? "update check failed: {$status['error']}" : "up to date ({$status['current']})"));
+            break;
+
+        case 'health':
+            requireConfig();
+            $failures = 0;
+            $check = static function (string $name, callable $fn) use (&$failures): void {
+                try {
+                    $detail = $fn();
+                    out("ok    {$name}" . ($detail ? " — {$detail}" : ''));
+                } catch (\Throwable $e) {
+                    $failures++;
+                    out("FAIL  {$name} — {$e->getMessage()}");
+                }
+            };
+            $check('database', fn () => Database::connection()->scalar('SELECT VERSION()'));
+            $check('migrations', function () {
+                $applied = array_column(Database::connection()->all('SELECT name FROM migrations'), 'name');
+                $pending = array_diff(array_map('basename', glob(MH_ROOT . '/migrations/*.sql') ?: []), $applied);
+                if ($pending) {
+                    throw new RuntimeException('pending: ' . implode(', ', $pending));
+                }
+                return count($applied) . ' applied';
+            });
+            $check('panel renders', function () {
+                // Render the sign-in page through the real front controller.
+                ini_set('session.use_cookies', '0');
+                ini_set('session.save_path', sys_get_temp_dir());
+                ob_start();
+                $response = \ManageHost\Core\App::handle(new \ManageHost\Core\Request('GET', '/login', [], [], ['REMOTE_ADDR' => '127.0.0.1']));
+                ob_end_clean();
+                if ($response->status !== 200 || !str_contains($response->body, 'name="password"')) {
+                    throw new RuntimeException("GET /login returned HTTP {$response->status}");
+                }
+                session_write_close();
+                return 'GET /login 200';
+            });
+            $check('templates', function () {
+                \ManageHost\Provisioning\Templates::render('nginx-site.conf', ['domain' => 'health.test', 'serverNames' => ['health.test'], 'root' => '/x', 'socket' => '/x.sock', 'certificate' => '/x.crt', 'privateKey' => '/x.key', 'logDir' => '/x', 'originPulls' => true, 'originPullCa' => '/x.pem', 'suspended' => false]);
+                return null;
+            });
+            exit($failures > 0 ? 1 : 0);
+
         case 'check':
             requireConfig();
             $db = Database::connection();
@@ -353,7 +461,7 @@ try {
 
         default:
             out("ManageHost " . MH_VERSION);
-            out('usage: mh <migrate|create-admin|worker|panel-ssl|cloudflare-ips|check> [options]');
+            out('usage: mh <migrate|create-admin|worker|panel-ssl|cloudflare-ips|backup|firewall|security|self-update|update-check|health|check|version> [options]');
             exit($command === 'help' ? 0 : 1);
     }
 } catch (\Throwable $e) {

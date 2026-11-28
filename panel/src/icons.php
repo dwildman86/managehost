@@ -89,3 +89,11 @@ function field_error(array $errors, string $field): string
 {
     return isset($errors[$field]) ? '<p class="field-error">' . e($errors[$field]) . '</p>' : '';
 }
+
+/** Update status written by `mh update-check` (root-owned, read-only for the panel). @return array<string, mixed>|null */
+function update_status(): ?array
+{
+    $file = (string) config('app.update_status_file', '/var/lib/managehost-state/update-status.json');
+    $data = @is_file($file) ? json_decode((string) @file_get_contents($file), true) : null;
+    return is_array($data) ? $data : null;
+}

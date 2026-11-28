@@ -1,5 +1,48 @@
 # Operations
 
+## Updating ManageHost
+
+Updates run from SSH as root. Hosted sites keep serving throughout; only the panel shows a maintenance page for the moment the update takes.
+
+```bash
+sudo mh self-update                 # fast-forward your checkout's branch and update
+sudo mh self-update --ref v0.3.0    # update to a specific release tag
+sudo ./installer/update.sh          # the same, run from the checkout directly
+```
+
+The panel's **Server** page (and a banner on the admin dashboard) shows when a newer release tag exists. `managehost-update-check.timer` checks once a day; `mh update-check` checks now.
+
+What an update does:
+
+1. **Checks before changing anything:** root, a clean checkout, a newer version (`--force` re-applies or downgrades), PHP lint of the new code, and no backup running.
+2. **Snapshots** the panel database, the current code and every managed system file into `/var/backups/managehost/updates/<time>-v<old>-to-v<new>/`. The last five are kept.
+3. **Maintenance mode:** the panel shows "updating" and the worker is stopped. Any running job (even a long backup) finishes first, for up to 30 minutes.
+4. **Deploys** the code, re-renders nginx, PHP-FPM, sshd, fail2ban, systemd and logrotate config from the templates and validates each (`nginx -t`, `php-fpm -t`, `sshd -t`, `fail2ban-client -t`), runs database migrations, then reloads services.
+5. **Health check:** `mh health` (database, migrations, the panel renders, templates) and the services are running.
+
+**If any step after the snapshot fails, the update rolls back automatically**: code, panel database and system config are restored, services reloaded, and the panel comes back online on the old version. Failed and successful updates are listed on the Server page and in the audit log.
+
+**Your settings are never rewritten.** `/etc/managehost/config.php` and `secrets.php` stay exactly as they are. Settings introduced by a new version take their values from `panel/config/defaults.php` until you override them in `config.php`.
+
+### Rolling back by hand
+
+If you need to undo a *successful* update later:
+
+```bash
+S=/var/backups/managehost/updates/<snapshot>
+systemctl stop managehost-worker
+find /opt/managehost -mindepth 1 -delete && tar -xzf $S/code.tar.gz -C /opt/managehost
+gunzip -c $S/panel-db.sql.gz | mysql          # drops and recreates the panel database
+tar -xzf $S/system.tar.gz -C / && systemctl daemon-reload
+systemctl reload nginx php8.5-fpm && systemctl start managehost-worker
+```
+
+### Publishing a release (maintainers)
+
+1. Bump `panel/VERSION` (semantic versioning). Add a numbered file in `panel/migrations/` for schema changes, and defaults to `panel/config/defaults.php` for new settings. Never require edits to `config.php`.
+2. Merge to `main`, then tag: `git tag v0.3.0 && git push origin v0.3.0`.
+3. Servers see it on their next daily check. Test the upgrade first with `sudo bash panel/tests/update-test.sh` in a throwaway VM.
+
 ## Everyday commands
 
 ```bash

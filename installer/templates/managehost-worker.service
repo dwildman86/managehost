@@ -9,6 +9,8 @@ User=root
 ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh worker
 Restart=always
 RestartSec=5
+# Let a running job (e.g. a backup) finish before the worker stops for an update.
+TimeoutStopSec=30min
 # The worker needs root for useradd, nginx and php-fpm; keep the rest locked down.
 NoNewPrivileges=true
 PrivateTmp=true

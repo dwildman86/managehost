@@ -95,31 +95,12 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-TEMPLATES="${SCRIPT_DIR}/templates"
+# shellcheck source=installer/lib.sh
+. "${SCRIPT_DIR}/lib.sh"
 read -r -a PHP_LIST <<< "${PHP_VERSIONS}"
 PANEL_PHP="${PHP_LIST[0]}"
 export DEBIAN_FRONTEND=noninteractive
-
-c_info=$'\e[1;34m'; c_ok=$'\e[1;32m'; c_err=$'\e[1;31m'; c_off=$'\e[0m'
-step() { echo; echo "${c_info}==>${c_off} $*"; }
-ok()   { echo "${c_ok}  ✓${c_off} $*"; }
-die()  { echo "${c_err}error:${c_off} $*" >&2; exit 1; }
 trap 'die "installation failed at line ${LINENO}: ${BASH_COMMAND}"' ERR
-
-render() { # render <template> <dest> KEY=VALUE...
-    local src="$1" dest="$2"; shift 2
-    local content; content="$(cat "${TEMPLATES}/${src}")"
-    for pair in "$@"; do
-        local key="${pair%%=*}" value="${pair#*=}"
-        content="${content//\{\{${key}\}\}/${value}}"
-    done
-    printf '%s\n' "${content}" > "${dest}"
-}
-
-php_quote() { # Escape a value for a single-quoted PHP string.
-    local s="${1//\\/\\\\}"
-    printf "'%s'" "${s//\'/\\\'}"
-}
 
 # ------------------------------------------------------------------ preflight
 step "Checking the server"
@@ -162,7 +143,7 @@ ok "token is active"
 step "Installing base packages"
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl gnupg lsb-release software-properties-common \
-    unzip acl ufw fail2ban logrotate cron tar gzip openssh-server > /dev/null
+    unzip acl ufw fail2ban python3-systemd logrotate cron tar gzip rsync git openssh-server > /dev/null
 ok "base packages"
 
 step "Adding package repositories (PHP, Nginx, Percona)"
@@ -234,25 +215,8 @@ ok "database managehost"
 
 # ------------------------------------------------------------- panel files
 step "Installing the control panel to ${INSTALL_DIR}"
-id managehost > /dev/null 2>&1 || useradd --system --home-dir /var/lib/managehost --shell /usr/sbin/nologin managehost
-install -d -m 0755 "${INSTALL_DIR}"
-cp -a "${REPO_DIR}/panel/." "${INSTALL_DIR}/"
-rm -f "${INSTALL_DIR}/public/dev-router.php"
-chown -R root:root "${INSTALL_DIR}"
-find "${INSTALL_DIR}" -type d -exec chmod 0755 {} +
-find "${INSTALL_DIR}" -type f -exec chmod 0644 {} +
-chmod 0755 "${INSTALL_DIR}/bin/mh"
-ln -sf "${INSTALL_DIR}/bin/mh" /usr/local/bin/mh
-
-install -d -m 0750 -o root -g managehost /etc/managehost
-install -d -m 0700 -o root -g root /etc/managehost/ssl
-install -d -m 0755 /etc/nginx/managehost /etc/nginx/managehost/sites /etc/nginx/managehost/snippets
-install -d -m 0750 -o managehost -g adm /var/log/managehost
-install -d -m 0700 -o managehost -g managehost /var/lib/managehost /var/lib/managehost/sessions
-install -d -m 0755 /home/sites
-install -d -m 0700 /var/backups/managehost
-install -m 0640 -o managehost -g adm /dev/null /var/log/managehost/panel-auth.log
-touch /var/log/managehost/panel-access.log
+ensure_runtime_dirs
+deploy_code "${REPO_DIR}/panel" "${INSTALL_DIR}"
 
 PHP_ARRAY="$(printf "'%s', " "${PHP_LIST[@]}")"
 ALLOW_ARRAY=""
@@ -328,31 +292,7 @@ return [
     ],
 ];
 PHP
-umask 077
-if [[ ! -f /etc/managehost/secrets.php ]]; then
-    BACKUP_KEY="$("/usr/bin/php${PANEL_PHP}" -r 'echo base64_encode(random_bytes(32));')"
-    cat > /etc/managehost/secrets.php <<PHP
-<?php
-// Root-only secrets (mode 0600). The panel's web process cannot read this file.
-return [
-    'backups' => [
-        // Backups are encrypted with this key before upload. KEEP A COPY OFFLINE:
-        // without it, backups cannot be restored.
-        'encryption_key' => $(php_quote "${BACKUP_KEY}"),
-        's3' => [
-            'endpoint' => $(php_quote "${S3_ENDPOINT}"),
-            'region' => $(php_quote "${S3_REGION}"),
-            'bucket' => $(php_quote "${S3_BUCKET}"),
-            'access_key' => $(php_quote "${S3_ACCESS_KEY}"),
-            'secret_key' => $(php_quote "${S3_SECRET_KEY}"),
-        ],
-    ],
-];
-PHP
-    NEW_BACKUP_KEY="${BACKUP_KEY}"
-fi
-chown root:root /etc/managehost/secrets.php
-chmod 0600 /etc/managehost/secrets.php
+ensure_secrets "/usr/bin/php${PANEL_PHP}"
 umask 022
 chown root:managehost /etc/managehost/config.php
 chmod 0640 /etc/managehost/config.php
@@ -366,22 +306,14 @@ grep -q "BEGIN CERTIFICATE" /etc/managehost/ssl/cloudflare-origin-pull-ca.pem ||
 rm -f /etc/nginx/sites-enabled/default
 sed -i -E 's/^(\s*)ssl_protocols .*/\1ssl_protocols TLSv1.2 TLSv1.3;/; s/^(\s*)ssl_prefer_server_ciphers .*/\1ssl_prefer_server_ciphers off;/' /etc/nginx/nginx.conf
 grep -qE '^\s*gzip on;' /etc/nginx/nginx.conf || sed -i -E 's/^(\s*)http \{/\1http {\n\tgzip on;/' /etc/nginx/nginx.conf
-render nginx-managehost.conf /etc/nginx/conf.d/managehost.conf
-render nginx-default.conf /etc/nginx/managehost/default.conf
-if [[ ! -s /proc/net/if_inet6 ]]; then
-    sed -i '/listen \[::\]/d' /etc/nginx/managehost/default.conf   # no IPv6 on this host
-fi
-render security-headers.conf /etc/nginx/managehost/snippets/security-headers.conf
-: > /etc/nginx/managehost/cloudflare-realip.conf
-nginx -t -q
-systemctl enable --now nginx > /dev/null
+# One shared routine writes and validates nginx, PHP-FPM, sshd, fail2ban and
+# systemd config — the same one update.sh uses.
+apply_system_config
+BACKUPS_ENABLED_ON_BOOT=false   # the backup timer is enabled after `mh backup test` below
+BACKUPS_ENABLED="${BACKUPS_ENABLED_ON_BOOT}" reload_services
 "/usr/bin/php${PANEL_PHP}" "${INSTALL_DIR}/bin/mh" cloudflare-ips
+ok "nginx, PHP-FPM (panel pool on PHP ${PANEL_PHP}), sshd and fail2ban configured"
 ok "real visitor IPs restored from CF-Connecting-IP; unknown hosts rejected"
-
-step "Configuring PHP-FPM for the panel"
-render php-fpm-panel.conf "/etc/php/${PANEL_PHP}/fpm/pool.d/managehost-panel.conf" "PANEL_DIR=${INSTALL_DIR}"
-for v in "${PHP_LIST[@]}"; do systemctl enable "php${v}-fpm" > /dev/null; systemctl restart "php${v}-fpm"; done
-ok "panel pool on PHP ${PANEL_PHP}"
 
 # ------------------------------------------------------------ app bootstrap
 step "Setting up the panel database and administrator"
@@ -393,43 +325,14 @@ echo "${ADMIN_OUTPUT}" | sed 's/^/  /'
 step "Issuing the panel's Cloudflare Origin CA certificate"
 ${MH} panel-ssl
 
-# ------------------------------------------------------------- SFTP / SSH
-step "Configuring SFTP/SSH access for sites"
-getent group mh-sftp > /dev/null || groupadd --system mh-sftp
-getent group mh-ssh > /dev/null || groupadd --system mh-ssh
-install -d -m 0755 -o root -g root /etc/ssh/managehost_keys
-render sshd-managehost.conf /etc/ssh/sshd_config.d/10-managehost.conf
-sshd -t || die "sshd rejected the ManageHost SSH configuration"
-systemctl try-reload-or-restart ssh > /dev/null 2>&1 || systemctl try-reload-or-restart sshd > /dev/null 2>&1 || true
-ok "chrooted SFTP (group mh-sftp), optional shell (group mh-ssh), keys in /etc/ssh/managehost_keys"
-
-# ---------------------------------------------------------------- fail2ban
-step "Configuring fail2ban"
-render fail2ban/jail-managehost.conf /etc/fail2ban/jail.d/managehost.conf "IGNORE_IPS=${ALLOWLIST}"
-for f in panel probes wp-login; do
-    render "fail2ban/filter-managehost-${f}.conf" "/etc/fail2ban/filter.d/managehost-${f}.conf"
-done
-render fail2ban/action-managehost-cloudflare.conf /etc/fail2ban/action.d/managehost-cloudflare.conf
-fail2ban-client -t > /dev/null || die "fail2ban rejected the ManageHost jails"
-systemctl enable fail2ban > /dev/null
-systemctl restart fail2ban
-ok "sshd + recidive ban locally; panel logins, exploit probes and WordPress brute force are banned at Cloudflare"
-
 # ---------------------------------------------------------------- services
 step "Starting background services"
-render managehost-worker.service /etc/systemd/system/managehost-worker.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
-render managehost-cloudflare-ips.service /etc/systemd/system/managehost-cloudflare-ips.service \
-    "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}" "FIREWALL_FLAG=$([[ "${FIREWALL}" == "yes" ]] && echo --firewall)"
-render managehost-cloudflare-ips.timer /etc/systemd/system/managehost-cloudflare-ips.timer
-render managehost-backup.service /etc/systemd/system/managehost-backup.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
-render managehost-backup.timer /etc/systemd/system/managehost-backup.timer "BACKUP_SCHEDULE=${BACKUP_SCHEDULE}"
-render logrotate-managehost /etc/logrotate.d/managehost
-systemctl daemon-reload
-systemctl enable --now managehost-worker.service managehost-cloudflare-ips.timer > /dev/null
-ok "managehost-worker running; Cloudflare IP refresh scheduled weekly"
+svc enable --now managehost-worker.service > /dev/null
+write_install_env
+ok "managehost-worker running; Cloudflare IP refresh weekly; update check daily"
 if [[ "${BACKUPS_ENABLED}" == "true" ]]; then
     ${MH} backup test | sed 's/^/  /' || die "could not write to the S3 bucket; check the --s3-* options"
-    systemctl enable --now managehost-backup.timer > /dev/null
+    svc enable --now managehost-backup.timer > /dev/null
     ok "encrypted backups to s3://${S3_BUCKET} on '${BACKUP_SCHEDULE}', kept ${BACKUP_RETENTION} days"
 else
     echo "  note: off-site backups are off. Re-run with --s3-* options or edit /etc/managehost/{config,secrets}.php."
@@ -460,7 +363,7 @@ $(echo "${ADMIN_OUTPUT}" | grep '^password:' | sed 's/^/  /')
   SFTP/SSH:  ${SSH_HOST}:${SSH_PORT} (enable per site in the panel)
   Config:    /etc/managehost/config.php   (secrets: /etc/managehost/secrets.php, root only)
   Worker:    systemctl status managehost-worker   ·   journalctl -u managehost-worker -f
-  CLI:       mh check
+  CLI:       mh check   ·   updates: mh self-update (see docs/OPERATIONS.md)
 
 Next: sign in, turn on two-factor authentication under Account, and create your first site.
 DONE

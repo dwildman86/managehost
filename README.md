@@ -53,7 +53,7 @@ The installer sets up Nginx (ondrej PPA), PHP 8.5/8.4/8.3, Percona Server 8.4 LT
 ## Repository layout
 
 ```
-installer/          install.sh and the system config templates it writes
+installer/          install.sh, update.sh, lib.sh (shared) and the system config templates
 panel/
   bin/mh            CLI: migrate, create-admin, worker, panel-ssl, cloudflare-ips, check
   public/           web root (front controller and assets)
@@ -83,8 +83,20 @@ php panel/tests/run.php
 # MH_TEST_S3 points the backup tests at an S3 endpoint, e.g. `moto_server -p 9000`.
 sudo MH_TEST_INTEGRATION=1 MH_TEST_S3=http://127.0.0.1:9000 php panel/tests/run.php
 
+# Upgrade test: lays out a server like the first release and runs installer/update.sh
+# against it, including automatic-rollback scenarios. Throwaway VM/container only.
+sudo bash panel/tests/update-test.sh
+
 # Run the panel locally against a dev config
 MH_CONFIG=./config.dev.php php -S 127.0.0.1:8080 -t panel/public panel/public/dev-router.php
 ```
+
+## Updating
+
+```bash
+sudo mh self-update            # or: sudo mh self-update --ref v0.3.0
+```
+
+Updates snapshot the panel first, put it in maintenance mode (hosted sites keep running), re-apply system config, migrate the database and health-check the result. Any failure rolls back automatically. See [docs/OPERATIONS.md](docs/OPERATIONS.md#updating-managehost).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit together and [docs/OPERATIONS.md](docs/OPERATIONS.md) for day-2 tasks.

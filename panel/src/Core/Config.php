@@ -16,7 +16,10 @@ final class Config
             return;
         }
         $items = require $path;
-        self::$items = is_array($items) ? $items : [];
+        // Shipped defaults sit underneath the server's config, so settings added
+        // by an update work without editing /etc/managehost/config.php.
+        $defaults = defined('MH_ROOT') && is_file(MH_ROOT . '/config/defaults.php') ? require MH_ROOT . '/config/defaults.php' : [];
+        self::$items = self::merge(is_array($defaults) ? $defaults : [], is_array($items) ? $items : []);
 
         // Root-only secrets (S3 credentials, backup encryption key) live in a
         // separate file the panel's PHP-FPM pool cannot read.
@@ -24,9 +27,28 @@ final class Config
         if (@is_file($secrets) && @is_readable($secrets)) {
             $extra = require $secrets;
             if (is_array($extra)) {
-                self::$items = array_replace_recursive(self::$items, $extra);
+                self::$items = self::merge(self::$items, $extra);
             }
         }
+    }
+
+    /**
+     * Deep-merge settings: nested maps merge key by key, while lists
+     * (php.versions, firewall.allowlist) are replaced as a whole.
+     * @param array<mixed> $base
+     * @param array<mixed> $over
+     * @return array<mixed>
+     */
+    public static function merge(array $base, array $over): array
+    {
+        foreach ($over as $key => $value) {
+            if (is_array($value) && !array_is_list($value) && isset($base[$key]) && is_array($base[$key]) && !array_is_list($base[$key])) {
+                $base[$key] = self::merge($base[$key], $value);
+            } else {
+                $base[$key] = $value;
+            }
+        }
+        return $base;
     }
 
     /** @param array<string, mixed> $items */

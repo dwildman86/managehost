@@ -7,7 +7,7 @@ declare(strict_types=1);
  */
 
 define('MH_ROOT', __DIR__);
-define('MH_VERSION', '0.1.0');
+define('MH_VERSION', trim((string) @file_get_contents(MH_ROOT . '/VERSION')) ?: 'dev');
 
 if (PHP_VERSION_ID < 80300) {
     fwrite(STDERR, "ManageHost requires PHP 8.3 or newer (8.5 recommended).\n");

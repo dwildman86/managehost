@@ -1,0 +1,223 @@
+# shellcheck shell=bash
+#
+# Shared by install.sh and update.sh: logging, template rendering and the
+# system configuration ManageHost manages (nginx, PHP-FPM, sshd, fail2ban,
+# systemd units). Keeping it in one place means an update applies exactly
+# what a fresh install would.
+#
+# Test hooks (not needed in production):
+#   MH_SYSTEMCTL  replacement for systemctl (containers without systemd)
+#   MH_ETC        config directory (default /etc/managehost)
+
+LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TEMPLATES="${LIB_DIR}/templates"
+MH_ETC="${MH_ETC:-/etc/managehost}"
+MH_STATE="${MH_STATE:-/var/lib/managehost-state}"   # root-owned; the panel can read it, not write it
+SYSTEMCTL="${MH_SYSTEMCTL:-systemctl}"
+
+c_info=$'\e[1;34m'; c_ok=$'\e[1;32m'; c_warn=$'\e[1;33m'; c_err=$'\e[1;31m'; c_off=$'\e[0m'
+step() { echo; echo "${c_info}==>${c_off} $*"; }
+ok()   { echo "${c_ok}  ✓${c_off} $*"; }
+warn() { echo "${c_warn}  !${c_off} $*"; }
+die()  { echo "${c_err}error:${c_off} $*" >&2; exit 1; }
+svc()  { "${SYSTEMCTL}" "$@"; }
+
+render() { # render <template> <dest> KEY=VALUE...
+    local src="$1" dest="$2"; shift 2
+    local content; content="$(cat "${TEMPLATES}/${src}")"
+    for pair in "$@"; do
+        local key="${pair%%=*}" value="${pair#*=}"
+        content="${content//\{\{${key}\}\}/${value}}"
+    done
+    printf '%s\n' "${content}" > "${dest}"
+}
+
+php_quote() { # Escape a value for a single-quoted PHP string.
+    local s="${1//\\/\\\\}"
+    printf "'%s'" "${s//\'/\\\'}"
+}
+
+# Every system file ManageHost writes (snapshotted before an update so it can be rolled back).
+managed_paths() {
+    local v
+    printf '%s\n' \
+        /etc/nginx/conf.d/managehost.conf \
+        /etc/nginx/managehost/default.conf \
+        /etc/nginx/managehost/panel.conf \
+        /etc/nginx/managehost/snippets/security-headers.conf \
+        /etc/ssh/sshd_config.d/10-managehost.conf \
+        /etc/fail2ban/jail.d/managehost.conf \
+        /etc/fail2ban/filter.d/managehost-panel.conf \
+        /etc/fail2ban/filter.d/managehost-probes.conf \
+        /etc/fail2ban/filter.d/managehost-wp-login.conf \
+        /etc/fail2ban/action.d/managehost-cloudflare.conf \
+        /etc/systemd/system/managehost-worker.service \
+        /etc/systemd/system/managehost-cloudflare-ips.service \
+        /etc/systemd/system/managehost-cloudflare-ips.timer \
+        /etc/systemd/system/managehost-backup.service \
+        /etc/systemd/system/managehost-backup.timer \
+        /etc/systemd/system/managehost-update-check.service \
+        /etc/systemd/system/managehost-update-check.timer \
+        /etc/logrotate.d/managehost
+    for v in "${PHP_LIST[@]}"; do
+        printf '%s\n' "/etc/php/${v}/fpm/pool.d/managehost-panel.conf"
+    done
+}
+
+# Directories, groups and log files the panel and worker expect. Idempotent.
+ensure_runtime_dirs() {
+    id managehost > /dev/null 2>&1 || useradd --system --home-dir /var/lib/managehost --shell /usr/sbin/nologin managehost
+    getent group mh-sftp > /dev/null || groupadd --system mh-sftp
+    getent group mh-ssh > /dev/null || groupadd --system mh-ssh
+    install -d -m 0750 -o root -g managehost "${MH_ETC}"
+    install -d -m 0700 -o root -g root "${MH_ETC}/ssl"
+    install -d -m 0755 /etc/nginx/managehost /etc/nginx/managehost/sites /etc/nginx/managehost/snippets
+    install -d -m 0750 -o managehost -g adm /var/log/managehost
+    install -d -m 0700 -o managehost -g managehost /var/lib/managehost /var/lib/managehost/sessions
+    install -d -m 0750 -o root -g managehost "${MH_STATE}"
+    install -d -m 0755 /home/sites
+    install -d -m 0700 /var/backups/managehost
+    install -d -m 0755 -o root -g root /etc/ssh/managehost_keys
+    [[ -e /var/log/managehost/panel-auth.log ]] || install -m 0640 -o managehost -g adm /dev/null /var/log/managehost/panel-auth.log
+    [[ -e /var/log/managehost/panel-access.log ]] || touch /var/log/managehost/panel-access.log
+    [[ -e /etc/nginx/managehost/cloudflare-realip.conf ]] || : > /etc/nginx/managehost/cloudflare-realip.conf
+}
+
+# Write all managed system config and validate it. Needs: INSTALL_DIR, PANEL_PHP,
+# PHP_LIST, FIREWALL (yes/no), ALLOWLIST, BACKUP_SCHEDULE. Does not reload anything.
+apply_system_config() {
+    local v
+    # nginx
+    render nginx-managehost.conf /etc/nginx/conf.d/managehost.conf
+    render nginx-default.conf /etc/nginx/managehost/default.conf
+    if [[ ! -s /proc/net/if_inet6 ]]; then
+        sed -i '/listen \[::\]/d' /etc/nginx/managehost/default.conf   # no IPv6 on this host
+    fi
+    render security-headers.conf /etc/nginx/managehost/snippets/security-headers.conf
+
+    # PHP-FPM pool for the panel (only on the panel's PHP version)
+    for v in "${PHP_LIST[@]}"; do
+        [[ "${v}" == "${PANEL_PHP}" ]] || rm -f "/etc/php/${v}/fpm/pool.d/managehost-panel.conf"
+    done
+    render php-fpm-panel.conf "/etc/php/${PANEL_PHP}/fpm/pool.d/managehost-panel.conf" "PANEL_DIR=${INSTALL_DIR}" "STATE_DIR=${MH_STATE}"
+
+    # SFTP / SSH
+    render sshd-managehost.conf /etc/ssh/sshd_config.d/10-managehost.conf
+
+    # fail2ban
+    if [[ -d /etc/fail2ban ]]; then
+        render fail2ban/jail-managehost.conf /etc/fail2ban/jail.d/managehost.conf "IGNORE_IPS=${ALLOWLIST}"
+        for f in panel probes wp-login; do
+            render "fail2ban/filter-managehost-${f}.conf" "/etc/fail2ban/filter.d/managehost-${f}.conf"
+        done
+        render fail2ban/action-managehost-cloudflare.conf /etc/fail2ban/action.d/managehost-cloudflare.conf
+    fi
+
+    # systemd units and logrotate
+    local fw=""; [[ "${FIREWALL}" == "yes" ]] && fw="--firewall"
+    render managehost-worker.service /etc/systemd/system/managehost-worker.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+    render managehost-cloudflare-ips.service /etc/systemd/system/managehost-cloudflare-ips.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}" "FIREWALL_FLAG=${fw}"
+    render managehost-cloudflare-ips.timer /etc/systemd/system/managehost-cloudflare-ips.timer
+    render managehost-backup.service /etc/systemd/system/managehost-backup.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+    render managehost-backup.timer /etc/systemd/system/managehost-backup.timer "BACKUP_SCHEDULE=${BACKUP_SCHEDULE}"
+    render managehost-update-check.service /etc/systemd/system/managehost-update-check.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+    render managehost-update-check.timer /etc/systemd/system/managehost-update-check.timer
+    render logrotate-managehost /etc/logrotate.d/managehost
+
+    # Validate everything before anything is reloaded.
+    nginx -t -q || die "nginx rejected the configuration"
+    "php-fpm${PANEL_PHP}" -t > /dev/null 2>&1 || die "PHP-FPM ${PANEL_PHP} rejected the panel pool: $("php-fpm${PANEL_PHP}" -t 2>&1 | tail -3)"
+    sshd -t || die "sshd rejected the ManageHost SSH configuration"
+    if command -v fail2ban-client > /dev/null; then
+        fail2ban-client -t > /dev/null || die "fail2ban rejected the ManageHost jails"
+    fi
+}
+
+# Reload or start everything that reads managed config. BACKUPS_ENABLED=true|false.
+reload_services() {
+    local v
+    svc daemon-reload
+    svc enable nginx > /dev/null 2>&1 || true
+    svc reload-or-restart nginx
+    for v in "${PHP_LIST[@]}"; do
+        svc enable "php${v}-fpm" > /dev/null 2>&1 || true
+        svc reload-or-restart "php${v}-fpm"   # also clears OPcache so new code is served
+    done
+    svc try-reload-or-restart ssh > /dev/null 2>&1 || svc try-reload-or-restart sshd > /dev/null 2>&1 || true
+    if command -v fail2ban-client > /dev/null; then
+        svc enable fail2ban > /dev/null 2>&1 || true
+        svc reload-or-restart fail2ban
+    fi
+    svc enable --now managehost-cloudflare-ips.timer managehost-update-check.timer > /dev/null 2>&1 || true
+    if [[ "${BACKUPS_ENABLED:-false}" == "true" ]]; then
+        svc enable --now managehost-backup.timer > /dev/null 2>&1 || true
+    else
+        svc disable --now managehost-backup.timer > /dev/null 2>&1 || true
+    fi
+}
+
+# Remember how this server was installed, for updates.
+write_install_env() {
+    umask 077
+    {
+        echo "# Written by ManageHost install/update. Used by installer/update.sh."
+        printf 'INSTALL_DIR=%q\n' "${INSTALL_DIR}"
+        printf 'REPO_DIR=%q\n' "${REPO_DIR}"
+        printf 'PANEL_PHP=%q\n' "${PANEL_PHP}"
+        printf 'PHP_VERSIONS=%q\n' "${PHP_LIST[*]}"
+        printf 'FIREWALL=%q\n' "${FIREWALL}"
+        printf 'UPDATED_AT=%q\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    } > "${MH_ETC}/install.env"
+    umask 022
+    chmod 0600 "${MH_ETC}/install.env"
+}
+
+# Create secrets.php with a fresh backup key if missing; sets NEW_BACKUP_KEY.
+# S3_* variables (optional) fill in the bucket settings.
+ensure_secrets() {
+    local php_bin="$1"
+    [[ -f "${MH_ETC}/secrets.php" ]] && { chown root:root "${MH_ETC}/secrets.php"; chmod 0600 "${MH_ETC}/secrets.php"; return 0; }
+    local key; key="$("${php_bin}" -r 'echo base64_encode(random_bytes(32));')"
+    umask 077
+    cat > "${MH_ETC}/secrets.php" <<PHP
+<?php
+// Root-only secrets (mode 0600). The panel's web process cannot read this file.
+return [
+    'backups' => [
+        // Backups are encrypted with this key before upload. KEEP A COPY OFFLINE:
+        // without it, backups cannot be restored.
+        'encryption_key' => $(php_quote "${key}"),
+        's3' => [
+            'endpoint' => $(php_quote "${S3_ENDPOINT:-}"),
+            'region' => $(php_quote "${S3_REGION:-auto}"),
+            'bucket' => $(php_quote "${S3_BUCKET:-}"),
+            'access_key' => $(php_quote "${S3_ACCESS_KEY:-}"),
+            'secret_key' => $(php_quote "${S3_SECRET_KEY:-}"),
+        ],
+    ],
+];
+PHP
+    umask 022
+    chown root:root "${MH_ETC}/secrets.php"
+    chmod 0600 "${MH_ETC}/secrets.php"
+    # shellcheck disable=SC2034  # read by install.sh / update.sh
+    NEW_BACKUP_KEY="${key}"
+}
+
+# Copy panel code into place with root ownership and safe permissions.
+deploy_code() {
+    local src="$1" dest="$2"
+    install -d -m 0755 "${dest}"
+    if command -v rsync > /dev/null; then
+        rsync -a --delete --exclude public/dev-router.php "${src}/" "${dest}/"
+    else
+        find "${dest}" -mindepth 1 -delete
+        cp -a "${src}/." "${dest}/"
+        rm -f "${dest}/public/dev-router.php"
+    fi
+    chown -R root:root "${dest}"
+    find "${dest}" -type d -exec chmod 0755 {} +
+    find "${dest}" -type f -exec chmod 0644 {} +
+    chmod 0755 "${dest}/bin/mh"
+    ln -sf "${dest}/bin/mh" /usr/local/bin/mh
+}
