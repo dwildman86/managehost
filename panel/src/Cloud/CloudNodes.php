@@ -38,7 +38,10 @@ use PDO;
  */
 final class CloudNodes
 {
-    private const LIVE = ['creating', 'building', 'enrolling', 'ready'];
+    /** States that hold a VM at Katapult (stopped ones too: they keep their disk and addresses). */
+    private const LIVE = ['creating', 'building', 'enrolling', 'ready', 'stopping', 'stopped', 'starting', 'refreshing'];
+    /** States in which a server is on its way into the pool. */
+    private const COMING = ['creating', 'building', 'enrolling', 'starting', 'refreshing'];
 
     public function __construct(
         private readonly Database $db,
@@ -59,23 +62,33 @@ final class CloudNodes
     /** Servers this provider currently holds (being created, or in service). */
     public function liveCount(): int
     {
-        return (int) $this->db->scalar("SELECT COUNT(*) FROM servers WHERE provider = 'katapult' AND provider_state IN ('creating','building','enrolling','ready')");
+        return (int) $this->db->scalar("SELECT COUNT(*) FROM servers WHERE provider = 'katapult' AND provider_state IN ('" . implode("','", self::LIVE) . "')");
     }
 
     /**
-     * Ask for one more pool server. Returns its server id, or null when one is
+     * Ask for one more pool server: start a stopped one if there is one,
+     * otherwise build a new one. Returns its server id, or null when one is
      * already on its way or the limit is reached (the reason is in $why).
+     * $how says which: 'started' or 'built'.
      */
-    public function request(?int $actor, string $reason, ?string &$why = null): ?int
+    public function request(?int $actor, string $reason, ?string &$why = null, ?string &$how = null): ?int
     {
         if (!self::enabled()) {
             $why = 'Katapult is not configured';
             return null;
         }
-        if ($this->db->scalar("SELECT 1 FROM servers WHERE provider = 'katapult' AND provider_state IN ('creating','building','enrolling') LIMIT 1")) {
-            $why = 'a new server is already being created';
+        if ($this->db->scalar("SELECT 1 FROM servers WHERE provider = 'katapult' AND provider_state IN ('" . implode("','", self::COMING) . "') LIMIT 1")) {
+            $why = 'another pool server is already on its way';
             return null;
         }
+        $stopped = $this->db->scalar("SELECT id FROM servers WHERE provider = 'katapult' AND provider_state = 'stopped' ORDER BY provider_stopped_at DESC, id DESC LIMIT 1");
+        if ($stopped) {
+            $this->db->update('servers', ['provider_state' => 'starting', 'provider_message' => mb_substr("Starting again: {$reason}", 0, 255), 'enrol_expires_at' => null], 'id = ?', [$stopped]);
+            $this->jobs->dispatch('cloud.provision', ['server_id' => (int) $stopped], $actor);
+            $how = 'started';
+            return (int) $stopped;
+        }
+        $how = 'built';
         $max = max(0, (int) Config::get('katapult.max_nodes', 4));
         if ($this->liveCount() >= $max) {
             $why = "the limit of {$max} cloud servers is reached";
@@ -107,7 +120,9 @@ final class CloudNodes
                 'creating' => $this->create($s, $now),
                 'building' => $this->waitForBuild($s, $now),
                 'enrolling' => $this->waitForEnrolment($s, $now),
-                default => null, // ready, failed, destroyed: nothing to do
+                'starting' => $this->waitForStart($s, $now),
+                'refreshing' => $this->waitForRefresh($s, $now),
+                default => null, // ready, stopped, failed, destroyed: nothing to do
             };
         } catch (DeferJob $e) {
             throw $e;
@@ -282,6 +297,186 @@ final class CloudNodes
     }
 
     /**
+     * `cloud.stop`: shut an empty server down at Katapult instead of deleting
+     * it. Its sites are already gone (they leave on scale-in); its disk, its
+     * addresses and its database access stay, so it comes back in minutes.
+     */
+    public function stop(int $serverId, ?int $now = null): void
+    {
+        $now ??= time();
+        $s = $this->server($serverId);
+        if ($s['provider_state'] === 'stopped') {
+            return;
+        }
+        if ($s['provider_state'] !== 'stopping') {
+            throw new ProvisioningException("{$s['name']} is {$s['provider_state']}, not being stopped");
+        }
+        if ((int) $this->db->scalar('SELECT COUNT(*) FROM site_placements WHERE server_id = ?', [$serverId]) > 0) {
+            $this->db->update('servers', ['provider_state' => 'ready', 'provider_message' => 'Serves sites again: not stopped', 'autoscale_pool' => 1], 'id = ?', [$serverId]);
+            return;
+        }
+        $api = $this->api();
+        $vmId = (string) $s['provider_vm_id'];
+        if ($s['provider_stopped_at'] === null) {
+            $api->shutdownVm($vmId);
+            $this->db->update('servers', ['provider_stopped_at' => gmdate('Y-m-d H:i:s', $now), 'provider_message' => 'Shutting down'], 'id = ?', [$serverId]);
+            throw new DeferJob(20, 'waiting for the server to shut down');
+        }
+        $state = (string) ($api->vm($vmId)['state'] ?? '');
+        if ($state === 'stopped') {
+            $this->db->update('servers', [
+                'provider_state' => 'stopped', 'status' => 'offline', 'autoscale_pool' => 0, 'idle_since' => null,
+                'provider_stopped_at' => gmdate('Y-m-d H:i:s', $now),
+                'provider_message' => 'Shut down while not needed; started again when a site needs room',
+            ], 'id = ?', [$serverId]);
+            $this->system->log("{$s['name']} shut down at Katapult");
+            return;
+        }
+        if (strtotime((string) $s['provider_stopped_at'] . ' UTC') < $now - 300 && !in_array($state, ['stopping', 'shutting_down'], true) || strtotime((string) $s['provider_stopped_at'] . ' UTC') < $now - 600) {
+            $api->stopVm($vmId); // the shutdown didn't finish: power it off
+            $this->db->update('servers', ['provider_stopped_at' => gmdate('Y-m-d H:i:s', $now - 240), 'provider_message' => 'Shutdown took too long: powering off'], 'id = ?', [$serverId]);
+        }
+        throw new DeferJob(20, "waiting for the server to stop ({$state})");
+    }
+
+    /** Start a stopped server, check it kept its addresses, then send it its refresh. @param array<string, mixed> $s */
+    private function waitForStart(array $s, int $now): void
+    {
+        $api = $this->api();
+        $vmId = (string) $s['provider_vm_id'];
+        $vm = $api->vm($vmId);
+        $state = (string) ($vm['state'] ?? '');
+        if ($s['enrol_expires_at'] === null) {
+            if ($state === 'stopped') {
+                $api->startVm($vmId);
+            }
+            $this->db->update('servers', ['enrol_expires_at' => gmdate('Y-m-d H:i:s', $now + 60 * max(15, (int) Config::get('katapult.enrol_timeout_minutes', 45))), 'provider_message' => 'Starting at Katapult'], 'id = ?', [$s['id']]);
+            throw new DeferJob(20, 'waiting for the server to start');
+        }
+        $this->checkExpiry($s, $now);
+        if ($state !== 'started') {
+            throw new DeferJob(20, "waiting for the server to start ({$state})");
+        }
+        [$ipv4] = self::addresses((array) ($vm['ip_addresses'] ?? []));
+        if ($ipv4 !== $s['public_ipv4']) {
+            throw new ProvisioningException("{$s['name']} came back with a different address ({$ipv4}, was {$s['public_ipv4']})");
+        }
+        if (empty($s['public_key'])) {
+            throw new ProvisioningException("{$s['name']} has no node key");
+        }
+        $token = bin2hex(random_bytes(24));
+        $this->writePackage((int) $s['id'], '', null);
+        $this->db->update('servers', [
+            'provider_state' => 'refreshing', 'provider_refreshed_at' => null, 'provider_refresh_reboot' => 0,
+            'enrol_token_hash' => hash('sha256', $token), 'enrol_token_sealed' => Sealer::toVault($token),
+            'provider_message' => 'Started; installing updates, PHP versions and the current ManageHost',
+        ], 'id = ?', [$s['id']]);
+        // Queued for the server's own worker, which runs as soon as it has booted.
+        $this->jobs->dispatch('server.refresh', ['script_sealed' => Sealer::seal(self::refreshScript($s, $token), (string) $s['public_key'])], null, null, null, (int) $s['id']);
+        $this->system->log("{$s['name']} started at Katapult; refresh sent");
+        throw new DeferJob(30, 'waiting for the server to refresh itself');
+    }
+
+    /**
+     * Back in the pool once it has reported its refresh, is running this
+     * version of ManageHost and has heartbeated since (after its reboot, if
+     * the updates needed one). @param array<string, mixed> $s
+     */
+    private function waitForRefresh(array $s, int $now): void
+    {
+        $this->checkExpiry($s, $now);
+        if ($s['provider_refreshed_at'] === null) {
+            throw new DeferJob(30, 'waiting for the server to finish updating');
+        }
+        $done = strtotime((string) $s['provider_refreshed_at'] . ' UTC');
+        $seen = $s['last_seen_at'] !== null ? strtotime((string) $s['last_seen_at'] . ' UTC') : 0;
+        $booted = $s['booted_at'] !== null ? strtotime((string) $s['booted_at'] . ' UTC') : 0;
+        if ($s['status'] !== 'active' || $seen <= $done || $seen < $now - 120) {
+            throw new DeferJob(20, 'waiting for its heartbeat');
+        }
+        if ((int) $s['provider_refresh_reboot'] === 1 && $booted <= $done) {
+            throw new DeferJob(20, 'waiting for it to come back from its reboot');
+        }
+        if ((string) $s['agent_version'] !== MH_VERSION) {
+            throw new ProvisioningException("{$s['name']} runs ManageHost {$s['agent_version']} after its refresh, not " . MH_VERSION . ' (see /var/log/managehost-refresh.log on it)');
+        }
+        $this->db->update('servers', [
+            'provider_state' => 'ready', 'autoscale_pool' => Config::get('katapult.autoscale_pool', true) ? 1 : 0,
+            'enrol_token_hash' => null, 'enrol_token_sealed' => null, 'enrol_expires_at' => null,
+            'provider_stopped_at' => null, 'idle_since' => gmdate('Y-m-d H:i:s', $now),
+            'provider_message' => 'Back in the pool: updated, patched, ManageHost ' . MH_VERSION,
+        ], 'id = ?', [$s['id']]);
+        $this->removePackage((int) $s['id']);
+        $this->system->log("{$s['name']} is refreshed and back in the pool");
+    }
+
+    /**
+     * What a restarted server runs (as root, in its own systemd unit): OS
+     * updates, any PHP version the platform has added since, the control
+     * server's current ManageHost (re-applying all managed config), config
+     * checks, then it reports back with its one-time token and reboots if
+     * the updates need it. Logged to /var/log/managehost-refresh.log.
+     * @param array<string, mixed> $s
+     */
+    public static function refreshScript(array $s, string $token): string
+    {
+        $panel = (string) Config::get('app.panel_domain', '');
+        if ($panel === '') {
+            throw new ProvisioningException('app.panel_domain is not set');
+        }
+        $base = (string) Config::get('katapult.enrol_base', "https://{$panel}") . "/enrol/{$s['id']}/{$token}";
+        $versions = array_values(array_filter(array_map('strval', (array) Config::get('php.versions', ['8.4'])), static fn ($v) => preg_match('/^\d\.\d$/', $v) === 1));
+        $php = implode(' ', $versions);
+        $phpArray = var_export($versions, true);
+        $q = static fn (string $v) => "'" . str_replace("'", "'\\''", $v) . "'";
+        $setVersions = '$f = "/etc/managehost/config.php"; $c = require $f; $c["php"]["versions"] = ' . str_replace("\n", '', $phpArray) . '; file_put_contents($f, "<?php\n// ManageHost node agent.\nreturn " . var_export($c, true) . ";\n");';
+        return <<<SH
+#!/bin/bash
+# ManageHost: refresh pool server #{$s['id']} ({$s['name']}) after starting it again.
+set -euo pipefail
+exec >> /var/log/managehost-refresh.log 2>&1
+echo "== \$(date -u) refreshing"
+export DEBIAN_FRONTEND=noninteractive
+BASE={$q($base)}
+fetch() { curl -4 -fsS --retry 5 --retry-delay 5 "\$@"; }
+
+# 1. Operating system updates (nothing is hosted here while it was off).
+apt-get update -qq
+apt-get -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
+
+# 2. PHP versions the platform uses now.
+for v in {$php}; do
+    if ! dpkg -s "php\$v-fpm" > /dev/null 2>&1; then
+        echo "installing PHP \$v"
+        apt-get install -y -qq php\$v-{fpm,cli,common,mysql,curl,mbstring,xml,zip,gd,intl,bcmath,opcache,readline,soap}
+        apt-get install -y -qq "php\$v-redis" "php\$v-imagick" || echo "note: php\$v-redis/imagick not available"
+        rm -f "/etc/php/\$v/fpm/pool.d/www.conf"
+        sed -i 's/^;\\?expose_php.*/expose_php = Off/' "/etc/php/\$v/fpm/php.ini"
+    fi
+done
+php -r {$q($setVersions)}
+sed -i "s|^PHP_VERSIONS=.*|\$(printf 'PHP_VERSIONS=%q' {$q($php)})|" /etc/managehost/install.env
+
+# 3. The control server's current ManageHost (re-applies and validates all managed config).
+fetch -o /root/managehost.tar.gz "\$BASE/package"
+rm -rf /root/managehost && mkdir -p /root/managehost
+tar -xzf /root/managehost.tar.gz -C /root/managehost
+bash /root/managehost/installer/update.sh --no-fetch --force
+
+# 4. Checks.
+nginx -t
+for v in {$php}; do "php-fpm\$v" -t; done
+
+REBOOT=0
+[[ -f /var/run/reboot-required ]] && REBOOT=1
+fetch -X POST --data "reboot=\$REBOOT" "\$BASE/refreshed"
+rm -f /root/managehost.tar.gz
+echo "== \$(date -u) refreshed (reboot: \$REBOOT)"
+if [[ "\$REBOOT" == 1 ]]; then systemctl reboot; fi
+SH;
+    }
+
+    /**
      * Control maintenance: remove cloud servers left empty for
      * katapult.idle_minutes (keeping katapult.min_nodes). Returns ids queued.
      * @return list<int>
@@ -310,11 +505,27 @@ final class CloudNodes
                 continue;
             }
             if ($remaining > $keep && strtotime((string) $r['idle_since'] . ' UTC') <= $now - $idleFor
-                && !$this->db->scalar("SELECT 1 FROM jobs WHERE type = 'cloud.destroy' AND status IN ('queued','running') AND JSON_EXTRACT(payload, '$.server_id') = CAST(? AS UNSIGNED) LIMIT 1", [$r['id']])) {
-                $this->db->update('servers', ['autoscale_pool' => 0, 'provider_message' => 'Empty for a while: removing'], 'id = ?', [$r['id']]);
-                $this->jobs->dispatch('cloud.destroy', ['server_id' => (int) $r['id']], null);
+                && !$this->db->scalar("SELECT 1 FROM jobs WHERE type IN ('cloud.destroy','cloud.stop') AND status IN ('queued','running') AND JSON_EXTRACT(payload, '$.server_id') = CAST(? AS UNSIGNED) LIMIT 1", [$r['id']])) {
+                if (Config::get('katapult.idle_action', 'stop') === 'stop') {
+                    $this->db->update('servers', ['autoscale_pool' => 0, 'provider_state' => 'stopping', 'provider_stopped_at' => null, 'provider_message' => 'Empty for a while: shutting down'], 'id = ?', [$r['id']]);
+                    $this->jobs->dispatch('cloud.stop', ['server_id' => (int) $r['id']], null);
+                } else {
+                    $this->db->update('servers', ['autoscale_pool' => 0, 'provider_message' => 'Empty for a while: removing'], 'id = ?', [$r['id']]);
+                    $this->jobs->dispatch('cloud.destroy', ['server_id' => (int) $r['id']], null);
+                }
                 $queued[] = (int) $r['id'];
                 $remaining--;
+            }
+        }
+        // Stopped for a long time: delete it (a new one is built if ever needed).
+        $days = (int) Config::get('katapult.stopped_days', 30);
+        if ($days > 0) {
+            foreach ($this->db->all("SELECT id FROM servers WHERE provider = 'katapult' AND provider_state = 'stopped' AND provider_stopped_at < ?", [gmdate('Y-m-d H:i:s', $now - $days * 86400)]) as $r) {
+                if (!$this->db->scalar("SELECT 1 FROM jobs WHERE type = 'cloud.destroy' AND status IN ('queued','running') AND JSON_EXTRACT(payload, '$.server_id') = CAST(? AS UNSIGNED) LIMIT 1", [$r['id']])) {
+                    $this->db->update('servers', ['provider_message' => "Stopped for {$days} days: removing"], 'id = ?', [$r['id']]);
+                    $this->jobs->dispatch('cloud.destroy', ['server_id' => (int) $r['id']], null);
+                    $queued[] = (int) $r['id'];
+                }
             }
         }
         return $queued;
@@ -386,7 +597,9 @@ SH;
         }
         $this->system->run(['tar', '-czf', "{$dir}/{$serverId}.tar.gz", '-C', $stage, '.']);
         $this->system->run(['rm', '-rf', $stage], false);
-        $this->system->writeFile("{$dir}/{$serverId}.bundle", $bundle, 0640, 'root', self::webGroup());
+        if ($bundle !== '') {
+            $this->system->writeFile("{$dir}/{$serverId}.bundle", $bundle, 0640, 'root', self::webGroup());
+        }
         @chmod("{$dir}/{$serverId}.tar.gz", 0640);
         @chgrp("{$dir}/{$serverId}.tar.gz", self::webGroup());
     }

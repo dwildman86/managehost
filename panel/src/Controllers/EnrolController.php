@@ -28,6 +28,14 @@ final class EnrolController extends Controller
         return new Response($body, 200, ['Content-Type' => 'text/plain', 'Cache-Control' => 'no-store']);
     }
 
+    public function refreshed(Request $request): Response
+    {
+        $id = (int) $request->param('server');
+        $this->enrolment()->refreshed($id, (string) $request->param('token'), $request->ip(), ($request->post['reboot'] ?? '0') === '1');
+        Auth::audit('server.refreshed', "server #{$id}", $request->ip());
+        return new Response("ok\n", 200, ['Content-Type' => 'text/plain']);
+    }
+
     public function key(Request $request): Response
     {
         $id = (int) $request->param('server');

@@ -45,19 +45,19 @@
   <?php if (!$cloud['enabled']): ?>
     <p class="muted">Off. With Katapult set up, autoscaling creates <?= (int) $cloud['memory'] ?> GB pool servers when the pool is full and removes them once they’ve been empty for a while. See <code>docs/KATAPULT.md</code>.</p>
   <?php else: ?>
-    <p class="muted"><?= (int) $cloud['live'] ?> of at most <?= (int) $cloud['max'] ?> cloud servers in use. Autoscaling creates a <?= (int) $cloud['memory'] ?> GB server when a busy site finds no room in the pool; empty ones are removed after <?= (int) config('katapult.idle_minutes', 60) ?> minutes<?= (int) config('katapult.min_nodes', 0) > 0 ? ', keeping ' . (int) config('katapult.min_nodes', 0) : '' ?>.</p>
+    <p class="muted"><?= (int) $cloud['live'] ?> of at most <?= (int) $cloud['max'] ?> cloud servers in use. When a busy site finds no room in the pool, autoscaling starts a stopped server or creates a <?= (int) $cloud['memory'] ?> GB one; servers left empty for <?= (int) config('katapult.idle_minutes', 60) ?> minutes are <?= config('katapult.idle_action', 'stop') === 'stop' ? 'shut down (and deleted after ' . (int) config('katapult.stopped_days', 30) . ' days stopped)' : 'deleted' ?><?= (int) config('katapult.min_nodes', 0) > 0 ? ', keeping ' . (int) config('katapult.min_nodes', 0) : '' ?>.</p>
     <?php if ($cloud['recent']): ?>
       <div class="table-wrap"><table class="table">
         <thead><tr><th>Server</th><th>State</th><th>Detail</th><th>Created</th><th></th></tr></thead>
         <tbody>
         <?php foreach ($cloud['recent'] as $c):
-          $badge = ['ready' => 'active', 'failed' => 'failed', 'destroyed' => 'off'][$c['provider_state']] ?? 'pending'; ?>
+          $badge = ['ready' => 'active', 'failed' => 'failed', 'destroyed' => 'off', 'stopped' => 'off'][$c['provider_state']] ?? 'pending'; ?>
           <tr>
             <td><a class="link" href="/servers/<?= (int) $c['id'] ?>"><?= e($c['name']) ?></a></td>
             <td><?= status_badge($badge, ucfirst((string) $c['provider_state'])) ?></td>
             <td class="small"><?= e((string) $c['provider_message']) ?></td>
             <td class="small muted"><?= e(substr((string) $c['provider_created_at'], 0, 16)) ?></td>
-            <td class="right"><?php if (in_array($c['provider_state'], ['ready', 'failed'], true)): ?>
+            <td class="right"><?php if (in_array($c['provider_state'], ['ready', 'failed', 'stopped'], true)): ?>
               <form method="post" action="/servers/<?= (int) $c['id'] ?>/cloud-destroy" data-confirm="Remove <?= e($c['name']) ?> and delete its VM at Katapult?"><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove"><?= icon('trash', 16) ?></button></form>
             <?php endif; ?></td>
           </tr>

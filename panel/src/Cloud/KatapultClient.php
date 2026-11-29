@@ -9,7 +9,7 @@ use ManageHost\Core\Config;
  * Minimal client for the Katapult (Krystal Cloud) Core API v1: just what the
  * platform needs to create and remove its own pool servers.
  *
- * API token scopes: virtual_machines, virtual_machine_packages:read,
+ * API token scopes: virtual_machines (includes power actions), virtual_machine_packages:read,
  * disk_templates:read, tasks:read, trash_objects:purge (only with
  * katapult.purge_trash) and file_storage_volumes (only with
  * katapult.file_storage_volume). Restrict the token to the control server's
@@ -76,6 +76,23 @@ final class KatapultClient
     {
         $res = $this->request('DELETE', '/virtual_machines/_', null, ['virtual_machine' => ['id' => $vmId]]);
         return isset($res['trash_object']['id']) ? (string) $res['trash_object']['id'] : null;
+    }
+
+    /** Graceful shutdown (ACPI): the OS stops its services cleanly. */
+    public function shutdownVm(string $vmId): void
+    {
+        $this->request('POST', '/virtual_machines/_/shutdown', null, ['virtual_machine' => ['id' => $vmId]]);
+    }
+
+    /** Hard stop (power off), when a shutdown doesn't finish. */
+    public function stopVm(string $vmId): void
+    {
+        $this->request('POST', '/virtual_machines/_/stop', null, ['virtual_machine' => ['id' => $vmId]]);
+    }
+
+    public function startVm(string $vmId): void
+    {
+        $this->request('POST', '/virtual_machines/_/start', null, ['virtual_machine' => ['id' => $vmId]]);
     }
 
     public function purgeTrash(string $trashId): void

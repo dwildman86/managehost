@@ -85,6 +85,8 @@ function job_label(string $type): string
         'alerts.test' => 'Send a test alert',
         'database.import' => 'Import SQL file',
         'cloud.destroy' => 'Remove cloud server',
+        'cloud.stop' => 'Shut down cloud server',
+        'server.refresh' => 'Refresh a restarted server',
         'db.cluster_action' => 'Database cluster change',
         'db.cluster_step' => 'Database cluster step',
         'db.cluster_sync' => 'Update database endpoints',
