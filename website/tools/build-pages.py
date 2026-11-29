@@ -45,7 +45,7 @@ CTA = """
 
 page("platform.html",
      "The platform · WILDYE",
-     "How WILDYE is built: Cloudflare at the edge, isolated PHP sites, git releases on every server, replicated Percona and Redis, autoscaling, and what happens when parts of it fail.",
+     "How WILDYE is built: Cloudflare at the edge, a firewall in front of every site, isolated PHP sites, git releases on every server, replicated Percona and Redis, autoscaling, and what happens when parts of it fail.",
      """
   <section class="page-head">
     <div class="wrap">
@@ -66,10 +66,11 @@ page("platform.html",
           <div><strong>Visitor</strong><span>Any browser, app or server calling your API</span></div>
           <div><strong>Cloudflare</strong><span>TLS, firewall rules, rate limits, caching, load balancing</span></div>
           <div><strong>nginx</strong><span>Accepts Cloudflare only, with mutual TLS</span></div>
+          <div><strong>ModSecurity</strong><span>The OWASP Core Rule Set, tuned for each site</span></div>
           <div><strong>PHP-FPM</strong><span>Your site's own pool, running as its own user</span></div>
           <div><strong>127.0.0.1</strong><span>Local endpoints for your database and Redis</span></div>
         </div>
-        <p>Your servers don't answer anyone but Cloudflare on ports 80 and 443. Each site has a Cloudflare Origin CA certificate and requires Cloudflare's client certificate on every connection, so a request that skips Cloudflare goes nowhere. Behind nginx, your application talks to <code>127.0.0.1</code> for its database and Redis. A small proxy on every server forwards those connections to whichever machine currently holds the primary, which is why a failover doesn't need a config change or a redeploy.</p>
+        <p>Your servers don't answer anyone but Cloudflare on ports 80 and 443. Each site has a Cloudflare Origin CA certificate and requires Cloudflare's client certificate on every connection, so a request that skips Cloudflare goes nowhere. Before anything reaches PHP, the site's own application firewall inspects it, request body included, and refuses the ones that look like attacks. Behind that, your application talks to <code>127.0.0.1</code> for its database and Redis. A small proxy on every server forwards those connections to whichever machine currently holds the primary, which is why a failover doesn't need a config change or a redeploy.</p>
       </div>
     </section>
 
@@ -84,8 +85,9 @@ page("platform.html",
           <li>They never hold our Cloudflare credentials.</li>
           <li>They reach the control database over TLS, from their own address, and can only see rows that concern them. No customer accounts, no passwords, nobody else's sites.</li>
           <li>Certificates, deploy keys and environment files are encrypted to each server's own key before they're sent. A server can't read what was meant for another.</li>
-          <li>A new server only gets secrets after an engineer has checked and approved its key.</li>
+          <li>A server we add by hand gets nothing until an engineer has checked and approved its key. A pool server the platform builds for itself has to prove who it is first: it presents a one-time token, from the address it was given, and the token stops working as soon as it's used.</li>
         </ul>
+        <p>The shared pool grows and shrinks with demand. When a busy site needs another server and the pool has no room, the control server orders a new one from our cloud provider. It installs itself, joins the pool and takes the site's traffic once the live release is on it. Pool servers that have been empty for an hour are removed again, and there's a ceiling on how many can exist at once.</p>
         <p>Every site has its own Linux user with the same numeric ID on every server, its own PHP-FPM pool and its own SFTP chroot. PHP 8.5, 8.4 and 8.3 are installed side by side.</p>
       </div>
     </section>
@@ -138,6 +140,7 @@ page("platform.html",
               <tr><td>The Redis primary's server</td><td>After about 45 seconds a replica is promoted. The scheduler moves with it.</td><td>A short burst of cache or queue errors.</td></tr>
               <tr><td>Network file storage</td><td>Reads and writes to shared paths wait until it's back. Code keeps running from local disk.</td><td>Pages that touch uploads stall. Everything else carries on.</td></tr>
               <tr><td>A server being patched</td><td>Its traffic, database role and Redis role move away first. It only comes back once it's healthy.</td><td>Nothing, on sites with more than one server.</td></tr>
+              <tr><td>Building a new pool server, when a busy site needs one</td><td>The site carries on with the servers it already has. A half-built server is cleaned up, and we look into why.</td><td>The site stays busy for longer than it would have. The panel says why it couldn't grow.</td></tr>
               <tr><td>A single-server site</td><td>There's nowhere to fail over to. We fix the server, or restore it from backup.</td><td>Downtime. This is why we suggest two servers for anything customers rely on.</td></tr>
             </tbody>
           </table>
@@ -153,7 +156,8 @@ page("platform.html",
       <div class="body">
         <ul>
           <li>SSL set to Full (strict) everywhere, TLS 1.2 minimum, HSTS on the panel</li>
-          <li>Cloudflare firewall rules on every zone: an IP blocklist fed by fail2ban, exploit probes blocked, login or API rate limits</li>
+          <li>Cloudflare firewall rules on every zone: an IP blocklist fed by fail2ban and our own firewall, exploit probes blocked, login or API rate limits</li>
+          <li>A web application firewall on every site (ModSecurity with the OWASP Core Rule Set), with the requests it blocks shown in your panel</li>
           <li>Passkeys or an authenticator app required for every engineer signing in to our panel</li>
           <li>Secrets you add are encrypted the moment they reach us: we can replace them, but our panel can never show them again</li>
           <li>Security updates installed weekly, one server at a time</li>

@@ -39,7 +39,7 @@
       <div>
         <p class="label">Managed PHP hosting · UK</p>
         <h1>PHP hosting that adds servers when your traffic <em>does</em>.</h1>
-        <p class="lede">We host bespoke PHP applications and APIs for development teams. Your code runs on Nginx and PHP-FPM behind Cloudflare, your database has a standby ready to take over, and when the site gets busy it spreads onto more servers by itself. We deploy it, patch it and keep an eye on it. When something needs a human, you talk to one of the engineers who built it.</p>
+        <p class="lede">We host bespoke PHP applications and APIs for development teams. Your code runs on Nginx and PHP-FPM behind Cloudflare and our own application firewall, your database has a standby ready to take over, and when the site gets busy it spreads onto more servers by itself. We deploy it, patch it and keep an eye on it. When something needs a human, you talk to one of the engineers who built it.</p>
         <div class="actions">
           <a class="btn btn-solid" href="contact.html">Get a quote <span class="arrow" aria-hidden="true">→</span></a>
           <a class="btn" href="platform.html">How it's built</a>
@@ -47,7 +47,7 @@
         <div class="facts">
           <div><strong>PHP 8.5 · 8.4 · 8.3</strong>side by side, per site</div>
           <div><strong>Percona Server 8.4</strong>with a live standby</div>
-          <div><strong>Cloudflare</strong>in front of every site</div>
+          <div><strong>Cloudflare + WAF</strong>in front of every site</div>
           <div><strong>Git deploys</strong>with instant rollback</div>
         </div>
       </div>
@@ -86,7 +86,7 @@
       <div class="section-head">
         <p class="label"><span class="no">01</span>Autoscaling</p>
         <h2 id="scaling-title">Busy afternoon? It gets <em>more servers</em>.</h2>
-        <p>Every minute we look at how hard each of your servers is working. If the average over the last three minutes goes past your limit, another server from our pool is added. When things calm down for a quarter of an hour, the extra servers are handed back. Try it below.</p>
+        <p>Every minute we look at how hard each of your servers is working. If the average over the last three minutes goes past your limit, another server from our pool is added. If every pool server is already spoken for, we build a new one, and it joins as soon as it's ready. When things calm down for a quarter of an hour, the extra servers are handed back, and pool servers nobody needs any more are switched off. Try it below.</p>
       </div>
 
       <div class="sim" data-sim>
@@ -123,7 +123,7 @@
           <p class="decision" data-decision aria-live="polite">Two servers are plenty for this. Nothing to do.</p>
         </div>
       </div>
-      <p class="sim-note">This runs the same rules as the platform, with the clock sped up. In real life a new server takes one to three minutes, because we install your site and deploy the live release on it before it takes any traffic. The limits are yours to set: requests a minute, CPU per server, or response time.</p>
+      <p class="sim-note">This runs the same rules as the platform, with the clock sped up. In real life a new server takes one to three minutes, because we install your site and deploy the live release on it before it takes any traffic. If a new pool server has to be built first, allow another five to ten minutes. The limits are yours to set: requests a minute, CPU per server, or response time.</p>
     </div>
   </section>
 
@@ -170,9 +170,33 @@ tmp/      sessions, uploads          <span class="c">mh_site42</span></pre>
           </div>
           <div class="artefact">
             <div class="bar"><span>Request path</span><span></span></div>
-<pre>visitor  ──TLS──▶  Cloudflare edge   <span class="c">WAF, rate limits, cache</span>
+<pre>visitor  ──TLS──▶  Cloudflare edge   <span class="c">firewall rules, rate limits, cache</span>
          ──mTLS─▶  nginx (origin)    <span class="c">Origin CA + client cert</span>
+                   ├─▶ ModSecurity   <span class="c">OWASP rules, tuned per site</span>
                    └─▶ PHP-FPM pool  <span class="c">runs as the site user</span></pre>
+          </div>
+        </article>
+
+        <article class="feature reveal">
+          <div>
+            <p class="label">Application firewall</p>
+            <h3>Attacks stopped before they reach PHP.</h3>
+            <p>Cloudflare filters traffic at the edge. Behind it, every site has its own web application firewall on our servers: ModSecurity running the OWASP Core Rule Set. It reads the whole request, form posts and JSON bodies included, and turns away SQL injection, cross-site scripting, file inclusion and the rest before your code sees them.</p>
+            <ul>
+              <li>New sites start by watching rather than blocking, so we can tune it to your application first</li>
+              <li>A rule that trips over legitimate traffic is switched off for that page or field only, not everywhere</li>
+              <li>Addresses that keep getting blocked are banned at Cloudflare, on every site we host</li>
+              <li>Every blocked request is in your panel, with the rule that caught it</li>
+            </ul>
+          </div>
+          <div class="artefact">
+            <div class="bar"><span>Firewall</span><span>orders-api</span></div>
+<pre><span class="c">14:02:11</span>  blocked  POST /api/orders
+          942100 SQL injection
+<span class="c">14:02:19</span>  blocked  GET /search?q=&lt;script&gt;
+          941100 cross-site scripting
+<span class="c">14:03:40</span>  <span class="k">198.51.100.23 banned</span>
+          at Cloudflare, every site</pre>
           </div>
         </article>
 
@@ -310,6 +334,7 @@ php artisan migrate --force</pre>
           <ul>
             <li>One production environment on our hardened shared platform</li>
             <li>Git deploys, workers, scheduler and Redis</li>
+            <li>A web application firewall, tuned to your application</li>
             <li>Nightly encrypted off-site backups</li>
             <li>Weekly security patching</li>
             <li>Business-hours support from an engineer</li>
