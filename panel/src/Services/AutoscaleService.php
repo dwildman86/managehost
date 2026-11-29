@@ -27,6 +27,7 @@ final class AutoscaleService
             'autoscale_cpu' => (int) ($in['autoscale_cpu'] ?? 150),
             'autoscale_p95_ms' => (int) ($in['autoscale_p95_ms'] ?? 0),
             'autoscale_cooldown' => (int) ($in['autoscale_cooldown'] ?? 300),
+            'autoscale_warm' => !empty($in['autoscale_warm']) ? 1 : 0,
         ];
         $errors = [];
         if ($v['autoscale_min'] < 1 || $v['autoscale_min'] > 10) {

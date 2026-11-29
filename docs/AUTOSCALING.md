@@ -40,6 +40,23 @@ This usually takes one to three minutes, depending on the build. Set thresholds 
 
 Every decision, including *busy but at the maximum* and *busy but no pool server has room*, is shown on the Autoscaling card.
 
+## Warm standby: scaling out in seconds
+
+Tick **Keep a warm standby** on a site's Autoscaling card, and the site is kept installed and deployed on one more pool server, **out of rotation**: no DNS record, no load-balancer traffic.
+
+- **Preparing it** uses the usual add-a-server steps, in the background: install, variables, workers, Redis replica, database access, then the live release. When that deployment finishes, the server stays out of rotation as the standby.
+- **Keeping it current:** every later deploy and variable change reaches it like any other server, so it is always on the live release. It is only used when its release matches the site's, and its server is active and reporting in.
+- **Scaling out** just puts it in rotation. Its DNS record or load-balancer origin is added in the same check, with nothing to install or build. With a standby ready, scaling out reacts to the **last minute's** load instead of a 3-minute average. Promoting it is quick and easy to undo.
+- **A replacement standby** is then prepared on another pool server, starting or creating a Katapult server if the pool has no room.
+- **Scaling in** takes the newest added server out of rotation and keeps it as the standby, if the site has none, instead of uninstalling it. The next busy spell reuses it.
+- **Switching the standby off,** or autoscaling off, removes the standby.
+
+**Timing:** a server joins rotation within seconds of the decision. Cloudflare's proxy then sends traffic to it straight away: there's no DNS TTL to wait for with proxied records. Detecting a spike still takes up to a minute, because checks run every minute on per-minute metrics. So a sudden spike is answered within about one to two minutes end to end, rather than three to five, or ten when a new server must be built first.
+
+**Cost:** the standby holds a pool server's memory all the time (PHP-FPM, workers, a Redis replica) and is never idle, so a Katapult server holding standbys is never shut down. Use it for the sites where a slow scale-out would matter.
+
+Standbys aren't touched by patching drains or database-failover drains, which only act on servers in rotation. The patch window still updates the standby's server like any other.
+
 ## Capacity planning
 
 - Keep enough pool capacity for your busiest sites' maximums at the same time, or accept that some will wait for room (shown as *could not scale*).

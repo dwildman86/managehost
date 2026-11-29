@@ -32,7 +32,8 @@ final class Clusters
     ) {
     }
 
-    public function addPlacement(int $siteId, int $serverId, ?int $actor): void
+    /** $warm: prepare it as a warm standby, kept out of rotation once deployed. */
+    public function addPlacement(int $siteId, int $serverId, ?int $actor, bool $warm = false): void
     {
         $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]) ?? throw new ProvisioningException("Site {$siteId} not found");
         $server = $this->db->first("SELECT * FROM servers WHERE id = ? AND status = 'active'", [$serverId]) ?? throw new ProvisioningException('That server is not active');
@@ -52,7 +53,7 @@ final class Clusters
             throw new ProvisioningException("The site is already on {$server['name']}");
         }
         (new Placements($this->db))->add($siteId, $serverId);
-        $this->db->update('site_placements', ['in_rotation' => 0, 'rotation_hold' => 'joining', 'status' => 'pending'], 'site_id = ? AND server_id = ?', [$siteId, $serverId]);
+        $this->db->update('site_placements', ['in_rotation' => 0, 'rotation_hold' => $warm ? 'warming' : 'joining', 'status' => 'pending'], 'site_id = ? AND server_id = ?', [$siteId, $serverId]);
 
         $then = (new SiteService($this->db, $this->jobs))->appSyncThen($site);
         if ($this->db->scalar('SELECT 1 FROM site_env WHERE site_id = ? LIMIT 1', [$siteId])) {
@@ -60,7 +61,9 @@ final class Clusters
         }
         $then[] = ['type' => 'site.placement_ready', 'site_id' => $siteId, 'payload' => ['site_id' => $siteId, 'server_id' => $serverId]];
         $this->control()->extendToServer($siteId, $serverId, $actor, $then);
-        $this->system->log("installing {$site['domain']} on {$server['name']} (out of rotation until the live release is deployed there)");
+        $this->system->log($warm
+            ? "preparing {$site['domain']} on {$server['name']} as a warm standby (installed and deployed, kept out of rotation)"
+            : "installing {$site['domain']} on {$server['name']} (out of rotation until the live release is deployed there)");
     }
 
     /** The new server is installed: open databases to it and roll out the live commit everywhere. */
@@ -80,6 +83,11 @@ final class Clusters
     /** After a successful deployment: servers that were joining start receiving traffic. */
     public function releaseJoining(int $siteId): void
     {
+        // A warm standby that now has the live release is ready, and stays out of rotation.
+        $warmed = $this->db->query("UPDATE site_placements SET rotation_hold = 'warm' WHERE site_id = ? AND rotation_hold = 'warming' AND status = 'active'", [$siteId])->rowCount();
+        if ($warmed > 0) {
+            $this->system->log('warm standby ready (out of rotation)');
+        }
         $changed = $this->db->query(
             "UPDATE site_placements SET in_rotation = 1, rotation_hold = NULL WHERE site_id = ? AND rotation_hold = 'joining' AND status = 'active'",
             [$siteId],
@@ -88,6 +96,12 @@ final class Clusters
             $this->jobs->dispatch('site.dns_sync', ['site_id' => $siteId], null, $siteId);
             $this->system->log("{$changed} server(s) joined the rotation");
         }
+    }
+
+    /** Put the site's in-rotation servers into DNS / the load balancer now (seconds, not a queued job). */
+    public function syncRotation(int $siteId): void
+    {
+        $this->control()->syncDns($siteId);
     }
 
     public function removePlacement(int $siteId, int $serverId, ?int $actor): void

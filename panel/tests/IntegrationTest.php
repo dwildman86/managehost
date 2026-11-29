@@ -1639,17 +1639,68 @@ test('integration: a busy site scales out onto the least-loaded pool server, the
     $scaler->run($now);
     assert_true(str_contains((string) $db->scalar('SELECT autoscale_status FROM sites WHERE id = ?', [$siteId]), 'maximum'));
 
-    // Quiet for 15 minutes: the server it added is drained and removed.
-    $later = $now + 1800;
-    foreach (range(16, 1) as $ago) {
-        foreach ([1, 3] as $sid) {
-            $db->query('INSERT INTO site_metrics (site_id, server_id, minute, requests, cpu_pct) VALUES (?, ?, ?, 5, 2) ON DUPLICATE KEY UPDATE requests = 5, cpu_pct = 2', [$siteId, $sid, gmdate('Y-m-d H:i:00', $later - $ago * 60)]);
+    // ---- Warm standby: scale-in keeps the server ready out of rotation; scale-out puts it back in seconds.
+    $zone = (string) $db->scalar('SELECT cf_zone_id FROM zones WHERE id = ?', [$site['zone_id']]);
+    $aRecords = fn () => array_values(array_map(fn ($r) => $r['content'], array_filter(Itest::$cf->records[$zone] ?? [], fn ($r) => $r['type'] === 'A' && $r['name'] === 'bob-app.test')));
+    $ip3 = (string) $db->scalar('SELECT public_ipv4 FROM servers WHERE id = 3');
+    $quiet = function (int $at, array $servers) use ($db, $siteId) {
+        foreach (range(16, 1) as $ago) {
+            foreach ($servers as $sid) {
+                $db->query('INSERT INTO site_metrics (site_id, server_id, minute, requests, cpu_pct) VALUES (?, ?, ?, 5, 2) ON DUPLICATE KEY UPDATE requests = 5, cpu_pct = 2', [$siteId, $sid, gmdate('Y-m-d H:i:00', $at - $ago * 60)]);
+            }
         }
-    }
-    $scaler->run($later);
-    assert_same('scale_in', $db->scalar('SELECT action FROM autoscale_events WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$siteId]));
-    assert_same(['0', 'removing'], [(string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]), $db->scalar('SELECT status FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId])], 'drained first');
-    // (The delayed uninstall isn't run: server 3 shares this machine with server 1.)
+    };
+    $db->update('sites', ['autoscale_warm' => 1], 'id = ?', [$siteId]);
+    $warmAt = $now + 1800;
+    $quiet($warmAt, [1, 3]);
+    assert_true(in_array($ip3, $aRecords(), true), 'server 3 serves before');
+    $scaler->run($warmAt);
+    $p3 = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+    assert_same(['0', 'warm', 'active'], [(string) $p3['in_rotation'], $p3['rotation_hold'], $p3['status']], 'kept as the warm standby, not removed');
+    assert_true(!in_array($ip3, $aRecords(), true), 'out of DNS straight away');
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'site.uninstall' AND server_id = 3 AND status = 'queued'"), 'nothing uninstalled');
+    assert_true(str_contains((string) $db->scalar('SELECT reason FROM autoscale_events WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$siteId]), 'kept as the warm standby'));
+
+    // Busy for one minute (the standby's own idle figures don't count): promoted, with no install or deploy.
+    $busyAt = $warmAt + 600;
+    $db->insert('site_metrics', ['site_id' => $siteId, 'server_id' => 1, 'minute' => gmdate('Y-m-d H:i:00', $busyAt - 60), 'requests' => 500, 's2xx' => 500, 'cpu_pct' => 40, 'p95_ms' => 80]);
+    $db->insert('site_metrics', ['site_id' => $siteId, 'server_id' => 3, 'minute' => gmdate('Y-m-d H:i:00', $busyAt - 60), 'requests' => 0, 'cpu_pct' => 1]);
+    $lastJob = (int) $db->scalar('SELECT COALESCE(MAX(id), 0) FROM jobs');
+    $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s')], 'id IN (1, 2, 3)');
+    $scaler->run($busyAt);
+    $p3 = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+    assert_same(['1', null, '1'], [(string) $p3['in_rotation'], $p3['rotation_hold'], (string) $p3['autoscaled']], 'in rotation');
+    assert_true(in_array($ip3, $aRecords(), true), 'in DNS within the same check, not after a queued job');
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE id > ? AND type IN ('site.install','release.build','site.placement_ready','site.deploy')", [$lastJob]), 'nothing to install or build');
+    assert_true(str_contains((string) $db->scalar('SELECT autoscale_status FROM sites WHERE id = ?', [$siteId]), 'Scaled out in seconds'));
+
+    // Quiet again: back to standby. Switching the standby off removes it.
+    $againAt = $busyAt + 1800;
+    $quiet($againAt, [1, 3]);
+    $scaler->run($againAt);
+    assert_same('warm', $db->scalar('SELECT rotation_hold FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]));
+    $db->update('sites', ['autoscale_warm' => 0], 'id = ?', [$siteId]);
+    $scaler->run($againAt + 60);
+    assert_same('removing', $db->scalar('SELECT status FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]), 'an unwanted standby is removed');
+    $db->query("DELETE FROM jobs WHERE type = 'site.uninstall' AND server_id = 3 AND status = 'queued'");
+    $db->query('DELETE FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+
+    // A standby is prepared from scratch: installed and deployed, then left out of rotation.
+    $db->update('sites', ['autoscale_warm' => 1, 'autoscaled_at' => null], 'id = ?', [$siteId]);
+    $prepAt = $againAt + 3600;
+    $quiet($prepAt, [1]);
+    $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s')], 'id IN (1, 2, 3)');
+    $scaler->run($prepAt);
+    $p3 = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+    assert_true($p3 !== null && $p3['rotation_hold'] === 'warming', 'preparing a standby on the least-loaded pool server: ' . json_encode($p3));
+    assert_same('warm', $db->scalar('SELECT action FROM autoscale_events WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$siteId]));
+    itest_ha_work($agents);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+    $p3 = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+    assert_same(['warm', '0', 'active', $site['current_release']], [$p3['rotation_hold'], (string) $p3['in_rotation'], $p3['status'], $p3['release_id']], 'deployed and ready, out of rotation');
+    assert_true(!in_array($ip3, $aRecords(), true), 'a standby never gets traffic');
+    $db->update('sites', ['autoscale_warm' => 0], 'id = ?', [$siteId]);
+    $scaler->run($prepAt + 60);
     $db->query("DELETE FROM jobs WHERE type = 'site.uninstall' AND server_id = 3 AND status = 'queued'");
     $db->query('DELETE FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
     $db->update('sites', ['autoscale_enabled' => 0], 'id = ?', [$siteId]);

@@ -160,7 +160,7 @@ $isAdmin = $user['role'] === 'admin';
       <li class="list-row"><span class="grow"><?= $isAdmin ? '<a class="link" href="/servers/' . (int) $p['server_id'] . '">' . e($p['server_name']) . '</a>' : e($p['server_name']) ?>
         <small class="muted"><?= $i === 0 ? 'first server: databases' : ((int) ($p['autoscaled'] ?? 0) ? 'added by autoscaling' : 'web and workers') ?><?= $p['release_id'] ? ' · release ' . e($p['release_id']) : '' ?></small></span>
         <?php if ($p['status'] === 'removing'): ?><?= status_badge('deleting', 'Removing') ?>
-        <?php elseif (!(int) $p['in_rotation']): ?><?= status_badge('pending', $p['rotation_hold'] === 'joining' ? 'Joining' : ($p['rotation_hold'] === 'patching' ? 'Patching' : 'Out of rotation')) ?>
+        <?php elseif (!(int) $p['in_rotation']): ?><?= status_badge('pending', ['joining' => 'Joining', 'patching' => 'Patching', 'warming' => 'Preparing warm standby', 'warm' => 'Warm standby'][$p['rotation_hold']] ?? 'Out of rotation') ?>
         <?php else: ?><?= status_badge($p['status']) ?><?php endif; ?>
         <?php if ($isAdmin && $i > 0 && $p['status'] !== 'removing'): ?>
           <form method="post" action="/sites/<?= (int) $site['id'] ?>/servers/<?= (int) $p['server_id'] ?>/remove" data-confirm="Take <?= e($site['domain']) ?> off <?= e($p['server_name']) ?>? Traffic moves to the other servers first."><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove server"><?= icon('trash', 16) ?></button></form>
@@ -204,6 +204,7 @@ $isAdmin = $user['role'] === 'admin';
       <label class="field"><span>p95 ms (0 = off)</span><input type="number" name="autoscale_p95_ms" min="0" value="<?= (int) $site['autoscale_p95_ms'] ?>"><?= field_error($errors, 'autoscale_p95_ms') ?></label>
       <label class="field"><span>Cooldown (s)</span><input type="number" name="autoscale_cooldown" min="60" max="3600" value="<?= (int) $site['autoscale_cooldown'] ?>"><?= field_error($errors, 'autoscale_cooldown') ?></label>
     </div>
+    <label class="check"><input type="checkbox" name="autoscale_warm" value="1" <?= (int) ($site['autoscale_warm'] ?? 0) ? 'checked' : '' ?>> <span><strong>Keep a warm standby</strong> – the site stays installed and deployed on one more pool server, out of rotation, so scaling out takes seconds and reacts to the last minute rather than three. It uses a pool server (and its memory) all the time.</span></label>
     <p class="hint">Adds a server when the 3-minute average per server is over any threshold; removes servers it added when 15 minutes would stay under half of them. A new server takes traffic only once the live release is deployed on it (usually 1–3 minutes). <?= $poolServers ? $poolServers . ' pool server(s) available.' : 'No servers are in the pool yet – tick “In the autoscaling pool” on a server’s page.' ?></p>
     <div><button class="btn btn-sm">Save</button></div>
   </form>
