@@ -23,6 +23,28 @@ test('security: rules are built from settings and countries are validated', func
     assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['security_level' => 'paranoid']));
 });
 
+test('security: attack payloads share the probes rule, so a Free-plan zone stays within five custom rules', function () {
+    $all = SecurityManager::normalize(['block_probes' => '1', 'block_attacks' => '1', 'block_countries' => 'kp', 'challenge_countries' => 'ru', 'challenge_empty_ua' => '1']);
+    $rules = SecurityManager::customRules($all);
+    assert_same(5, count($rules), 'every option on: still five rules');
+    $probes = array_column($rules, 'expression', 'ref')['managehost_probes'];
+    assert_same('[ManageHost] Block exploit probes and attack payloads', array_column($rules, 'description', 'ref')['managehost_probes']);
+    foreach (['union select', 'union all select', 'information_schema', 'sleep(', 'benchmark(', 'load_file(', 'into outfile', "' or '1'='1", '<script', 'javascript:', 'onerror=', '/etc/passwd', '${jndi:', 'base64_decode(', 'eval('] as $p) {
+        assert_true(str_contains($probes, '(lower(url_decode(http.request.uri)) contains "' . $p . '")'), $p);
+    }
+    assert_true(str_contains($probes, 'contains "/.env"'), 'probes still there');
+    assert_true(strlen($probes) < 4096, 'within Cloudflare\'s expression length limit: ' . strlen($probes));
+    $bare = (string) preg_replace('/"[^"]*"/', '""', $probes); // brackets inside the quoted patterns don't count
+    assert_same(substr_count($bare, '('), substr_count($bare, ')'), 'balanced parentheses');
+    assert_same(0, substr_count($bare, '"' . '"' . '"'), 'no quote breaks out of a string');
+
+    $attacksOnly = array_column(SecurityManager::customRules(SecurityManager::normalize(['block_attacks' => '1'])), 'expression', 'ref')['managehost_probes'];
+    assert_true(!str_contains($attacksOnly, '/.env') && str_contains($attacksOnly, 'union select'));
+    assert_same(['managehost_blocklist'], array_column(SecurityManager::customRules(SecurityManager::normalize([])), 'ref'), 'both off: no rule');
+    assert_true(SecurityManager::defaults()['block_attacks'] && SecurityManager::defaults('api')['block_attacks'], 'on by default, existing zones included');
+    assert_true(SecurityManager::settingsFor(['security' => json_encode(['block_probes' => true])])['block_attacks'], 'zones saved before this setting get it');
+});
+
 test('security: merge keeps customer rules, replaces ours and puts ours first', function () {
     $existing = [
         ['id' => 'c1', 'ref' => 'customer_allow_office', 'expression' => '(ip.src eq 198.51.100.7)', 'action' => 'skip', 'action_parameters' => ['ruleset' => 'current'], 'version' => '3', 'last_updated' => 'x'],

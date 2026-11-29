@@ -14,6 +14,8 @@ use ManageHost\Core\ValidationException;
  *
  *  - platform IP blocklist (account-level list fed by fail2ban and admins)
  *  - block probes for secrets and common exploit paths (.env, .git, phpunit…)
+ *    and requests carrying common attack payloads in the URL (SQL injection,
+ *    XSS, path traversal, Log4Shell, PHP code injection)
  *  - rate-limit login endpoints (wp-login.php, xmlrpc.php, …)
  *  - optional: challenge empty user agents, block/challenge countries
  *  - zone settings: security level, Browser Integrity Check, Bot Fight Mode
@@ -40,12 +42,23 @@ final class SecurityManager
         '/wp-config.php.', '/phpinfo.php', '/eval-stdin.php', '/vendor/phpunit/', '/server-status',
         '/.docker', '/config.json.bak', '/backup.sql', '/dump.sql', '/db.sql', '/.vscode/', '/cgi-bin/',
     ];
+    /**
+     * Attack payloads matched anywhere in the URL (path and query), after
+     * URL-decoding and lower-casing. Matched at the edge, so they never reach
+     * a server; the origin WAF catches the rest (request bodies, encodings).
+     */
+    public const ATTACK_PATTERNS = [
+        'union select', 'union all select', 'information_schema', 'sleep(', 'benchmark(', 'load_file(',
+        'into outfile', "' or '1'='1", '<script', 'javascript:', 'onerror=', '/etc/passwd', '${jndi:',
+        'base64_decode(', 'eval(',
+    ];
     public const LOGIN_PATHS = ['/wp-login.php', '/xmlrpc.php', '/administrator/index.php', '/user/login', '/admin/login', '/login'];
 
     private const DEFAULTS = [
         'profile' => 'website',
         'blocklist' => true,
         'block_probes' => true,
+        'block_attacks' => true,
         'login_rate_limit' => true,
         'login_requests' => 10,      // per 10 seconds per IP (Free plan period)
         'challenge_empty_ua' => false,
@@ -139,6 +152,7 @@ final class SecurityManager
                 'profile' => 'api',
                 'blocklist' => true,
                 'block_probes' => $bool('block_probes'),
+                'block_attacks' => $bool('block_attacks'),
                 'login_rate_limit' => false,
                 'login_requests' => $requests,
                 'challenge_empty_ua' => false,
@@ -158,6 +172,7 @@ final class SecurityManager
             'profile' => 'website',
             'blocklist' => true, // always on: it is how fail2ban bans reach the edge
             'block_probes' => $bool('block_probes'),
+            'block_attacks' => $bool('block_attacks'),
             'login_rate_limit' => $bool('login_rate_limit'),
             'login_requests' => $requests,
             'challenge_empty_ua' => $bool('challenge_empty_ua'),
@@ -179,11 +194,26 @@ final class SecurityManager
         if ($s['blocklist']) {
             $rules[] = self::rule('blocklist', 'Platform IP blocklist (fail2ban + admins)', '(ip.src in $' . self::LIST_NAME . ')', 'block');
         }
+        // Probes and attack payloads share one rule (both block), so a Free-plan zone,
+        // which allows five custom rules, still has room for every other option.
+        $parts = [];
         if ($s['block_probes']) {
             $parts = array_map(static fn ($p) => '(lower(http.request.uri.path) contains "' . $p . '")', self::PROBE_PATHS);
             $parts[] = '(ends_with(lower(http.request.uri.path), ".sql"))';
             $parts[] = '(ends_with(lower(http.request.uri.path), ".bak"))';
-            $rules[] = self::rule('probes', 'Block probes for secrets and exploit paths', implode(' or ', $parts), 'block');
+        }
+        if ($s['block_attacks'] ?? true) {
+            foreach (self::ATTACK_PATTERNS as $p) {
+                $parts[] = '(lower(url_decode(http.request.uri)) contains "' . $p . '")';
+            }
+        }
+        if ($parts !== []) {
+            $label = match (true) {
+                $s['block_probes'] && ($s['block_attacks'] ?? true) => 'Block exploit probes and attack payloads',
+                (bool) $s['block_probes'] => 'Block probes for secrets and exploit paths',
+                default => 'Block attack payloads in URLs',
+            };
+            $rules[] = self::rule('probes', $label, implode(' or ', $parts), 'block');
         }
         if ($s['block_countries']) {
             $rules[] = self::rule('geo_block', 'Blocked countries', '(ip.src.country in {"' . implode('" "', $s['block_countries']) . '"})', 'block');
