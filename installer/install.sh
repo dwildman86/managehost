@@ -31,7 +31,7 @@
 #   --s3-region REGION        "auto" for R2 (default: auto)
 #   --s3-bucket NAME          --s3-access-key KEY   --s3-secret-key SECRET
 #   --s3-prefix PREFIX        Key prefix inside the bucket (default: managehost)
-#   --backup-schedule SPEC    systemd OnCalendar (default: "*-*-* 03:30:00")
+#   --backup-schedule SPEC    time of the daily backup (default: "*-*-* 03:30:00"; the timer runs hourly for frequent backups)
 #   --backup-retention DAYS   Days to keep backups (default: 14)
 #
 # Joining a cluster as a node (dedicated or high-availability server):

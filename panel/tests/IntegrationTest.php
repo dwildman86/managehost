@@ -562,6 +562,30 @@ test('integration: encrypted S3 backup and restore of site files and databases',
     foreach (Itest::$db->all('SELECT storage_key FROM backups') as $row) {
         assert_true(in_array($row['storage_key'], $stored, true), "kept object {$row['storage_key']} still in S3");
     }
+
+    // Frequent backups: a databases-only backup restores the databases and leaves files alone.
+    Itest::$db->update('sites', ['backup_frequency' => 'frequent'], 'id = ?', [$site['id']]);
+    $dbOnly = $manager->backupSite((int) $site['id'], 'manual', 'database');
+    assert_same('database', Itest::$db->scalar('SELECT scope FROM backups WHERE id = ?', [$dbOnly]));
+    file_put_contents("{$home}/public/page.html", 'edited after');
+    $pdo->exec('DELETE FROM orders');
+    $manager->restoreSite($dbOnly);
+    assert_same('2', (string) $pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn(), 'databases restored');
+    assert_same('edited after', file_get_contents("{$home}/public/page.html"), 'files untouched by a databases-only restore');
+    file_put_contents("{$home}/public/page.html", 'original');
+
+    // The hourly run: an off-hour gives a databases-only backup, and running twice in an hour does nothing more.
+    $daily = \ManageHost\Backup\BackupManager::dailyHour();
+    for ($offHour = time(); (int) gmdate('G', $offHour) !== ($daily + 1) % 24; $offHour -= 3600) {
+    }
+    $before = (int) Itest::$db->scalar('SELECT COUNT(*) FROM backups');
+    $r = $manager->runScheduled($offHour);
+    assert_same(1, $r['ok'], json_encode($r));
+    assert_same('database', Itest::$db->scalar("SELECT scope FROM backups WHERE trigger_type = 'schedule' ORDER BY id DESC LIMIT 1"));
+    $r = $manager->runScheduled($offHour);
+    assert_same(0, $r['ok'], 'already done this hour');
+    assert_true((int) Itest::$db->scalar('SELECT COUNT(*) FROM backups') >= $before + 1);
+    Itest::$db->update('sites', ['backup_frequency' => 'daily'], 'id = ?', [$site['id']]);
 });
 
 test('integration: site.delete removes everything and archives files', function () {

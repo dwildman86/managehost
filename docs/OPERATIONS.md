@@ -67,17 +67,37 @@ Then add `'8.6'` to `php.versions` in the config. The first entry is the default
 
 ## Backups
 
-Off-site backups run daily (`systemctl list-timers managehost-backup.timer`):
+Off-site backups run from an hourly timer (`systemctl list-timers managehost-backup.timer`). Each site is backed up by its **primary server** only, so a site on a cluster or in an autoscaling pool is backed up once.
 
 ```bash
 mh backup test                 # check S3 credentials (uploads and deletes a probe object)
-mh backup run                  # what the timer runs: all sites + server + retention
-mh backup site example.com     # one site now
+mh backup run                  # what the timer runs: whatever is due this hour + retention
+mh backup site example.com     # one site now (full)
 mh backup server               # all databases + config now
 mh backup prune                # apply retention now
 ```
 
-Settings: `backups.*` in `/etc/managehost/config.php` (enabled, schedule, retention_days, prefix). The S3 credentials and `encryption_key` are in `/etc/managehost/secrets.php` (root only). After changing the schedule, update `OnCalendar` in `/etc/systemd/system/managehost-backup.timer` and run `systemctl daemon-reload`.
+### Schedules per site
+
+Set on the site's page, in the Backups card (admins only).
+
+| Frequency | What runs |
+| --- | --- |
+| **Daily** (default) | One full backup (files, shared storage, databases) at the daily hour |
+| **Frequent** | A full backup every 6 hours from the daily hour, plus a databases-only backup every other hour |
+
+| Retention | What is kept |
+| --- | --- |
+| **Standard** (default) | One backup per day for `retention_days` (14) |
+| **Extended** | Also one per week for 12 weeks and one per month for 12 months |
+
+On top of either: databases-only backups are kept for 48 hours; with frequent backups, every full backup is kept for 7 days; failed runs stay visible for 14 days; and the newest good full backup is never deleted. A databases-only backup restores only the databases and leaves the files as they are.
+
+The server backup (all databases + config) runs once a day, at the daily hour.
+
+Settings: `backups.*` in `/etc/managehost/config.php` (enabled, schedule, `daily_hour`, retention_days, prefix). The daily hour is `daily_hour` (UTC) if set, otherwise the hour in `schedule` (03:30 by default). The timer itself runs at 20 past every hour and doesn't need changing. The S3 credentials and `encryption_key` are in `/etc/managehost/secrets.php` (root only).
+
+Frequent backups and extended retention use more storage: roughly 4× the full backups for a site with frequent backups, and about 24 extra copies with extended retention. These are the paid add-ons in the customer pricing.
 
 **Keep the encryption key offline.** If the server is lost, the key is the only way to read the backups.
 

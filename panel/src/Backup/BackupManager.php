@@ -14,6 +14,7 @@ use ManageHost\Provisioning\System;
  * Off-site backups (runs as root: scheduled timer or worker job).
  *
  *   site backup   = public/ files + every database linked to the site
+ *                   (scope 'database': the databases only, for hourly backups)
  *   server backup = every database (incl. the panel's) + ManageHost/nginx/PHP-FPM/SSH config + Origin certs
  *
  * Each backup is a tar bundle with a manifest, encrypted with libsodium
@@ -42,8 +43,9 @@ final class BackupManager
 
     // ------------------------------------------------------------- backups
 
-    public function backupSite(int $siteId, string $trigger = 'manual'): int
+    public function backupSite(int $siteId, string $trigger = 'manual', string $scope = 'full'): int
     {
+        $scope = $scope === 'database' ? 'database' : 'full';
         $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]) ?? throw new ProvisioningException("Site {$siteId} not found");
         if (Validator::domain($site['domain']) !== $site['domain'] || !Validator::systemUser((string) $site['system_user'])) {
             throw new ProvisioningException('Site has invalid stored values');
@@ -53,20 +55,26 @@ final class BackupManager
             static fn ($d) => Validator::dbIdentifier($d['name']),
         ));
 
-        return $this->run('site', $site['domain'], $siteId, $trigger, function (string $stage) use ($site, $databases): array {
+        if ($scope === 'database' && $databases === []) {
+            throw new ProvisioningException("{$site['domain']} has no databases to back up");
+        }
+        return $this->run('site', $site['domain'], $siteId, $trigger, function (string $stage) use ($site, $databases, $scope): array {
             $home = Paths::siteHome($site['system_user']);
-            $this->system->run(['tar', '-czf', "{$stage}/files.tar.gz", '-C', $home, 'public']);
-            $hasShared = $this->archiveShared($site, "{$stage}/shared.tar.gz");
+            $hasShared = false;
+            if ($scope === 'full') {
+                $this->system->run(['tar', '-czf', "{$stage}/files.tar.gz", '-C', $home, 'public']);
+                $hasShared = $this->archiveShared($site, "{$stage}/shared.tar.gz");
+            }
             $names = [];
             foreach ($databases as $d) {
                 $this->dump($d['name'], "{$stage}/db-{$d['name']}.sql");
                 $names[] = $d['name'];
             }
             return [
-                'manifest' => ['site_id' => (int) $site['id'], 'domain' => $site['domain'], 'system_user' => $site['system_user'], 'php_version' => $site['php_version'], 'databases' => $names, 'shared' => $hasShared],
+                'manifest' => ['site_id' => (int) $site['id'], 'domain' => $site['domain'], 'system_user' => $site['system_user'], 'php_version' => $site['php_version'], 'databases' => $names, 'shared' => $hasShared, 'scope' => $scope],
                 'key' => "sites/{$site['domain']}/" . gmdate('Y'),
             ];
-        });
+        }, $scope);
     }
 
     public function backupServer(string $trigger = 'manual'): int
@@ -91,61 +99,190 @@ final class BackupManager
         });
     }
 
-    /**
-     * Back up every active site and the server, then apply retention.
-     * @return array{ok: int, failed: int}
-     */
-    public function runScheduled(): array
+    /** The UTC hour of the daily backup: backups.daily_hour, or the hour in backups.schedule (03:30 by default). */
+    public static function dailyHour(): int
     {
-        $ok = $failed = 0;
-        foreach ($this->db->all("SELECT id, domain FROM sites WHERE status IN ('active','suspended') ORDER BY id") as $site) {
+        if (Config::get('backups.daily_hour') !== null) {
+            return max(0, min(23, (int) Config::get('backups.daily_hour')));
+        }
+        return preg_match('/(\d{1,2}):\d{2}/', (string) Config::get('backups.schedule', '*-*-* 03:30:00'), $m) ? max(0, min(23, (int) $m[1])) : 3;
+    }
+
+    /**
+     * What a site is due for in this hour: 'full', 'database' or null.
+     * Every site: a full backup at the daily hour. Frequent backups: also a
+     * full backup every 6 hours from then, and the databases every other hour.
+     * @param array<string, mixed> $site
+     */
+    public static function dueFor(array $site, int $hour, int $dailyHour, bool $hasDatabases): ?string
+    {
+        if ($hour === $dailyHour) {
+            return 'full';
+        }
+        if (($site['backup_frequency'] ?? 'daily') !== 'frequent') {
+            return null;
+        }
+        if ((($hour - $dailyHour) % 6 + 6) % 6 === 0) {
+            return 'full';
+        }
+        return $hasDatabases ? 'database' : null;
+    }
+
+    /**
+     * The hourly run: back up what each site on THIS server is due for (only
+     * where this server is the site's primary, so a site on several servers
+     * is backed up once), the server itself at the daily hour, then apply
+     * retention. Safe to run twice in an hour: what has run is skipped.
+     * @return array{ok: int, failed: int, skipped: int}
+     */
+    public function runScheduled(?int $now = null): array
+    {
+        $now ??= time();
+        $hour = (int) gmdate('G', $now);
+        $daily = self::dailyHour();
+        $hourStart = gmdate('Y-m-d H:00:00', $now);
+        $local = \ManageHost\Services\Placements::localServerId();
+        $placements = new \ManageHost\Services\Placements($this->db);
+        $ok = $failed = $skipped = 0;
+        foreach ($this->db->all("SELECT * FROM sites WHERE status IN ('active','suspended') ORDER BY id") as $site) {
+            if ($placements->primaryServerId((int) $site['id']) !== $local) {
+                continue;
+            }
+            $hasDb = (bool) $this->db->scalar("SELECT 1 FROM `databases` WHERE site_id = ? AND status = 'active' LIMIT 1", [$site['id']]);
+            $scope = self::dueFor($site, $hour, $daily, $hasDb);
+            if ($scope === null) {
+                continue;
+            }
+            if ($this->db->scalar("SELECT 1 FROM backups WHERE kind = 'site' AND site_id = ? AND scope = ? AND trigger_type = 'schedule' AND started_at >= ? LIMIT 1", [$site['id'], $scope, $hourStart])) {
+                $skipped++;
+                continue;
+            }
             try {
-                $this->backupSite((int) $site['id'], 'schedule');
+                $this->backupSite((int) $site['id'], 'schedule', $scope);
                 $ok++;
             } catch (\Throwable $e) {
                 $failed++;
-                $this->system->log("backup of {$site['domain']} failed: {$e->getMessage()}");
+                $this->system->log("backup of {$site['domain']} ({$scope}) failed: {$e->getMessage()}");
             }
         }
-        try {
-            $this->backupServer('schedule');
-            $ok++;
-        } catch (\Throwable $e) {
-            $failed++;
-            $this->system->log("server backup failed: {$e->getMessage()}");
+        if ($hour === $daily && !$this->db->scalar("SELECT 1 FROM backups WHERE kind = 'server' AND server_id = ? AND trigger_type = 'schedule' AND started_at >= ? LIMIT 1", [$local, $hourStart])) {
+            try {
+                $this->backupServer('schedule');
+                $ok++;
+            } catch (\Throwable $e) {
+                $failed++;
+                $this->system->log("server backup failed: {$e->getMessage()}");
+            }
         }
-        $this->prune((int) Config::get('backups.retention_days', 14));
-        return ['ok' => $ok, 'failed' => $failed];
+        $this->prune(null, $now);
+        return ['ok' => $ok, 'failed' => $failed, 'skipped' => $skipped];
     }
 
-    /** Delete backups older than the retention window, always keeping the newest good one per target. */
-    public function prune(int $days): int
+    /**
+     * Retention, per site and for the server:
+     *  - database-only backups: 48 hours;
+     *  - with frequent backups, every full backup for 7 days;
+     *  - one full backup per day for backups.retention_days (14);
+     *  - extended retention: also one per week for 12 weeks and one per month for 12 months;
+     *  - failed attempts: 14 days; the newest good full backup is always kept.
+     * $days overrides the daily window (the `mh backup prune` command).
+     */
+    public function prune(?int $days = null, ?int $now = null): int
     {
+        $now ??= time();
+        $days ??= (int) Config::get('backups.retention_days', 14);
         if ($days < 1) {
             return 0;
         }
+        $sites = [];
+        foreach ($this->db->all('SELECT id, backup_frequency, backup_retention FROM sites') as $s) {
+            $sites[(int) $s['id']] = $s;
+        }
+        $groups = [];
+        foreach ($this->db->all("SELECT id, kind, scope, label, site_id, status, storage_key, started_at FROM backups WHERE status IN ('done','failed') ORDER BY started_at DESC, id DESC") as $b) {
+            $groups[$b['kind'] . '|' . $b['label']][] = $b;
+        }
         $removed = 0;
-        $old = $this->db->all(
-            "SELECT b.* FROM backups b
-              WHERE b.started_at < (UTC_TIMESTAMP() - INTERVAL ? DAY)
-                AND b.id <> (SELECT MAX(b2.id) FROM backups b2 WHERE b2.kind = b.kind AND b2.label = b.label AND b2.status = 'done')",
-            [$days],
-        );
-        foreach ($old as $b) {
-            try {
-                if ($b['storage_key']) {
-                    $this->s3->delete($b['storage_key']);
+        foreach ($groups as $rows) {
+            $site = $rows[0]['site_id'] !== null ? ($sites[(int) $rows[0]['site_id']] ?? []) : [];
+            $policy = [
+                'days' => $days,
+                'frequent' => ($site['backup_frequency'] ?? 'daily') === 'frequent',
+                'extended' => ($site['backup_retention'] ?? 'standard') === 'extended',
+            ];
+            $keep = array_flip(self::keep($rows, $policy, $now));
+            foreach ($rows as $b) {
+                if (isset($keep[(int) $b['id']])) {
+                    continue;
                 }
-                $this->db->query('DELETE FROM backups WHERE id = ?', [$b['id']]);
-                $removed++;
-            } catch (\Throwable $e) {
-                $this->system->log("could not prune backup #{$b['id']}: {$e->getMessage()}");
+                try {
+                    if ($b['storage_key']) {
+                        $this->s3->delete($b['storage_key']);
+                    }
+                    $this->db->query('DELETE FROM backups WHERE id = ?', [$b['id']]);
+                    $removed++;
+                } catch (\Throwable $e) {
+                    $this->system->log("could not prune backup #{$b['id']}: {$e->getMessage()}");
+                }
             }
         }
         if ($removed) {
-            $this->system->log("pruned {$removed} backup(s) older than {$days} days");
+            $this->system->log("pruned {$removed} backup(s)");
         }
         return $removed;
+    }
+
+    /**
+     * Which backups of one target to keep (pure; unit-tested).
+     * @param list<array<string, mixed>> $rows newest first: id, scope, status, started_at
+     * @param array{days: int, frequent: bool, extended: bool} $policy
+     * @return list<int>
+     */
+    public static function keep(array $rows, array $policy, int $now): array
+    {
+        $keep = [];
+        $seenDay = $seenWeek = $seenMonth = [];
+        $newestGood = null;
+        // Walk oldest first, so "one per day/week/month" keeps the first of each.
+        foreach (array_reverse($rows) as $b) {
+            $id = (int) $b['id'];
+            $age = $now - (int) strtotime($b['started_at'] . ' UTC');
+            if ($b['status'] === 'failed') {
+                if ($age <= 14 * 86400) {
+                    $keep[$id] = true;
+                }
+                continue;
+            }
+            if (($b['scope'] ?? 'full') === 'database') {
+                if ($age <= 48 * 3600) {
+                    $keep[$id] = true;
+                }
+                continue;
+            }
+            $newestGood = $id;
+            $t = (int) strtotime($b['started_at'] . ' UTC');
+            if ($policy['frequent'] && $age <= 7 * 86400) {
+                $keep[$id] = true;
+            }
+            $day = gmdate('Y-m-d', $t);
+            if ($age <= $policy['days'] * 86400 && !isset($seenDay[$day])) {
+                $seenDay[$day] = $keep[$id] = true;
+            }
+            if ($policy['extended']) {
+                $week = gmdate('o-W', $t);
+                if ($age <= 12 * 7 * 86400 && !isset($seenWeek[$week])) {
+                    $seenWeek[$week] = $keep[$id] = true;
+                }
+                $month = gmdate('Y-m', $t);
+                if ($age <= 366 * 86400 && !isset($seenMonth[$month])) {
+                    $seenMonth[$month] = $keep[$id] = true;
+                }
+            }
+        }
+        if ($newestGood !== null) {
+            $keep[$newestGood] = true;
+        }
+        return array_map('intval', array_keys($keep));
     }
 
     // ------------------------------------------------------------- restore
@@ -171,8 +308,9 @@ final class BackupManager
                 throw new ProvisioningException('Backup manifest does not match this site');
             }
 
-            // Files: extract beside the live docroot, then swap.
+            // Files: extract beside the live docroot, then swap (a database-only backup has none).
             $home = Paths::siteHome($site['system_user']);
+            if (($manifest['scope'] ?? 'full') === 'full') {
             $this->system->ensureDir("{$stage}/files", 0700, 'root', 'root');
             $this->system->run(['tar', '-xzf', "{$stage}/bundle/files.tar.gz", '-C', "{$stage}/files", '--no-same-owner']);
             if (!is_dir("{$stage}/files/public")) {
@@ -190,6 +328,7 @@ final class BackupManager
             $this->system->log('files restored to public/');
             if (is_file("{$stage}/bundle/shared.tar.gz")) {
                 $this->restoreShared($site, "{$stage}/bundle/shared.tar.gz");
+            }
             }
 
             // Databases: only ones that still exist and belong to the site's owner.
@@ -213,10 +352,11 @@ final class BackupManager
     // ------------------------------------------------------------- internals
 
     /** @param callable(string): array{manifest: array<string, mixed>, key: string} $collect */
-    private function run(string $kind, string $label, ?int $siteId, string $trigger, callable $collect): int
+    private function run(string $kind, string $label, ?int $siteId, string $trigger, callable $collect, string $scope = 'full'): int
     {
         $id = $this->db->insert('backups', [
             'site_id' => $siteId,
+            'scope' => $scope,
             'server_id' => \ManageHost\Services\Placements::localServerId(),
             'kind' => $kind,
             'label' => $label,

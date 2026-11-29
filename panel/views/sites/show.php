@@ -226,18 +226,30 @@ $isAdmin = $user['role'] === 'admin';
     <p class="muted">Off-site backups are not configured on this server.</p>
   <?php elseif (!$backups): ?>
     <p class="muted">No backups yet. Files and linked databases are backed up daily, encrypted, to S3.</p>
-  <?php else: ?>
+  <?php endif; ?>
+  <?php if ($backupsEnabled): ?>
+    <p class="small muted">Schedule: <?= ($site['backup_frequency'] ?? 'daily') === 'frequent' ? '<strong>frequent</strong> – databases every hour (kept 48 hours), files and databases every 6 hours (kept 7 days)' : 'daily' ?>; <?= ($site['backup_retention'] ?? 'standard') === 'extended' ? '<strong>extended retention</strong> – 14 daily, 12 weekly and 12 monthly copies' : 'daily copies kept ' . (int) config('backups.retention_days', 14) . ' days' ?>.</p>
+    <?php if ($user['role'] === 'admin'): ?>
+      <form method="post" action="/sites/<?= (int) $site['id'] ?>/backup-schedule" class="inline-form small">
+        <?= csrf_field() ?>
+        <select name="backup_frequency"><option value="daily" <?= ($site['backup_frequency'] ?? 'daily') === 'daily' ? 'selected' : '' ?>>Daily</option><option value="frequent" <?= ($site['backup_frequency'] ?? '') === 'frequent' ? 'selected' : '' ?>>Frequent</option></select>
+        <select name="backup_retention"><option value="standard" <?= ($site['backup_retention'] ?? 'standard') === 'standard' ? 'selected' : '' ?>>Standard retention</option><option value="extended" <?= ($site['backup_retention'] ?? '') === 'extended' ? 'selected' : '' ?>>Extended retention</option></select>
+        <button class="btn btn-sm">Save</button>
+      </form>
+    <?php endif; ?>
+  <?php endif; ?>
+  <?php if ($backupsEnabled && $backups): ?>
     <div class="table-wrap"><table class="table">
       <thead><tr><th>Started</th><th>Type</th><th>Size</th><th>Status</th><th></th></tr></thead>
       <tbody>
       <?php foreach ($backups as $b): ?>
         <tr>
           <td title="<?= e($b['started_at']) ?> UTC"><?= e(date('M j, H:i', strtotime($b['started_at']))) ?> <small class="muted"><?= e(time_ago($b['started_at'])) ?></small></td>
-          <td><span class="chip"><?= e($b['trigger_type']) ?></span><?= $b['encrypted'] ? ' <span class="chip chip-ok">' . icon('lock', 12) . ' encrypted</span>' : '' ?></td>
+          <td><span class="chip"><?= e($b['trigger_type']) ?></span><?= ($b['scope'] ?? 'full') === 'database' ? ' <span class="chip">databases only</span>' : '' ?><?= $b['encrypted'] ? ' <span class="chip chip-ok">' . icon('lock', 12) . ' encrypted</span>' : '' ?></td>
           <td class="muted"><?= $b['size_bytes'] ? format_bytes((int) $b['size_bytes']) : '—' ?></td>
           <td><?= status_badge($b['status']) ?></td>
           <td class="right"><?php if ($b['status'] === 'done'): ?>
-            <form method="post" action="/backups/<?= (int) $b['id'] ?>/restore" data-confirm="Restore this backup? Current files in /public and the linked databases will be replaced."><?= csrf_field() ?><button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>>Restore</button></form>
+            <form method="post" action="/backups/<?= (int) $b['id'] ?>/restore" data-confirm="<?= ($b['scope'] ?? 'full') === 'database' ? 'Restore the linked databases from this backup? Their current contents will be replaced.' : 'Restore this backup? Current files in /public and the linked databases will be replaced.' ?>"><?= csrf_field() ?><button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>>Restore</button></form>
           <?php endif; ?></td>
         </tr>
       <?php endforeach; ?>

@@ -38,6 +38,17 @@ final class BackupController extends Controller
         return $this->redirect("/sites/{$site['id']}#backups", 'Backup started. It appears below when it finishes.');
     }
 
+    /** Daily or frequent backups, standard or extended retention (also switched by the billing add-ons). */
+    public function schedule(Request $request): Response
+    {
+        $site = \ManageHost\Core\Access::site((int) $request->param('id'));
+        $frequency = $request->string('backup_frequency') === 'frequent' ? 'frequent' : 'daily';
+        $retention = $request->string('backup_retention') === 'extended' ? 'extended' : 'standard';
+        $this->db()->update('sites', ['backup_frequency' => $frequency, 'backup_retention' => $retention], 'id = ?', [$site['id']]);
+        \ManageHost\Core\Auth::audit('site.backup_schedule', "{$site['domain']} {$frequency} {$retention}");
+        return $this->redirect("/sites/{$site['id']}#backups", 'Backup schedule saved.');
+    }
+
     public function restore(Request $request): Response
     {
         $this->requireEnabled();

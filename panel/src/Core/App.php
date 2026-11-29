@@ -48,6 +48,7 @@ final class App
         $r->post('/databases/{id}/delete', [Controllers\DatabaseController::class, 'destroy']);
 
         $r->post('/sites/{id}/backups', [Controllers\BackupController::class, 'backupSite']);
+        $r->post('/sites/{id}/backup-schedule', [Controllers\BackupController::class, 'schedule'], $admin);
         $r->post('/backups/{id}/restore', [Controllers\BackupController::class, 'restore']);
         $r->get('/backups', [Controllers\BackupController::class, 'index'], $admin);
         $r->post('/backups/server', [Controllers\BackupController::class, 'backupServer'], $admin);
