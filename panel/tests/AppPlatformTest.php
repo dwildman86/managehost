@@ -144,3 +144,35 @@ test('db proxy: one local endpoint per cluster, connections cut when a primary g
     assert_same(0, $code, implode("\n", $out));
     unlink('/tmp/mh-dbproxy-test.cfg');
 });
+
+test('autoscaling: scale out when busy, never past the maximum, scale in only servers it added once quiet, with a cooldown', function () {
+    $now = 1_800_000_000;
+    $site = ['autoscale_min' => 1, 'autoscale_max' => 3, 'autoscale_rpm' => 600, 'autoscale_cpu' => 150, 'autoscale_p95_ms' => 0, 'autoscale_cooldown' => 300, 'autoscaled_at' => null];
+    $load = static fn (float $rpm, float $cpu, int $p95 = 100, int $minutes = 3) => ['rpm' => $rpm, 'cpu' => $cpu, 'p95' => $p95, 'minutes' => $minutes];
+    $d = \ManageHost\Provisioning\Autoscaler::decide(...);
+    $quiet15 = $load(50, 10, 100, 15);
+    assert_same('out', $d($site, 1, 0, $load(900, 40), $quiet15, $now)['action'], 'requests');
+    assert_same('out', $d($site, 1, 0, $load(100, 220), $quiet15, $now)['action'], 'CPU');
+    assert_same('none', $d($site, 1, 0, $load(100, 40), $quiet15, $now)['action']);
+    assert_same('out', $d(['autoscale_p95_ms' => 500] + $site, 1, 0, $load(100, 40, 900), $quiet15, $now)['action'], 'p95 when set');
+    assert_same('none', $d($site, 1, 0, $load(900, 40, 100, 1), $quiet15, $now)['action'], 'needs a sustained window');
+    assert_same('none', $d($site, 3, 2, $load(900, 40), $quiet15, $now)['action'], 'at the maximum');
+    assert_true(str_contains($d($site, 3, 2, $load(900, 40), $quiet15, $now)['reason'], 'maximum'));
+    assert_same('none', $d(['autoscaled_at' => gmdate('Y-m-d H:i:s', $now - 100)] + $site, 1, 0, $load(900, 40), $quiet15, $now)['action'], 'cooldown');
+    assert_same('out', $d(['autoscale_min' => 2] + $site, 1, 0, $load(10, 5), $quiet15, $now)['action'], 'below the minimum');
+
+    assert_same('in', $d($site, 2, 1, $load(50, 10), $load(120, 30, 100, 15), $now)['action'], '2 → 1 would be 240/min, under half of 600');
+    assert_same('none', $d($site, 2, 1, $load(50, 10), $load(200, 30, 100, 15), $now)['action'], '2 → 1 would be 400/min: over half, keep both');
+    assert_same('none', $d($site, 2, 1, $load(50, 10), $load(120, 30, 100, 5), $now)['action'], 'needs the long window');
+    assert_same('none', $d($site, 2, 1, $load(50, 10), $load(120, 80, 100, 15), $now)['action'], 'CPU would be 160% on one server');
+    assert_same('none', $d($site, 2, 0, $load(50, 10), $quiet15, $now)['action'], 'never removes servers it didn\'t add');
+    assert_same('none', $d(['autoscale_min' => 2] + $site, 2, 1, $load(50, 10), $quiet15, $now)['action'], 'never below the minimum');
+});
+
+test('autoscaling: picks the least-loaded pool server with headroom', function () {
+    $s = static fn (int $id, float $load, int $cpus, int $memUsed, int $sites = 0, float $disk = 10) => ['id' => $id, 'load1' => $load, 'cpu_count' => $cpus, 'mem_used_mb' => $memUsed, 'mem_total_mb' => 8000, 'disk_used_gb' => $disk, 'disk_total_gb' => 100, 'sites' => $sites];
+    $choose = \ManageHost\Provisioning\Autoscaler::choose(...);
+    assert_same(3, $choose([$s(2, 2.0, 4, 2000), $s(3, 0.4, 4, 2000), $s(4, 0.1, 4, 7500)], []), 'server 4 is out of memory');
+    assert_same(2, $choose([$s(2, 2.0, 4, 2000), $s(3, 0.4, 4, 2000)], [3]), 'already serving the site');
+    assert_same(null, $choose([$s(2, 3.6, 4, 2000), $s(3, 0.1, 4, 2000, 0, 95)], []), 'no headroom anywhere');
+});

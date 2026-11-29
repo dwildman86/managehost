@@ -16,7 +16,7 @@ final class JobController extends Controller
         return $this->view('jobs/index', [
             'title' => 'Activity',
             'jobs' => $this->db()->all(
-                "SELECT j.*, s.domain FROM jobs j LEFT JOIN sites s ON s.id = j.site_id WHERE j.type <> 'site.log_tail' AND {$where} ORDER BY j.id DESC LIMIT 100",
+                "SELECT j.*, s.domain FROM jobs j LEFT JOIN sites s ON s.id = j.site_id WHERE j.type NOT IN ('site.log_tail', 'autoscale.evaluate') AND {$where} ORDER BY j.id DESC LIMIT 100",
                 $params,
             ),
         ]);

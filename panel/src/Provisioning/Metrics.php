@@ -199,6 +199,7 @@ final class Metrics
     {
         $db->query('DELETE FROM site_metrics WHERE minute < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 50000', [$days]);
         $db->query('DELETE FROM server_metrics WHERE minute < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 50000', [$days]);
-        $db->query("DELETE FROM jobs WHERE type = 'site.log_tail' AND created_at < UTC_TIMESTAMP() - INTERVAL 1 HOUR");
+        $db->query("DELETE FROM jobs WHERE type IN ('site.log_tail', 'autoscale.evaluate') AND status IN ('done','failed') AND created_at < UTC_TIMESTAMP() - INTERVAL 1 HOUR");
+        $db->query('DELETE FROM autoscale_events WHERE created_at < UTC_TIMESTAMP() - INTERVAL 90 DAY');
     }
 }

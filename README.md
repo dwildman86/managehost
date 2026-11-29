@@ -34,6 +34,7 @@ A fully managed PHP web hosting platform: a modern control panel, built in plain
 | Logs & metrics | Customers see their own logs (web, PHP, workers, scheduler) and per-minute metrics: traffic, errors, response times, CPU, memory, disk |
 | Servers & HA | Dedicated servers per customer and sites served from several servers behind Cloudflare Load Balancing or DNS. Nodes hold no Cloudflare credentials and reach the database through row-filtered views over TLS. See [docs/CLUSTER.md](docs/CLUSTER.md) |
 | Database HA | Primary + standby MySQL clusters: clone-seeded GTID replication over TLS, lossless switchover, automatic failover with lease fencing and automatic rejoin, and a local endpoint on every server so apps never change `DB_HOST`. See [docs/DATABASE-HA.md](docs/DATABASE-HA.md) |
+| Autoscaling | Busy sites grow onto shared pool servers (requests, CPU or response-time thresholds) and shrink back when quiet; each new server is fully deployed before it takes traffic. See [docs/AUTOSCALING.md](docs/AUTOSCALING.md) and the file storage recommendations in [docs/STORAGE.md](docs/STORAGE.md) |
 | Patch management | Update checks, security or full patching in a weekly window per server, automatic reboots, rolling patches that move traffic away from a server first |
 | Ops | Activity log with live job output, a server health dashboard, weekly refresh of Cloudflare IP ranges, a firewall that lets only Cloudflare reach 80/443 |
 

@@ -118,6 +118,7 @@ final class App
         $r->post('/servers/{id}/patch', [Controllers\ServerController::class, 'patch'], $admin);
         $r->post('/servers/{id}/approve', [Controllers\ServerController::class, 'approve'], $admin);
         $r->post('/sites/{id}/servers', [Controllers\ServerController::class, 'addToSite'], $admin);
+        $r->post('/sites/{id}/autoscale', [Controllers\ServerController::class, 'autoscale'], $admin);
         $r->post('/sites/{id}/servers/{server}/remove', [Controllers\ServerController::class, 'removeFromSite'], $admin);
 
         $r->get('/settings', [Controllers\SettingsController::class, 'show'], $admin);

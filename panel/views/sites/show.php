@@ -1,4 +1,4 @@
-<?php /** @var array $placements @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
+<?php /** @var array $autoscaleEvents @var int $poolServers @var array $placements @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
 $isAdmin = $user['role'] === 'admin';
 ?>
 <section class="site-head card">
@@ -158,7 +158,7 @@ $isAdmin = $user['role'] === 'admin';
   <ul class="list">
     <?php foreach ($placements as $i => $p): ?>
       <li class="list-row"><span class="grow"><?= $isAdmin ? '<a class="link" href="/servers/' . (int) $p['server_id'] . '">' . e($p['server_name']) . '</a>' : e($p['server_name']) ?>
-        <small class="muted"><?= $i === 0 ? 'first server: databases, Redis, scheduler' : 'web and workers' ?><?= $p['release_id'] ? ' · release ' . e($p['release_id']) : '' ?></small></span>
+        <small class="muted"><?= $i === 0 ? 'first server: databases' : ((int) ($p['autoscaled'] ?? 0) ? 'added by autoscaling' : 'web and workers') ?><?= $p['release_id'] ? ' · release ' . e($p['release_id']) : '' ?></small></span>
         <?php if ($p['status'] === 'removing'): ?><?= status_badge('deleting', 'Removing') ?>
         <?php elseif (!(int) $p['in_rotation']): ?><?= status_badge('pending', $p['rotation_hold'] === 'joining' ? 'Joining' : ($p['rotation_hold'] === 'patching' ? 'Patching' : 'Out of rotation')) ?>
         <?php else: ?><?= status_badge($p['status']) ?><?php endif; ?>
@@ -181,6 +181,36 @@ $isAdmin = $user['role'] === 'admin';
       </form>
       <p class="hint">The site is installed and deployed on the new server before it receives traffic. With several servers, connect to databases with <code>DB_HOST</code> set to the first server's private address.</p>
     <?php endif; ?>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
+
+<?php if ($isAdmin): $warn = \ManageHost\Services\AutoscaleService::storageWarnings($site); ?>
+<section class="card" id="autoscaling">
+  <header class="card-head"><h3><?= icon('zap') ?> Autoscaling</h3><?= (int) $site['autoscale_enabled'] ? status_badge('active', 'On · ' . (int) $site['autoscale_min'] . '–' . (int) $site['autoscale_max'] . ' servers') : status_badge('off', 'Off') ?></header>
+  <?php if ((int) $site['autoscale_enabled'] && $site['autoscale_status']): ?><p class="muted"><?= e($site['autoscale_status']) ?></p><?php endif; ?>
+  <?php if ($warn): ?>
+    <div class="alert alert-warning"><strong>Files written at runtime aren't shared between servers.</strong> <?= e(implode(', ', $warn)) ?> <?= count($warn) === 1 ? 'is' : 'are' ?> kept separately on each server, so an upload saved on one server won't exist on the others. Store uploads in object storage (S3/R2) before relying on autoscaling – see docs/STORAGE.md.</div>
+  <?php endif; ?>
+  <form method="post" action="/sites/<?= (int) $site['id'] ?>/autoscale" class="stack">
+    <?= csrf_field() ?>
+    <label class="check"><input type="checkbox" name="autoscale_enabled" value="1" <?= (int) $site['autoscale_enabled'] ? 'checked' : '' ?>> <span>Add servers from the pool when the site is busy, remove them when it's quiet</span></label>
+    <?= field_error($errors, 'autoscale_enabled') ?>
+    <div class="grid-3 tight" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+      <label class="field"><span>Minimum servers</span><input type="number" name="autoscale_min" min="1" max="10" value="<?= (int) $site['autoscale_min'] ?>"><?= field_error($errors, 'autoscale_min') ?></label>
+      <label class="field"><span>Maximum servers</span><input type="number" name="autoscale_max" min="1" max="20" value="<?= (int) $site['autoscale_max'] ?>"><?= field_error($errors, 'autoscale_max') ?></label>
+      <label class="field"><span>Requests/min per server</span><input type="number" name="autoscale_rpm" min="10" value="<?= (int) $site['autoscale_rpm'] ?>"><?= field_error($errors, 'autoscale_rpm') ?></label>
+      <label class="field"><span>CPU % per server</span><input type="number" name="autoscale_cpu" min="10" max="3200" value="<?= (int) $site['autoscale_cpu'] ?>"><?= field_error($errors, 'autoscale_cpu') ?></label>
+      <label class="field"><span>p95 ms (0 = off)</span><input type="number" name="autoscale_p95_ms" min="0" value="<?= (int) $site['autoscale_p95_ms'] ?>"><?= field_error($errors, 'autoscale_p95_ms') ?></label>
+      <label class="field"><span>Cooldown (s)</span><input type="number" name="autoscale_cooldown" min="60" max="3600" value="<?= (int) $site['autoscale_cooldown'] ?>"><?= field_error($errors, 'autoscale_cooldown') ?></label>
+    </div>
+    <p class="hint">Adds a server when the 3-minute average per server is over any threshold; removes servers it added when 15 minutes would stay under half of them. A new server takes traffic only once the live release is deployed on it (usually 1–3 minutes). <?= $poolServers ? $poolServers . ' pool server(s) available.' : 'No servers are in the pool yet – tick “In the autoscaling pool” on a server’s page.' ?></p>
+    <div><button class="btn btn-sm">Save</button></div>
+  </form>
+  <?php if ($autoscaleEvents): ?>
+    <ul class="list mt"><?php foreach ($autoscaleEvents as $ev): ?>
+      <li class="list-row"><span class="grow"><strong><?= ['scale_out' => 'Scaled out', 'scale_in' => 'Scaled in', 'blocked' => 'Could not scale'][$ev['action']] ?></strong><?= $ev['server_name'] ? ' · ' . e($ev['server_name']) : '' ?> · <?= (int) $ev['servers'] ?> server(s)<small class="muted"><?= e($ev['reason']) ?> · <?= e(time_ago($ev['created_at'])) ?></small></span></li>
+    <?php endforeach; ?></ul>
   <?php endif; ?>
 </section>
 <?php endif; ?>

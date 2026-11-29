@@ -1574,3 +1574,63 @@ test('integration: Redis replicates to every server, moves without loss and fail
     assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM site_env WHERE site_id = ? AND name LIKE 'REDIS%'", [$siteId]));
     assert_same('', (string) $db->scalar("SELECT GROUP_CONCAT(id, ':', RIGHT(log, 200)) FROM jobs WHERE type IN ('site.app_services', 'server.dbproxy') AND status = 'failed'"), 'no service or endpoint job failed anywhere');
 });
+
+test('integration: a busy site scales out onto the least-loaded pool server, then back in when quiet', function () {
+    $db = Itest::$db;
+    [, $w2] = itest_agent_for(2, 2);
+    [, $w3] = itest_agent_for(3, 3);
+    $agents = [2 => [2, $w2], 3 => [3, $w3]];
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $siteId = (int) $site['id'];
+    assert_same([1], (new \ManageHost\Services\Placements($db))->serverIds($siteId));
+    $autoscale = new \ManageHost\Services\AutoscaleService($db);
+    $settings = ['autoscale_enabled' => '1', 'autoscale_min' => '1', 'autoscale_max' => '2', 'autoscale_rpm' => '100', 'autoscale_cpu' => '1000', 'autoscale_p95_ms' => '0', 'autoscale_cooldown' => '60'];
+    $db->query('UPDATE servers SET autoscale_pool = 0');
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $autoscale->configure($site, $settings), 'needs pool servers');
+
+    $fresh = gmdate('Y-m-d H:i:s');
+    $db->update('servers', ['autoscale_pool' => 1, 'status' => 'active', 'last_seen_at' => $fresh, 'load1' => 2.0, 'cpu_count' => 4, 'mem_used_mb' => 1000, 'mem_total_mb' => 8000, 'disk_used_gb' => 10, 'disk_total_gb' => 100], 'id = 2');
+    $db->update('servers', ['autoscale_pool' => 1, 'status' => 'active', 'last_seen_at' => $fresh, 'load1' => 0.2, 'cpu_count' => 4, 'mem_used_mb' => 1000, 'mem_total_mb' => 8000, 'disk_used_gb' => 10, 'disk_total_gb' => 100], 'id = 3');
+    $autoscale->configure($site, $settings);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+    assert_same(['storage', 'public/uploads'], \ManageHost\Services\AutoscaleService::storageWarnings($site), 'uploads kept per server are flagged');
+
+    // Busy: 500 requests a minute on one server, threshold 100.
+    $now = time();
+    $db->query('DELETE FROM site_metrics WHERE site_id = ?', [$siteId]);
+    foreach ([3, 2, 1] as $ago) {
+        $db->insert('site_metrics', ['site_id' => $siteId, 'server_id' => 1, 'minute' => gmdate('Y-m-d H:i:00', $now - $ago * 60), 'requests' => 500, 's2xx' => 500, 'cpu_pct' => 40, 'p95_ms' => 80]);
+    }
+    $scaler = new \ManageHost\Provisioning\Autoscaler($db, Itest::$queue, new TestSystem(), Itest::$cf->client());
+    $scaler->run($now);
+    $placement = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+    assert_true($placement !== null && (int) $placement['autoscaled'] === 1, 'least-loaded pool server added');
+    assert_same(['scale_out', 3, 2], array_values(array_map(fn ($v) => is_numeric($v) ? (int) $v : $v, array_intersect_key($db->first('SELECT action, server_id, servers FROM autoscale_events WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$siteId]), array_flip(['action', 'server_id', 'servers'])))));
+    $scaler->run($now);
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM autoscale_events WHERE site_id = ? AND action = 'scale_out'", [$siteId]), 'one change at a time');
+    $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s')], 'id IN (2, 3)');
+    itest_ha_work($agents);
+    $placement = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+    assert_same(['active', 1, $site['current_release']], [$placement['status'], (int) $placement['in_rotation'], $placement['release_id']], 'deployed before taking traffic');
+
+    // Still busy, but at the maximum.
+    $db->update('sites', ['autoscaled_at' => gmdate('Y-m-d H:i:s', $now - 600)], 'id = ?', [$siteId]);
+    $scaler->run($now);
+    assert_true(str_contains((string) $db->scalar('SELECT autoscale_status FROM sites WHERE id = ?', [$siteId]), 'maximum'));
+
+    // Quiet for 15 minutes: the server it added is drained and removed.
+    $later = $now + 1800;
+    foreach (range(16, 1) as $ago) {
+        foreach ([1, 3] as $sid) {
+            $db->query('INSERT INTO site_metrics (site_id, server_id, minute, requests, cpu_pct) VALUES (?, ?, ?, 5, 2) ON DUPLICATE KEY UPDATE requests = 5, cpu_pct = 2', [$siteId, $sid, gmdate('Y-m-d H:i:00', $later - $ago * 60)]);
+        }
+    }
+    $scaler->run($later);
+    assert_same('scale_in', $db->scalar('SELECT action FROM autoscale_events WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$siteId]));
+    assert_same(['0', 'removing'], [(string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]), $db->scalar('SELECT status FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId])], 'drained first');
+    // (The delayed uninstall isn't run: server 3 shares this machine with server 1.)
+    $db->query("DELETE FROM jobs WHERE type = 'site.uninstall' AND server_id = 3 AND status = 'queued'");
+    $db->query('DELETE FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+    $db->update('sites', ['autoscale_enabled' => 0], 'id = ?', [$siteId]);
+});

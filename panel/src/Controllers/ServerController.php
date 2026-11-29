@@ -76,7 +76,7 @@ final class ServerController extends Controller
         if ($errors) {
             throw new ValidationException($errors);
         }
-        $this->db()->update('servers', ['auto_patch' => $mode, 'patch_day' => $day, 'patch_hour' => $hour, 'auto_reboot' => $request->bool('auto_reboot') ? 1 : 0, 'user_id' => $userId], 'id = ?', [$server['id']]);
+        $this->db()->update('servers', ['auto_patch' => $mode, 'patch_day' => $day, 'patch_hour' => $hour, 'auto_reboot' => $request->bool('auto_reboot') ? 1 : 0, 'user_id' => $userId, 'autoscale_pool' => $server['role'] === 'node' && $request->bool('autoscale_pool') ? 1 : 0], 'id = ?', [$server['id']]);
         Auth::audit('server.settings', "{$server['name']} patch={$mode} day={$day} hour={$hour}" . ($userId ? " dedicated={$userId}" : ''));
         return $this->redirect("/servers/{$server['id']}", 'Saved.');
     }
@@ -139,6 +139,14 @@ final class ServerController extends Controller
         $this->jobs()->dispatch('site.placement_add', ['site_id' => (int) $site['id'], 'server_id' => $serverId], Auth::id(), (int) $site['id']);
         Auth::audit('site.placement_add', "{$site['domain']} server={$serverId}");
         return $this->redirect("/sites/{$site['id']}#servers", 'Adding the server. It joins the rotation once the live release is deployed on it.');
+    }
+
+    public function autoscale(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        (new \ManageHost\Services\AutoscaleService($this->db()))->configure($site, $request->post);
+        Auth::audit('site.autoscale', "{$site['domain']} " . ($request->bool('autoscale_enabled') ? "on {$request->int('autoscale_min')}-{$request->int('autoscale_max')}" : 'off'));
+        return $this->redirect("/sites/{$site['id']}#autoscaling", $request->bool('autoscale_enabled') ? 'Autoscaling is on. The site is checked every minute.' : 'Autoscaling is off. Servers it added stay until you remove them.');
     }
 
     public function removeFromSite(Request $request): Response
