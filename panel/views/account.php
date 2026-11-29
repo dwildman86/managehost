@@ -45,6 +45,17 @@
   </section>
 </div>
 
+<?php if (($user['role'] ?? '') === 'admin'): ?>
+<section class="card" id="alerts">
+  <header class="card-head"><h3><?= icon('activity') ?> Platform alerts</h3><?= (int) ($user['alert_emails'] ?? 1) ? status_badge('active', 'Emailed to you') : status_badge('neutral', 'Off') ?></header>
+  <form method="post" action="/account/alerts" class="stack">
+    <?= csrf_field() ?>
+    <label class="check"><input type="checkbox" name="alert_emails" value="1" <?= (int) ($user['alert_emails'] ?? 1) ? 'checked' : '' ?>> <span>Email me when a server goes offline, a backup or job fails, a database fails over, and other problems (to <?= e($user['email']) ?>)</span></label>
+    <div><button class="btn btn-sm">Save</button></div>
+  </form>
+  <p class="hint">Everything also shows on the <a class="link" href="/alerts">Alerts</a> page.</p>
+</section>
+<?php endif; ?>
 <section class="card" id="passkeys">
   <header class="card-head"><h3><?= icon('key') ?> Passkeys</h3><span class="muted small"><?= count($passkeys) ?> / <?= \ManageHost\Controllers\PasskeyController::MAX_PER_USER ?></span></header>
   <p class="muted">Sign in with Face ID, Touch ID, Windows Hello, your phone or a security key. No password or code needed. Passkeys can't be phished: they only work on this panel's address.</p>

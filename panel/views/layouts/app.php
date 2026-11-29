@@ -10,6 +10,7 @@ $nav = [
 ];
 $adminNav = [
     ['/servers', 'Servers', 'server'],
+    ['/alerts', 'Alerts', 'activity'],
     ['/db-clusters', 'Database HA', 'database'],
     ['/users', 'Team', 'shield'],
     ['/backups', 'Backups', 'cloud'],

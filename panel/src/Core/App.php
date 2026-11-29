@@ -100,6 +100,7 @@ final class App
         $setup = ['setup' => true];
         $r->get('/account', [Controllers\AccountController::class, 'show'], $setup);
         $r->post('/account/password', [Controllers\AccountController::class, 'password'], $setup);
+        $r->post('/account/alerts', [Controllers\AccountController::class, 'alerts'], $setup);
         $r->post('/account/2fa/enable', [Controllers\AccountController::class, 'enableTwoFactor'], $setup);
         $r->post('/account/2fa/disable', [Controllers\AccountController::class, 'disableTwoFactor'], $setup);
         $r->post('/account/passkeys/options', [Controllers\PasskeyController::class, 'registerOptions'], $setup);
@@ -113,6 +114,8 @@ final class App
         $r->get('/users/{id}', [Controllers\UserController::class, 'edit'], $admin);
         $r->post('/users/{id}', [Controllers\UserController::class, 'update'], $admin);
 
+        $r->get('/alerts', [Controllers\AlertController::class, 'index'], $admin);
+        $r->post('/alerts/test', [Controllers\AlertController::class, 'test'], $admin);
         $r->get('/servers', [Controllers\ServerController::class, 'index'], $admin);
         $r->get('/db-clusters', [Controllers\DbClusterController::class, 'index'], $admin);
         $r->post('/db-clusters', [Controllers\DbClusterController::class, 'store'], $admin);

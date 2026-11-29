@@ -26,6 +26,7 @@ declare(strict_types=1);
  *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
  *                                      Network file storage (NFS, e.g. Krystal File Storage) for shared paths (root)
  *   mh sites fix-uids                  Give this server's site users their fixed IDs (100000 + site id) (root)
+ *   mh alerts run | test               Check for problems and email administrators now / send a test email (root)
  *   mh sites refresh-vhosts            Re-render this server's site web server and WAF config (root)
  *   mh node list | add --name= --ipv4= [--ipv6=] [--private-ip=] [--db-host=] [--customer=<email>]
  *           | join <bundle> [--force] | approve <id> --key= | retire <id> | refresh-access
@@ -232,6 +233,17 @@ try {
                 }
             }
             out("{$done} site user(s) renumbered");
+            break;
+
+        case 'alerts':
+            requireRoot();
+            requireConfig();
+            $alerts = new \ManageHost\Alerts\Alerts(Database::connection());
+            match ($args[0] ?? '') {
+                'run' => out('emailed ' . $alerts->run() . ' alert(s); open now: ' . (int) Database::connection()->scalar("SELECT COUNT(*) FROM alerts WHERE status = 'open'")),
+                'test' => out('test alert sent to ' . $alerts->sendTest()),
+                default => fail('usage: mh alerts run|test'),
+            };
             break;
 
         case 'vault':

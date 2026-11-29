@@ -1,0 +1,392 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Alerts;
+
+use ManageHost\Core\Config;
+use ManageHost\Core\Database;
+use ManageHost\Mail\GhostParse;
+use ManageHost\Mail\MailException;
+
+/**
+ * Email alerts for the platform's administrators.
+ *
+ * Every minute the control worker looks for problems and records each as an
+ * alert with a stable key (`server.offline:3`). Two kinds:
+ *
+ *  - conditions (a server offline, a disk nearly full, replication broken):
+ *    open while true, emailed when they start, again every repeat_hours
+ *    while they last, and once more when they clear;
+ *  - events (a failed job, a database failover): emailed once.
+ *
+ * Whatever is waiting goes out as ONE digest email per run, to every active
+ * administrator who hasn't opted out (plus alerts.recipients), through
+ * GhostParse. At most alerts.max_per_hour emails an hour; anything held back
+ * goes in the next one. A failed send is retried after five minutes.
+ *
+ * If the worker itself stops, the control server's heartbeat notices (the
+ * worker touches a file every minute) and runs this instead.
+ */
+final class Alerts
+{
+    /** Job types that fail routinely or are retried by design: not worth an email. */
+    private const QUIET_JOBS = ['site.log_tail', 'autoscale.evaluate'];
+
+    /** @var callable|null */
+    private $transport;
+
+    public function __construct(private readonly Database $db, ?callable $transport = null)
+    {
+        $this->transport = $transport;
+    }
+
+    public static function aliveFile(): string
+    {
+        return rtrim((string) Config::get('paths.metrics_state', '/var/lib/managehost-agent/metrics'), '/') . '/worker-alive';
+    }
+
+    /** The control worker calls this every minute. */
+    public static function workerAlive(): void
+    {
+        $file = self::aliveFile();
+        if (!is_dir(dirname($file))) {
+            @mkdir(dirname($file), 0700, true);
+        }
+        @touch($file);
+        clearstatcache(true, $file);
+    }
+
+    /** Evaluate, record and send. Returns the number of alerts emailed. */
+    public function run(?int $now = null): int
+    {
+        $now ??= time();
+        $this->evaluate($now);
+        return $this->notify($now);
+    }
+
+    // ------------------------------------------------------------ evaluate
+
+    /** Record what's wrong now; resolve conditions that have cleared. */
+    public function evaluate(int $now): void
+    {
+        $found = [...$this->conditions($now), ...$this->events($now)];
+        $at = gmdate('Y-m-d H:i:s', $now);
+        $seen = [];
+        foreach ($found as $a) {
+            $seen[$a['key']] = true;
+            $row = $this->db->first('SELECT id, status, one_shot FROM alerts WHERE alert_key = ?', [$a['key']]);
+            if ($row === null) {
+                $this->db->insert('alerts', [
+                    'alert_key' => $a['key'], 'kind' => $a['kind'], 'severity' => $a['severity'],
+                    'subject' => mb_substr($a['subject'], 0, 255), 'detail' => $a['detail'], 'url' => $a['url'],
+                    'one_shot' => $a['one_shot'] ? 1 : 0, 'status' => 'open', 'opened_at' => $at,
+                ]);
+            } elseif ($row['status'] === 'resolved' && !(int) $row['one_shot']) {
+                // The same condition again: a fresh alert.
+                $this->db->update('alerts', [
+                    'status' => 'open', 'opened_at' => $at, 'resolved_at' => null, 'last_notified_at' => null,
+                    'notify_count' => 0, 'resolve_notified' => 0, 'severity' => $a['severity'],
+                    'subject' => mb_substr($a['subject'], 0, 255), 'detail' => $a['detail'], 'url' => $a['url'],
+                ], 'id = ?', [$row['id']]);
+            } elseif ($row['status'] === 'open') {
+                $this->db->update('alerts', ['severity' => $a['severity'], 'subject' => mb_substr($a['subject'], 0, 255), 'detail' => $a['detail']], 'id = ?', [$row['id']]);
+            }
+        }
+        foreach ($this->db->all("SELECT id, alert_key FROM alerts WHERE status = 'open' AND one_shot = 0") as $open) {
+            if (!isset($seen[$open['alert_key']])) {
+                $this->db->update('alerts', ['status' => 'resolved', 'resolved_at' => $at], 'id = ?', [$open['id']]);
+            }
+        }
+    }
+
+    /**
+     * Lasting conditions, checked fresh every run.
+     * @return list<array{key: string, kind: string, severity: string, subject: string, detail: ?string, url: ?string, one_shot: bool}>
+     */
+    public function conditions(int $now): array
+    {
+        $out = [];
+        $add = static function (string $key, string $kind, string $severity, string $subject, ?string $detail, ?string $url) use (&$out): void {
+            $out[] = ['key' => $key, 'kind' => $kind, 'severity' => $severity, 'subject' => $subject, 'detail' => $detail, 'url' => $url, 'one_shot' => false];
+        };
+
+        $file = self::aliveFile();
+        clearstatcache(true, $file); // a long-running worker would otherwise read its own stale mtime
+        if (is_file($file) && filemtime($file) < $now - 300) {
+            $add('worker.down', 'worker', 'critical', 'The control worker has stopped', 'No job has been processed for ' . self::ago($now - (int) filemtime($file)) . '. Nothing is provisioned, deployed or failed over until it runs: check `systemctl status managehost-worker` on the control server.', '/jobs');
+        }
+
+        $percent = (int) Config::get('alerts.disk_percent', 90);
+        $lag = (int) Config::get('alerts.replication_lag_seconds', 300);
+        $servers = $this->db->all(
+            "SELECT s.*, (SELECT COUNT(*) FROM patch_runs r WHERE r.server_id = s.id AND r.status IN ('draining','running','waiting')) AS patching,
+                    (SELECT COUNT(*) FROM site_placements p JOIN sites x ON x.id = p.site_id WHERE p.server_id = s.id AND x.waf_mode <> 'off') AS waf_sites
+               FROM servers s WHERE s.status <> 'retired' AND (s.provider_state IS NULL OR s.provider_state NOT IN ('destroying','destroyed'))",
+        );
+        foreach ($servers as $s) {
+            $id = (int) $s['id'];
+            $name = (string) $s['name'];
+            $url = "/servers/{$id}";
+            if ($s['status'] === 'offline' && !(int) $s['patching']) {
+                $add("server.offline:{$id}", 'server', 'critical', "{$name} is offline", 'Last heartbeat ' . ($s['last_seen_at'] ? $s['last_seen_at'] . ' UTC' : 'never') . '. Sites on it that have other servers carry on only with Cloudflare Load Balancing.', $url);
+                continue; // its other figures are stale
+            }
+            if ($s['status'] !== 'active') {
+                continue;
+            }
+            if ((float) $s['disk_total_gb'] > 0 && (float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100 >= $percent) {
+                $used = (int) round((float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100);
+                $add("server.disk:{$id}", 'server', $used >= 97 ? 'critical' : 'warning', "{$name} disk is {$used}% full", "{$s['disk_used_gb']} GB of {$s['disk_total_gb']} GB used.", $url);
+            }
+            if ($s['shared_storage_path'] && $s['shared_storage_ok'] !== null && (int) $s['shared_storage_ok'] === 0) {
+                $add("server.storage:{$id}", 'storage', 'critical', "Network storage is not available on {$name}", "{$s['shared_storage_path']} is not mounted or not answering. Uploads on sites using network storage fail on this server.", $url);
+            }
+            if ($s['waf_available'] !== null && (int) $s['waf_available'] === 0 && (int) $s['waf_sites'] > 0) {
+                $add("server.waf:{$id}", 'waf', 'warning', "The WAF isn't running on {$name}", "{$s['waf_sites']} site(s) with the firewall on are served uninspected here. Run the updater on this server and read its WAF lines.", $url);
+            }
+            if ($s['db_cluster_id'] !== null) {
+                $cluster = '/db-clusters/' . (int) $s['db_cluster_id'];
+                if ($s['db_healthy'] !== null && (int) $s['db_healthy'] === 0) {
+                    $add("db.unhealthy:{$id}", 'database', 'critical', "MySQL on {$name} is not healthy", $s['db_last_error'] ? (string) $s['db_last_error'] : null, $cluster);
+                } elseif ($s['db_role'] === 'replica' && ($s['db_replica_io'] !== null || $s['db_replica_sql'] !== null)
+                    && ($s['db_replica_io'] !== 'Yes' || $s['db_replica_sql'] !== 'Yes')) {
+                    $add("db.replication:{$id}", 'database', 'critical', "Database replication has stopped on {$name}", "IO: {$s['db_replica_io']}, SQL: {$s['db_replica_sql']}." . ($s['db_last_error'] ? " {$s['db_last_error']}" : '') . ' The standby is falling behind; a failover now would lose data.', $cluster);
+                } elseif ($s['db_role'] === 'replica' && $s['db_lag_seconds'] !== null && (int) $s['db_lag_seconds'] >= $lag) {
+                    $add("db.lag:{$id}", 'database', 'warning', "{$name} is " . self::ago((int) $s['db_lag_seconds']) . ' behind its database primary', null, $cluster);
+                }
+            }
+        }
+
+        $stuck = $this->db->first(
+            "SELECT COUNT(*) AS n, MIN(type) AS type, MIN(COALESCE(run_after, created_at)) AS since FROM jobs
+              WHERE status = 'queued' AND COALESCE(run_after, created_at) < ?",
+            [gmdate('Y-m-d H:i:s', $now - 900)],
+        );
+        if ($stuck !== null && (int) $stuck['n'] > 0) {
+            $add('queue.stuck', 'jobs', 'warning', "{$stuck['n']} job(s) waiting for over 15 minutes", "Oldest since {$stuck['since']} UTC ({$stuck['type']}). The server they're for may be offline, or its worker stopped.", '/jobs');
+        }
+        return $out;
+    }
+
+    /**
+     * One-off events from the last half hour (each is emailed once).
+     * @return list<array{key: string, kind: string, severity: string, subject: string, detail: ?string, url: ?string, one_shot: bool}>
+     */
+    public function events(int $now): array
+    {
+        $since = gmdate('Y-m-d H:i:s', $now - 1800);
+        $out = [];
+        $add = static function (string $key, string $kind, string $severity, string $subject, ?string $detail, ?string $url) use (&$out): void {
+            $out[] = ['key' => $key, 'kind' => $kind, 'severity' => $severity, 'subject' => $subject, 'detail' => $detail, 'url' => $url, 'one_shot' => true];
+        };
+        $quiet = implode(',', array_map(static fn ($t) => "'{$t}'", self::QUIET_JOBS));
+        foreach ($this->db->all(
+            "SELECT j.id, j.type, j.log, j.site_id, s.domain, v.name AS server_name FROM jobs j
+               LEFT JOIN sites s ON s.id = j.site_id LEFT JOIN servers v ON v.id = j.server_id
+              WHERE j.status = 'failed' AND j.finished_at >= ? AND j.type NOT IN ({$quiet}) ORDER BY j.id LIMIT 200",
+            [$since],
+        ) as $j) {
+            $where = $j['domain'] ?? $j['server_name'] ?? 'the platform';
+            $label = function_exists('job_label') ? job_label((string) $j['type']) : (string) $j['type'];
+            $add("job.failed:{$j['id']}", 'job', 'warning', "Failed: {$label} ({$where})", self::lastLines((string) $j['log']), "/jobs/{$j['id']}");
+        }
+        foreach ($this->db->all(
+            "SELECT b.id, b.kind, b.error, s.domain FROM backups b LEFT JOIN sites s ON s.id = b.site_id
+              WHERE b.status = 'failed' AND b.finished_at >= ? ORDER BY b.id LIMIT 100",
+            [$since],
+        ) as $b) {
+            $add("backup.failed:{$b['id']}", 'backup', 'critical', 'Backup failed: ' . ($b['kind'] === 'site' ? (string) ($b['domain'] ?? 'a site') : 'server'), $b['error'] ? (string) $b['error'] : null, '/backups');
+        }
+        foreach ($this->db->all(
+            "SELECT e.id, e.kind, e.message, e.cluster_id, c.name FROM db_cluster_events e JOIN db_clusters c ON c.id = e.cluster_id
+              WHERE e.kind IN ('failover','fenced','degraded','error') AND e.created_at >= ? ORDER BY e.id",
+            [$since],
+        ) as $e) {
+            $what = ['failover' => 'failed over', 'fenced' => 'fenced a primary', 'degraded' => 'is degraded', 'error' => 'reported an error'][$e['kind']];
+            $add("db.event:{$e['id']}", 'database', $e['kind'] === 'fenced' ? 'warning' : 'critical', "Database cluster {$e['name']} {$what}", (string) $e['message'], "/db-clusters/{$e['cluster_id']}");
+        }
+        foreach ($this->db->all("SELECT id, domain, redis_failover_at FROM sites WHERE redis_failover_at >= ?", [$since]) as $r) {
+            $add("redis.failover:{$r['id']}:" . strtotime((string) $r['redis_failover_at'] . ' UTC'), 'redis', 'warning', "Redis for {$r['domain']} failed over", "A replica was promoted at {$r['redis_failover_at']} UTC.", "/sites/{$r['id']}/app");
+        }
+        foreach ($this->db->all("SELECT id, name, provider_message FROM servers WHERE provider = 'katapult' AND provider_state = 'failed' AND provider_created_at >= ?", [gmdate('Y-m-d H:i:s', $now - 86400)]) as $c) {
+            $add("cloud.failed:{$c['id']}", 'cloud', 'warning', "Cloud server {$c['name']} failed to set up", (string) $c['provider_message'], '/servers');
+        }
+        return $out;
+    }
+
+    // ------------------------------------------------------------ notify
+
+    /** @return list<string> */
+    public function recipients(): array
+    {
+        $list = array_column($this->db->all("SELECT email FROM users WHERE role = 'admin' AND is_active = 1 AND alert_emails = 1 ORDER BY id"), 'email');
+        foreach ((array) Config::get('alerts.recipients', []) as $extra) {
+            $list[] = (string) $extra;
+        }
+        return array_values(array_unique(array_filter(array_map('trim', $list), static fn ($a) => filter_var($a, FILTER_VALIDATE_EMAIL) !== false)));
+    }
+
+    /** Email what's waiting as one digest. Returns the number of alerts in it. */
+    public function notify(int $now): int
+    {
+        if (!Config::get('alerts.enabled', true) || !GhostParse::configured()) {
+            return 0;
+        }
+        $at = gmdate('Y-m-d H:i:s', $now);
+        // Resolved before anyone was told: nothing to say.
+        $this->db->query("UPDATE alerts SET resolve_notified = 1 WHERE status = 'resolved' AND resolve_notified = 0 AND last_notified_at IS NULL");
+        $repeat = gmdate('Y-m-d H:i:s', $now - 3600 * max(1, (int) Config::get('alerts.repeat_hours', 6)));
+        $new = $this->db->all("SELECT * FROM alerts WHERE status = 'open' AND last_notified_at IS NULL ORDER BY FIELD(severity, 'critical', 'warning', 'info'), id");
+        $still = $this->db->all("SELECT * FROM alerts WHERE status = 'open' AND one_shot = 0 AND last_notified_at IS NOT NULL AND last_notified_at < ? ORDER BY FIELD(severity, 'critical', 'warning', 'info'), id", [$repeat]);
+        $resolved = $this->db->all("SELECT * FROM alerts WHERE status = 'resolved' AND resolve_notified = 0 ORDER BY id");
+        if (!$new && !$still && !$resolved) {
+            return 0;
+        }
+        $hour = gmdate('Y-m-d H:i:s', $now - 3600);
+        if ((int) $this->db->scalar("SELECT COUNT(*) FROM alert_deliveries WHERE status = 'sent' AND sent_at > ?", [$hour]) >= max(1, (int) Config::get('alerts.max_per_hour', 12))) {
+            return 0; // held back: the next allowed email carries it
+        }
+        $lastFail = $this->db->scalar("SELECT sent_at FROM alert_deliveries WHERE status = 'failed' ORDER BY id DESC LIMIT 1");
+        $lastSent = $this->db->scalar("SELECT sent_at FROM alert_deliveries WHERE status = 'sent' ORDER BY id DESC LIMIT 1");
+        if ($lastFail !== null && ($lastSent === null || $lastFail > $lastSent) && strtotime($lastFail . ' UTC') > $now - 300) {
+            return 0; // GhostParse refused or was unreachable a moment ago: try again shortly
+        }
+        $to = $this->recipients();
+        if ($to === []) {
+            return 0;
+        }
+        [$subject, $text, $html] = self::digest($new, $still, $resolved);
+        $count = count($new) + count($still) + count($resolved);
+        try {
+            $id = $this->mailer()->send((string) Config::get('alerts.from'), (string) Config::get('alerts.from_name', 'ManageHost alerts'), array_slice($to, 0, 50), $subject, $text, $html, 'alerts-' . sha1($subject . implode(',', array_column([...$new, ...$still, ...$resolved], 'id')) . gmdate('YmdHi', $now)));
+        } catch (MailException $e) {
+            $this->db->insert('alert_deliveries', ['sent_at' => $at, 'recipients' => mb_substr(implode(', ', $to), 0, 1000), 'subject' => mb_substr($subject, 0, 255), 'alerts' => $count, 'status' => 'failed', 'error' => mb_substr($e->getMessage(), 0, 1000)]);
+            fwrite(STDERR, "alerts: {$e->getMessage()}\n");
+            return 0;
+        }
+        foreach ([...$new, ...$still] as $a) {
+            $row = ['last_notified_at' => $at, 'notify_count' => (int) $a['notify_count'] + 1];
+            if ((int) $a['one_shot']) {
+                $row += ['status' => 'resolved', 'resolved_at' => $at, 'resolve_notified' => 1];
+            }
+            $this->db->update('alerts', $row, 'id = ?', [$a['id']]);
+        }
+        foreach ($resolved as $a) {
+            $this->db->update('alerts', ['resolve_notified' => 1], 'id = ?', [$a['id']]);
+        }
+        $this->db->insert('alert_deliveries', ['sent_at' => $at, 'recipients' => mb_substr(implode(', ', $to), 0, 1000), 'subject' => mb_substr($subject, 0, 255), 'alerts' => $count, 'status' => 'sent', 'provider_id' => mb_substr($id, 0, 100)]);
+        return $count;
+    }
+
+    /** A test email to every recipient (ignores the hourly limit). */
+    public function sendTest(?int $now = null): string
+    {
+        $now ??= time();
+        $to = $this->recipients();
+        if ($to === []) {
+            throw new MailException('Nobody to send to: no active administrator has alert emails switched on, and alerts.recipients is empty');
+        }
+        $panel = self::panelUrl();
+        $subject = '[ManageHost] Test alert';
+        $text = "This is a test alert from ManageHost ({$panel}).\n\nIf you can read this, alert emails reach you. Recipients: " . implode(', ', $to) . "\n";
+        $html = '<p>This is a test alert from ManageHost (<a href="' . htmlspecialchars($panel) . '">' . htmlspecialchars($panel) . '</a>).</p><p>If you can read this, alert emails reach you.</p><p style="color:#666">Recipients: ' . htmlspecialchars(implode(', ', $to)) . '</p>';
+        $at = gmdate('Y-m-d H:i:s', $now);
+        try {
+            $id = $this->mailer()->send((string) Config::get('alerts.from'), (string) Config::get('alerts.from_name', 'ManageHost alerts'), array_slice($to, 0, 50), $subject, $text, $html, 'alerts-test-' . $now);
+        } catch (MailException $e) {
+            $this->db->insert('alert_deliveries', ['sent_at' => $at, 'recipients' => mb_substr(implode(', ', $to), 0, 1000), 'subject' => $subject, 'alerts' => 0, 'status' => 'failed', 'error' => mb_substr($e->getMessage(), 0, 1000)]);
+            throw $e;
+        }
+        $this->db->insert('alert_deliveries', ['sent_at' => $at, 'recipients' => mb_substr(implode(', ', $to), 0, 1000), 'subject' => $subject, 'alerts' => 0, 'status' => 'sent', 'provider_id' => mb_substr($id, 0, 100)]);
+        return implode(', ', $to);
+    }
+
+    /**
+     * The digest: subject, plain text and HTML.
+     * @param list<array<string, mixed>> $new
+     * @param list<array<string, mixed>> $still
+     * @param list<array<string, mixed>> $resolved
+     * @return array{0: string, 1: string, 2: string}
+     */
+    public static function digest(array $new, array $still, array $resolved): array
+    {
+        $open = [...$new, ...$still];
+        $critical = count(array_filter($open, static fn ($a) => $a['severity'] === 'critical'));
+        if ($open === []) {
+            $subject = count($resolved) === 1 ? "Resolved: {$resolved[0]['subject']}" : count($resolved) . ' alerts resolved';
+        } else {
+            $first = (string) $open[0]['subject'];
+            $subject = ($critical > 0 ? 'CRITICAL: ' : '') . (count($open) === 1 ? $first : count($open) . " alerts: {$first}, +" . (count($open) - 1) . ' more');
+        }
+        $subject = '[ManageHost] ' . $subject;
+        $panel = self::panelUrl();
+        $sections = [['New', $new], ['Still open', $still], ['Resolved', $resolved]];
+        $text = '';
+        $html = '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1f2328">';
+        foreach ($sections as [$title, $items]) {
+            if ($items === []) {
+                continue;
+            }
+            $text .= strtoupper($title) . "\n";
+            $html .= '<h3 style="font-size:15px;margin:18px 0 6px">' . htmlspecialchars($title) . '</h3><ul style="padding-left:18px;margin:0">';
+            foreach (array_slice($items, 0, 30) as $a) {
+                $sev = $title === 'Resolved' ? 'resolved' : (string) $a['severity'];
+                $link = $a['url'] ? $panel . $a['url'] : null;
+                $since = $title === 'Resolved' ? ' (resolved ' . substr((string) $a['resolved_at'], 0, 16) . ' UTC)' : ($title === 'Still open' ? ' (since ' . substr((string) $a['opened_at'], 0, 16) . ' UTC)' : '');
+                $text .= '- [' . strtoupper($sev) . '] ' . $a['subject'] . $since . "\n" . ($a['detail'] && $title !== 'Resolved' ? '  ' . str_replace("\n", "\n  ", trim((string) $a['detail'])) . "\n" : '') . ($link ? "  {$link}\n" : '');
+                $colour = ['critical' => '#cf222e', 'warning' => '#9a6700', 'info' => '#0969da', 'resolved' => '#1a7f37'][$sev] ?? '#57606a';
+                $html .= '<li style="margin:0 0 10px"><strong style="color:' . $colour . '">' . htmlspecialchars(strtoupper($sev)) . '</strong> '
+                    . ($link ? '<a href="' . htmlspecialchars($link) . '" style="color:#1f2328">' . htmlspecialchars((string) $a['subject']) . '</a>' : htmlspecialchars((string) $a['subject']))
+                    . htmlspecialchars($since)
+                    . ($a['detail'] && $title !== 'Resolved' ? '<br><span style="color:#57606a;white-space:pre-wrap">' . htmlspecialchars(trim((string) $a['detail'])) . '</span>' : '') . '</li>';
+            }
+            if (count($items) > 30) {
+                $more = count($items) - 30;
+                $text .= "- …and {$more} more: {$panel}/alerts\n";
+                $html .= '<li>…and ' . $more . ' more on the <a href="' . htmlspecialchars($panel . '/alerts') . '">Alerts page</a></li>';
+            }
+            $text .= "\n";
+            $html .= '</ul>';
+        }
+        $text .= "All alerts: {$panel}/alerts\nTo stop these emails, switch off alert emails on your Account page.\n";
+        $html .= '<p style="color:#57606a;font-size:12px;margin-top:24px">All alerts: <a href="' . htmlspecialchars($panel . '/alerts') . '">' . htmlspecialchars($panel . '/alerts') . '</a> · To stop these emails, switch off alert emails on your Account page.</p></div>';
+        return [$subject, $text, $html];
+    }
+
+    /** Control maintenance: keep three months. */
+    public static function prune(Database $db): void
+    {
+        $db->query("DELETE FROM alerts WHERE status = 'resolved' AND resolve_notified = 1 AND resolved_at < UTC_TIMESTAMP() - INTERVAL 90 DAY LIMIT 5000");
+        $db->query('DELETE FROM alert_deliveries WHERE sent_at < UTC_TIMESTAMP() - INTERVAL 90 DAY LIMIT 5000');
+    }
+
+    private function mailer(): GhostParse
+    {
+        return GhostParse::fromConfig($this->transport);
+    }
+
+    private static function panelUrl(): string
+    {
+        $domain = (string) Config::get('app.panel_domain', '');
+        return $domain !== '' ? "https://{$domain}" : '';
+    }
+
+    private static function lastLines(string $log): ?string
+    {
+        $lines = array_values(array_filter(array_map('rtrim', explode("\n", trim($log))), static fn ($l) => $l !== ''));
+        if ($lines === []) {
+            return null;
+        }
+        return mb_substr(implode("\n", array_slice($lines, -4)), -600);
+    }
+
+    private static function ago(int $seconds): string
+    {
+        return match (true) {
+            $seconds < 120 => "{$seconds} seconds",
+            $seconds < 7200 => intdiv($seconds, 60) . ' minutes',
+            $seconds < 172800 => intdiv($seconds, 3600) . ' hours',
+            default => intdiv($seconds, 86400) . ' days',
+        };
+    }
+}

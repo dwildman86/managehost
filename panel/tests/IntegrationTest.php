@@ -2078,3 +2078,105 @@ test('integration: files uploaded over SFTP into network shared paths land on th
     assert_true(!\ManageHost\Provisioning\NetworkBind::isMounted($point));
     \ManageHost\Provisioning\NetworkBind::maintain($db, new TestSystem(), 1);
 });
+
+test('integration: alerts email administrators through GhostParse: new, reminders, resolved, capped and retried', function () {
+    $db = Itest::$db;
+    $control = Config::all();
+    Config::set(Config::merge($control, [
+        'alerts' => ['from' => 'alerts@wildye.test', 'repeat_hours' => 6, 'max_per_hour' => 12, 'recipients' => ['oncall@wildye.test']],
+        'mail' => ['ghostparse' => ['api_key' => 'ek_live_test']],
+    ]));
+    $fake = new FakeGhostParse();
+    $real = new \ManageHost\Alerts\Alerts($db, $fake->transport());
+    // Runs at simulated times: keep the worker's "alive" mark at that time too.
+    $alerts = new class ($real) {
+        public function __construct(private \ManageHost\Alerts\Alerts $a) {}
+        public function run(int $t): int { touch(\ManageHost\Alerts\Alerts::aliveFile(), $t); return $this->a->run($t); }
+        public function evaluate(int $t): void { touch(\ManageHost\Alerts\Alerts::aliveFile(), $t); $this->a->evaluate($t); }
+        public function conditions(int $t): array { return $this->a->conditions($t); }
+        public function recipients(): array { return $this->a->recipients(); }
+        public function sendTest(): string { return $this->a->sendTest(); }
+    };
+    try {
+        // A quiet platform: nothing to say.
+        $db->query("UPDATE jobs SET finished_at = UTC_TIMESTAMP() - INTERVAL 2 HOUR WHERE status = 'failed'");
+        $db->query("DELETE FROM jobs WHERE status = 'queued'");
+        $db->query("UPDATE backups SET finished_at = UTC_TIMESTAMP() - INTERVAL 2 HOUR WHERE status = 'failed'");
+        $db->query("UPDATE servers SET status = 'active', last_seen_at = UTC_TIMESTAMP(), disk_used_gb = 10, disk_total_gb = 100, db_healthy = NULL, db_replica_io = NULL, db_replica_sql = NULL, db_lag_seconds = NULL, waf_available = 1, shared_storage_ok = IF(shared_storage_path IS NULL, NULL, 1) WHERE status <> 'retired'");
+        $db->query("UPDATE servers SET provider_state = 'destroyed' WHERE provider = 'katapult'");
+        $db->query('UPDATE sites SET redis_failover_at = NULL');
+        $db->query('DELETE FROM db_cluster_events');
+        $db->query('DELETE FROM alerts');
+        $db->query('DELETE FROM alert_deliveries');
+        \ManageHost\Alerts\Alerts::workerAlive();
+        $now = time();
+        assert_same(0, $alerts->run($now), 'nothing wrong: ' . json_encode($db->all("SELECT alert_key FROM alerts")));
+        assert_same([], $fake->sent);
+
+        // A server goes offline, a job and a backup fail: one email with all three, worst first.
+        $db->update('servers', ['status' => 'offline', 'last_seen_at' => gmdate('Y-m-d H:i:s', $now - 400)], 'id = 2');
+        $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+        $job = $db->insert('jobs', ['type' => 'site.deploy', 'payload' => '{}', 'status' => 'failed', 'site_id' => $site['id'], 'log' => "building\ncomposer install failed: lock file out of date", 'created_at' => gmdate('Y-m-d H:i:s', $now - 60), 'finished_at' => gmdate('Y-m-d H:i:s', $now - 30)]);
+        $db->insert('backups', ['site_id' => $site['id'], 'kind' => 'site', 'label' => 'bob-app.test', 'status' => 'failed', 'error' => 'S3 PUT returned 403', 'started_at' => gmdate('Y-m-d H:i:s', $now - 120), 'finished_at' => gmdate('Y-m-d H:i:s', $now - 60)]);
+        assert_same(3, $alerts->run($now));
+        assert_same(1, count($fake->sent), 'one digest, not three emails');
+        $mail = $fake->sent[0]['body'];
+        $server2 = (string) $db->scalar('SELECT name FROM servers WHERE id = 2');
+        assert_true(str_starts_with($mail['subject'], '[ManageHost] CRITICAL: 3 alerts: '), $mail['subject']);
+        assert_true(str_contains($mail['text'], "{$server2} is offline") && str_contains($mail['text'], 'Backup failed: bob-app.test') && str_contains($mail['text'], 'composer install failed'), $mail['text']);
+        assert_true(str_contains($mail['text'], "https://panel.platform.test/jobs/{$job}"));
+        assert_same(['admin@example.test', 'oncall@wildye.test'], $mail['to'], 'administrators who opted in, plus extra recipients');
+        assert_same(['address' => 'alerts@wildye.test', 'name' => 'ManageHost alerts'], $mail['from']);
+        assert_same('resolved', $db->scalar("SELECT status FROM alerts WHERE alert_key = ?", ["job.failed:{$job}"]), 'an event is told once');
+
+        // Nothing new a minute later; a reminder after repeat_hours while it lasts; a note when it clears.
+        assert_same(0, $alerts->run($now + 60));
+        $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s', $now - 400)], 'id = 2');
+        assert_same(1, $alerts->run($now + 7 * 3600));
+        assert_true(str_contains($fake->sent[1]['body']['text'], "STILL OPEN\n- [CRITICAL] {$server2} is offline"), $fake->sent[1]['body']['text']);
+        $db->update('servers', ['status' => 'active', 'last_seen_at' => gmdate('Y-m-d H:i:s', $now + 7 * 3600)], 'id = 2');
+        assert_same(1, $alerts->run($now + 7 * 3600 + 60));
+        assert_same("[ManageHost] Resolved: {$server2} is offline", $fake->sent[2]['body']['subject']);
+        assert_same(3, count($fake->sent));
+
+        // A condition that clears before anyone was told stays quiet.
+        $db->update('servers', ['disk_used_gb' => 95], 'id = 1');
+        $alerts->evaluate($now + 8 * 3600);
+        $db->update('servers', ['disk_used_gb' => 10], 'id = 1');
+        assert_same(0, $alerts->run($now + 8 * 3600 + 60));
+        assert_same(3, count($fake->sent));
+
+        // GhostParse refuses: recorded, retried after five minutes, not every minute.
+        $db->update('servers', ['disk_used_gb' => 95], 'id = 1');
+        $fake->fail = [502, json_encode(['error' => 'send_failed', 'message' => 'Upstream mail server unavailable'])];
+        $t = $now + 9 * 3600;
+        assert_same(0, $alerts->run($t));
+        assert_same('failed', $db->scalar('SELECT status FROM alert_deliveries ORDER BY id DESC LIMIT 1'));
+        assert_true(str_contains((string) $db->scalar('SELECT error FROM alert_deliveries ORDER BY id DESC LIMIT 1'), 'send_failed'));
+        $fake->fail = null;
+        assert_same(0, $alerts->run($t + 60), 'backing off');
+        assert_same(1, $alerts->run($t + 360), 'retried');
+        assert_true(str_contains($fake->sent[3]['body']['subject'], 'disk is 95% full'));
+
+        // The hourly cap holds alerts back for the next email.
+        Config::set(Config::merge(Config::all(), ['alerts' => ['max_per_hour' => 1]]));
+        $db->update('servers', ['status' => 'offline'], 'id = 2');
+        assert_same(0, $alerts->run($t + 420), 'capped');
+        assert_same(1, $alerts->run($t + 360 + 3601), 'sent once the hour has passed');
+
+        // The worker stopping is itself an alert.
+        touch(\ManageHost\Alerts\Alerts::aliveFile(), $t - 600);
+        assert_true(in_array('worker.down', array_column($alerts->conditions($t), 'key'), true));
+        \ManageHost\Alerts\Alerts::workerAlive();
+
+        // Opting out, and the test email.
+        $db->update('users', ['alert_emails' => 0], 'id = ?', [Itest::$admin['id']]);
+        assert_same(['oncall@wildye.test'], $alerts->recipients());
+        assert_same('oncall@wildye.test', $alerts->sendTest());
+        assert_same('[ManageHost] Test alert', end($fake->sent)['body']['subject']);
+    } finally {
+        $db->update('users', ['alert_emails' => 1], 'id = ?', [Itest::$admin['id']]);
+        $db->update('servers', ['status' => 'active', 'disk_used_gb' => 10], 'id IN (1, 2)');
+        Config::set($control);
+    }
+});

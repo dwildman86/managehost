@@ -118,6 +118,23 @@ return [
         'manage_firewall' => true,         // open/close the control database port to each server (ufw)
         'source_dir' => '',                // where installer/ and panel/ are; empty = the checkout updates run from
     ],
+    // Email alerts to administrators, sent through GhostParse. The API key goes in secrets.php.
+    'mail' => [
+        'ghostparse' => [
+            'api_url' => 'https://ghostparse.com',
+            'api_key' => '',                 // secrets.php: a GhostParse API key with the `send` permission
+        ],
+    ],
+    'alerts' => [
+        'enabled' => true,
+        'from' => '',                        // e.g. alerts@yourcompany.co.uk (verified in GhostParse, sending on)
+        'from_name' => 'ManageHost alerts',
+        'recipients' => [],                  // extra addresses besides administrators who opted in
+        'repeat_hours' => 6,                 // remind about conditions still open this often
+        'max_per_hour' => 12,                // never more alert emails than this an hour
+        'disk_percent' => 90,                // disk use that raises an alert
+        'replication_lag_seconds' => 300,    // standby lag that raises an alert
+    ],
     // Web application firewall (ModSecurity + OWASP CRS). Per-site settings live on the site.
     'waf' => [
         'enabled' => true,
