@@ -73,9 +73,17 @@ final class ServerController extends Controller
         if ($server['role'] === 'control' && $userId !== null) {
             $errors['user_id'] = 'The control server is shared by design.';
         }
+        $storage = trim($request->string('shared_storage_path'));
+        if ($storage !== '' && (!preg_match('#^/[A-Za-z0-9._/-]{1,200}$#', $storage) || str_contains($storage, '..') || in_array(rtrim($storage, '/'), ['', '/home', '/etc', '/var', '/usr', '/root'], true))) {
+            $errors['shared_storage_path'] = 'An absolute mount point such as /mnt/managehost-files.';
+        }
         if ($errors) {
             throw new ValidationException($errors);
         }
+        if (($server['shared_storage_path'] ?? '') !== ($storage ?: null) && $storage === '' && $this->db()->scalar("SELECT 1 FROM site_placements p JOIN sites s ON s.id = p.site_id WHERE p.server_id = ? AND s.shared_storage = 'network' LIMIT 1", [$server['id']])) {
+            throw new ValidationException(['shared_storage_path' => 'Sites on this server keep their shared files on network storage.']);
+        }
+        $this->db()->update('servers', ['shared_storage_path' => $storage !== '' ? rtrim($storage, '/') : null], 'id = ?', [$server['id']]);
         $this->db()->update('servers', ['auto_patch' => $mode, 'patch_day' => $day, 'patch_hour' => $hour, 'auto_reboot' => $request->bool('auto_reboot') ? 1 : 0, 'user_id' => $userId, 'autoscale_pool' => $server['role'] === 'node' && $request->bool('autoscale_pool') ? 1 : 0], 'id = ?', [$server['id']]);
         Auth::audit('server.settings', "{$server['name']} patch={$mode} day={$day} hour={$hour}" . ($userId ? " dedicated={$userId}" : ''));
         return $this->redirect("/servers/{$server['id']}", 'Saved.');

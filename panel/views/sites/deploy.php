@@ -111,6 +111,14 @@ $v = static fn (string $k, mixed $default = '') => $old[$k] ?? ($site[$k] ?? $de
       <textarea name="release_commands" rows="3" class="textarea-code" spellcheck="false" placeholder="php artisan migrate --force"><?= e($v('release_commands')) ?></textarea>
       <small class="hint">Run once per deploy, on one server, after the build and before the switch. Use for database migrations.</small>
       <?= field_error($errors, 'release_commands') ?></label>
+    <label class="field"><span>Where shared paths live</span>
+      <select name="shared_storage"<?= $site['shared_storage'] === 'network' ? ' disabled' : '' ?>>
+        <option value="local" <?= $site['shared_storage'] !== 'network' ? 'selected' : '' ?>>Each server's local disk</option>
+        <option value="network" <?= $site['shared_storage'] === 'network' ? 'selected' : '' ?>>Network file storage, shared by every server</option>
+      </select>
+      <?php if ($site['shared_storage'] === 'network'): ?><input type="hidden" name="shared_storage" value="network"><?php endif; ?>
+      <small class="hint">Network storage keeps uploads identical on every server, which autoscaling and multi-server sites need. Switching copies today's files across with the next deploy. Shared paths under the web root are readable by every site user on the servers (they are public over HTTP anyway); the others stay private to this site.</small>
+      <?= field_error($errors, 'shared_storage') ?></label>
     <label class="field"><span>Shared paths</span>
       <textarea name="shared_paths" rows="3" class="textarea-code" spellcheck="false" placeholder="storage&#10;public/uploads"><?= e($v('shared_paths')) ?></textarea>
       <small class="hint">One per line. Kept between releases in <code>shared/</code>. <code>.env</code> is linked automatically when environment variables are set.</small>

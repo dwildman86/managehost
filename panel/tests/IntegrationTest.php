@@ -101,6 +101,8 @@ final class Itest
             ],
             'node' => ['server_id' => 1, 'role' => 'control'],
             'deploy' => ['allow_local_repos' => true],
+            // The test "export" is a plain directory, not a real NFS mount.
+            'storage' => ['require_mount' => false],
             'db' => ['name' => 'managehost_itest'],
         ]);
 
@@ -141,8 +143,12 @@ final class Itest
             $id = self::$db->insert('users', ['name' => $name, 'email' => "{$name}@example.test", 'password_hash' => 'x', 'role' => $role, 'created_at' => gmdate('Y-m-d H:i:s')]);
             self::${$name} = self::$db->first('SELECT * FROM users WHERE id = ?', [$id]);
         }
-        // Clean up after earlier runs: users, pools and vhosts for mh_site*.
+        // Clean up after earlier runs: services first (running processes block userdel), then users, pools and vhosts.
+        array_map('unlink', glob('/etc/supervisor/conf.d/managehost-*.conf') ?: []);
+        exec('supervisorctl update >/dev/null 2>&1');
+        exec("getent passwd | grep -o '^mh_site[0-9]*' | xargs -r -n1 pkill -KILL -u 2>/dev/null; sleep 1");
         exec("getent passwd | grep -o '^mh_site[0-9]*' | xargs -r -n1 userdel -r 2>/dev/null");
+        exec("getent group | grep -o '^mh_site[0-9]*' | xargs -r -n1 groupdel 2>/dev/null");
         array_map('unlink', glob('/etc/php/*/fpm/pool.d/managehost-mh_site*.conf') ?: []);
         if (!is_readable('/proc/net/if_inet6')) {
             // Container without IPv6: mirror what the installer does.
@@ -1633,4 +1639,83 @@ test('integration: a busy site scales out onto the least-loaded pool server, the
     $db->query("DELETE FROM jobs WHERE type = 'site.uninstall' AND server_id = 3 AND status = 'queued'");
     $db->query('DELETE FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
     $db->update('sites', ['autoscale_enabled' => 0], 'id = ?', [$siteId]);
+});
+
+test('integration: every site user has the same fixed ID on every server; old sites are renumbered', function () {
+    $db = Itest::$db;
+    foreach ($db->all('SELECT id, system_user FROM sites') as $site) {
+        $pw = posix_getpwnam((string) $site['system_user']);
+        if ($pw !== false) {
+            assert_same([100000 + (int) $site['id'], 100000 + (int) $site['id']], [(int) $pw['uid'], (int) $pw['gid']], $site['system_user']);
+        }
+    }
+    // A site from before fixed IDs: renumbered, its files re-owned, its processes restarted.
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+    // Server 3 shared this machine in the autoscaling test; its copy of the site was never uninstalled.
+    @unlink("/etc/supervisor/conf.d/managehost-{$user}-n3.conf");
+    exec('supervisorctl update >/dev/null');
+    exec("supervisorctl stop {$user}-redis '{$user}-workers:*' >/dev/null; pkill -KILL -u {$user}; sleep 0.5; groupmod -g 54321 {$user} && usermod -u 54321 -g 54321 {$user} && find {$home} -xdev -uid " . (100000 + (int) $site['id']) . " -exec chown -h 54321:54321 {} +; supervisorctl start {$user}-redis '{$user}-workers:*' >/dev/null");
+    assert_same(54321, posix_getpwnam($user)['uid']);
+    Itest::$queue->dispatch('site.fix_uid', ['site_id' => (int) $site['id']], null, (int) $site['id'], null, 1);
+    $job = Itest::work();
+    assert_same('done', $job['status'], (string) $job['log']);
+    $want = 100000 + (int) $site['id'];
+    assert_same([$want, $want], [posix_getpwnam($user)['uid'], posix_getpwnam($user)['gid']]);
+    assert_same($want, fileowner("{$home}/shared/storage"), "the site's own files follow it");
+    assert_same('', trim((string) shell_exec("find {$home} -xdev \\( -uid 54321 -o -gid 54321 \\) | head -3")), 'nothing left with the old ID');
+});
+
+test('integration: shared paths move to network storage, written only by the site user, and are backed up', function () {
+    $db = Itest::$db;
+    $nfs = '/srv/mh-test/nfs';
+    exec("rm -rf {$nfs} && install -d -m 1777 -o nobody -g nogroup {$nfs}"); // like an NFS export root with root_squash
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+    $deploys = new \ManageHost\Services\DeployService($db, Itest::$queue);
+    $settings = fn () => ['deploy_repo' => 'file:///srv/mh-test/repo.git', 'deploy_branch' => 'main', 'docroot' => 'public', 'shared_paths' => "storage\npublic/uploads", 'keep_releases' => '2', 'shared_storage' => 'network'];
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, $settings()), 'server 1 has no network storage yet');
+
+    $db->update('servers', ['shared_storage_path' => $nfs, 'shared_storage_ok' => 1], 'id = 1');
+    file_put_contents("{$home}/shared/public/uploads/logo.png", 'PNG');
+    $deploys->configure($site, $settings());
+    $job = Itest::work();
+    $dep = $db->first('SELECT * FROM deployments WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$site['id']]);
+    assert_same('active', $dep['status'], (string) $dep['error'] . ' ' . (string) $db->scalar('SELECT log FROM deployment_nodes WHERE deployment_id = ?', [$dep['id']]));
+
+    $siteDir = "{$nfs}/{$user}";
+    assert_same("{$siteDir}/storage", readlink("{$home}/shared/storage"));
+    assert_same("{$siteDir}/public/uploads", readlink("{$home}/shared/public/uploads"));
+    assert_same('keep me', file_get_contents("{$home}/current/storage/user-upload.txt"), 'existing data copied across and reachable from the release');
+    assert_same('PNG', file_get_contents("{$home}/current/public/uploads/logo.png"));
+    assert_true((bool) glob("{$home}/shared/.local-storage-*"), 'local copy kept as a backup');
+    assert_same(['0711', '0700', '0755'], array_map(fn ($p) => substr(sprintf('%o', fileperms($p)), -4), [$siteDir, "{$siteDir}/storage", "{$siteDir}/public/uploads"]));
+    assert_same('0644', substr(sprintf('%o', fileperms("{$siteDir}/public/uploads/logo.png")), -4), 'public files readable by nginx over NFS');
+    assert_same('', trim((string) shell_exec("find {$siteDir} ! -uid " . (100000 + (int) $site['id']) . ' | head -3')), 'every file on the share belongs to the site user: root never wrote there');
+
+    // Later deploys keep using it.
+    $deploys->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), null);
+    Itest::work();
+    assert_same('active', $db->scalar('SELECT status FROM deployments WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$site['id']]));
+    assert_same('keep me', file_get_contents("{$home}/current/storage/user-upload.txt"));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), ['shared_storage' => 'local'] + $settings()), 'no silent move back');
+
+    // Backups now include shared files, read through the links as the site user.
+    $manager = \ManageHost\Backup\BackupManager::fromConfig($db, new TestSystem());
+    $archive = '/srv/mh-test/shared-test.tar.gz';
+    (fn () => $this->archiveShared($site, $archive))->call($manager);
+    $list = (string) shell_exec('tar -tzf ' . escapeshellarg($archive));
+    assert_true(str_contains($list, 'shared/storage/user-upload.txt') && str_contains($list, 'shared/public/uploads/logo.png'), $list);
+    assert_true(!str_contains($list, 'shared/.env') && !str_contains($list, '.local-'), 'no .env, no local leftovers');
+
+    // Autoscaling and extra servers only use servers that have the storage mounted.
+    $scaler = new \ManageHost\Provisioning\Autoscaler($db, Itest::$queue, new TestSystem());
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]);
+    $db->update('servers', ['autoscale_pool' => 1, 'last_seen_at' => gmdate('Y-m-d H:i:s'), 'load1' => 0.1, 'shared_storage_path' => null, 'shared_storage_ok' => null], 'id IN (2, 3)');
+    assert_same(null, $scaler->pickServer($site, [1]));
+    $db->update('servers', ['shared_storage_path' => $nfs, 'shared_storage_ok' => 1], 'id = 3');
+    assert_same(3, $scaler->pickServer($site, [1]));
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Provisioning\Clusters($db, Itest::$queue, new TestSystem(), Itest::$cf->client()))->addPlacement((int) $site['id'], 2, null), 'server 2 has no storage');
 });

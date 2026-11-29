@@ -17,6 +17,51 @@ Code is safe. Releases come from git, so a new server gets exactly the same file
 
 The panel warns about this on the site's Autoscaling card when its shared paths look like user content.
 
+## Network file storage (NFS, e.g. Krystal File Storage): built in
+
+A site's shared paths can live on an NFS volume mounted on every server. Uploads are then identical wherever a request lands, which is what autoscaling and multi-server sites need. It works with `root_squash`, because the platform never touches the share as root:
+
+- **Fixed user IDs.** Every site's Linux user has the same numeric ID on every server: `100000 + site id`.
+  - New sites get it automatically.
+  - Older sites are renumbered when they move to network storage, or all at once with `sudo mh sites fix-uids` on each server.
+- **Everything on the share is done as the site user:**
+  - creating the site's folder (`<mount>/<site user>/`);
+  - copying existing files across;
+  - writing `.env`-adjacent data;
+  - backups and restores (read and written as the site user);
+  - purging on site deletion.
+
+  The tests check that nothing on the share ends up owned by root.
+- **Permissions on the share:**
+  - The site's folder is `0711`: other sites can't list it.
+  - Shared paths under the web root (for example `public/uploads`) are world-readable, because nginx can't rely on group membership over NFS. Those files are public over HTTP anyway.
+  - Every other shared path (`storage`, …) is `0700`, private to the site.
+- **Kept local:** code (releases), `.env` and caches stay on each server's local disk.
+- **The local copy is kept.** When a site switches, its existing local files are copied to the share once. The local copy stays as `shared/.local-<path>-<time>` until you delete it.
+
+### Setting it up
+
+1. **Create the volume** in Krystal (File Storage) on the same network as your servers. Ask for (or set) the export's root directory to be mode `1777` (or `1733`). Site users create their own folders in it; root can't, because of `root_squash`.
+2. **Mount it** on every server that serves sites:
+
+   ```bash
+   sudo mh storage mount --source=<nfs-server>:/<export> --path=/mnt/managehost-files
+   ```
+
+   This installs `nfs-common`, adds the mount to `/etc/fstab` (`hard,noatime,_netdev,nofail`) and mounts it. It then reports the file system, whether `root_squash` is on, and whether site users can create their folders. `sudo mh storage check` repeats the checks.
+3. **Tell the panel where it is.** On each server's page, set *Network storage mount point* (for example `/mnt/managehost-files`). The heartbeat shows *Mounted* / *Not mounted* from then on.
+4. **Switch a site.** On the site's **Deployments** tab, set *Where shared paths live* to **Network file storage**. Every server serving the site must have the storage mounted. The site's user is renumbered if needed and the live commit is redeployed; the build moves the shared paths across.
+
+From then on, servers added to the site, by hand or by autoscaling, must have the storage mounted. The autoscaler only picks pool servers that do.
+
+### Things to know
+
+- **Availability.** The NFS service becomes part of the site's availability: if it stops answering, uploads and anything else in shared paths stall. Krystal runs the service; ask what redundancy it has. Code still runs from local disk, so pages that don't touch shared files keep working.
+- **Mount options.** The `hard` option makes PHP wait for the storage to come back rather than see errors and corrupt files.
+- **Performance.** Keep only user files in shared paths, never `vendor/`, caches or sessions. Network round trips are cheap for uploads and expensive for thousands of small reads.
+- **Switching back to local disk isn't automatic,** to avoid silently splitting the files again.
+- **Backups** of a site now include its shared paths (from the share, read as the site user). Before this release they included only `public/`, so git-deployed sites' uploads weren't in their backups.
+
 ## Recommendation: keep servers stateless and put user files in object storage
 
 This is how large PHP platforms run, and it is the most robust and cheapest choice with the Cloudflare account you already use:
@@ -62,13 +107,14 @@ Some legacy applications write to disk and can't be changed quickly. These optio
 
 **About `root_squash`:** it only stops *root* on a client from acting as root on the share. ManageHost's site files belong to each site's own Linux user, not root, so an NFS volume with `root_squash` can still hold a site's `shared/` uploads. That needs two things:
 
-1. **The same numeric user ID for a site on every server.** Today each server assigns the next free ID. A fixed scheme (for example, `100000 + site id`) is a small change and a prerequisite for any shared POSIX storage.
-2. **The platform must not chown files on the share as root.** Directories on the share would be created as the site user, the same way `.env` and shared paths already are.
+1. **The same numeric user ID for a site on every server.** In place since 0.9: `100000 + site id`.
+2. **The platform must not chown files on the share as root.** In place: everything on the share is done as the site user.
 
-If you want this route, these are the two changes to make first.
+Both are now in place (see *Network file storage* above).
 
 ## Summary
 
-- **Recommended:** git releases on local disk, user files in R2 (or any S3-compatible store), sessions, cache and queues in Redis or the database. Fully autoscalable, nothing to synchronise.
+- **Built in:** NFS network storage for shared paths (Krystal File Storage works, `root_squash` included), with fixed user IDs per site.
+- **Also recommended for new code:** git releases on local disk, user files in R2 (or any S3-compatible store), sessions, cache and queues in Redis or the database. Fully autoscalable, nothing to synchronise.
 - **For apps that can't change yet:** JuiceFS on R2 for `shared/` uploads. NFS works too, with fixed user IDs, but it is a single point of failure unless the volume itself is highly available.
 - **Avoid:** code on network storage, file-based sessions, and relying on per-server uploads once a site autoscales.

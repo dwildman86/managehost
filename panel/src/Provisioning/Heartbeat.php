@@ -40,11 +40,14 @@ final class Heartbeat
         $db = $this->mysql?->status() ?? [];
         try {
             $stats = Health::snapshot();
-            $current = $this->db->first('SELECT db_role, db_cluster_id, db_unhealthy_since FROM servers WHERE id = ?', [$this->serverId]);
-            if ($db !== [] && $db['db_replica_io'] !== null && $db['db_lag_seconds'] === null) {
+            $current = $this->db->first('SELECT db_role, db_cluster_id, db_unhealthy_since, shared_storage_path FROM servers WHERE id = ?', [$this->serverId]);
+            if (!empty($current['shared_storage_path'])) {
+                $db['shared_storage_ok'] = self::storageOk((string) $current['shared_storage_path']) ? 1 : 0;
+            }
+            if (isset($db['db_healthy']) && $db['db_replica_io'] !== null && $db['db_lag_seconds'] === null) {
                 unset($db['db_lag_seconds']); // replication stalled: keep the last measured lag for failover decisions
             }
-            if ($db !== []) {
+            if (isset($db['db_healthy'])) {
                 $db['db_unhealthy_since'] = (int) $db['db_healthy'] === 1 ? null : ($current['db_unhealthy_since'] ?? gmdate('Y-m-d H:i:s', $now));
                 $db['db_checked_at'] = gmdate('Y-m-d H:i:s', $now);
                 $db['db_fenced'] = $this->leaseFenced ? 1 : 0;
@@ -107,6 +110,19 @@ final class Heartbeat
                 $this->db->update('servers', ['db_fenced' => 1, 'db_read_only' => 1], 'id = ?', [$this->serverId]);
             }
         }
+    }
+
+    /** Network storage is mounted and answering (a hung NFS mount must not hang the heartbeat). */
+    public static function storageOk(string $path): bool
+    {
+        if (!preg_match('#^/[A-Za-z0-9._/-]+$#', $path)) {
+            return false;
+        }
+        exec('timeout 5 stat -f -c %T ' . escapeshellarg($path) . ' 2>/dev/null', $out, $code);
+        if ($code !== 0) {
+            return false;
+        }
+        return !\ManageHost\Core\Config::get('storage.require_mount', true) || Releases::isMountPoint($path);
     }
 
     public function leaseCheck(?int $now = null): bool

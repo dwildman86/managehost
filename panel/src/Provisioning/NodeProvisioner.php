@@ -53,7 +53,7 @@ final class NodeProvisioner
         $this->system->log('new Origin CA certificate installed');
     }
 
-    public function uninstall(int $siteId): void
+    public function uninstall(int $siteId, bool $purgeStorage = false): void
     {
         $site = $this->load($siteId, false);
         $domain = $site['domain'];
@@ -83,6 +83,9 @@ final class NodeProvisioner
                 $this->system->run(['tar', '-czf', $archive, '-C', Paths::sitesRoot(), $user]);
                 chmod($archive, 0600);
                 $this->system->log("archived site files to {$archive}");
+            }
+            if ($purgeStorage && ($site['shared_storage'] ?? 'local') === 'network') {
+                $this->purgeNetworkStorage($site); // needs the user: the share refuses root
             }
             $this->system->run(['pkill', '-u', $user], false);
             $this->system->run(['userdel', '--remove', $user], false);
@@ -234,8 +237,15 @@ final class NodeProvisioner
         $this->system->ensureDir(Paths::sitesRoot(), 0755, 'root', 'root');
 
         if (!$this->system->userExists($user)) {
+            // The same numeric user and group ID on every server (100000 + site id), so files on
+            // shared network storage belong to the site wherever they are read from.
+            $id = self::siteUid($site);
+            if (posix_getpwuid($id) !== false || posix_getgrgid($id) !== false) {
+                throw new ProvisioningException("User/group ID {$id} is already taken on this server");
+            }
+            $this->system->run(['groupadd', '--gid', (string) $id, $user]);
             $this->system->run([
-                'useradd', '--home-dir', $home, '--no-create-home', '--user-group',
+                'useradd', '--uid', (string) $id, '--gid', (string) $id, '--home-dir', $home, '--no-create-home',
                 '--shell', '/usr/sbin/nologin', '--comment', "ManageHost {$site['domain']}", $user,
             ]);
             $this->system->run(['usermod', '-p', '*', $user]); // no password until one is set
@@ -246,6 +256,93 @@ final class NodeProvisioner
             $index = (string) file_get_contents(MH_ROOT . '/templates/default-index.php');
             $this->system->writeFile("{$home}/public/index.php", $index, 0640, $user, 'www-data');
         }
+    }
+
+    /** Archive (when enabled) and delete the site's directory on network storage, as the site user. */
+    private function purgeNetworkStorage(array $site): void
+    {
+        $user = (string) $site['system_user'];
+        $mount = rtrim((string) $this->db->scalar('SELECT shared_storage_path FROM servers WHERE id = ?', [$this->serverId]), '/');
+        if ($mount === '' || !preg_match('#^/[A-Za-z0-9._/-]+$#', $mount) || !is_dir("{$mount}/{$user}")) {
+            return;
+        }
+        $as = 'runuser -u ' . escapeshellarg($user) . ' -- ';
+        if (Config::get('sites.backup_on_delete', true)) {
+            $archive = Paths::backups() . "/{$site['domain']}-shared-" . gmdate('Ymd-His') . '.tar.gz';
+            [$code] = $this->system->run(['bash', '-o', 'pipefail', '-c', $as . 'tar -czf - -C ' . escapeshellarg($mount) . ' ' . escapeshellarg($user) . ' > ' . escapeshellarg($archive)], false);
+            if ($code === 0) {
+                chmod($archive, 0600);
+                $this->system->log("archived network storage to {$archive}");
+            }
+        }
+        $this->system->run(['bash', '-c', $as . 'rm -rf --one-file-system -- ' . escapeshellarg("{$mount}/{$user}")], false);
+        $this->system->log('removed the site from network storage');
+    }
+
+    /** The fixed numeric user and group ID of a site's Linux user. */
+    public static function siteUid(array $site): int
+    {
+        return (int) Config::get('sites.uid_base', 100000) + (int) $site['id'];
+    }
+
+    /**
+     * Give an existing site user its fixed ID (sites created before 0.9 got the
+     * next free ID, which differs between servers). Stops the site's processes,
+     * renumbers the user and group and re-owns its files, then restarts them.
+     */
+    public function fixUid(int $siteId): bool
+    {
+        $site = $this->load($siteId, false);
+        $user = (string) $site['system_user'];
+        $want = self::siteUid($site);
+        $pw = posix_getpwnam($user);
+        if ($pw === false) {
+            return false;
+        }
+        $oldUid = (int) $pw['uid'];
+        $oldGid = (int) $pw['gid'];
+        if ($oldUid === $want && $oldGid === $want) {
+            return false;
+        }
+        $owner = posix_getpwuid($want);
+        $group = posix_getgrgid($want);
+        if (($owner !== false && $owner['name'] !== $user) || ($group !== false && $group['name'] !== $user)) {
+            throw new ProvisioningException("ID {$want} is taken by another account on this server");
+        }
+        // Supervisor would restart workers and Redis straight away: stop them first.
+        $programs = [Paths::programPrefix($user) . '-redis', Paths::programPrefix($user) . '-workers:*'];
+        $this->system->run(['supervisorctl', 'stop', ...$programs], false);
+        if ($oldGid !== $want) {
+            $this->system->run(['groupmod', '--gid', (string) $want, $user]);
+        }
+        if ($oldUid !== $want) {
+            for ($try = 1; ; $try++) {
+                $this->system->run(['pkill', '-KILL', '-u', $user], false); // PHP-FPM children, SSH sessions
+                usleep(300_000);
+                [$code, $out] = $this->system->run(['usermod', '--uid', (string) $want, '--gid', (string) $want, $user], false);
+                if ($code === 0) {
+                    break;
+                }
+                if ($try >= 10) {
+                    $this->system->run(['supervisorctl', 'start', ...$programs], false);
+                    throw new ProvisioningException('Could not renumber the site user: ' . trim($out));
+                }
+            }
+        }
+        $home = Paths::siteHome($user);
+        foreach (array_filter([$home, Paths::redisConf($user), Paths::sshKeys($user)], 'file_exists') as $path) {
+            // Never follow links (-h, -xdev): only this site's own files change hands.
+            $this->system->run(['find', $path, '-xdev', '-uid', (string) $oldUid, '-exec', 'chown', '-h', (string) $want, '{}', '+'], false);
+            $this->system->run(['find', $path, '-xdev', '-gid', (string) $oldGid, '-exec', 'chgrp', '-h', (string) $want, '{}', '+'], false);
+        }
+        foreach (Validator::phpVersions() as $version) {
+            if (is_file(Paths::fpmPool($version, $user))) {
+                $this->system->reloadService("php{$version}-fpm");
+            }
+        }
+        $this->system->run(['supervisorctl', 'start', ...$programs], false);
+        $this->system->log("{$user} renumbered from {$oldUid}:{$oldGid} to {$want}:{$want}");
+        return true;
     }
 
     /**

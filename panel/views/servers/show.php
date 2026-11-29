@@ -67,6 +67,10 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
           <select name="patch_hour"><?php for ($h = 0; $h < 24; $h++): ?><option value="<?= $h ?>" <?= (int) $server['patch_hour'] === $h ? 'selected' : '' ?>><?= sprintf('%02d:00', $h) ?></option><?php endfor; ?></select></label>
       </div>
       <label class="check"><input type="checkbox" name="auto_reboot" value="1" <?= (int) $server['auto_reboot'] ? 'checked' : '' ?>> <span>Reboot when an update requires it (kernel, libc)</span></label>
+      <label class="field"><span>Network storage mount point</span>
+        <input name="shared_storage_path" value="<?= e($old['shared_storage_path'] ?? (string) $server['shared_storage_path']) ?>" placeholder="/mnt/managehost-files" spellcheck="false">
+        <small class="hint"><?= $server['shared_storage_path'] ? ((int) $server['shared_storage_ok'] === 1 ? '<span class="badge badge-success">Mounted</span> ' : '<span class="badge badge-danger">Not mounted</span> ') : '' ?>Where the shared NFS volume (e.g. Krystal File Storage) is mounted: <code>sudo mh storage mount --source=&lt;server:/export&gt;</code> on the server.</small>
+        <?= field_error($errors, 'shared_storage_path') ?></label>
       <?php if ($server['role'] === 'node'): ?>
       <label class="check"><input type="checkbox" name="autoscale_pool" value="1" <?= (int) $server['autoscale_pool'] ? 'checked' : '' ?>> <span>In the autoscaling pool – busy sites may grow onto this server</span></label>
       <label class="field"><span>Dedicated to</span>

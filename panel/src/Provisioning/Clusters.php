@@ -45,6 +45,9 @@ final class Clusters
         if (!$site['current_release']) {
             throw new ProvisioningException('Serving a site from several servers needs git deployments: deploy it once first');
         }
+        if (($site['shared_storage'] ?? 'local') === 'network' && (!$server['shared_storage_path'] || (int) $server['shared_storage_ok'] !== 1)) {
+            throw new ProvisioningException("{$server['name']} has no network storage mounted, and this site keeps its shared files there");
+        }
         if (in_array($serverId, (new Placements($this->db))->serverIds($siteId), true)) {
             throw new ProvisioningException("The site is already on {$server['name']}");
         }
