@@ -1,0 +1,110 @@
+# Web application firewall
+
+Every site gets its own web application firewall on the origin: **ModSecurity v3** in nginx, running the **OWASP Core Rule Set (CRS) 3.3**. It inspects each request to PHP for SQL injection, XSS, remote code execution, local/remote file inclusion, PHP injection, protocol abuse and scanners. It sits behind the Cloudflare rules on each zone (blocklist, probes, rate limiting), not in place of them. Cloudflare stops a lot at the edge; the origin WAF sees the full request, request bodies included, and is configured per site.
+
+## How it works
+
+```
+request ─▶ Cloudflare (zone rules, platform blocklist) ─▶ nginx on each server
+                                                           │
+                                     ModSecurity + CRS ◀───┘  (site's own mode, paranoia, threshold, exclusions)
+                                           │
+                     blocked (403) ◀───────┴───────▶ PHP-FPM
+                           │
+               JSON audit log ─▶ agent (every minute) ─▶ waf_events + per-minute counts ─▶ Firewall tab
+                                                                    │
+                                    control plane: repeat offenders ─▶ Cloudflare IP list (banned on every site)
+```
+
+- **One rule set, parsed once.** `/etc/managehost-waf/main.conf` loads the CRS at nginx's http level with the engine **off**. 300 sites cost about 10 MB per nginx worker, and `nginx -t` stays fast, because the parsed rules are shared.
+- **Per site.** A site whose WAF is on gets `modsecurity on` and its own small file (`/etc/managehost-waf/sites/<domain>.conf`). Its rules run before the CRS initialises, so they set the paranoia level, the blocking threshold and the allowed methods, and switch individual rules off (`ctl:` actions, scoped to a path or a field where asked). Everything written there is validated twice, in the panel and again on the server, because it is configuration.
+- **Anomaly scoring.** Each matching rule adds to a request's score (critical 5, error 4, warning 3, notice 2). The request is blocked when the score reaches the site's threshold (5 by default, so a single critical match is enough).
+- **APIs.** JSON bodies are parsed (`application/json` and `application/*+json`) and inspected field by field. PUT, PATCH and DELETE are allowed; the CRS default would refuse them.
+- **Static files** (CSS, JS, images, fonts) skip inspection: they never reach PHP.
+
+## Modes
+
+| Mode | What happens |
+| --- | --- |
+| **Detect** (the default for new and existing sites) | Requests the rules would block are recorded but still reach the site. |
+| **Block** | Those requests get a 403 (400 for request bodies that can't be parsed). |
+| **Off** | No inspection; the site's WAF file is removed. |
+
+**Rolling out:** leave a site in detect mode for a week or two of real traffic. Look at the *Firewall* tab and add exclusions for anything legitimate (see below). Switch to block when the list only shows attacks. Raise the paranoia level the same way: detect first.
+
+## The Firewall tab
+
+On every site, for administrators and the site's customer:
+
+- what was blocked (or would have been) in the last 7 days, and as a share of traffic;
+- the most frequent rules, with the path each one mostly fires on;
+- the top source addresses, and whether they are banned;
+- recent events: time, server, result and score, address, method and URI, user agent, and each rule that matched with the data it matched on. Filter by address or by rule.
+
+Administrators also change the mode, paranoia level, threshold and auto-ban, and manage exclusions. Next to each rule and event, **Allow…** pre-fills an exclusion for that rule on that path.
+
+### Exclusions
+
+A legitimate request flagged by a rule (an editor posting HTML, an API taking SQL-like filter strings) is handled by switching off **that rule, as narrowly as possible**:
+
+| Scope | Example | Written as |
+| --- | --- | --- |
+| One field | rule `941100`, field `ARGS:content` | `ctl:ruleRemoveTargetById=941100;ARGS:content` |
+| A path | rules `941000-941999` under `/admin/editor/` | `SecRule REQUEST_FILENAME "@beginsWith /admin/editor/" … ctl:ruleRemoveById=…` |
+| The whole site | rule `920350` | `ctl:ruleRemoveById=920350` |
+
+Fields can be `ARGS`, `ARGS_GET`, `ARGS_POST`, `ARGS_NAMES`, `REQUEST_COOKIES`, `REQUEST_HEADERS` or `XML`, with an optional `:name` (`ARGS:user[bio]`, `REQUEST_HEADERS:x-signature`). There is a limit of 200 exclusions per site.
+
+### Paranoia levels
+
+| Level | Use |
+| --- | --- |
+| 1 | The default. Few false positives; the right choice for almost every site. |
+| 2 | Stricter. For sites handling sensitive data, after a spell in detect mode. |
+| 3–4 | Strict and very strict. Expect to write exclusions. |
+
+## Banning repeat offenders
+
+Once a minute, the control plane looks for addresses with **20 or more blocked requests in 10 minutes** across all sites in block mode that allow auto-ban. It bans them for **an hour** in the platform's Cloudflare IP list, so they are stopped at the edge on every zone. Bans appear on the admin *Firewall* page with source `waf` and expire on their own. A manual ban is never shortened. Detect-mode sites never cause a ban. Private, allowlisted and Cloudflare addresses, and the server's own, are never banned. A site can opt out on its Firewall tab. Thresholds are in the `waf` block of the configuration file:
+
+```php
+'waf' => [
+    'enabled' => true,              // false: no WAF on this server
+    'retention_days' => 30,         // detail events (counts follow metrics retention)
+    'autoban' => true,
+    'autoban_threshold' => 20,
+    'autoban_window_minutes' => 10,
+    'autoban_ttl_minutes' => 60,
+],
+```
+
+## Privacy
+
+The audit log records only requests that matched rules: metadata, request headers and the matched rules, never request or response bodies. It is written to `/var/log/managehost-waf/audit.log` (readable by root and `adm` only) and rotated daily, with two days kept. The agent keeps only requests that were blocked or would have been, and stores the method, URI, user agent and matched rules. **Headers, cookies and bodies are never stored in the database.** Events are kept for 30 days; per-minute counts live in the site's metrics. At most 500 events per site are stored per minute per server, so a flood can't fill the database, but the counts stay exact.
+
+## Cost
+
+About **1.5 ms of CPU per inspected request** at paranoia level 1, measured on a 4-core server (more at higher levels). This is usually small next to the PHP behind it. It is the main reason static files are excluded. Memory is about 10 MB per nginx worker for 300 sites.
+
+## Installation and updates
+
+The installer and `update.sh` install `libnginx-mod-http-modsecurity` and `modsecurity-crs` on every server, control and nodes. They wire the WAF in only when the module loads in that server's nginx:
+
+- If apt would have to replace or downgrade the installed nginx to satisfy the module's build dependency, the packages are skipped.
+- If the module doesn't load in that nginx (built for a different version), it is disabled again. If the rule set fails to load, it is left out.
+
+Either way the server keeps serving sites, uninspected. Its heartbeat reports the WAF as unavailable, and each affected site's Firewall tab says so. The update re-renders every site's config (`mh sites refresh-vhosts`), so existing sites start in detect mode.
+
+**Check after installing:** the installer prints `web application firewall ready (ModSecurity + OWASP CRS <version>)`. The nginx module is built for a specific nginx. Ubuntu's package matches Ubuntu's nginx; with the ondrej/nginx PPA, the PPA has to carry a matching module. If it doesn't, the WAF stays off on that server until one is available, and nothing else breaks.
+
+Set `MH_WAF=no` in the environment when running the installer to leave it out deliberately.
+
+## Files
+
+| Path | What |
+| --- | --- |
+| `/etc/managehost-waf/main.conf` | Platform rule set: engine settings, body limits, audit log, CRS (installer) |
+| `/etc/managehost-waf/crs-setup.conf` | CRS setup (anomaly scoring) |
+| `/etc/managehost-waf/sites/<domain>.conf` | Per-site mode, paranoia, threshold, exclusions (agent) |
+| `/etc/nginx/managehost/waf-http.conf` | Loads the rule set at the http level; a comment when unavailable |
+| `/var/log/managehost-waf/audit.log` | JSON audit log read by the agent |

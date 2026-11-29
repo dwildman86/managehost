@@ -1,0 +1,68 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Controllers;
+
+use ManageHost\Core\Access;
+use ManageHost\Core\Auth;
+use ManageHost\Core\Request;
+use ManageHost\Core\Response;
+use ManageHost\Services\WafService;
+
+/** The site's web application firewall: what it has seen (everyone), settings and exclusions (administrators). */
+final class WafController extends Controller
+{
+    private function service(): WafService
+    {
+        return new WafService($this->db(), $this->jobs());
+    }
+
+    public function show(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $ip = $request->string('ip');
+        $rule = $request->string('rule');
+        return $this->view('sites/waf', [
+            'title' => "{$site['domain']} · Firewall",
+            'site' => $site,
+            'servers' => $this->db()->all('SELECT s.name, s.waf_available FROM site_placements p JOIN servers s ON s.id = p.server_id WHERE p.site_id = ? ORDER BY s.id', [$site['id']]),
+            'overview' => $this->service()->overview($site),
+            'events' => $this->service()->events($site, $ip, $rule),
+            'filterIp' => filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '',
+            'filterRule' => ctype_digit($rule) ? $rule : '',
+            'exclusions' => $this->db()->all('SELECT x.*, u.name AS user_name FROM waf_exclusions x LEFT JOIN users u ON u.id = x.created_by WHERE x.site_id = ? ORDER BY x.id', [$site['id']]),
+            'prefill' => ['rule_ids' => mb_substr($request->string('ex_rule'), 0, 32), 'path_prefix' => mb_substr($request->string('ex_path'), 0, 255)],
+            'pending' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type = 'site.vhost' AND status IN ('queued','running') LIMIT 1", [$site['id']]),
+        ]);
+    }
+
+    public function settings(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $mode = $request->string('waf_mode');
+        $this->service()->saveSettings($site, $mode, $request->int('waf_paranoia', 1), $request->int('waf_threshold', 5), $request->bool('waf_autoban'), Auth::id());
+        Auth::audit('site.waf_settings', "{$site['domain']} {$mode} PL{$request->int('waf_paranoia', 1)}");
+        $message = match ($mode) {
+            'block' => 'Firewall set to block. Applying on every server.',
+            'detect' => 'Firewall set to detect only: requests are logged, never blocked.',
+            default => 'Firewall turned off for this site.',
+        };
+        return $this->redirect("/sites/{$site['id']}/waf", $message);
+    }
+
+    public function addExclusion(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $this->service()->addExclusion($site, $request->string('rule_ids'), $request->string('path_prefix'), $request->string('target'), $request->string('note'), Auth::id());
+        Auth::audit('site.waf_exclusion_add', "{$site['domain']} {$request->string('rule_ids')} {$request->string('path_prefix')} {$request->string('target')}");
+        return $this->redirect("/sites/{$site['id']}/waf#exclusions", 'Exclusion added. Applying on every server.');
+    }
+
+    public function deleteExclusion(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $this->service()->deleteExclusion($site, (int) $request->param('exclusion'), Auth::id());
+        Auth::audit('site.waf_exclusion_delete', $site['domain']);
+        return $this->redirect("/sites/{$site['id']}/waf#exclusions", 'Exclusion removed.');
+    }
+}

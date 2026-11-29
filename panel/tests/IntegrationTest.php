@@ -118,6 +118,17 @@ final class Itest
         copy("{$tpl}/security-headers.conf", '/etc/nginx/managehost/snippets/security-headers.conf');
         file_put_contents('/etc/nginx/managehost/cloudflare-realip.conf', "set_real_ip_from 173.245.48.0/20;\nreal_ip_header CF-Connecting-IP;\n");
         array_map('unlink', glob('/etc/nginx/managehost/sites/*.conf') ?: []);
+        // The WAF wired in as the installer does, when ModSecurity is installed here.
+        @mkdir('/etc/managehost-waf/sites', 0755, true);
+        array_map('unlink', glob('/etc/managehost-waf/sites/*.conf') ?: []);
+        if (is_file('/usr/lib/nginx/modules/ngx_http_modsecurity_module.so') && is_dir('/usr/share/modsecurity-crs/rules') && is_file('/etc/nginx/modules-enabled/50-mod-http-modsecurity.conf')) {
+            copy("{$tpl}/modsecurity-managehost.conf", '/etc/managehost-waf/main.conf');
+            copy("{$tpl}/modsecurity-crs-setup.conf", '/etc/managehost-waf/crs-setup.conf');
+            exec('install -d -m 0750 -o www-data -g adm /var/log/managehost-waf && install -m 0640 -o www-data -g adm /dev/null /var/log/managehost-waf/audit.log');
+            file_put_contents('/etc/nginx/managehost/waf-http.conf', "modsecurity_rules_file /etc/managehost-waf/main.conf;\n");
+        } else {
+            file_put_contents('/etc/nginx/managehost/waf-http.conf', "# WAF unavailable\n");
+        }
         // A stand-in for Cloudflare's origin-pull CA.
         $k = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
         openssl_x509_export(openssl_csr_sign(openssl_csr_new(['commonName' => 'origin-pull'], $k), null, $k, 1), $pem);
@@ -1718,4 +1729,134 @@ test('integration: shared paths move to network storage, written only by the sit
     $db->update('servers', ['shared_storage_path' => $nfs, 'shared_storage_ok' => 1], 'id = 3');
     assert_same(3, $scaler->pickServer($site, [1]));
     assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Provisioning\Clusters($db, Itest::$queue, new TestSystem(), Itest::$cf->client()))->addPlacement((int) $site['id'], 2, null), 'server 2 has no storage');
+});
+
+test('integration: the WAF inspects requests per site (detect, block, exclusions), records events and bans repeat offenders', function () {
+    $db = Itest::$db;
+    if (!\ManageHost\Provisioning\Waf::available()) {
+        throw new TestFailure('ModSecurity is not installed here (apt-get install libnginx-mod-http-modsecurity modsecurity-crs)');
+    }
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $id = (int) $site['id'];
+    $vhost = static fn () => (string) file_get_contents('/etc/nginx/managehost/sites/bob-app.test.conf');
+    $rules = static fn () => (string) @file_get_contents('/etc/managehost-waf/sites/bob-app.test.conf');
+    assert_same('detect', $site['waf_mode'], 'new sites start in detect mode');
+    assert_true(str_contains($vhost(), 'modsecurity on;') && str_contains($rules(), 'SecRuleEngine DetectionOnly'), 'every site already has it: ' . $vhost());
+
+    // Real requests through nginx (origin pulls off so curl needs no client certificate).
+    $db->update('zones', ['aop_enabled' => 0], 'id = ?', [$site['zone_id']]);
+    $waf = new \ManageHost\Services\WafService($db, Itest::$queue);
+    $apply = function () use ($db, $id) {
+        $job = Itest::work();
+        assert_same('done', $job['status'], (string) $job['log']);
+        exec('nginx -t -q 2>&1', $o, $code);
+        assert_same(0, $code, implode("\n", $o));
+        exec('(pgrep -x nginx >/dev/null && nginx -s reload || nginx) 2>&1', $o);
+        usleep(600000);
+        return $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    };
+    $get = static function (string $path, string $method = 'GET', string $body = '', string $type = ''): int {
+        $ch = curl_init('https://bob-app.test' . $path);
+        curl_setopt_array($ch, [CURLOPT_RESOLVE => ['bob-app.test:443:127.0.0.1'], CURLOPT_NOPROXY => '*', CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_CUSTOMREQUEST => $method, CURLOPT_USERAGENT => 'itest-agent/1.0', CURLOPT_TIMEOUT => 10]
+            + ($body !== '' ? [CURLOPT_POSTFIELDS => $body, CURLOPT_HTTPHEADER => ["Content-Type: {$type}"]] : []));
+        curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        return $code;
+    };
+    $collect = static fn () => (new \ManageHost\Provisioning\WafEvents($db))->collect(1);
+    assert_same([1], array_map('intval', array_column($db->all('SELECT server_id FROM site_placements WHERE site_id = ?', [$id]), 'server_id')));
+    (new \ManageHost\Services\Placements($db))->fanOut(Itest::$queue, $id, 'site.vhost', [], null);
+    $site = $apply();
+    $collect(); // first run starts at the end of the log
+    $xss = '/robots.txt?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E';
+    $sqli = '/api/items?id=1%27%20OR%201=1--';
+
+    try {
+        // Detect: logged, never blocked.
+        assert_true($get($xss) !== 403, 'detect mode lets it through');
+        $collect();
+        $ev = $db->first('SELECT * FROM waf_events WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$id]);
+        assert_true($ev !== null, 'detected request recorded');
+        assert_same(['detected', '127.0.0.1', 'GET', 'itest-agent/1.0'], [$ev['action'], $ev['client_ip'], $ev['method'], $ev['user_agent']]);
+        assert_true(str_contains((string) $ev['rule_ids'], '941100') && (int) $ev['score'] >= 5, (string) $ev['rule_ids']);
+        assert_true(!str_contains((string) $ev['messages'], 'Cookie'), 'no headers stored');
+        assert_same(1, (int) $db->scalar('SELECT SUM(waf_detected) FROM site_metrics WHERE site_id = ?', [$id]));
+
+        // Block: attacks refused, normal requests and API methods untouched.
+        $waf->saveSettings($site, 'block', 1, 5, true, null);
+        $site = $apply();
+        assert_true(str_contains($rules(), 'SecRuleEngine On'));
+        assert_same(403, $get($xss));
+        assert_same(403, $get($sqli));
+        assert_true($get('/robots.txt?q=hello+world') !== 403, 'ordinary request passes');
+        assert_true($get('/api/items/7', 'DELETE') !== 403, 'DELETE allowed (the CRS default would refuse it)');
+        assert_true($get('/api/items', 'POST', '{"name":"Widget","tags":["a","b"]}', 'application/json') !== 403, 'JSON body parsed and passes');
+        assert_same(403, $get('/api/items', 'POST', '{"name":"<script>alert(document.cookie)</script>"}', 'application/json'), 'attack inside a JSON body');
+        $collect();
+        assert_same(3, (int) $db->scalar("SELECT COUNT(*) FROM waf_events WHERE site_id = ? AND action = 'blocked'", [$id]));
+        assert_same(403, (int) $db->scalar("SELECT status FROM waf_events WHERE site_id = ? AND action = 'blocked' ORDER BY id DESC LIMIT 1", [$id]));
+
+        // Exclusions: everywhere, by path, by field; validated before they reach the config.
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $waf->addExclusion($site, '942100"', '', '', '', null));
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $waf->addExclusion($site, '942100', '/api" ; deny', '', '', null));
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $waf->addExclusion($site, '942100', '', 'ARGS:x;ctl:ruleEngine=Off', '', null));
+        $waf->addExclusion($site, '942100', '/api/', '', 'reporting API takes raw SQL filters', null);
+        $site = $apply();
+        assert_true($get($sqli) !== 403, 'excluded under /api/');
+        assert_same(403, $get('/other?id=1%27%20OR%201=1--'), 'still blocked elsewhere');
+        $waf->addExclusion($site, '941100', '', 'ARGS:bio', '', null);
+        $waf->addExclusion($site, '941000-941999', '/editor/', '', 'rich-text editor', null);
+        $site = $apply();
+        assert_true($get('/editor/save?content=%3Cscript%3Ealert(1)%3C%2Fscript%3E') !== 403, 'XSS rules off for the editor');
+        assert_same(403, $get($xss), '...but nowhere else');
+
+        // Paranoia and threshold are per site.
+        $mild = '/robots.txt?a=%22hello%22%3B%28%29%7B%7D%27%27%27';
+        assert_true($get($mild) !== 403, 'PL1 allows it');
+        $waf->saveSettings($site, 'block', 3, 5, true, null);
+        $site = $apply();
+        assert_same(403, $get($mild), 'PL3 blocks it');
+        $waf->saveSettings($site, 'block', 1, 100, true, null);
+        $site = $apply();
+        assert_true($get('/other?id=1%27%20OR%201=1--') !== 403, 'a high threshold lets single matches through');
+
+        // Off: no inspection, no config.
+        $waf->saveSettings($site, 'off', 1, 5, true, null);
+        $site = $apply();
+        assert_true(!str_contains($vhost(), 'modsecurity') && !is_file('/etc/managehost-waf/sites/bob-app.test.conf'));
+        assert_true($get($xss) !== 403);
+
+        // The panel view.
+        $o = $waf->overview($site);
+        assert_true($o['totals']['blocked'] >= 3 && $o['rules'] !== [], json_encode($o));
+        assert_same(['127.0.0.1'], array_column($o['ips'], 'client_ip'));
+
+        // Repeat offenders are banned at Cloudflare; private, allowlisted and detect-mode sources are not.
+        $now = time();
+        $insert = function (string $ip, int $n, int $siteId) use ($db, $now) {
+            for ($i = 0; $i < $n; $i++) {
+                $db->insert('waf_events', ['site_id' => $siteId, 'server_id' => 1, 'occurred_at' => gmdate('Y-m-d H:i:s', $now - 60), 'unique_id' => "t-{$ip}-{$siteId}-{$i}",
+                    'action' => 'blocked', 'client_ip' => $ip, 'method' => 'GET', 'uri' => '/x', 'status' => 403, 'score' => 10, 'rule_ids' => '942100', 'user_agent' => 'sqlmap']);
+            }
+        };
+        $db->update('sites', ['waf_mode' => 'block'], 'id = ?', [$id]);
+        $insert('198.51.100.77', 25, $id);
+        $insert('198.51.100.78', 5, $id);
+        $fw = new \ManageHost\Security\Firewall($db, Itest::$cf->client());
+        assert_same(['198.51.100.77'], $waf->autoban($fw, $now));
+        $ban = $db->first("SELECT * FROM blocked_ips WHERE ip = '198.51.100.77'");
+        assert_same('waf', $ban['source']);
+        assert_true($ban['expires_at'] !== null && str_contains((string) $ban['reason'], '942100'), (string) $ban['reason']);
+        assert_true(in_array('198.51.100.77', array_column(array_values(current(Itest::$cf->listItems) ?: []), 'ip'), true), 'on the Cloudflare list');
+        assert_same([], $waf->autoban($fw, $now), 'not banned twice');
+        $insert('198.51.100.79', 25, $id);
+        $db->update('sites', ['waf_autoban' => 0], 'id = ?', [$id]);
+        assert_same([], $waf->autoban($fw, $now), 'the site opted out');
+        $fw->unban('198.51.100.77');
+    } finally {
+        exec('nginx -s stop 2>/dev/null');
+        $db->update('zones', ['aop_enabled' => 1], 'id = ?', [$site['zone_id']]);
+    }
 });

@@ -182,6 +182,7 @@ ok "repositories ready"
 step "Installing Nginx"
 apt-get install -y -qq nginx > /dev/null
 ok "$(nginx -v 2>&1)"
+install_waf_packages
 
 # ----------------------------------------------------------------------- PHP
 step "Installing PHP ${PHP_VERSIONS}"

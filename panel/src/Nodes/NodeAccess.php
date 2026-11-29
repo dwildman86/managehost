@@ -56,7 +56,7 @@ final class NodeAccess
         $siteCols = implode(', ', array_map(fn ($c) => $this->q($c), array_diff($this->columns('sites'), self::SITE_HIDDEN)));
         $heartbeat = 'status, agent_version, os_release, kernel, load1, cpu_count, mem_used_mb, mem_total_mb, disk_used_gb, disk_total_gb, '
             . 'pending_updates, security_updates, reboot_required, updates_checked_at, last_patched_at, last_seen_at, booted_at, '
-            . 'db_healthy, db_unhealthy_since, db_read_only, db_replica_io, db_replica_sql, db_lag_seconds, db_last_error, db_gtid_executed, db_fenced, db_checked_at, shared_storage_ok';
+            . 'db_healthy, db_unhealthy_since, db_read_only, db_replica_io, db_replica_sql, db_lag_seconds, db_last_error, db_gtid_executed, db_fenced, db_checked_at, shared_storage_ok, waf_available';
 
         return [
             'jobs' => ["SELECT * FROM {$m}.`jobs` WHERE server_id = {$n}", 'SELECT, UPDATE (status, attempts, started_at, finished_at, log, payload, run_after)'],
@@ -75,6 +75,8 @@ final class NodeAccess
             'server_metrics' => ["SELECT * FROM {$m}.`server_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // Its own database cluster's settings (lease fencing), never the replication password.
             'db_clusters' => ["SELECT id, name, primary_server_id, status, auto_failover, failover_after_seconds, max_lag_seconds FROM {$m}.`db_clusters` WHERE id = (SELECT db_cluster_id FROM {$m}.`servers` WHERE id = {$n})", 'SELECT'],
+            'waf_exclusions' => ["SELECT * FROM {$m}.`waf_exclusions` WHERE site_id IN ({$placed})", 'SELECT'],
+            'waf_events' => ["SELECT * FROM {$m}.`waf_events` WHERE server_id = {$n}", 'SELECT, INSERT'],
             'patch_runs' => ["SELECT * FROM {$m}.`patch_runs` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
         ];
     }

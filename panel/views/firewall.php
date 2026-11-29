@@ -2,7 +2,7 @@
 <section class="hero">
   <div>
     <h2>Edge firewall</h2>
-    <p class="muted">Bans are enforced by Cloudflare before traffic reaches this server. fail2ban adds offenders automatically (login brute force, exploit probes); every zone's <code>managehost_blocklist</code> rule blocks them on all sites at once.</p>
+    <p class="muted">Bans are enforced by Cloudflare before traffic reaches this server. fail2ban (login brute force, exploit probes) and each site's web application firewall (repeat attackers) add offenders automatically; every zone's <code>managehost_blocklist</code> rule blocks them on all sites at once.</p>
   </div>
   <div class="site-actions">
     <form method="post" action="/firewall/sync-zones"><?= csrf_field() ?><button class="btn"><?= icon('refresh') ?> Re-apply rules to all zones</button></form>
@@ -12,7 +12,7 @@
 
 <section class="stats">
   <div class="stat"><span class="stat-icon"><?= icon('shield') ?></span><span class="stat-label">Blocked</span><strong><?= (int) $counts['total'] ?></strong><small>addresses / ranges</small></div>
-  <div class="stat"><span class="stat-icon"><?= icon('zap') ?></span><span class="stat-label">By fail2ban</span><strong><?= (int) $counts['f2b'] ?></strong><small>temporary</small></div>
+  <div class="stat"><span class="stat-icon"><?= icon('zap') ?></span><span class="stat-label">Automatic</span><strong><?= (int) $counts['f2b'] ?></strong><small>fail2ban and WAF, temporary</small></div>
   <div class="stat"><span class="stat-icon"><?= icon('user') ?></span><span class="stat-label">Manual</span><strong><?= (int) $counts['manual'] ?></strong><small>by administrators</small></div>
   <div class="stat"><span class="stat-icon"><?= icon('activity') ?></span><span class="stat-label">Last 24 hours</span><strong><?= (int) $counts['today'] ?></strong><small>new bans</small></div>
 </section>
@@ -27,7 +27,7 @@
       <?php foreach ($bans as $b): ?>
         <tr>
           <td class="mono"><strong><?= e($b['ip']) ?></strong><small class="muted block"><?= e(time_ago($b['created_at'])) ?><?= $b['email'] ? ' · ' . e($b['email']) : '' ?></small></td>
-          <td><span class="chip <?= $b['source'] === 'fail2ban' ? 'chip-cf' : '' ?>"><?= e($b['source']) ?></span></td>
+          <td><span class="chip <?= in_array($b['source'], ['fail2ban', 'waf'], true) ? 'chip-cf' : '' ?>"><?= e($b['source']) ?></span></td>
           <td class="small"><?= e($b['reason']) ?></td>
           <td class="small muted nowrap"><?= $b['expires_at'] ? e(date('M j, H:i', strtotime($b['expires_at']))) . ' UTC' : 'never' ?></td>
           <td class="right"><form method="post" action="/firewall/unban" data-confirm="Unblock <?= e($b['ip']) ?>?"><?= csrf_field() ?><input type="hidden" name="ip" value="<?= e($b['ip']) ?>"><button class="btn btn-sm">Unblock</button></form></td>

@@ -100,7 +100,7 @@ final class Firewall
             // A manual (permanent) ban always wins over a temporary fail2ban one.
             if ($source === 'manual') {
                 $row += ['source' => 'manual', 'expires_at' => $expires];
-            } elseif ($existing['source'] === 'fail2ban') {
+            } elseif (in_array($existing['source'], ['fail2ban', 'waf'], true)) {
                 $row['expires_at'] = $expires;
             }
             $this->db->update('blocked_ips', $row, 'id = ?', [$existing['id']]);
@@ -162,7 +162,7 @@ final class Firewall
     /** @return array<string, mixed> */
     private function list(): array
     {
-        return $this->cf->ensureIpList(SecurityManager::LIST_NAME, 'Managed by ManageHost: IPs banned by fail2ban and administrators');
+        return $this->cf->ensureIpList(SecurityManager::LIST_NAME, 'Managed by ManageHost: IPs banned by fail2ban, the WAF and administrators');
     }
 
     private function findItemId(string $listId, string $cidr): ?string

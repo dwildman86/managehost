@@ -7,6 +7,7 @@ A fully managed PHP web hosting platform: a modern control panel, built in plain
 - **Edge and DNS:** your own Cloudflare account. Zones are created there automatically, records are proxied, and SSL mode is set to *Full (strict)*
 - **Origin TLS:** a Cloudflare **Origin CA** certificate for every site (15-year validity, private key generated on the server), plus **Authenticated Origin Pulls**, so only Cloudflare can reach the origin
 - **Edge security:** Cloudflare WAF rules on every zone (platform IP blocklist, exploit-probe blocking, login rate limiting, geo rules, Bot Fight Mode). fail2ban feeds bans into the blocklist, so attackers are stopped at Cloudflare's network
+- **Origin WAF:** ModSecurity + OWASP CRS in front of every site's PHP, tuned per site, with events in the panel and repeat offenders banned at the edge
 - **Access and backups:** chrooted SFTP per site (with an optional admin-enabled shell), encrypted daily backups to S3/R2, and TOTP 2FA set up by QR code
 
 ```
@@ -25,6 +26,7 @@ A fully managed PHP web hosting platform: a modern control panel, built in plain
 | Databases | Percona databases and users created, linked to a site, password resets, drops. Passwords are shown once and never stored |
 | SFTP / SSH | Per-site SFTP chrooted to the site, key and password login, optional shell (admin only). Keys live in a root-owned file; passwords are hashed in the panel and only the hash reaches the server |
 | Backups | Daily encrypted backups (XChaCha20-Poly1305, key never leaves the server) of site files, databases and server config to any S3-compatible storage (AWS S3, Cloudflare R2, B2, Wasabi), with retention and one-click restore |
+| Web application firewall | ModSecurity v3 with the OWASP Core Rule Set on every server, per site: detect or block, paranoia level, threshold, and rule exclusions by path or field. A Firewall tab shows what was blocked and why; repeat offenders are banned at Cloudflare on every site. See [docs/WAF.md](docs/WAF.md) |
 | Security | Per-zone Cloudflare rules (IP blocklist, exploit-probe blocking, login rate limiting, country block/challenge, empty-UA challenge, security level, Bot Fight Mode). An admin Firewall page manages edge bans. fail2ban bans brute force and scanners at Cloudflare and SSH attackers locally |
 | Customers & team | Built for a fully managed service: admins (the **Team**) run the panel and provision everything for **Customers**. Customer records hold company, contact details and internal notes, and own their sites, zones and databases. They can't sign in unless you switch on portal access, which is kept for a future self-service option (with optional plan limits that never block admins). Login throttling and an audit log |
 | Sign-in security | **Passkeys** (Face ID, Touch ID, Windows Hello, phone or security key) for passwordless sign-in or as a second factor, and TOTP authenticator apps with QR setup. **Admins must have a second factor** before they can use the panel. Lockout recovery: `mh reset-2fa <email>` |
@@ -57,7 +59,7 @@ sudo ./installer/install.sh \
 
 Add `--s3-endpoint … --s3-bucket … --s3-access-key … --s3-secret-key …` to turn on off-site backups (Cloudflare R2: `--s3-endpoint https://<account-id>.r2.cloudflarestorage.com --s3-region auto`). Add `--allowlist "<your office IP>"` so admin addresses are never banned.
 
-The installer sets up Nginx (ondrej PPA), PHP 8.5/8.4/8.3, Percona Server 8.4 LTS, the panel and the provisioning worker, plus SFTP, fail2ban and the backup timer. It then issues the panel's own Origin CA certificate, locks the firewall down to Cloudflare, and prints the admin password and the **backup encryption key** (store it somewhere safe). Run `install.sh --help` for all options.
+The installer sets up Nginx (ondrej PPA), PHP 8.5/8.4/8.3, Percona Server 8.4 LTS, the panel and the provisioning worker, plus SFTP, fail2ban, the web application firewall (ModSecurity + OWASP CRS) and the backup timer. It then issues the panel's own Origin CA certificate, locks the firewall down to Cloudflare, and prints the admin password and the **backup encryption key** (store it somewhere safe). Run `install.sh --help` for all options.
 
 ## Repository layout
 
