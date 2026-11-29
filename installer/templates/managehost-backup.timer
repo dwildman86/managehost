@@ -1,9 +1,9 @@
 [Unit]
-Description=Scheduled ManageHost backups
+Description=Scheduled ManageHost backups (hourly: each site's schedule decides what runs)
 
 [Timer]
-OnCalendar={{BACKUP_SCHEDULE}}
-RandomizedDelaySec=15m
+OnCalendar=*-*-* *:20:00
+RandomizedDelaySec=5m
 Persistent=true
 
 [Install]
