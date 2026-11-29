@@ -91,6 +91,32 @@ return [
         'waf_http' => '/etc/nginx/managehost/waf-http.conf',
         'waf_sites' => '/etc/managehost-waf/sites',
         'waf_audit' => '/var/log/managehost-waf/audit.log',
+        'enrol' => '/var/lib/managehost/enrol',
+    ],
+    // Pool servers created automatically at Katapult (Krystal Cloud). The API token goes in secrets.php.
+    'katapult' => [
+        'enabled' => false,
+        'api_url' => 'https://api.katapult.io/core/v1',
+        'api_token' => '',                 // secrets.php: Katapult API token (see docs/KATAPULT.md for scopes)
+        'organization' => '',              // organisation sub-domain
+        'data_center' => '',               // data centre permalink, e.g. uk-lon-01
+        'package' => '',                   // package permalink; empty = smallest shared-CPU package with memory_gb
+        'memory_gb' => 4,
+        'disk_template' => '',             // disk template permalink; empty = Ubuntu 24.04
+        'name_prefix' => 'pool',           // servers are named pool-<id>
+        'min_nodes' => 0,                  // cloud servers kept even when empty
+        'max_nodes' => 4,                  // never more cloud servers than this
+        'auto_provision' => true,          // autoscaling may create servers when the pool is full
+        'autoscale_pool' => true,          // new servers join the autoscaling pool
+        'idle_minutes' => 60,              // remove a cloud server after it has served nothing this long
+        'enrol_timeout_minutes' => 45,     // give up (and remove it) if it hasn't set itself up by then
+        'destroy_failed' => true,          // remove servers that fail to set up (false: keep for inspection)
+        'purge_trash' => false,            // also purge removed VMs from Katapult's trash
+        'private_network' => false,        // nodes reach the control database on a private address
+        'file_storage_volume' => '',       // Katapult file storage volume id: new servers are allowed to mount it
+        'storage_path' => '/mnt/managehost-files',
+        'manage_firewall' => true,         // open/close the control database port to each server (ufw)
+        'source_dir' => '',                // where installer/ and panel/ are; empty = the checkout updates run from
     ],
     // Web application firewall (ModSecurity + OWASP CRS). Per-site settings live on the site.
     'waf' => [

@@ -27,6 +27,7 @@ final class Worker
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
+        'cloud.provision', 'cloud.destroy',
     ];
 
     private bool $stop = false;
@@ -274,6 +275,12 @@ final class Worker
                     throw new DeferJob(30, 'another deployment is running; trying again shortly');
                 }
                 break;
+            case 'cloud.provision':
+                $this->cloud()->step((int) $payload['server_id']);
+                break;
+            case 'cloud.destroy':
+                $this->cloud()->destroy((int) $payload['server_id']);
+                break;
             case 'autoscale.evaluate':
                 (new Autoscaler($this->db, $this->queue, $this->system, $this->cf()))->run();
                 break;
@@ -435,6 +442,11 @@ final class Worker
                 }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
+            if (\ManageHost\Cloud\CloudNodes::enabled()) {
+                foreach ($this->cloud()->reapIdle() as $id) {
+                    fwrite(STDOUT, "cloud server #{$id} has been empty for a while: removing it\n");
+                }
+            }
             if ((int) gmdate('i') === 7) {
                 Metrics::prune($this->db);
                 WafEvents::prune($this->db);
@@ -455,6 +467,11 @@ final class Worker
     {
         $cf = $this->cf();
         return new ControlProvisioner($this->db, $cf, $this->system, $this->queue, new OriginCertificates($cf, $this->system));
+    }
+
+    private function cloud(): \ManageHost\Cloud\CloudNodes
+    {
+        return new \ManageHost\Cloud\CloudNodes($this->db, $this->queue, $this->system, $this->mysqlPdo());
     }
 
     private function node(): NodeProvisioner

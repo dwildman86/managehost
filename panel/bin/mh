@@ -257,7 +257,7 @@ try {
                     }
                     $dir = dirname($configPath);
                     $php = isset($opts['php-versions']) ? array_values(array_filter(explode(' ', (string) $opts['php-versions']), static fn ($v) => preg_match('/^\d\.\d$/', $v) === 1)) : [];
-                    $result = NodeManager::configFromBundle($bundle, "{$dir}/control-ca.pem", "{$dir}/node.key", $php);
+                    $result = NodeManager::configFromBundle($bundle, "{$dir}/control-ca.pem", "{$dir}/node.key", $php, getenv('MH_ENROL_TOKEN') ?: null);
                     if ($result['ca'] !== '') {
                         file_put_contents("{$dir}/control-ca.pem", $result['ca']);
                         chmod("{$dir}/control-ca.pem", 0644);

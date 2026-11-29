@@ -1860,3 +1860,134 @@ test('integration: the WAF inspects requests per site (detect, block, exclusions
         $db->update('zones', ['aop_enabled' => 1], 'id = ?', [$site['zone_id']]);
     }
 });
+
+test('integration: a Katapult pool server is built, enrols itself with a single-use token, joins the pool and is removed when idle', function () {
+    $db = Itest::$db;
+    $control = Config::all();
+    Config::set(Config::merge($control, [
+        'cluster' => ['db_host' => '127.0.0.1', 'db_require_tls' => true],
+        'katapult' => ['enabled' => true, 'organization' => 'acme', 'data_center' => 'uk-lon-01', 'max_nodes' => 2, 'idle_minutes' => 30,
+            'file_storage_volume' => 'fsv_1', 'source_dir' => dirname(MH_ROOT), 'web_group' => 'root', 'manage_firewall' => false],
+        'paths' => ['enrol' => '/srv/mh-test/enrol'],
+    ]));
+    $fake = new FakeKatapult();
+    $cloud = new \ManageHost\Cloud\CloudNodes($db, Itest::$queue, new TestSystem(), Itest::$root, $fake->client());
+    $deferred = function (int $id) use ($cloud): string {
+        try {
+            $cloud->step($id);
+        } catch (\ManageHost\Provisioning\DeferJob $e) {
+            return $e->getMessage();
+        }
+        return 'done';
+    };
+    try {
+        // Requested (by autoscaling or an admin): one at a time, within the limit.
+        $id = $cloud->request(null, 'test');
+        assert_true($id !== null);
+        assert_same(null, $cloud->request(null, 'again', $why), 'one is already on its way');
+        assert_true(str_contains((string) $why, 'already being created'));
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
+        assert_same(["pool-{$id}", 'node', 'katapult', 'creating', 'pending'], [$s['name'], $s['role'], $s['provider'], $s['provider_state'], $s['status']]);
+        assert_same('cloud.provision', $db->scalar("SELECT type FROM jobs WHERE type = 'cloud.provision' ORDER BY id DESC LIMIT 1"));
+
+        // Build: smallest shared 4 GB package, Ubuntu 24.04, cloud-init with the token.
+        assert_same('waiting for Katapult to build the server', $deferred($id));
+        $build = $fake->builds[0];
+        assert_same(['permalink' => 'uk-lon-01'], $build['data_center']);
+        assert_same(['id' => 'vmpkg_4'], $build['package']);
+        assert_same(['id' => 'dtpl_2404'], $build['disk_template']);
+        assert_same(['sub_domain' => 'acme'], $build['organization']);
+        preg_match('#/enrol/' . $id . '/([0-9a-f]{48})\'#', $build['cloud_init']['user_data'], $m);
+        $token = $m[1] ?? '';
+        assert_true($token !== '', 'token in the cloud-init script');
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
+        assert_same(hash('sha256', $token), $s['enrol_token_hash']);
+        assert_true(!str_contains((string) $s['enrol_token_sealed'], $token), 'the panel only keeps a hash; the vault copy is sealed');
+        assert_same('Katapult build is pending', $deferred($id));
+
+        // The panel refuses enrolment while it's still building.
+        $enrol = new \ManageHost\Cloud\Enrolment($db);
+        $status = fn (callable $fn) => (function () use ($fn) { try { $fn(); return 200; } catch (\ManageHost\Core\HttpException $e) { return $e->status; } })();
+        assert_same(425, $status(fn () => $enrol->package($id, $token, '198.51.100.40')));
+
+        // Built: addresses recorded, database user created, storage volume shared, package ready.
+        $fake->buildState = 'complete';
+        assert_same('waiting for the server to install itself and enrol', $deferred($id));
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
+        assert_same(['vm_new', '198.51.100.40', '2a03:2800:1::40', null, 'enrolling'], [$s['provider_vm_id'], $s['public_ipv4'], $s['public_ipv6'], $s['private_ip'], $s['provider_state']]);
+        assert_same(1, (int) Itest::$root->query("SELECT COUNT(*) FROM mysql.user WHERE user = 'mh_node_{$id}' AND host = '198.51.100.40'")->fetchColumn(), 'node database user for its address');
+        assert_same(['vm_web1', 'vm_new'], $fake->volume['associations']);
+
+        // Enrolment endpoints: token, address and state all checked.
+        assert_same(404, $status(fn () => $enrol->bundle($id, str_repeat('0', 48), '198.51.100.40')), 'wrong token');
+        assert_same(403, $status(fn () => $enrol->bundle($id, $token, '203.0.113.9')), 'right token, wrong address');
+        $tar = $enrol->package($id, $token, '198.51.100.40');
+        file_put_contents('/srv/mh-test/enrol-test.tgz', $tar);
+        $list = (string) shell_exec('tar -tzf /srv/mh-test/enrol-test.tgz');
+        assert_true(str_contains($list, './installer/install.sh') && str_contains($list, './panel/bin/mh') && str_contains($list, './storage-source'), $list);
+        assert_true(!str_contains($list, 'panel/tests/') && !str_contains($list, 'config/config.php'));
+        assert_same("10.20.0.5:/exports/uploads\n", shell_exec('tar -xzOf /srv/mh-test/enrol-test.tgz ./storage-source'));
+        $bundle = json_decode(base64_decode($enrol->bundle($id, $token, '198.51.100.40')), true);
+        assert_same([null, true, null], [$bundle['db']['password'], $bundle['db']['password_from_token'], $bundle['backups']], 'nothing secret is served');
+
+        // The token holder's derived password really opens the node's restricted schema (over TLS).
+        (new \ManageHost\Nodes\NodeManager($db, Itest::$root))->prepareEnrolment($id, '198.51.100.40', null, '127.0.0.1', $token);
+        assert_true($bundle['db']['ca'] !== '', 'the bundle carries the control database CA');
+        file_put_contents('/srv/mh-test/enrol-ca.pem', $bundle['db']['ca']);
+        $nodeDb = Database::connect('127.0.0.1', 3306, $bundle['db']['name'], $bundle['db']['user'], \ManageHost\Nodes\NodeManager::enrolPassword($token), null, ['ssl_ca' => '/srv/mh-test/enrol-ca.pem']);
+        assert_same($id, (int) $nodeDb->scalar('SELECT id FROM servers'));
+        (new \ManageHost\Nodes\NodeManager($db, Itest::$root))->prepareEnrolment($id, '198.51.100.40', '2a03:2800:1::40', null, $token);
+
+        // It registers its key: approved, token spent.
+        $key = base64_encode(sodium_crypto_box_publickey(sodium_crypto_box_keypair()));
+        assert_same(422, $status(fn () => $enrol->register($id, $token, '198.51.100.40', 'not-a-key')));
+        $enrol->register($id, $token, '198.51.100.40', $key);
+        assert_same(404, $status(fn () => $enrol->package($id, $token, '198.51.100.40')), 'the token works once');
+        assert_same('enrolled; waiting for its first heartbeat', $deferred($id));
+
+        // First heartbeat: ready, in the pool, storage path set, package gone.
+        $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s'), 'status' => 'active'], 'id = ?', [$id]);
+        assert_same('done', $deferred($id));
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
+        assert_same(['ready', 1, '/mnt/managehost-files', $key, null], [$s['provider_state'], (int) $s['autoscale_pool'], $s['shared_storage_path'], $s['public_key'], $s['enrol_token_sealed']]);
+        assert_true(!is_file("/srv/mh-test/enrol/{$id}.tar.gz") && !is_file("/srv/mh-test/enrol/{$id}.bundle"));
+
+        // Limits.
+        $id2 = $cloud->request(null, 'second');
+        assert_true($id2 !== null);
+        $db->update('servers', ['provider_state' => 'ready'], 'id = ?', [$id2]);
+        assert_same(null, $cloud->request(null, 'third', $why));
+        assert_true(str_contains((string) $why, 'limit of 2'));
+        $db->update('servers', ['provider_state' => 'destroyed', 'status' => 'retired'], 'id = ?', [$id2]);
+
+        // Idle: kept while serving, removed after idle_minutes empty.
+        $db->update('servers', ['idle_since' => null], 'id = ?', [$id]);
+        assert_same([], $cloud->reapIdle(time()), 'first sighting only starts the clock');
+        assert_same([], $cloud->reapIdle(time() + 600));
+        assert_same([$id], $cloud->reapIdle(time() + 31 * 60));
+        assert_same(0, (int) $db->scalar('SELECT autoscale_pool FROM servers WHERE id = ?', [$id]), 'out of the pool at once');
+        $cloud->destroy($id);
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
+        assert_same(['destroyed', 'retired'], [$s['provider_state'], $s['status']]);
+        assert_same(['vm_new'], $fake->deleted);
+        assert_same(['vm_web1'], $fake->volume['associations'], 'file storage access removed');
+        assert_same(0, (int) Itest::$root->query("SELECT COUNT(*) FROM mysql.user WHERE user = 'mh_node_{$id}'")->fetchColumn(), 'database access revoked');
+
+        // A failed build is recorded and cleaned up; Katapult outages are retried, not failures.
+        $fake->buildState = 'pending';
+        $id3 = $cloud->request(null, 'failing');
+        $fake->failWith = 503;
+        assert_true(str_contains($deferred($id3), 'Katapult is unavailable'));
+        $fake->failWith = null;
+        $deferred($id3);
+        $fake->buildState = 'failed';
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $cloud->step($id3));
+        assert_same('failed', $db->scalar('SELECT provider_state FROM servers WHERE id = ?', [$id3]));
+        assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'cloud.destroy' AND JSON_EXTRACT(payload, '$.server_id') = CAST(? AS UNSIGNED)", [$id3]), 'removal queued');
+        $cloud->destroy($id3);
+        assert_same('destroyed', $db->scalar('SELECT provider_state FROM servers WHERE id = ?', [$id3]));
+    } finally {
+        $db->query("DELETE FROM jobs WHERE type IN ('cloud.provision','cloud.destroy')");
+        Config::set($control);
+    }
+});

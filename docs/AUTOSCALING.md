@@ -45,3 +45,4 @@ Every decision, including *busy but at the maximum* and *busy but no pool server
 - Keep enough pool capacity for your busiest sites' maximums at the same time, or accept that some will wait for room (shown as *could not scale*).
 - Pool servers are patched one at a time like every other server. A site's pool servers drain before patching, and the autoscaler pauses for that site meanwhile.
 - New servers join the pool the usual way (`mh node add`, `install.sh --join`, approve), then get the pool tick.
+- With Katapult set up, the pool grows by itself: when a busy site finds no room, a new pool server is created, enrols itself and joins within about 5–10 minutes, and is removed again once it has been empty for a while. See [KATAPULT.md](KATAPULT.md).
