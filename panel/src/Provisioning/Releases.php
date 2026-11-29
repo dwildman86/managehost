@@ -203,8 +203,9 @@ final class Releases
 
     /**
      * Network storage: each shared path (except .env) lives on the NFS export
-     * under <mount>/<site user>/, and shared/<path> on this server is a link to
-     * it. Everything runs as the site user: with root_squash the share refuses
+     * under <mount>/<site user>/, which is mounted at <home>/network, and
+     * shared/<path> on this server is a relative link into it (so it resolves
+     * inside the SFTP chroot too). Everything runs as the site user: with root_squash the share refuses
      * root, and the site's fixed user ID is the same on every server.
      *
      * Paths under the web root are world-readable (nginx can't rely on group
@@ -226,8 +227,15 @@ final class Releases
         $siteDir = escapeshellarg("{$mount}/{$user}");
         $docroot = trim((string) $site['docroot'], '/');
         $stamp = gmdate('YmdHis');
-        $script = "if ! mkdir -p {$siteDir} 2>/dev/null; then echo 'The network storage root is not writable by site users: make it mode 1777 (or 1733) on the file server' >&2; exit 3; fi\n"
-            . "chmod 0711 {$siteDir}\n";
+        // The site's folder on the storage, created as the site user, then mounted at <home>/network
+        // so that shared paths can be relative links that also work inside the SFTP chroot.
+        [$code, $out] = $this->system->run(['runuser', '-u', $user, '--', 'env', '-i', 'PATH=/usr/bin:/bin', '/bin/bash', '-c',
+            "umask 022; if ! mkdir -p {$siteDir} 2>/dev/null; then echo 'The network storage root is not writable by site users: make it mode 1777 (or 1733) on the file server' >&2; exit 3; fi; chmod 0711 {$siteDir}"], false);
+        if ($code !== 0) {
+            throw new ProvisioningException(trim($out) ?: 'Could not create the site\'s folder on network storage');
+        }
+        (new NetworkBind($this->system))->ensure($site, $mount);
+        $script = '';
         foreach ($paths as $path) {
             $p = escapeshellarg($path);
             $t = escapeshellarg("{$mount}/{$user}/{$path}");
@@ -245,7 +253,7 @@ final class Releases
                 . "fi )\n"
                 // Keep any local copy as a backup, then point shared/<path> at the network copy.
                 . "if [ -e shared/{$p} ] && [ ! -L shared/{$p} ]; then mv shared/{$p} \"shared/.local-\$(echo {$p} | tr / -)-{$stamp}\"; fi\n"
-                . "mkdir -p \"\$(dirname shared/{$p})\"\nln -sfn {$t} shared/{$p}\n"
+                . "mkdir -p \"\$(dirname shared/{$p})\"\nln -sfn " . escapeshellarg(NetworkBind::linkTarget($path)) . " shared/{$p}\n"
                 . "echo on network storage: {$p}\n";
         }
         return $script;

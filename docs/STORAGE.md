@@ -36,6 +36,13 @@ A site's shared paths can live on an NFS volume mounted on every server. Uploads
   - The site's folder is `0711`: other sites can't list it.
   - Shared paths under the web root (for example `public/uploads`) are world-readable, because nginx can't rely on group membership over NFS. Those files are public over HTTP anyway.
   - Every other shared path (`storage`, …) is `0700`, private to the site.
+- **Mounted inside the site's home, so SFTP works too.**
+  - The site's folder on the share is bind-mounted at `<home>/network` on every server.
+  - Each shared path is a *relative* link into it, for example `shared/public/uploads -> ../../network/public/uploads`. Relative links resolve the same for PHP and nginx, and for SFTP inside its chroot (whose root is the site's home).
+  - So files uploaded through the application *and* files dropped into `shared/public/uploads` over SFTP are written straight onto the share, as the site user. Over SFTP they are world-readable (umask `0022`), so nginx can serve them. Locally, the `2750` folders still keep other users out.
+  - **Checked mount:** the folder on the share belongs to the customer, so after mounting, the agent checks the kernel's mount table. What's mounted must be exactly `<mount>/<site user>` on the storage's filesystem, owned by the site's user, or it is unmounted again. A link swapped in for the folder is refused.
+  - **If the bind is missing** (storage down at boot), `network/` is an empty root-owned folder: writes fail rather than going to local disk unnoticed. The agent re-creates missing binds every minute once the storage answers. It also converts links made by older versions into relative ones.
+  - **Removing a site** unmounts first, so neither the archive of its home nor the deletion of its home ever goes through the share.
 - **Kept local:** code (releases), `.env` and caches stay on each server's local disk.
 - **The local copy is kept.** When a site switches, its existing local files are copied to the share once. The local copy stays as `shared/.local-<path>-<time>` until you delete it.
 

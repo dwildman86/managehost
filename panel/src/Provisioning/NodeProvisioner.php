@@ -77,11 +77,12 @@ final class NodeProvisioner
 
         if ($this->system->userExists($user)) {
             $this->system->run(['pkill', '-KILL', '-u', $user], false); // end SFTP/SSH sessions
+            (new NetworkBind($this->system))->release($user); // never archive or delete through the storage mount
             $home = Paths::siteHome($user);
             if (is_dir($home) && Config::get('sites.backup_on_delete', true)) {
                 $this->system->ensureDir(Paths::backups(), 0700, 'root', 'root');
                 $archive = Paths::backups() . "/{$domain}-" . gmdate('Ymd-His') . '.tar.gz';
-                $this->system->run(['tar', '-czf', $archive, '-C', Paths::sitesRoot(), $user]);
+                $this->system->run(['tar', '--one-file-system', '-czf', $archive, '-C', Paths::sitesRoot(), $user]);
                 chmod($archive, 0600);
                 $this->system->log("archived site files to {$archive}");
             }
