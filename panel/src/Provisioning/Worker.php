@@ -460,6 +460,11 @@ final class Worker
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
             \ManageHost\Services\ImportService::prune($this->db);
+            try {
+                \ManageHost\Billing\Billing::maintain($this->db);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "billing: {$e->getMessage()}\n");
+            }
             \ManageHost\Alerts\Alerts::workerAlive();
             try {
                 (new \ManageHost\Alerts\Alerts($this->db))->run();

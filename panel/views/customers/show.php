@@ -31,6 +31,8 @@
   </section>
 </div>
 
+<?= \ManageHost\Core\View::capture('customers/billing-card', ['customer' => $customer, 'billing' => $billing]) ?>
+
 <section class="card flush">
   <header class="card-head pad"><h3><?= icon('globe') ?> Sites</h3></header>
   <?php if (!$sites): ?>

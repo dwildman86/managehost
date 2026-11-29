@@ -187,6 +187,9 @@ final class ServerController extends Controller
         $site = Access::site((int) $request->param('id'));
         (new \ManageHost\Services\AutoscaleService($this->db()))->configure($site, $request->post);
         Auth::audit('site.autoscale', "{$site['domain']} " . ($request->bool('autoscale_enabled') ? "on {$request->int('autoscale_min')}-{$request->int('autoscale_max')}" : 'off'));
+        if (($warning = (new \ManageHost\Billing\Billing($this->db()))->afterChange((int) $site['user_id'])) !== null) {
+            return $this->redirect("/sites/{$site['id']}#autoscaling", $warning, 'warning');
+        }
         return $this->redirect("/sites/{$site['id']}#autoscaling", $request->bool('autoscale_enabled') ? 'Autoscaling is on. The site is checked every minute.' : 'Autoscaling is off. Servers it added stay until you remove them.');
     }
 

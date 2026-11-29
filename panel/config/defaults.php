@@ -71,6 +71,17 @@ return [
         'retention_days' => 14,
         'prefix' => 'managehost',
     ],
+    // Customer billing through Stripe (docs/BILLING.md). The restricted key and
+    // webhook signing secret go in config.php under billing.stripe.
+    'billing' => [
+        'enabled' => false,
+        'vat_percent' => 20,          // UK VAT on every price (UK companies only)
+        'allow_cards' => true,        // Bacs Direct Debit by default; cards as a fallback
+        'alert_after_days' => 7,      // admins alerted about an unpaid invoice
+        'pause_after_days' => 14,     // optional add-ons paused (never security features)
+        'email_failed_payments' => true,
+        'prices' => [],               // price review: e.g. 'warm_standby' => 5900 (pence), then mh billing sync-catalogue
+    ],
     'php' => [
         'versions' => ['8.5', '8.4', '8.3'],
         'max_children' => 10,

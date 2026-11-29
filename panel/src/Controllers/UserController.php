@@ -49,7 +49,23 @@ final class UserController extends Controller
             'databases' => $this->db()->all('SELECT d.*, s.domain FROM `databases` d LEFT JOIN sites s ON s.id = d.site_id WHERE d.user_id = ? ORDER BY d.name', [$id]),
             'zones' => $this->db()->all('SELECT * FROM zones WHERE user_id = ? ORDER BY name', [$id]),
             'activity' => $this->db()->all("SELECT j.*, s.domain FROM jobs j JOIN sites s ON s.id = j.site_id WHERE s.user_id = ? AND j.type <> 'site.log_tail' ORDER BY j.id DESC LIMIT 10", [$id]),
+            'billing' => $this->billingSummary($customer),
         ]);
+    }
+
+    /** @param array<string, mixed> $customer @return array<string, mixed> */
+    private function billingSummary(array $customer): array
+    {
+        $billing = new \ManageHost\Billing\Billing($this->db());
+        $q = $billing->quantities($customer);
+        return [
+            'enabled' => \ManageHost\Billing\Billing::enabled(),
+            'quantities' => $q,
+            'monthly' => \ManageHost\Billing\Catalogue::monthly($q),
+            'extras' => $billing->extras((int) $customer['id']),
+            'minutes' => array_sum($billing->monthMinutes((int) $customer['id'])),
+            'events' => $this->db()->all('SELECT * FROM billing_events WHERE user_id = ? ORDER BY received_at DESC LIMIT 8', [$customer['id']]),
+        ];
     }
 
     public function store(Request $request): Response

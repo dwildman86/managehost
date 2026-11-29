@@ -46,6 +46,9 @@ final class BackupController extends Controller
         $retention = $request->string('backup_retention') === 'extended' ? 'extended' : 'standard';
         $this->db()->update('sites', ['backup_frequency' => $frequency, 'backup_retention' => $retention], 'id = ?', [$site['id']]);
         \ManageHost\Core\Auth::audit('site.backup_schedule', "{$site['domain']} {$frequency} {$retention}");
+        if (($warning = (new \ManageHost\Billing\Billing($this->db()))->afterChange((int) $site['user_id'])) !== null) {
+            return $this->redirect("/sites/{$site['id']}#backups", $warning, 'warning');
+        }
         return $this->redirect("/sites/{$site['id']}#backups", 'Backup schedule saved.');
     }
 
