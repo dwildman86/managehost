@@ -27,10 +27,10 @@ final class ServerController extends Controller
             'patching' => $this->db()->first("SELECT r.*, s.name FROM patch_runs r JOIN servers s ON s.id = r.server_id WHERE r.status IN ('queued','draining','running','waiting') ORDER BY r.id DESC LIMIT 1"),
             'cloud' => [
                 'enabled' => \ManageHost\Cloud\CloudNodes::enabled(),
-                'live' => (int) $this->db()->scalar("SELECT COUNT(*) FROM servers WHERE provider = 'katapult' AND provider_state IN ('creating','building','enrolling','ready')"),
+                'live' => (new \ManageHost\Cloud\CloudNodes($this->db(), $this->jobs(), new \ManageHost\Provisioning\System()))->liveCount(),
                 'max' => (int) \ManageHost\Core\Config::get('katapult.max_nodes', 4),
                 'memory' => (int) \ManageHost\Core\Config::get('katapult.memory_gb', 4),
-                'recent' => $this->db()->all("SELECT id, name, provider_state, provider_message, provider_created_at FROM servers WHERE provider = 'katapult' AND (provider_state IN ('creating','building','enrolling','failed','destroying') OR provider_created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) ORDER BY id DESC LIMIT 10"),
+                'recent' => $this->db()->all("SELECT id, name, provider_state, provider_message, provider_created_at FROM servers WHERE provider = 'katapult' AND (provider_state IN ('creating','building','enrolling','failed','destroying','stopping','stopped','starting','refreshing') OR provider_created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) ORDER BY id DESC LIMIT 10"),
             ],
         ]);
     }
@@ -44,7 +44,8 @@ final class ServerController extends Controller
             throw new \ManageHost\Core\ValidationException(['cloud' => "No new server: {$why}."]);
         }
         Auth::audit('server.cloud_create', "server #{$id}");
-        return $this->redirect('/servers', 'Creating a pool server at Katapult. It sets itself up and joins the pool in about 5–10 minutes.');
+        $state = $this->db()->scalar('SELECT provider_state FROM servers WHERE id = ?', [$id]);
+        return $this->redirect('/servers', $state === 'starting' ? 'Starting a stopped pool server: it updates itself and rejoins the pool in a few minutes.' : 'Creating a pool server at Katapult. It sets itself up and joins the pool in about 5–10 minutes.');
     }
 
     /** Remove an empty Katapult server. */

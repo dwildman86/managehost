@@ -121,7 +121,7 @@ final class Alerts
         $servers = $this->db->all(
             "SELECT s.*, (SELECT COUNT(*) FROM patch_runs r WHERE r.server_id = s.id AND r.status IN ('draining','running','waiting')) AS patching,
                     (SELECT COUNT(*) FROM site_placements p JOIN sites x ON x.id = p.site_id WHERE p.server_id = s.id AND x.waf_mode <> 'off') AS waf_sites
-               FROM servers s WHERE s.status <> 'retired' AND (s.provider_state IS NULL OR s.provider_state NOT IN ('destroying','destroyed'))",
+               FROM servers s WHERE s.status <> 'retired' AND (s.provider_state IS NULL OR s.provider_state NOT IN ('destroying','destroyed','stopping','stopped','starting','refreshing'))",
         );
         foreach ($servers as $s) {
             $id = (int) $s['id'];
@@ -159,7 +159,8 @@ final class Alerts
 
         $stuck = $this->db->first(
             "SELECT COUNT(*) AS n, MIN(type) AS type, MIN(COALESCE(run_after, created_at)) AS since FROM jobs
-              WHERE status = 'queued' AND COALESCE(run_after, created_at) < ?",
+              WHERE status = 'queued' AND COALESCE(run_after, created_at) < ?
+                AND (server_id IS NULL OR server_id NOT IN (SELECT id FROM servers WHERE provider_state IN ('stopping','stopped','starting','refreshing')))",
             [gmdate('Y-m-d H:i:s', $now - 900)],
         );
         if ($stuck !== null && (int) $stuck['n'] > 0) {

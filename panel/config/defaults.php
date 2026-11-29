@@ -110,7 +110,9 @@ return [
         'max_nodes' => 4,                  // never more cloud servers than this
         'auto_provision' => true,          // autoscaling may create servers when the pool is full
         'autoscale_pool' => true,          // new servers join the autoscaling pool
-        'idle_minutes' => 60,              // remove a cloud server after it has served nothing this long
+        'idle_minutes' => 60,              // after serving nothing this long, a cloud server is shut down (or removed)
+        'idle_action' => 'stop',           // 'stop': shut it down, start it again when needed · 'destroy': delete it
+        'stopped_days' => 30,              // delete a server that has been shut down this long (0: never)
         'enrol_timeout_minutes' => 45,     // give up (and remove it) if it hasn't set itself up by then
         'destroy_failed' => true,          // remove servers that fail to set up (false: keep for inspection)
         'purge_trash' => false,            // also purge removed VMs from Katapult's trash

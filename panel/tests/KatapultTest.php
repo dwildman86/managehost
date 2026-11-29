@@ -21,6 +21,7 @@ final class FakeKatapult
     /** @var array<string, mixed> */
     public array $volume = ['id' => 'fsv_1', 'name' => 'uploads', 'associations' => ['vm_web1'], 'nfs_location' => '10.20.0.5:/exports/uploads', 'state' => 'ready'];
     public ?int $failWith = null;
+    public string $vmState = 'started';
 
     public function client(): KatapultClient
     {
@@ -57,7 +58,9 @@ final class FakeKatapult
             })(),
             'GET /virtual_machines/builds/_' => $ok(['virtual_machine_build' => ['id' => $q['virtual_machine_build']['id'] ?? '', 'state' => $this->buildState,
                 'virtual_machine' => $this->buildState === 'complete' ? ['id' => 'vm_new', 'hostname' => 'pool'] : null]]),
-            'GET /virtual_machines/_' => $ok(['virtual_machine' => ['id' => $q['virtual_machine']['id'] ?? '', 'state' => 'started', 'ip_addresses' => $this->ips]]),
+            'GET /virtual_machines/_' => $ok(['virtual_machine' => ['id' => $q['virtual_machine']['id'] ?? '', 'state' => $this->vmState, 'ip_addresses' => $this->ips]]),
+            'POST /virtual_machines/_/shutdown', 'POST /virtual_machines/_/stop' => (function () { $this->vmState = 'stopped'; return [200, json_encode(['task' => ['id' => 'task_s', 'status' => 'pending']])]; })(),
+            'POST /virtual_machines/_/start' => (function () { $this->vmState = 'started'; return [200, json_encode(['task' => ['id' => 'task_st', 'status' => 'pending']])]; })(),
             'DELETE /virtual_machines/_' => (function () use ($data) {
                 $this->deleted[] = (string) $data['virtual_machine']['id'];
                 return [200, json_encode(['trash_object' => ['id' => 'trsh_1', 'keep_until' => time() + 86400]])];
@@ -117,4 +120,33 @@ test('katapult: the cloud-init script is valid bash and uses the token only agai
     assert_true(str_contains($script, "BASE='https://panel.example.com/enrol/12/" . str_repeat('0f', 24) . "'"));
     assert_true(str_contains($script, "install.sh --join=\"\$BUNDLE\" --php-versions '8.4 8.3'"));
     assert_true(str_contains($script, 'curl -4 -fsS'), 'IPv4, so the panel sees the address Katapult gave it');
+});
+
+test('katapult: the refresh script for a restarted server is valid bash and does updates, PHP versions and ManageHost', function () {
+    $saved = \ManageHost\Core\Config::all();
+    \ManageHost\Core\Config::set(['app' => ['panel_domain' => 'panel.example.com'], 'php' => ['versions' => ['8.5', '8.4']]]);
+    try {
+        $script = CloudNodes::refreshScript(['id' => 12, 'name' => 'pool-12'], str_repeat('0f', 24));
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+    }
+    $file = tempnam(sys_get_temp_dir(), 'refresh');
+    file_put_contents($file, $script);
+    exec('bash -n ' . escapeshellarg($file) . ' 2>&1', $out, $code);
+    unlink($file);
+    assert_same(0, $code, implode("\n", $out));
+    foreach (['apt-get -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade', 'for v in 8.5 8.4; do', 'bash /root/managehost/installer/update.sh --no-fetch --force', 'nginx -t', "BASE='https://panel.example.com/enrol/12/" . str_repeat('0f', 24) . "'", '"$BASE/refreshed"', 'systemctl reboot'] as $needle) {
+        assert_true(str_contains($script, $needle), $needle);
+    }
+    // The node config gets the platform's PHP versions (the embedded PHP must itself be valid).
+    preg_match("/php -r '(.*)'\n/", $script, $m);
+    $code = str_replace("'\\''", "'", $m[1] ?? '');
+    $tmp = tempnam(sys_get_temp_dir(), 'cfg');
+    file_put_contents($tmp, "<?php\nreturn ['node' => ['role' => 'node'], 'php' => ['versions' => ['8.3']]];\n");
+    exec('php -r ' . escapeshellarg(str_replace('/etc/managehost/config.php', $tmp, $code)) . ' 2>&1', $o, $rc);
+    assert_same(0, $rc, implode("\n", $o));
+    $cfg = require $tmp;
+    unlink($tmp);
+    assert_same(['8.5', '8.4'], $cfg['php']['versions']);
+    assert_same('node', $cfg['node']['role'], 'the rest of the config is kept');
 });

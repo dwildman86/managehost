@@ -113,7 +113,7 @@ final class Clusters
         $this->db->update('site_placements', ['status' => 'removing'], 'site_id = ? AND server_id = ?', [$siteId, $serverId]);
         $this->syncDatabaseHosts($siteId, $actor);
         $this->jobs->fanOut(
-            [['type' => 'site.uninstall', 'server_id' => $serverId, 'site_id' => $siteId, 'payload' => ['site_id' => $siteId], 'delay' => 30]],
+            [['type' => 'site.uninstall', 'server_id' => $serverId, 'site_id' => $siteId, 'payload' => ['site_id' => $siteId, 'archive' => false], 'delay' => 30]],
             (new SiteService($this->db, $this->jobs))->appSyncThen($site),
             $actor,
         );

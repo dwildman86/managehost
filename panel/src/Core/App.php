@@ -100,6 +100,7 @@ final class App
         $r->get('/enrol/{server}/{token}/package', [Controllers\EnrolController::class, 'package'], $open);
         $r->get('/enrol/{server}/{token}/bundle', [Controllers\EnrolController::class, 'bundle'], $open);
         $r->post('/enrol/{server}/{token}/key', [Controllers\EnrolController::class, 'key'], $open);
+        $r->post('/enrol/{server}/{token}/refreshed', [Controllers\EnrolController::class, 'refreshed'], $open);
 
         $r->get('/jobs', [Controllers\JobController::class, 'index']);
         $r->get('/jobs/{id}', [Controllers\JobController::class, 'show']);

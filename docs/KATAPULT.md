@@ -25,12 +25,32 @@ panel /enrol/<id>/<token>/key     ◀──────── register its publi
         ▼
 first heartbeat ─▶ ready: in the autoscaling pool ─▶ the busy site scales onto it
         …
-empty for idle_minutes ─▶ cloud.destroy: retire · close firewall · remove storage access · delete VM
+empty for idle_minutes ─▶ cloud.stop: graceful shutdown at Katapult (VM, disk, addresses and access kept)
+needed again ─▶ start · same address? · refresh (OS updates, PHP versions, current ManageHost, checks) ─▶ pool
+stopped for stopped_days ─▶ cloud.destroy: retire · close firewall · remove storage access · delete VM
 ```
 
 A new server usually takes **5–10 minutes** from request to taking traffic. Katapult builds the VM, the installer sets up nginx, PHP and the WAF, then the site is deployed to it. Until then the site's Autoscaling card says *creating a new pool server at Katapult*. Set autoscaling thresholds a little lower when the pool relies on new servers.
 
-**Removal:** a cloud server that has served no sites for `idle_minutes` (60 by default) is taken out of the pool and removed. `min_nodes` of them are always kept. Sites leave a server through the usual scale-in (drained first), so a server is only removed once it's empty.
+**When a server is no longer needed:** sites leave it through the usual scale-in. Each is drained, then removed from the server entirely: its user, files, vhost and PHP pool. No archive copy is kept there, because the site still runs elsewhere and its uploads live on shared storage. Once a cloud server has served no sites for `idle_minutes` (60 by default), it is taken out of the pool and **shut down** at Katapult rather than deleted (`idle_action = 'stop'`). Its disk, addresses and database access stay. `min_nodes` servers are always kept running.
+
+**When it's needed again,** autoscaling, or *Create a pool server*, starts the most recently stopped server instead of building a new one:
+
+1. **Start:** the VM is started at Katapult and must come back with the same public address. If it doesn't, it is not trusted: it fails and is removed, and a new one is built next time.
+2. **Refresh:** the control server sends it a refresh script, sealed to the server's own key and run by its own agent. The script:
+   - installs all OS updates;
+   - installs any PHP version the platform has added since the server stopped, and records it in the node's config;
+   - downloads the control server's current ManageHost with a one-time token and runs `update.sh`, which re-applies and validates every managed config file (nginx, PHP-FPM, WAF, fail2ban, …);
+   - checks `nginx -t` and each `php-fpm -t`;
+   - reports back with its token, then reboots if the updates need it.
+
+   The log is `/var/log/managehost-refresh.log` on the server.
+3. **Back in the pool:** once it has reported in, is running the control server's ManageHost version, and has heartbeated since (after its reboot, if there was one). A wrong version, or no report within `enrol_timeout_minutes`, fails it.
+4. **The busy site** is then installed on it and given its live release, as on any new server. Changes to the site while the server was stopped (new code, variables, workers, PHP version) arrive this way, because the site was removed rather than left behind.
+
+Usually 3–8 minutes from start to taking traffic, depending on how many updates are waiting.
+
+A server stopped for `stopped_days` (30) is deleted for good. With `idle_action = 'destroy'`, empty servers are deleted straight away, as before. Stopped servers count towards `max_nodes`, and don't raise "server offline" alerts.
 
 ## Security
 
@@ -75,7 +95,9 @@ A new server usually takes **5–10 minutes** from request to taking traffic. Ka
 | `disk_template` | Ubuntu 24.04 | A disk template permalink, if the lookup by name picks the wrong one |
 | `min_nodes` / `max_nodes` | `0` / `4` | Cloud servers always kept / never exceeded |
 | `auto_provision` | `true` | Whether autoscaling may create servers (`false`: only the button does) |
-| `idle_minutes` | `60` | How long an empty cloud server is kept |
+| `idle_minutes` | `60` | How long an empty cloud server keeps running |
+| `idle_action` | `stop` | `stop`: shut it down and start it again when needed · `destroy`: delete it |
+| `stopped_days` | `30` | Delete a server stopped this long (`0`: never) |
 | `enrol_timeout_minutes` | `45` | Give up on a server that hasn't set itself up by then |
 | `destroy_failed` | `true` | Remove servers that fail to set up (`false` keeps the VM for inspection) |
 | `purge_trash` | `false` | Also purge removed VMs from Katapult's trash |
@@ -107,4 +129,4 @@ Run the first build with `destroy_failed = false`, so any problem can be inspect
 
 ## Costs
 
-Katapult bills each VM from build until deletion. `max_nodes` caps how many exist at once. `idle_minutes` decides how quickly empty ones go: shorter saves money, longer means fewer rebuilds for bursty traffic. Removed VMs sit in Katapult's trash until purged (`purge_trash`).
+`max_nodes` caps how many cloud servers exist, running or stopped. `idle_minutes` decides how quickly empty ones are shut down. **Check how Katapult bills a stopped VM** (its disk and reserved addresses may still be charged). Starting a stopped server is quicker than building a new one, and needs no new IP or file storage changes. But if stopped servers cost nearly as much as running ones, set `idle_action = 'destroy'` or a short `stopped_days`. Deleted VMs sit in Katapult's trash until purged (`purge_trash`).

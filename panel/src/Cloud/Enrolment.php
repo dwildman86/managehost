@@ -21,7 +21,7 @@ final class Enrolment
     }
 
     /** @return array<string, mixed> the server, once the token and address check out */
-    public function verify(int $serverId, string $token, string $ip, bool $needAddress = true): array
+    public function verify(int $serverId, string $token, string $ip, bool $needAddress = true, array $states = ['enrolling']): array
     {
         $s = $this->db->first("SELECT * FROM servers WHERE id = ? AND provider = 'katapult'", [$serverId]);
         if ($s === null || !preg_match('/^[0-9a-f]{48}$/D', $token) || $s['enrol_token_hash'] === null
@@ -31,7 +31,7 @@ final class Enrolment
         if ($s['enrol_expires_at'] !== null && strtotime((string) $s['enrol_expires_at'] . ' UTC') < time()) {
             throw new HttpException(410, 'This enrolment has expired');
         }
-        if ($s['provider_state'] !== 'enrolling') {
+        if (!in_array($s['provider_state'], $states, true)) {
             throw new HttpException(425, 'Not ready yet: try again shortly'); // still building at Katapult
         }
         if ($needAddress && !in_array($ip, array_filter([$s['public_ipv4'], $s['public_ipv6'], $s['private_ip']]), true)) {
@@ -42,7 +42,7 @@ final class Enrolment
 
     public function package(int $serverId, string $token, string $ip): string
     {
-        $this->verify($serverId, $token, $ip);
+        $this->verify($serverId, $token, $ip, true, ['enrolling', 'refreshing']);
         return $this->file("{$serverId}.tar.gz");
     }
 
@@ -64,6 +64,18 @@ final class Enrolment
         $this->db->update('servers', [
             'enrol_token_hash' => null,
             'provider_message' => 'Enrolled; waiting for its first heartbeat',
+        ], 'id = ?', [$serverId]);
+    }
+
+    /** A restarted server reports its refresh finished (and whether it is about to reboot); the token is spent. */
+    public function refreshed(int $serverId, string $token, string $ip, bool $reboot): void
+    {
+        $this->verify($serverId, $token, $ip, true, ['refreshing']);
+        $this->db->update('servers', [
+            'enrol_token_hash' => null,
+            'provider_refreshed_at' => gmdate('Y-m-d H:i:s'),
+            'provider_refresh_reboot' => $reboot ? 1 : 0,
+            'provider_message' => $reboot ? 'Refreshed; rebooting for its updates' : 'Refreshed; waiting for its heartbeat',
         ], 'id = ?', [$serverId]);
     }
 

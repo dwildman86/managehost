@@ -1892,7 +1892,7 @@ test('integration: a Katapult pool server is built, enrols itself with a single-
         $id = $cloud->request(null, 'test');
         assert_true($id !== null);
         assert_same(null, $cloud->request(null, 'again', $why), 'one is already on its way');
-        assert_true(str_contains((string) $why, 'already being created'));
+        assert_true(str_contains((string) $why, 'already on its way'), 'one at a time');
         $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
         assert_same(["pool-{$id}", 'node', 'katapult', 'creating', 'pending'], [$s['name'], $s['role'], $s['provider'], $s['provider_state'], $s['status']]);
         assert_same('cloud.provision', $db->scalar("SELECT type FROM jobs WHERE type = 'cloud.provision' ORDER BY id DESC LIMIT 1"));
@@ -1932,7 +1932,7 @@ test('integration: a Katapult pool server is built, enrols itself with a single-
         file_put_contents('/srv/mh-test/enrol-test.tgz', $tar);
         $list = (string) shell_exec('tar -tzf /srv/mh-test/enrol-test.tgz');
         assert_true(str_contains($list, './installer/install.sh') && str_contains($list, './panel/bin/mh') && str_contains($list, './storage-source'), $list);
-        assert_true(!str_contains($list, 'panel/tests/') && !str_contains($list, 'config/config.php'));
+        assert_true(!str_contains($list, 'panel/tests/') && !str_contains($list, 'config/config.php'), 'katapult check 2');
         assert_same("10.20.0.5:/exports/uploads\n", shell_exec('tar -xzOf /srv/mh-test/enrol-test.tgz ./storage-source'));
         $bundle = json_decode(base64_decode($enrol->bundle($id, $token, '198.51.100.40')), true);
         assert_same([null, true, null], [$bundle['db']['password'], $bundle['db']['password_from_token'], $bundle['backups']], 'nothing secret is served');
@@ -1946,7 +1946,8 @@ test('integration: a Katapult pool server is built, enrols itself with a single-
         (new \ManageHost\Nodes\NodeManager($db, Itest::$root))->prepareEnrolment($id, '198.51.100.40', '2a03:2800:1::40', null, $token);
 
         // It registers its key: approved, token spent.
-        $key = base64_encode(sodium_crypto_box_publickey(sodium_crypto_box_keypair()));
+        $nodeKeys = sodium_crypto_box_keypair();
+        $key = base64_encode(sodium_crypto_box_publickey($nodeKeys));
         assert_same(422, $status(fn () => $enrol->register($id, $token, '198.51.100.40', 'not-a-key')));
         $enrol->register($id, $token, '198.51.100.40', $key);
         assert_same(404, $status(fn () => $enrol->package($id, $token, '198.51.100.40')), 'the token works once');
@@ -1957,22 +1958,83 @@ test('integration: a Katapult pool server is built, enrols itself with a single-
         assert_same('done', $deferred($id));
         $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
         assert_same(['ready', 1, '/mnt/managehost-files', $key, null], [$s['provider_state'], (int) $s['autoscale_pool'], $s['shared_storage_path'], $s['public_key'], $s['enrol_token_sealed']]);
-        assert_true(!is_file("/srv/mh-test/enrol/{$id}.tar.gz") && !is_file("/srv/mh-test/enrol/{$id}.bundle"));
+        assert_true(!is_file("/srv/mh-test/enrol/{$id}.tar.gz") && !is_file("/srv/mh-test/enrol/{$id}.bundle"), 'katapult check 3');
 
         // Limits.
         $id2 = $cloud->request(null, 'second');
         assert_true($id2 !== null);
         $db->update('servers', ['provider_state' => 'ready'], 'id = ?', [$id2]);
         assert_same(null, $cloud->request(null, 'third', $why));
-        assert_true(str_contains((string) $why, 'limit of 2'));
+        assert_true(str_contains((string) $why, 'limit of 2'), 'katapult check 4');
         $db->update('servers', ['provider_state' => 'destroyed', 'status' => 'retired'], 'id = ?', [$id2]);
 
-        // Idle: kept while serving, removed after idle_minutes empty.
+        // Idle: kept while serving; after idle_minutes empty it is shut down at Katapult, not deleted.
         $db->update('servers', ['idle_since' => null], 'id = ?', [$id]);
         assert_same([], $cloud->reapIdle(time()), 'first sighting only starts the clock');
         assert_same([], $cloud->reapIdle(time() + 600));
         assert_same([$id], $cloud->reapIdle(time() + 31 * 60));
-        assert_same(0, (int) $db->scalar('SELECT autoscale_pool FROM servers WHERE id = ?', [$id]), 'out of the pool at once');
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
+        assert_same(['stopping', 0], [$s['provider_state'], (int) $s['autoscale_pool']], 'out of the pool at once');
+        assert_same('cloud.stop', $db->scalar("SELECT type FROM jobs WHERE type IN ('cloud.stop','cloud.destroy') ORDER BY id DESC LIMIT 1"));
+        assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => $cloud->stop($id), 'shutdown requested, then waits');
+        assert_true(in_array('POST /virtual_machines/_/shutdown', $fake->calls, true), 'a graceful shutdown');
+        $cloud->stop($id);
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
+        assert_same(['stopped', 'offline'], [$s['provider_state'], $s['status']]);
+        assert_same([], $fake->deleted, 'the VM is kept');
+        assert_same(1, (int) Itest::$root->query("SELECT COUNT(*) FROM mysql.user WHERE user = 'mh_node_{$id}'")->fetchColumn(), 'its database access is kept');
+        assert_true(!in_array("server.offline:{$id}", array_column((new \ManageHost\Alerts\Alerts($db))->conditions(time()), 'key'), true), 'a stopped server is not an offline alert');
+
+        // Needed again: the stopped server is started (not a new one built), refreshes itself and rejoins.
+        $builds = count($fake->builds);
+        $again = $cloud->request(null, 'busy again', $why, $how);
+        assert_same([$id, 'started'], [$again, $how]);
+        assert_same(null, $cloud->request(null, 'and another', $why), 'one at a time');
+        assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => $cloud->step($id), 'start requested');
+        assert_true(in_array('POST /virtual_machines/_/start', $fake->calls, true), 'katapult check 5');
+        assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => $cloud->step($id), 'started: refresh sent');
+        assert_same($builds, count($fake->builds), 'nothing new built');
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
+        assert_same('refreshing', $s['provider_state']);
+        $refresh = $db->first("SELECT * FROM jobs WHERE type = 'server.refresh' ORDER BY id DESC LIMIT 1");
+        assert_same($id, (int) $refresh['server_id'], 'runs on the server itself');
+        $script = \ManageHost\Nodes\Sealer::open((string) json_decode($refresh['payload'], true)['script_sealed'], $nodeKeys);
+        assert_true(str_contains($script, 'update.sh --no-fetch --force') && str_contains($script, 'apt-get update'), 'sealed to the node: updates and ManageHost');
+        preg_match('#/enrol/' . $id . '/([0-9a-f]{48})\'#', $script, $m);
+        $rtoken = $m[1];
+        $tar = $enrol->package($id, $rtoken, '198.51.100.40');
+        assert_true(strlen($tar) > 1000, 'it can fetch the current ManageHost');
+        assert_same(425, $status(fn () => $enrol->bundle($id, $rtoken, '198.51.100.40')), 'no join bundle for a refresh');
+        assert_same(403, $status(fn () => $enrol->refreshed($id, $rtoken, '203.0.113.9', false)), 'only from its own address');
+        assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => $cloud->step($id), 'waits for the refresh');
+        $enrol->refreshed($id, $rtoken, '198.51.100.40', true);
+        assert_same(404, $status(fn () => $enrol->package($id, $rtoken, '198.51.100.40')), 'the token is spent');
+        $later = time() + 5;
+        $db->update('servers', ['status' => 'active', 'last_seen_at' => gmdate('Y-m-d H:i:s', $later), 'booted_at' => gmdate('Y-m-d H:i:s', $later - 3600), 'agent_version' => MH_VERSION], 'id = ?', [$id]);
+        assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => $cloud->step($id, $later), 'waits for the reboot the updates needed');
+        $db->update('servers', ['booted_at' => gmdate('Y-m-d H:i:s', $later)], 'id = ?', [$id]);
+        $db->update('servers', ['agent_version' => '0.0.1'], 'id = ?', [$id]);
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $cloud->step($id, $later), 'an old ManageHost after the refresh is a failure');
+        $db->update('servers', ['provider_state' => 'refreshing', 'agent_version' => MH_VERSION, 'enrol_expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)], 'id = ?', [$id]);
+        $db->query("DELETE FROM jobs WHERE type = 'cloud.destroy'");
+        $cloud->step($id, $later);
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
+        assert_same(['ready', 1, null], [$s['provider_state'], (int) $s['autoscale_pool'], $s['enrol_token_sealed']]);
+        assert_true(str_contains((string) $s['provider_message'], 'Back in the pool'), 'katapult check 6');
+
+        // Stopped for stopped_days: deleted.
+        $db->update('servers', ['provider_state' => 'stopped', 'provider_stopped_at' => gmdate('Y-m-d H:i:s', time() - 31 * 86400)], 'id = ?', [$id]);
+        assert_true(in_array($id, $cloud->reapIdle(), true), 'katapult check 7');
+        assert_same('cloud.destroy', $db->scalar("SELECT type FROM jobs WHERE type IN ('cloud.stop','cloud.destroy') ORDER BY id DESC LIMIT 1"));
+        $db->query("DELETE FROM jobs WHERE type = 'cloud.destroy'");
+
+        // A server that comes back with another address is not trusted.
+        $db->update('servers', ['provider_state' => 'starting', 'enrol_expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)], 'id = ?', [$id]);
+        $fake->ips = [['address' => '198.51.100.99']];
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $cloud->step($id));
+        assert_same('failed', $db->scalar('SELECT provider_state FROM servers WHERE id = ?', [$id]));
+        $db->query("DELETE FROM jobs WHERE type = 'cloud.destroy'");
+
         $cloud->destroy($id);
         $s = $db->first('SELECT * FROM servers WHERE id = ?', [$id]);
         assert_same(['destroyed', 'retired'], [$s['provider_state'], $s['status']]);
@@ -1984,7 +2046,7 @@ test('integration: a Katapult pool server is built, enrols itself with a single-
         $fake->buildState = 'pending';
         $id3 = $cloud->request(null, 'failing');
         $fake->failWith = 503;
-        assert_true(str_contains($deferred($id3), 'Katapult is unavailable'));
+        assert_true(str_contains($deferred($id3), 'Katapult is unavailable'), 'katapult check 8');
         $fake->failWith = null;
         $deferred($id3);
         $fake->buildState = 'failed';

@@ -27,7 +27,7 @@ final class Worker
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
-        'cloud.provision', 'cloud.destroy', 'alerts.test',
+        'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test',
     ];
 
     private bool $stop = false;
@@ -208,7 +208,7 @@ final class Worker
                 $this->node()->installCertificate($site, (string) $payload['certificate']);
                 break;
             case 'site.uninstall':
-                $this->node()->uninstall($site, (bool) ($payload['purge_storage'] ?? false));
+                $this->node()->uninstall($site, (bool) ($payload['purge_storage'] ?? false), (bool) ($payload['archive'] ?? true));
                 break;
             case 'site.php_version':
                 $this->node()->changePhpVersion($site, (string) $payload['to']);
@@ -283,6 +283,12 @@ final class Worker
                 break;
             case 'cloud.destroy':
                 $this->cloud()->destroy((int) $payload['server_id']);
+                break;
+            case 'cloud.stop':
+                $this->cloud()->stop((int) $payload['server_id']);
+                break;
+            case 'server.refresh':
+                $this->refreshSelf((string) $payload['script_sealed']);
                 break;
             case 'autoscale.evaluate':
                 (new Autoscaler($this->db, $this->queue, $this->system, $this->cf()))->run();
@@ -487,6 +493,23 @@ final class Worker
     {
         $cf = $this->cf();
         return new ControlProvisioner($this->db, $cf, $this->system, $this->queue, new OriginCertificates($cf, $this->system));
+    }
+
+    /**
+     * A cloud server just started again: run the refresh script the control
+     * server sent (sealed to this server's key) in its own systemd unit, since
+     * the update it runs restarts this worker.
+     */
+    private function refreshSelf(string $sealed): void
+    {
+        $script = \ManageHost\Nodes\Sealer::fromNode($sealed);
+        if (!str_starts_with($script, "#!/bin/bash\n")) {
+            throw new ProvisioningException('Not a refresh script');
+        }
+        $path = '/root/managehost-refresh.sh';
+        $this->system->writeFile($path, $script, 0700, 'root', 'root');
+        $this->system->run(['systemd-run', '--unit=managehost-refresh-' . time(), '--collect', '--no-block', '/bin/bash', $path]);
+        $this->system->log('refresh started (log: /var/log/managehost-refresh.log)');
     }
 
     private function cloud(): \ManageHost\Cloud\CloudNodes

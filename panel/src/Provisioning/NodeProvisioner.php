@@ -53,7 +53,12 @@ final class NodeProvisioner
         $this->system->log('new Origin CA certificate installed');
     }
 
-    public function uninstall(int $siteId, bool $purgeStorage = false): void
+    /**
+     * Remove a site from this server. $archive: keep a copy of its files here
+     * first (when the site itself is being deleted, not when it merely leaves
+     * one of several servers, e.g. on scale-in).
+     */
+    public function uninstall(int $siteId, bool $purgeStorage = false, bool $archive = true): void
     {
         $site = $this->load($siteId, false);
         $domain = $site['domain'];
@@ -79,7 +84,7 @@ final class NodeProvisioner
             $this->system->run(['pkill', '-KILL', '-u', $user], false); // end SFTP/SSH sessions
             (new NetworkBind($this->system))->release($user); // never archive or delete through the storage mount
             $home = Paths::siteHome($user);
-            if (is_dir($home) && Config::get('sites.backup_on_delete', true)) {
+            if ($archive && is_dir($home) && Config::get('sites.backup_on_delete', true)) {
                 $this->system->ensureDir(Paths::backups(), 0700, 'root', 'root');
                 $archive = Paths::backups() . "/{$domain}-" . gmdate('Ymd-His') . '.tar.gz';
                 $this->system->run(['tar', '--one-file-system', '-czf', $archive, '-C', Paths::sitesRoot(), $user]);
