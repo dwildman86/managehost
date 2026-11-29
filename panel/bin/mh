@@ -290,6 +290,7 @@ try {
             $worker = new Worker($db, new JobQueue($db), $system);
             $beat = new \ManageHost\Provisioning\Heartbeat($db, $worker->mysqlAdmin(), Placements::localServerId(), Placements::isControl(), $system);
             $clusters = Placements::isControl() ? new \ManageHost\Provisioning\DbClusters($db, new JobQueue($db), $system) : null;
+            $apps = Placements::isControl() ? new \ManageHost\Provisioning\Applications($db, new JobQueue($db), $system) : null;
             $stop = false;
             if (function_exists('pcntl_async_signals')) {
                 pcntl_async_signals(true);
@@ -301,6 +302,15 @@ try {
                 if ($clusters !== null) {
                     try {
                         $clusters->monitor();
+                        $apps?->monitor();
+                        // Autoscaling once a minute, as a control-plane job (it talks to Cloudflare).
+                        if (time() - ($lastAutoscale ?? 0) >= 60) {
+                            $lastAutoscale = time();
+                            if ($db->scalar("SELECT 1 FROM sites WHERE autoscale_enabled = 1 LIMIT 1")
+                                && !$db->scalar("SELECT 1 FROM jobs WHERE type = 'autoscale.evaluate' AND status IN ('queued','running') LIMIT 1")) {
+                                (new JobQueue($db))->dispatch('autoscale.evaluate', [], null, null, null, null, null, 0, 5);
+                            }
+                        }
                     } catch (Throwable $e) {
                         fwrite(STDERR, "monitor: {$e->getMessage()}\n");
                     }

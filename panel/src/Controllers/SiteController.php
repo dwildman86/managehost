@@ -74,6 +74,8 @@ final class SiteController extends Controller
             'jobs' => $this->db()->all("SELECT * FROM jobs WHERE site_id = ? AND type <> 'site.log_tail' ORDER BY id DESC LIMIT 10", [$site['id']]),
             'phpVersions' => Validator::phpVersions(),
             'home' => rtrim((string) config('paths.sites_root', '/home/sites'), '/') . '/' . $site['system_user'],
+            'autoscaleEvents' => $this->db()->all('SELECT e.*, s.name AS server_name FROM autoscale_events e LEFT JOIN servers s ON s.id = e.server_id WHERE e.site_id = ? ORDER BY e.id DESC LIMIT 6', [$site['id']]),
+            'poolServers' => (int) $this->db()->scalar("SELECT COUNT(*) FROM servers WHERE autoscale_pool = 1 AND status = 'active' AND (user_id IS NULL OR user_id = ?)", [$site['user_id']]),
             'placements' => (new \ManageHost\Services\Placements($this->db()))->forSite((int) $site['id'], true),
             'candidateServers' => Auth::isAdmin() ? $this->db()->all(
                 "SELECT id, name FROM servers WHERE status = 'active' AND public_key IS NOT NULL AND (user_id IS NULL OR user_id = ?)

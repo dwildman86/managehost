@@ -26,7 +26,7 @@ final class Worker
     public const CONTROL_JOBS = [
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
-        'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action',
+        'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate',
     ];
 
     private bool $stop = false;
@@ -228,7 +228,7 @@ final class Worker
                 $this->node()->setSshPassword($site, isset($payload['hash']) && is_string($payload['hash']) ? $payload['hash'] : null);
                 break;
             case 'site.app_services':
-                (new AppServices($this->db, $this->system))->sync($site, ['scheduler' => (bool) ($payload['scheduler'] ?? false), 'redis' => $payload['redis'] ?? null]);
+                (new AppServices($this->db, $this->system))->sync($site, ['scheduler' => (bool) ($payload['scheduler'] ?? false), 'redis' => $payload['redis'] ?? null, 'redis_proxy' => $payload['redis_proxy'] ?? null]);
                 break;
             case 'site.write_env':
                 (new Environments($this->db, $this->queue, $this->system))->write($site, (string) $payload['env']);
@@ -261,6 +261,9 @@ final class Worker
                     'remove' => $clusters->remove((int) $payload['cluster_id'], $actor),
                     default => throw new ProvisioningException('Unknown cluster action'),
                 };
+                break;
+            case 'autoscale.evaluate':
+                (new Autoscaler($this->db, $this->queue, $this->system, $this->cf()))->run();
                 break;
             case 'db.cluster_sync':
                 (new DbClusters($this->db, $this->queue, $this->system))->syncAccess($actor);

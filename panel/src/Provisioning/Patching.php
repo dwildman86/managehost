@@ -141,6 +141,17 @@ final class Patching
             'server_id' => $serverId, 'mode' => $mode, 'trigger_type' => $trigger === 'schedule' ? 'schedule' : 'manual',
             'status' => 'draining', 'reboot' => $reboot ? 1 : 0, 'created_by' => $actor, 'started_at' => gmdate('Y-m-d H:i:s'),
         ]);
+        // Redis primaries on this server move to a replica on another server first (live, no data lost).
+        $apps = new Applications($this->db, $this->jobs, $this->system);
+        foreach ($this->db->all("SELECT s.* FROM sites s WHERE s.redis_enabled = 1 AND (SELECT COUNT(*) FROM site_placements p WHERE p.site_id = s.id AND p.status = 'active') > 1") as $site) {
+            if ($apps->redisPrimary($site) !== $serverId) {
+                continue;
+            }
+            $other = $this->db->scalar("SELECT p.server_id FROM site_placements p JOIN servers v ON v.id = p.server_id WHERE p.site_id = ? AND p.server_id <> ? AND p.status = 'active' AND v.status = 'active' ORDER BY p.id LIMIT 1", [$site['id'], $serverId]);
+            if ($other !== null) {
+                $apps->moveRedis((int) $site['id'], (int) $other, $actor);
+            }
+        }
         $drained = $this->drain($serverId);
         $this->system->log(sprintf('patching %s (%s updates%s): %d highly available site(s) taken out of rotation', $server['name'], $mode, $reboot ? ', reboot if needed' : '', count($drained)));
         $this->jobs->fanOut(

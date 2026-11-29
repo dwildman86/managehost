@@ -76,7 +76,7 @@ Heartbeats run in their own service (`managehost-heartbeat`, every 5 s). On the 
 - **Data loss:** replication is asynchronous. In an unplanned failover, transactions committed on the primary in the last moment before it died, and not yet received by the standby, are lost. Typically this is under a second of writes. Switchovers lose nothing.
 - **Downtime:** about the failover delay plus a few seconds for an unplanned failure (90 s by default; it can be as low as 30 s). For a switchover, a pause of a second or two.
 - **One standby per cluster.** If the standby fails too, the cluster runs on its primary alone (shown as *degraded*) until a standby rejoins.
-- **Redis** is not part of the cluster: it runs on the site's first server and is not replicated. Use it for caches and queues that can be rebuilt, or keep the first server out of the database cluster's failure domain.
+- **Redis** has its own replication across the servers serving a site (see [APPLICATIONS.md](APPLICATIONS.md#redis-high-availability)).
 - **Isolated failures:** if a primary is cut off from the control server but its own worker or heartbeat is down too, it can't fence itself. Writes it takes in that state are discarded when it rejoins. Keep the heartbeat service running (it restarts automatically).
 
 ## Manual controls

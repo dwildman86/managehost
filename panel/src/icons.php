@@ -79,6 +79,7 @@ function job_label(string $type): string
         'zone.security' => 'Sync Cloudflare security',
         'site.install' => 'Install on server',
         'site.log_tail' => 'Read logs',
+        'autoscale.evaluate' => 'Autoscaling check',
         'db.cluster_action' => 'Database cluster change',
         'db.cluster_step' => 'Database cluster step',
         'db.cluster_sync' => 'Update database endpoints',

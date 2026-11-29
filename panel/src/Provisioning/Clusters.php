@@ -101,6 +101,9 @@ final class Clusters
             throw new ProvisioningException('This is the site’s first server: it holds the databases, Redis and the scheduler, so it can’t be removed');
         }
         $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+        if ((int) $site['redis_primary_server_id'] === $serverId) {
+            $this->db->update('sites', ['redis_primary_server_id' => null], 'id = ?', [$siteId]); // back to the first server
+        }
         // Drain first, so no request is in flight when the files go.
         $this->db->update('site_placements', ['in_rotation' => 0, 'rotation_hold' => 'manual'], 'site_id = ? AND server_id = ?', [$siteId, $serverId]);
         $this->control()->syncDns($siteId);

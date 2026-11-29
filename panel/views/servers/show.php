@@ -68,6 +68,7 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
       </div>
       <label class="check"><input type="checkbox" name="auto_reboot" value="1" <?= (int) $server['auto_reboot'] ? 'checked' : '' ?>> <span>Reboot when an update requires it (kernel, libc)</span></label>
       <?php if ($server['role'] === 'node'): ?>
+      <label class="check"><input type="checkbox" name="autoscale_pool" value="1" <?= (int) $server['autoscale_pool'] ? 'checked' : '' ?>> <span>In the autoscaling pool – busy sites may grow onto this server</span></label>
       <label class="field"><span>Dedicated to</span>
         <select name="user_id"><option value="">Nobody – shared node</option>
           <?php foreach ($customers as $c): ?><option value="<?= (int) $c['id'] ?>" <?= (int) $server['user_id'] === (int) $c['id'] ? 'selected' : '' ?>><?= e($c['company'] ?: $c['name']) ?></option><?php endforeach; ?>

@@ -158,8 +158,9 @@ final class Itest
             curl_exec($ch);
         }
         // Supervisor manages workers and Redis (the installer enables it as a service).
-        exec('pgrep -x supervisord >/dev/null || supervisord -c /etc/supervisor/supervisord.conf');
+        // Stale site programs from an earlier run would stop supervisord from starting.
         array_map('unlink', glob('/etc/supervisor/conf.d/managehost-*.conf') ?: []);
+        exec('pgrep -x supervisord >/dev/null || supervisord -c /etc/supervisor/supervisord.conf');
         array_map('unlink', glob('/etc/cron.d/managehost-*') ?: []);
         exec('supervisorctl update >/dev/null 2>&1');
         self::$cf = new FakeCloudflare();
@@ -1283,7 +1284,7 @@ function itest_agent_for(int $id, int $n): array
 function itest_as_node(int $id, int $n, callable $fn): mixed
 {
     $control = Config::all();
-    Config::set(Config::merge($control, ['node' => ['server_id' => $id, 'role' => 'node'], 'paths' => ['node_key' => "/srv/mh-test/keys/node{$id}.key"], 'provisioner' => ['mysql_socket' => "/run/mysqld{$n}/mysqld.sock"]]));
+    Config::set(Config::merge($control, ['node' => ['server_id' => $id, 'role' => 'node', 'instance_suffix' => $id === 3 ? '-n3' : ''], 'paths' => ['node_key' => "/srv/mh-test/keys/node{$id}.key"], 'provisioner' => ['mysql_socket' => "/run/mysqld{$n}/mysqld.sock"]]));
     try {
         return $fn();
     } finally {
@@ -1380,7 +1381,7 @@ test('integration: database clusters replicate, switch over without loss, fail o
     assert_same("DB_HOST=127.0.0.1,DB_PORT={$port}", $env);
     $home = '/srv/mh-test/sites/' . $db->scalar('SELECT system_user FROM sites WHERE id = ?', [$siteId]);
     assert_true(str_contains((string) file_get_contents("{$home}/shared/.env"), "DB_PORT=\"{$port}\""));
-    $cfg = (string) file_get_contents('/etc/managehost-dbproxy/haproxy.cfg');
+    $cfg = (string) file_get_contents('/etc/managehost-dbproxy/10-databases.cfg');
     assert_true(str_contains($cfg, "bind 127.0.0.1:{$port}") && str_contains($cfg, 'server primary 127.0.0.1:3307'), $cfg);
     usleep(1_500_000);
     $viaProxy = fn () => new PDO("mysql:host=127.0.0.1;port={$port};dbname={$name}", $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
@@ -1398,7 +1399,7 @@ test('integration: database clusters replicate, switch over without loss, fail o
     $c = itest_cluster($cid);
     assert_same(['healthy', 3], [$c['status'], (int) $c['primary_server_id']], (string) $c['status_message']);
     assert_same(3, (int) $db->scalar('SELECT server_id FROM `databases` WHERE name = ?', [$name]));
-    assert_true(str_contains((string) file_get_contents('/etc/managehost-dbproxy/haproxy.cfg'), 'server primary 127.0.0.1:3308'));
+    assert_true(str_contains((string) file_get_contents('/etc/managehost-dbproxy/10-databases.cfg'), 'server primary 127.0.0.1:3308'));
     usleep(1_500_000);
     $app = $viaProxy();
     assert_same('3308', (string) $app->query('SELECT @@port')->fetchColumn());
@@ -1421,7 +1422,7 @@ test('integration: database clusters replicate, switch over without loss, fail o
     $c = itest_cluster($cid);
     assert_same(2, (int) $c['primary_server_id'], (string) $c['status_message']);
     assert_same('failed', $db->scalar('SELECT db_role FROM servers WHERE id = 3'));
-    assert_true(str_contains((string) file_get_contents('/etc/managehost-dbproxy/haproxy.cfg'), 'server primary 127.0.0.1:3307'));
+    assert_true(str_contains((string) file_get_contents('/etc/managehost-dbproxy/10-databases.cfg'), 'server primary 127.0.0.1:3307'));
     usleep(1_500_000);
     $app = $viaProxy();
     $app->exec("INSERT INTO orders (note) VALUES ('after failover')");
@@ -1466,8 +1467,170 @@ test('integration: database clusters replicate, switch over without loss, fail o
     assert_same(null, $db->first('SELECT id FROM db_clusters WHERE id = ?', [$cid]));
     assert_same(['standalone', 'standalone'], [$db->scalar('SELECT db_role FROM servers WHERE id = 2'), $db->scalar('SELECT db_role FROM servers WHERE id = 3')]);
     assert_same('3308', $db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'DB_PORT'", [$siteId]));
-    assert_true(!is_file('/etc/managehost-dbproxy/haproxy.cfg'), 'endpoints removed');
+    assert_true(!is_file('/etc/managehost-dbproxy/10-databases.cfg'), 'endpoints removed');
     assert_same(false, itest_mysql_pdo(2)->query('SHOW REPLICA STATUS')->fetch(), 'no longer replicating');
     itest_mysql_stop(2);
     itest_mysql_stop(3);
+});
+
+function itest_redis(int $port, string $password, string ...$args): string
+{
+    return trim((string) shell_exec('REDISCLI_AUTH=' . escapeshellarg($password) . ' redis-cli --no-auth-warning -h 127.0.0.1 -p ' . $port . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1'));
+}
+
+function itest_wait(callable $cond, float $seconds = 10.0): bool
+{
+    $until = microtime(true) + $seconds;
+    while (microtime(true) < $until) {
+        if ($cond()) {
+            return true;
+        }
+        usleep(200_000);
+    }
+    return (bool) $cond();
+}
+
+test('integration: Redis replicates to every server, moves without loss and fails over behind a stable endpoint', function () {
+    $db = Itest::$db;
+    $db->update('servers', ['port_offset' => 10000, 'last_seen_at' => gmdate('Y-m-d H:i:s'), 'status' => 'active'], 'id = 3');
+    $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s'), 'status' => 'active'], 'id = 2');
+    [, $w2] = itest_agent_for(2, 2);
+    [, $w3] = itest_agent_for(3, 3);
+    $agents = [2 => [2, $w2], 3 => [3, $w3]];
+
+    $siteId = Itest::sites()->create(Itest::$bob, 'erin-cache.test', Itest::$php, false, (int) Itest::$admin['id'], 'api', [2, 3]);
+    itest_ha_work($agents);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+    assert_same('active', $site['status']);
+    $user = $site['system_user'];
+    $db->update('sites', ['scheduler_command' => 'php -r "echo 1;"'], 'id = ?', [$siteId]);
+    (new \ManageHost\Services\AppConfigService($db, Itest::$queue))->setRedis($db->first('SELECT * FROM sites WHERE id = ?', [$siteId]), true, 64, null);
+    itest_ha_work($agents);
+
+    $p2 = 20000 + $siteId;
+    $p3 = 30000 + $siteId;
+    $endpoint = 45000 + $siteId;
+    $env = array_column($db->all("SELECT name, value FROM site_env WHERE site_id = ? AND name LIKE 'REDIS%'", [$siteId]), 'value', 'name');
+    assert_same(['127.0.0.1', (string) $endpoint], [$env['REDIS_HOST'], $env['REDIS_PORT']], 'apps use the local endpoint');
+    $home = "/srv/mh-test/sites/{$user}";
+    preg_match('/^REDIS_PASSWORD="(\w+)"$/m', (string) file_get_contents("{$home}/shared/.env"), $m);
+    $pw = $m[1];
+    assert_true(itest_wait(fn () => str_contains(itest_redis($p2, $pw, 'INFO', 'replication'), 'role:master') && str_contains(itest_redis($p3, $pw, 'INFO', 'replication'), 'master_link_status:up')), itest_redis($p3, $pw, 'INFO', 'replication'));
+    assert_true(str_contains(itest_supervisor("{$user}-redis"), 'RUNNING') && str_contains(itest_supervisor("{$user}-n3-redis"), 'RUNNING'), 'one instance per server');
+    assert_true(is_file(\ManageHost\Provisioning\Paths::cronFile($user)) && !is_file(\ManageHost\Provisioning\Paths::cronFile($user) . '-n3'), 'scheduler on the primary only');
+    assert_true(str_contains(itest_redis($p3, $pw, 'SET', 'x', '1'), 'READONLY'), 'replicas refuse writes');
+    assert_true(str_contains(itest_redis($p2, $pw, 'REPLICAOF', 'NO', 'ONE'), 'unknown command'), 'replication commands are not available to the app');
+
+    assert_true(itest_wait(fn () => itest_redis($endpoint, $pw, 'SET', 'order:1', 'paid') === 'OK'), 'endpoint reaches the primary: ' . itest_redis($endpoint, $pw, 'SET', 'order:1', 'paid'));
+    assert_true(itest_wait(fn () => itest_redis($p3, $pw, 'GET', 'order:1') === 'paid'), 'replicated');
+
+    // Planned move: promoted live, nothing lost, endpoint and scheduler follow.
+    (new \ManageHost\Provisioning\Applications($db, Itest::$queue, new TestSystem()))->moveRedis($siteId, 3, null);
+    itest_ha_work($agents);
+    assert_true(itest_wait(fn () => str_contains(itest_redis($p3, $pw, 'INFO', 'replication'), 'role:master') && str_contains(itest_redis($p2, $pw, 'INFO', 'replication'), 'master_port:' . $p3)), itest_redis($p2, $pw, 'INFO', 'replication'));
+    assert_same('paid', itest_redis($p3, $pw, 'GET', 'order:1'), 'promoted with its data');
+    assert_true(is_file(\ManageHost\Provisioning\Paths::cronFile($user) . '-n3') && !is_file(\ManageHost\Provisioning\Paths::cronFile($user)), 'scheduler moved with the primary');
+    assert_true(itest_wait(fn () => itest_redis($endpoint, $pw, 'SET', 'order:2', 'paid') === 'OK'), 'endpoint followed the primary');
+    assert_true(itest_wait(fn () => itest_redis($p2, $pw, 'GET', 'order:2') === 'paid'));
+
+    // Failure: the server holding the primary (3) goes silent and its Redis dies.
+    exec('supervisorctl stop ' . escapeshellarg("{$user}-n3-redis"));
+    $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s', time() - 300)], 'id = 3');
+    $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
+    (new \ManageHost\Provisioning\Applications($db, Itest::$queue, new TestSystem()))->monitor();
+    assert_same(2, (int) $db->scalar('SELECT redis_primary_server_id FROM sites WHERE id = ?', [$siteId]), 'failed over to server 2');
+    itest_ha_work([2 => [2, $w2]]); // server 3 is down: only control and server 2 work
+    assert_true(itest_wait(fn () => str_contains(itest_redis($p2, $pw, 'INFO', 'replication'), 'role:master')));
+    assert_same('paid', itest_redis($p2, $pw, 'GET', 'order:2'), 'no data lost');
+    assert_true(itest_wait(fn () => itest_redis($endpoint, $pw, 'SET', 'order:3', 'paid') === 'OK'), 'endpoint reaches the new primary');
+    assert_true(is_file(\ManageHost\Provisioning\Paths::cronFile($user)), 'scheduler back on server 2');
+    (new \ManageHost\Provisioning\Applications($db, Itest::$queue, new TestSystem()))->monitor();
+    assert_same(2, (int) $db->scalar('SELECT redis_primary_server_id FROM sites WHERE id = ?', [$siteId]));
+
+    // Server 3 returns – its Redis starts as a master from its old file, but the endpoint keeps
+    // using server 2 until server 3's agent turns it into a replica.
+    exec('supervisorctl start ' . escapeshellarg("{$user}-n3-redis"));
+    assert_true(itest_wait(fn () => str_contains(itest_redis($p3, $pw, 'INFO', 'replication'), 'role:master')), 'stale master');
+    assert_same('OK', itest_redis($endpoint, $pw, 'SET', 'order:4', 'paid'));
+    assert_same('paid', itest_redis($p2, $pw, 'GET', 'order:4'), 'writes still go to the chosen primary');
+    $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s')], 'id = 3');
+    itest_ha_work($agents);
+    assert_true(itest_wait(fn () => itest_redis($p3, $pw, 'GET', 'order:4') === 'paid' && str_contains(itest_redis($p3, $pw, 'INFO', 'replication'), 'role:slave')), itest_redis($p3, $pw, 'INFO', 'replication'));
+
+    // Patching server 2 moves the primary away first.
+    $patching = new \ManageHost\Provisioning\Patching($db, Itest::$queue, new AptTestSystem());
+    $db->update('sites', ['redis_failover_at' => null], 'id = ?', [$siteId]);
+    $patching->planRolling(2, 'security', 'manual', 1, false);
+    assert_same(3, (int) $db->scalar('SELECT redis_primary_server_id FROM sites WHERE id = ?', [$siteId]));
+    itest_ha_work($agents);
+    assert_true(itest_wait(fn () => str_contains(itest_redis($p3, $pw, 'INFO', 'replication'), 'role:master')));
+    assert_same('done', $db->scalar('SELECT status FROM patch_runs ORDER BY id DESC LIMIT 1'));
+
+    // Turning Redis off removes every instance and the endpoint.
+    (new \ManageHost\Services\AppConfigService($db, Itest::$queue))->setRedis($db->first('SELECT * FROM sites WHERE id = ?', [$siteId]), false, 64, null);
+    itest_ha_work($agents);
+    assert_true(!str_contains(itest_supervisor('all'), "{$user}-redis") && !str_contains(itest_supervisor('all'), "{$user}-n3-redis"));
+    assert_true(!is_file("/etc/managehost-dbproxy/20-redis-{$siteId}.cfg"));
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM site_env WHERE site_id = ? AND name LIKE 'REDIS%'", [$siteId]));
+    assert_same('', (string) $db->scalar("SELECT GROUP_CONCAT(id, ':', RIGHT(log, 200)) FROM jobs WHERE type IN ('site.app_services', 'server.dbproxy') AND status = 'failed'"), 'no service or endpoint job failed anywhere');
+});
+
+test('integration: a busy site scales out onto the least-loaded pool server, then back in when quiet', function () {
+    $db = Itest::$db;
+    [, $w2] = itest_agent_for(2, 2);
+    [, $w3] = itest_agent_for(3, 3);
+    $agents = [2 => [2, $w2], 3 => [3, $w3]];
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $siteId = (int) $site['id'];
+    assert_same([1], (new \ManageHost\Services\Placements($db))->serverIds($siteId));
+    $autoscale = new \ManageHost\Services\AutoscaleService($db);
+    $settings = ['autoscale_enabled' => '1', 'autoscale_min' => '1', 'autoscale_max' => '2', 'autoscale_rpm' => '100', 'autoscale_cpu' => '1000', 'autoscale_p95_ms' => '0', 'autoscale_cooldown' => '60'];
+    $db->query('UPDATE servers SET autoscale_pool = 0');
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $autoscale->configure($site, $settings), 'needs pool servers');
+
+    $fresh = gmdate('Y-m-d H:i:s');
+    $db->update('servers', ['autoscale_pool' => 1, 'status' => 'active', 'last_seen_at' => $fresh, 'load1' => 2.0, 'cpu_count' => 4, 'mem_used_mb' => 1000, 'mem_total_mb' => 8000, 'disk_used_gb' => 10, 'disk_total_gb' => 100], 'id = 2');
+    $db->update('servers', ['autoscale_pool' => 1, 'status' => 'active', 'last_seen_at' => $fresh, 'load1' => 0.2, 'cpu_count' => 4, 'mem_used_mb' => 1000, 'mem_total_mb' => 8000, 'disk_used_gb' => 10, 'disk_total_gb' => 100], 'id = 3');
+    $autoscale->configure($site, $settings);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+    assert_same(['storage', 'public/uploads'], \ManageHost\Services\AutoscaleService::storageWarnings($site), 'uploads kept per server are flagged');
+
+    // Busy: 500 requests a minute on one server, threshold 100.
+    $now = time();
+    $db->query('DELETE FROM site_metrics WHERE site_id = ?', [$siteId]);
+    foreach ([3, 2, 1] as $ago) {
+        $db->insert('site_metrics', ['site_id' => $siteId, 'server_id' => 1, 'minute' => gmdate('Y-m-d H:i:00', $now - $ago * 60), 'requests' => 500, 's2xx' => 500, 'cpu_pct' => 40, 'p95_ms' => 80]);
+    }
+    $scaler = new \ManageHost\Provisioning\Autoscaler($db, Itest::$queue, new TestSystem(), Itest::$cf->client());
+    $scaler->run($now);
+    $placement = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+    assert_true($placement !== null && (int) $placement['autoscaled'] === 1, 'least-loaded pool server added');
+    assert_same(['scale_out', 3, 2], array_values(array_map(fn ($v) => is_numeric($v) ? (int) $v : $v, array_intersect_key($db->first('SELECT action, server_id, servers FROM autoscale_events WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$siteId]), array_flip(['action', 'server_id', 'servers'])))));
+    $scaler->run($now);
+    assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM autoscale_events WHERE site_id = ? AND action = 'scale_out'", [$siteId]), 'one change at a time');
+    $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s')], 'id IN (2, 3)');
+    itest_ha_work($agents);
+    $placement = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+    assert_same(['active', 1, $site['current_release']], [$placement['status'], (int) $placement['in_rotation'], $placement['release_id']], 'deployed before taking traffic');
+
+    // Still busy, but at the maximum.
+    $db->update('sites', ['autoscaled_at' => gmdate('Y-m-d H:i:s', $now - 600)], 'id = ?', [$siteId]);
+    $scaler->run($now);
+    assert_true(str_contains((string) $db->scalar('SELECT autoscale_status FROM sites WHERE id = ?', [$siteId]), 'maximum'));
+
+    // Quiet for 15 minutes: the server it added is drained and removed.
+    $later = $now + 1800;
+    foreach (range(16, 1) as $ago) {
+        foreach ([1, 3] as $sid) {
+            $db->query('INSERT INTO site_metrics (site_id, server_id, minute, requests, cpu_pct) VALUES (?, ?, ?, 5, 2) ON DUPLICATE KEY UPDATE requests = 5, cpu_pct = 2', [$siteId, $sid, gmdate('Y-m-d H:i:00', $later - $ago * 60)]);
+        }
+    }
+    $scaler->run($later);
+    assert_same('scale_in', $db->scalar('SELECT action FROM autoscale_events WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$siteId]));
+    assert_same(['0', 'removing'], [(string) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]), $db->scalar('SELECT status FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId])], 'drained first');
+    // (The delayed uninstall isn't run: server 3 shares this machine with server 1.)
+    $db->query("DELETE FROM jobs WHERE type = 'site.uninstall' AND server_id = 3 AND status = 'queued'");
+    $db->query('DELETE FROM site_placements WHERE site_id = ? AND server_id = 3', [$siteId]);
+    $db->update('sites', ['autoscale_enabled' => 0], 'id = ?', [$siteId]);
 });

@@ -42,12 +42,21 @@ These live on the **Application** tab.
 
 - **Workers** run under Supervisor as the site user, in the live release, with the site's PHP. Supervisor restarts them if they crash and they restart gracefully after every deploy or environment change. Each has its own log, `logs/worker-<name>.log`. Workers stop while a site is suspended.
 - **The scheduler** is a cron entry that runs your command every minute, for example `php artisan schedule:run`. It runs on one server only, even when the site is served by several, so a scheduled task never runs twice.
-- **Redis** is a private instance per site, also under Supervisor, running as the site user:
+- **Redis** is a private instance per site, under Supervisor, running as the site user:
   - password-protected and memory-capped, with `noeviction` so queued jobs are never dropped;
-  - `CONFIG`, `DEBUG`, `MODULE` and replication commands disabled;
+  - `CONFIG`, `DEBUG` and `MODULE` disabled, and replication commands renamed to a secret only the platform uses;
   - connection details published as `REDIS_HOST`, `REDIS_PORT` and `REDIS_PASSWORD`.
 
-  With several servers, one instance on the first server listens on the private network, and the firewall opens it to the site's other servers only.
+### Redis high availability
+
+When a site is served by several servers, **every one of them runs an instance**: one primary, the others replicating from it over the private network. The instances authenticate with the site's password and are firewalled to the site's servers only.
+
+- **A stable endpoint.** Apps connect to `127.0.0.1:<45000 + site id>` (set as `REDIS_HOST`/`REDIS_PORT`). The local endpoint on each server health-checks every instance and sends traffic only to the one reporting `role:master`, trying the intended primary first. A stale primary that comes back never steals traffic, and promotions take effect within a second or two.
+- **Planned moves lose nothing.** Patching a server that holds a Redis primary first promotes a replica live (no restart, data kept) and points the old primary at it.
+- **Failover.** If the server holding the primary stops reporting for 45 seconds (`redis.failover_after`), a replica on a healthy server is promoted. There's no further automatic failover for that site within 5 minutes.
+- **A returning primary.** When the failed server comes back, its agent turns its instance into a replica of the new primary, and it resyncs.
+- **The scheduler follows the Redis primary,** so it keeps running through a failover and never runs twice.
+- **What can be lost:** replication is asynchronous. Writes from the last moment before an unplanned failure, not yet copied to a replica, can be lost. Queues that must never lose a job should keep it in the database too, or use a database-backed queue.
 
 ## Environment variables and secrets
 
