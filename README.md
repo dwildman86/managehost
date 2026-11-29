@@ -23,7 +23,7 @@ A fully managed PHP web hosting platform: a modern control panel, built in plain
 | Sites | Create, delete (files archived first), suspend or restore, switch PHP version, retry failed provisioning |
 | SSL | Origin CA certificate issued per site and reissued with one click; the old one is revoked |
 | DNS | Full record management for A, AAAA, CNAME, MX, TXT, SRV, CAA and NS, a proxy toggle, cache purge and zone status checks |
-| Databases | Percona databases and users created, linked to a site, password resets, drops. Passwords are shown once and never stored |
+| Databases | Percona databases and users created, linked to a site, password resets, drops. Passwords are shown once and never stored. Administrators import `.sql`/`.sql.gz` dumps up to 20 GB from the browser (resumable uploads in 4 MiB pieces, imported as a least-privilege user): see [docs/SQL-IMPORT.md](docs/SQL-IMPORT.md) |
 | SFTP / SSH | Per-site SFTP chrooted to the site, key and password login, optional shell (admin only). Keys live in a root-owned file; passwords are hashed in the panel and only the hash reaches the server |
 | Backups | Daily encrypted backups (XChaCha20-Poly1305, key never leaves the server) of site files, databases and server config to any S3-compatible storage (AWS S3, Cloudflare R2, B2, Wasabi), with retention and one-click restore |
 | Web application firewall | ModSecurity v3 with the OWASP Core Rule Set on every server, per site: detect or block, paranoia level, threshold, and rule exclusions by path or field. A Firewall tab shows what was blocked and why; repeat offenders are banned at Cloudflare on every site. See [docs/WAF.md](docs/WAF.md) |

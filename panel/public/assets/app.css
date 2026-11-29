@@ -424,3 +424,5 @@ details > summary { cursor: pointer; }
 .badge-warning svg, .badge-success svg { vertical-align: -2px; }
 .plain-list { margin: 0; padding-left: 18px; display: grid; gap: 8px; color: var(--muted); } .plain-list strong { color: var(--text); }
 .bare-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; } .bare-fieldset legend { padding: 0; margin-bottom: 4px; }
+.space-between { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; } form.inline { display: inline; } button.link { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+[hidden] { display: none !important; }

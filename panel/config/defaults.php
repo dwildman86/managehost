@@ -92,6 +92,8 @@ return [
         'waf_sites' => '/etc/managehost-waf/sites',
         'waf_audit' => '/var/log/managehost-waf/audit.log',
         'enrol' => '/var/lib/managehost/enrol',
+        'imports' => '/var/lib/managehost/imports',               // uploads, on the control server
+        'import_staging' => '/var/lib/managehost-agent/imports',  // downloaded copies, on a node
     ],
     // Pool servers created automatically at Katapult (Krystal Cloud). The API token goes in secrets.php.
     'katapult' => [
@@ -117,6 +119,10 @@ return [
         'storage_path' => '/mnt/managehost-files',
         'manage_firewall' => true,         // open/close the control database port to each server (ufw)
         'source_dir' => '',                // where installer/ and panel/ are; empty = the checkout updates run from
+    ],
+    // SQL files uploaded through the browser (Databases → Import).
+    'imports' => [
+        'max_bytes' => 21474836480,          // 20 GB
     ],
     // Email alerts to administrators, sent through GhostParse. The API key goes in secrets.php.
     'mail' => [

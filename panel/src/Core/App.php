@@ -39,6 +39,12 @@ final class App
         $r->get('/databases', [Controllers\DatabaseController::class, 'index']);
         $r->post('/databases', [Controllers\DatabaseController::class, 'store']);
         $r->post('/databases/{id}/password', [Controllers\DatabaseController::class, 'password']);
+        $r->get('/databases/{id}/import', [Controllers\ImportController::class, 'show'], $admin);
+        $r->post('/databases/{id}/import', [Controllers\ImportController::class, 'start'], $admin);
+        $r->get('/imports/{id}', [Controllers\ImportController::class, 'status'], $admin);
+        $r->post('/imports/{id}/chunk', [Controllers\ImportController::class, 'chunk'], $admin);
+        $r->post('/imports/{id}/complete', [Controllers\ImportController::class, 'complete'], $admin);
+        $r->post('/imports/{id}/cancel', [Controllers\ImportController::class, 'cancel'], $admin);
         $r->post('/databases/{id}/delete', [Controllers\DatabaseController::class, 'destroy']);
 
         $r->post('/sites/{id}/backups', [Controllers\BackupController::class, 'backupSite']);
@@ -89,6 +95,8 @@ final class App
         $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
         // A new cloud server setting itself up: authenticated by its single-use token and address.
         $open = ['auth' => false, 'csrf' => false, 'session' => false];
+        // The database's server fetching an uploaded SQL file: token + its own address.
+        $r->get('/imports/{id}/download', [Controllers\ImportController::class, 'download'], $open);
         $r->get('/enrol/{server}/{token}/package', [Controllers\EnrolController::class, 'package'], $open);
         $r->get('/enrol/{server}/{token}/bundle', [Controllers\EnrolController::class, 'bundle'], $open);
         $r->post('/enrol/{server}/{token}/key', [Controllers\EnrolController::class, 'key'], $open);

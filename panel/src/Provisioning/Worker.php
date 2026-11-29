@@ -342,6 +342,9 @@ final class Worker
             case 'server.backup':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupServer('manual');
                 break;
+            case 'database.import':
+                (new SqlImporter($this->db, $this->mysqlPdo(), $this->system, $this->serverId))->run((int) $payload['import_id'], isset($payload['token_sealed']) ? (string) $payload['token_sealed'] : null);
+                break;
             case 'database.allow_hosts':
                 $this->databases()->allowHosts((int) $payload['database_id'], array_map('strval', (array) ($payload['hosts'] ?? [])));
                 break;
@@ -450,6 +453,7 @@ final class Worker
                 }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
+            \ManageHost\Services\ImportService::prune($this->db);
             \ManageHost\Alerts\Alerts::workerAlive();
             try {
                 (new \ManageHost\Alerts\Alerts($this->db))->run();
@@ -465,6 +469,7 @@ final class Worker
                 Metrics::prune($this->db);
                 WafEvents::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);
+                $this->db->query("UPDATE db_imports SET token_hash = NULL WHERE token_hash IS NOT NULL AND status IN ('done','failed','cancelled')");
             }
         } catch (\Throwable $e) {
             fwrite(STDERR, "maintenance: {$e->getMessage()}\n");
