@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The platform · WILDYE</title>
-<meta name="description" content="How WILDYE runs PHP applications and APIs: Cloudflare at the edge, API-aware protection, isolated applications, Nginx, PHP 8.5, Percona Server and encrypted off-site backups.">
-<meta name="theme-color" content="#f4f0e8">
+<meta name="description" content="How WILDYE is built: Cloudflare at the edge, isolated PHP sites, git releases on every server, replicated Percona and Redis, autoscaling, and what happens when parts of it fail.">
+<meta name="theme-color" content="#0d0f11">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="assets/fonts/newsreader-normal-400-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/hanken-normal-400-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/jbmono-normal-400-500.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/site.css">
 <script src="assets/site.js" defer></script>
 </head>
@@ -21,10 +21,10 @@
     <button class="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
     <nav class="nav" id="nav" aria-label="Main">
       <a href="platform.html" aria-current="page">Platform</a>
-      <a href="index.html#who">Who it's for</a>
-      <a href="index.html#service">Service</a>
+      <a href="index.html#scaling">Autoscaling</a>
+      <a href="index.html#pricing">Pricing</a>
       <a href="index.html#questions">Questions</a>
-      <a class="btn btn-small btn-solid" href="contact.html">Book a call</a>
+      <a class="btn btn-small btn-solid" href="contact.html">Get a quote</a>
     </nav>
   </div>
 </header>
@@ -33,108 +33,114 @@
 <section class="page-head">
     <div class="wrap">
       <p class="label">The platform</p>
-      <h1 class="reveal">Built in-house, run by the people who <em>built it</em>.</h1>
-      <p class="lede reveal reveal-d1">WILDYE isn't a reseller account or an off-the-shelf control panel. It's a platform we've built for one job: running PHP applications and APIs securely and quickly, with as little drama as possible. Here's what's under the bonnet.</p>
+      <h1 class="reveal">How it's built, and what happens when parts of it <em>break</em>.</h1>
+      <p class="lede reveal reveal-d1">We built WILDYE ourselves and we run it ourselves. This page is the technical tour we'd give you on a call: how a request reaches your code, where your data lives, and what each kind of failure looks like from your side.</p>
     </div>
   </section>
 
   <div class="wrap">
-    <section class="detail" id="secure" aria-labelledby="secure-title">
+    <section class="detail" aria-labelledby="path-title">
       <div>
-        <p class="label"><span class="no">01</span> Secure</p>
-        <h2 id="secure-title">Secure by design, not by add-on.</h2>
+        <p class="label"><span class="no">01</span>Request path</p>
+        <h2 id="path-title">From a visitor to your code.</h2>
       </div>
       <div class="body">
-        <p>Security on our platform isn't a plugin or an upsell. It's how the whole thing is put together, in layers, so that if one is ever bypassed the next is still standing.</p>
-        <p>Your application's hostname points to Cloudflare, not to our servers. Cloudflare filters the traffic, and our servers only accept requests from Cloudflare over connections that prove they're genuine. Anyone who finds a server's address directly gets nowhere.</p>
-        <div class="facts">
-          <div><strong>Edge firewall</strong><span>Rules that refuse scans for exposed files, known exploit paths and password-guessing.</span></div>
-          <div><strong>Shared blocklist</strong><span>An address caught misbehaving anywhere on the platform is blocked on every zone we run.</span></div>
-          <div><strong>Locked-down origin</strong><span>Traffic from anywhere but Cloudflare is refused, and Cloudflare must present a certificate to connect.</span></div>
-          <div><strong>Application isolation</strong><span>Each application runs as its own system user with its own PHP workers. Nothing else on the server can read its files.</span></div>
-          <div><strong>Encrypted throughout</strong><span>TLS to your users, encrypted connections between Cloudflare and us, and backups encrypted before they leave the server.</span></div>
-          <div><strong>Careful with our own access</strong><span>Our team signs in with passkeys or two-factor codes, and every change we make is written to an audit log.</span></div>
+        <div class="flow">
+          <div><strong>Visitor</strong><span>Any browser, app or server calling your API</span></div>
+          <div><strong>Cloudflare</strong><span>TLS, firewall rules, rate limits, caching, load balancing</span></div>
+          <div><strong>nginx</strong><span>Accepts Cloudflare only, with mutual TLS</span></div>
+          <div><strong>PHP-FPM</strong><span>Your site's own pool, running as its own user</span></div>
+          <div><strong>127.0.0.1</strong><span>Local endpoints for your database and Redis</span></div>
         </div>
-        <pre class="proof"><span class="c"># nginx · unknown hostnames don't even get a TLS handshake</span>
-<span class="k">server</span> { <span class="k">listen</span> 443 ssl default_server; <span class="k">ssl_reject_handshake</span> on; }</pre>
+        <p>Your servers don't answer anyone but Cloudflare on ports 80 and 443. Each site has a Cloudflare Origin CA certificate and requires Cloudflare's client certificate on every connection, so a request that skips Cloudflare goes nowhere. Behind nginx, your application talks to <code>127.0.0.1</code> for its database and Redis. A small proxy on every server forwards those connections to whichever machine currently holds the primary, which is why a failover doesn't need a config change or a redeploy.</p>
       </div>
     </section>
 
-    <section class="detail" id="api" aria-labelledby="api-title">
+    <section class="detail" aria-labelledby="servers-title">
       <div>
-        <p class="label"><span class="no">02</span> APIs</p>
-        <h2 id="api-title">Protection that understands APIs.</h2>
+        <p class="label"><span class="no">02</span>Servers</p>
+        <h2 id="servers-title">One control server, many workhorses.</h2>
       </div>
       <div class="body">
-        <p>Edge protection is usually tuned for browsers. Challenge pages, bot checks and browser integrity tests are sensible for a website and fatal for an API, whose clients are servers, mobile apps and webhooks.</p>
-        <p>Each zone on our platform runs either a website or an API profile. The API profile never serves a challenge page. Abuse is stopped by rules that block instead: a shared blocklist, exploit-probe filtering, country blocks if you want them, and rate limits per client IP on the paths you choose.</p>
-        <div class="facts">
-          <div><strong>No challenge pages</strong><span>Including the reputation-based challenges most hosts leave switched on by default.</span></div>
-          <div><strong>Per-IP rate limits</strong><span>Enforced at Cloudflare's edge, before excess traffic ever reaches your application.</span></div>
-          <div><strong>Path-aware</strong><span>Limit just <code>/v1/</code>, or the whole hostname, depending on how your API is laid out.</span></div>
-          <div><strong>Same strong origin</strong><span>Every API zone keeps the locked-down origin and isolation described above.</span></div>
+        <p>A control server runs our panel and talks to Cloudflare. Your sites run on nodes: a shared pool, or servers dedicated to you. Nodes are deliberately trusted with as little as possible:</p>
+        <ul>
+          <li>They never hold our Cloudflare credentials.</li>
+          <li>They reach the control database over TLS, from their own address, and can only see rows that concern them. No customer accounts, no passwords, nobody else's sites.</li>
+          <li>Certificates, deploy keys and environment files are encrypted to each server's own key before they're sent. A server can't read what was meant for another.</li>
+          <li>A new server only gets secrets after an engineer has checked and approved its key.</li>
+        </ul>
+        <p>Every site has its own Linux user with the same numeric ID on every server, its own PHP-FPM pool and its own SFTP chroot. PHP 8.5, 8.4 and 8.3 are installed side by side.</p>
+      </div>
+    </section>
+
+    <section class="detail" aria-labelledby="deploy-title">
+      <div>
+        <p class="label"><span class="no">03</span>Deploys</p>
+        <h2 id="deploy-title">Every server gets the same release, at the same moment.</h2>
+      </div>
+      <div class="body">
+        <p>A push to your deploy branch (or a click in the panel) starts a deployment. We work out the exact commit once, so every server builds the same code. Each server builds a fresh release next to the live one while the site keeps serving. Your release commands, usually database migrations, run once. Then every server switches its <code>current</code> link together.</p>
+        <ul>
+          <li>If any server's build fails, nothing goes live anywhere.</li>
+          <li>If switching fails on one server, they all go back to the previous release.</li>
+          <li>Rollback switches back to a release that's still on disk, so it takes a second.</li>
+          <li>Queue workers restart gracefully after each switch. The scheduler runs on one server only.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="detail" aria-labelledby="data-title">
+      <div>
+        <p class="label"><span class="no">04</span>Data</p>
+        <h2 id="data-title">Where your data lives.</h2>
+      </div>
+      <div class="body">
+        <h3>Databases</h3>
+        <p>Percona Server 8.4. For high availability, a primary and a standby on two servers, with the standby copied continuously over TLS. Switchovers for maintenance lose nothing. Automatic failover kicks in when the primary has been unreachable for longer than your chosen delay. The old primary stops accepting writes before then, so two primaries never run at once.</p>
+        <h3>Redis</h3>
+        <p>A private, password-protected instance per site. On several servers, one is primary and the others replicate from it. If the primary's server goes quiet, a replica is promoted, and the local endpoint follows within a couple of seconds.</p>
+        <h3>Files</h3>
+        <p>Code is built from git onto each server's local disk. Files your application writes, such as uploads, live in shared paths, which can sit on network storage so every server sees the same files. We never write to that storage as root.</p>
+        <h3>Backups</h3>
+        <p>Nightly. Files, shared uploads and databases are encrypted with XChaCha20-Poly1305 before they leave the server, then stored off-site in S3-compatible storage. Restores are a button in the panel.</p>
+      </div>
+    </section>
+
+    <section class="detail" aria-labelledby="fail-title">
+      <div>
+        <p class="label"><span class="no">05</span>When things fail</p>
+        <h2 id="fail-title">What happens, honestly.</h2>
+      </div>
+      <div class="body">
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>If this fails</th><th>What happens</th><th>What you notice</th></tr></thead>
+            <tbody>
+              <tr><td>A web server</td><td>With Cloudflare Load Balancing, health checks stop sending it traffic and your other servers carry on.</td><td>Usually nothing. Requests in flight on that server may fail.</td></tr>
+              <tr><td>The database primary</td><td>After your failover delay (90 seconds by default), the standby is promoted and every server's endpoint points at it.</td><td>Database errors until the switch, then normal service. The last second or so of writes before a sudden failure can be lost.</td></tr>
+              <tr><td>The Redis primary's server</td><td>After about 45 seconds a replica is promoted. The scheduler moves with it.</td><td>A short burst of cache or queue errors.</td></tr>
+              <tr><td>Network file storage</td><td>Reads and writes to shared paths wait until it's back. Code keeps running from local disk.</td><td>Pages that touch uploads stall. Everything else carries on.</td></tr>
+              <tr><td>A server being patched</td><td>Its traffic, database role and Redis role move away first. It only comes back once it's healthy.</td><td>Nothing, on sites with more than one server.</td></tr>
+              <tr><td>A single-server site</td><td>There's nowhere to fail over to. We fix the server, or restore it from backup.</td><td>Downtime. This is why we suggest two servers for anything customers rely on.</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
 
-    <section class="detail" id="fast" aria-labelledby="fast-title">
+    <section class="detail" aria-labelledby="sec-title">
       <div>
-        <p class="label"><span class="no">03</span> Fast</p>
-        <h2 id="fast-title">Fast where it counts.</h2>
+        <p class="label"><span class="no">06</span>Security</p>
+        <h2 id="sec-title">The short list.</h2>
       </div>
       <div class="body">
-        <p>Speed comes from doing less work, closer to the user. Cacheable responses are served from Cloudflare's network near whoever's asking. Everything else is handled by a lean stack tuned for PHP.</p>
-        <div class="facts">
-          <div><strong>Global edge</strong><span>Cloudflare's network spans hundreds of cities, so the first hop is always nearby.</span></div>
-          <div><strong>HTTP/3 and TLS 1.3</strong><span>Modern protocols to your users, switched on for every zone.</span></div>
-          <div><strong>Nginx and PHP-FPM</strong><span>A lean web server handing PHP to a pool of workers that belongs to your application alone.</span></div>
-          <div><strong>OPcache</strong><span>PHP is compiled once and kept in memory, not re-read on every request.</span></div>
-          <div><strong>Percona Server</strong><span>A drop-in, performance-focused build of MySQL, with slow-query logging and Percona Toolkit to hand.</span></div>
-          <div><strong>No queueing behind others</strong><span>Your application's PHP workers are its own, so a busy neighbour can't hold yours up.</span></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="detail" id="modern" aria-labelledby="modern-title">
-      <div>
-        <p class="label"><span class="no">04</span> Modern</p>
-        <h2 id="modern-title">Current, and kept that way.</h2>
-      </div>
-      <div class="body">
-        <p>Plenty of hosting still runs on software and habits from years ago. We'd rather not. The platform stays on current versions and current standards, and we update it carefully so you don't have to think about it.</p>
-        <div class="facts">
-          <div><strong>PHP 8.5, 8.4 and 8.3</strong><span>Chosen per application, so you move up when your code is ready rather than when we say so.</span></div>
-          <div><strong>TLS 1.2 and 1.3 only</strong><span>Old, weak protocols are switched off across the platform.</span></div>
-          <div><strong>No renewals to forget</strong><span>Long-lived origin certificates between Cloudflare and our servers; Cloudflare handles the certificate your users see.</span></div>
-          <div><strong>Keys, not passwords</strong><span>SSH keys for your developers and passkeys for our team. Passwords are only ever stored as one-way hashes.</span></div>
-          <div><strong>Safe platform updates</strong><span>Every update takes a snapshot first, checks itself afterwards and rolls back on its own if anything is wrong.</span></div>
-          <div><strong>Built by us</strong><span>We know every part of the platform because we wrote it, which makes problems quicker to find and fix.</span></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="detail" id="backups" aria-labelledby="backups-title">
-      <div>
-        <p class="label"><span class="no">05</span> Backups</p>
-        <h2 id="backups-title">Backups you'll hopefully never need.</h2>
-      </div>
-      <div class="body">
-        <p>Every night, each application's files and databases are packaged, encrypted on our server and copied to separate storage with a different provider.</p>
-        <p>The encryption keys stay with us, so the storage provider only ever holds scrambled data. Two weeks of backups are kept as standard. If you need something back, a single table or the whole application, we restore it for you.</p>
-        <pre class="proof"><span class="c"># every backup, before it leaves the server</span>
-<span class="k">cipher</span>  XChaCha20-Poly1305 · authenticated, streamed in 1 MiB chunks
-<span class="k">verify</span>  tampering or truncation is detected on restore</pre>
-      </div>
-    </section>
-
-    <section class="detail" id="access" aria-labelledby="access-title">
-      <div>
-        <p class="label"><span class="no">06</span> Access</p>
-        <h2 id="access-title">Access for your developers.</h2>
-      </div>
-      <div class="body">
-        <p>Fully managed doesn't mean locked out. Your developers can have SFTP access to the application's files, with SSH where it makes sense, signed in with keys we issue for them.</p>
-        <p>Access is fenced off to your application alone and can be switched off again whenever you like. Anyone repeatedly getting a password wrong is banned automatically.</p>
+        <ul>
+          <li>SSL set to Full (strict) everywhere, TLS 1.2 minimum, HSTS on the panel</li>
+          <li>Cloudflare firewall rules on every zone: an IP blocklist fed by fail2ban, exploit probes blocked, login or API rate limits</li>
+          <li>Passkeys or an authenticator app required for every engineer signing in to our panel</li>
+          <li>Secrets you add are encrypted the moment they reach us: we can replace them, but our panel can never show them again</li>
+          <li>Security updates installed weekly, one server at a time</li>
+        </ul>
       </div>
     </section>
   </div>
@@ -155,22 +161,21 @@
     <div class="top">
       <div>
         <a class="wordmark" href="index.html">WILDYE<span class="dot" aria-hidden="true"></span></a>
-        <p class="tagline">Managed infrastructure for PHP applications and APIs.</p>
+        <p class="tagline">Managed hosting for bespoke PHP applications and APIs. Secure, fast and kept current.</p>
       </div>
       <div>
-        <h4>Platform</h4>
+        <h4>Hosting</h4>
         <ul>
-          <li><a href="platform.html">How it's built</a></li>
-          <li><a href="index.html#api">API protection</a></li>
-          <li><a href="index.html#service">Service levels</a></li>
+          <li><a href="platform.html">The platform</a></li>
+          <li><a href="index.html#scaling">Autoscaling</a></li>
+          <li><a href="index.html#pricing">Pricing</a></li>
           <li><a href="index.html#questions">Questions</a></li>
         </ul>
       </div>
       <div>
         <h4>Company</h4>
         <ul>
-          <li><a href="contact.html">Book a technical call</a></li>
-          <li><a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a></li>
+          <li><a href="contact.html">Contact</a></li>
           <li><a href="privacy.html">Privacy</a></li>
         </ul>
       </div>
@@ -178,7 +183,7 @@
     <div class="bottom">
       <!-- If WILDYE trades as a limited company, UK law requires the registered name, company number and registered office address here. -->
       <span>© <span data-year>2026</span> WILDYE. All rights reserved.</span>
-      <span>This site doesn't use cookies or tracking.</span>
+      <span>No cookies, no tracking.</span>
     </div>
   </div>
 </footer>

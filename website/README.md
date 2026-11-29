@@ -28,6 +28,8 @@ Fill in or check these placeholders:
 | `privacy.html` | `[Registered company name]`, `[number]` and `[address]` |
 | Footer (all pages) | A limited company must show its registered name, number and office; see the comment in the footer |
 | `privacy.html` | The 12-month enquiry retention period is a suggested policy; confirm it's what you do |
+| `index.html` → Pricing | "From" prices (£195 / £595 / £1,650 a month, £95 an hour, £500–£2,500 onboarding) are starting points: check them against three or four competitors before launch |
+| `index.html` → hero | "UK" in the label: confirm your servers and team are UK-based |
 | `index.html` → Service | The three tiers describe commitments: **24/7 incident response**, quarterly restore tests, a named engineer, staging, and queue workers/Redis set up and monitored (done by hand until the platform supports them). Only publish what you can staff and deliver |
 | `index.html` → FAQ | "We'll tell you exactly where your data is stored before you sign": make sure you can answer that (data centre location) |
 

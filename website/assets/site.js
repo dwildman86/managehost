@@ -1,11 +1,11 @@
-// WILDYE site behaviour. Everything degrades gracefully without JavaScript.
+// WILDYE site: menu, reveals, the autoscaling simulator and the contact form.
+// Everything still works (and reads properly) without it.
 (function () {
   'use strict';
-  var doc = document.documentElement;
-  doc.classList.remove('no-js');
-  var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var root = document.documentElement;
+  root.classList.remove('no-js');
+  root.classList.add('js');
 
-  // Mobile menu.
   var toggle = document.querySelector('.nav-toggle');
   var nav = document.getElementById('nav');
   if (toggle && nav) {
@@ -16,68 +16,161 @@
     });
   }
 
-  // Home page: the header sits over the dark hero until you scroll.
-  var header = document.querySelector('.site-header');
-  if (header && document.body.classList.contains('home')) {
-    var onScroll = function () { header.classList.toggle('scrolled', window.scrollY > 40 || (nav && nav.classList.contains('open'))); };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    if (toggle) toggle.addEventListener('click', onScroll);
-    onScroll();
-  }
+  document.querySelectorAll('[data-year]').forEach(function (el) { el.textContent = new Date().getFullYear(); });
 
-  // Reveal on scroll.
+  // Reveal on scroll; anything already on screen shows straight away.
   var reveals = document.querySelectorAll('.reveal');
-  if ('IntersectionObserver' in window && !reduceMotion) {
+  if ('IntersectionObserver' in window) {
     var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) {
-        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
-      });
-    }, { rootMargin: '0px 0px -40px 0px', threshold: 0.05 });
+      entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
+    }, { rootMargin: '0px 0px -8% 0px' });
     reveals.forEach(function (el) {
-      var r = el.getBoundingClientRect();
-      if (r.top < window.innerHeight && r.bottom > 0) { el.classList.add('in'); } else { io.observe(el); }
+      if (el.getBoundingClientRect().top < window.innerHeight) { el.classList.add('in'); } else { io.observe(el); }
     });
   } else {
     reveals.forEach(function (el) { el.classList.add('in'); });
   }
 
-  // Terminal: play the request trace line by line, once, when it's visible.
-  var term = document.querySelector('[data-terminal]');
-  if (term && !reduceMotion && 'IntersectionObserver' in window) {
-    var lines = term.querySelectorAll('.t-line');
-    lines.forEach(function (l, i) { if (i > 0) l.classList.add('pending'); });
-    var played = false;
-    var tio = new IntersectionObserver(function (entries) {
-      if (played || !entries[0].isIntersecting) return;
-      played = true;
-      var i = 1;
-      (function next() {
-        if (i >= lines.length) return;
-        lines[i].classList.remove('pending');
-        i++;
-        setTimeout(next, i === 2 ? 650 : 330);
-      })();
-    }, { threshold: 0.4 });
-    tio.observe(term);
+  // ---------------------------------------------------------------- simulator
+  // The same rules as the platform's autoscaler, with one tick standing in for
+  // a minute: add a server when the 3-minute average per server is over the
+  // limit (one change at a time, then a cooldown); new servers spend a couple
+  // of minutes deploying before they take traffic; hand back servers that were
+  // added once 15 minutes would stay under half the limit.
+  var sim = document.querySelector('[data-sim]');
+  if (sim) {
+    var LIMIT = 600, MIN = 2, MAX = 8, TICK = 550, JOIN = 3, COOLDOWN = 2, QUIET = 15;
+    var CAPACITY = 900; // where a server starts to struggle in this illustration
+    var names = ['web-1', 'web-2', 'pool-1', 'pool-2', 'pool-3', 'pool-4', 'pool-5', 'pool-6'];
+    var nodes = names.map(function (n, i) { return { name: n, state: i < MIN ? 'serving' : 'pool', timer: 0, base: i < MIN }; });
+    var range = sim.querySelector('#sim-range');
+    var rateEl = sim.querySelector('[data-rate]');
+    var grid = sim.querySelector('[data-nodes]');
+    var out = {
+      serving: sim.querySelector('[data-serving]'),
+      per: sim.querySelector('[data-per]'),
+      joining: sim.querySelector('[data-joining]'),
+      decision: sim.querySelector('[data-decision]')
+    };
+    var history = [];
+    var cooldown = 0;
+    var rate = Number(range.value);
+    var fmt = function (n) { return Math.round(n).toLocaleString('en-GB'); };
+
+    grid.innerHTML = nodes.map(function (n) {
+      return '<div class="node" data-state="' + n.state + '"><header><span class="n">' + n.name + '</span><span class="s"></span></header><div class="load"><i></i></div><div class="r"></div></div>';
+    }).join('');
+    var cards = grid.querySelectorAll('.node');
+
+    var count = function (state) { return nodes.filter(function (n) { return n.state === state; }).length; };
+    var avg = function (list) { return list.reduce(function (a, b) { return a + b; }, 0) / Math.max(1, list.length); };
+    var say = function (text, waiting) { out.decision.textContent = text; out.decision.classList.toggle('wait', !!waiting); };
+
+    function render() {
+      var serving = count('serving');
+      var per = rate / Math.max(1, serving);
+      out.serving.textContent = String(serving);
+      out.per.textContent = fmt(per) + '/min';
+      out.joining.textContent = String(count('joining'));
+      nodes.forEach(function (n, i) {
+        var card = cards[i];
+        card.setAttribute('data-state', n.state);
+        var label = { serving: 'Serving', joining: 'Deploying', draining: 'Draining', pool: 'In pool' }[n.state];
+        card.querySelector('.s').textContent = label;
+        var load = n.state === 'serving' ? Math.min(100, per / CAPACITY * 100) : (n.state === 'joining' ? (JOIN - n.timer + 1) / (JOIN + 1) * 100 : 0);
+        card.querySelector('.load i').style.width = load + '%';
+        card.classList.toggle('hot', n.state === 'serving' && per > CAPACITY);
+        card.querySelector('.r').textContent = n.state === 'serving' ? fmt(per) + ' req/min' : (n.state === 'joining' ? 'not taking traffic yet' : (n.base ? '' : 'available'));
+      });
+    }
+
+    function tick() {
+      // Servers that finished deploying start serving; drained ones go back to the pool.
+      nodes.forEach(function (n) {
+        if (n.timer > 0 && --n.timer === 0) {
+          n.state = n.state === 'joining' ? 'serving' : (n.state === 'draining' ? 'pool' : n.state);
+        }
+      });
+      var serving = count('serving');
+      history.push(rate / Math.max(1, serving));
+      if (history.length > 30) history.shift();
+      if (cooldown > 0) cooldown--;
+
+      var busy = history.length >= 2 && avg(history.slice(-3)) > LIMIT;
+      var changing = count('joining') + count('draining') > 0;
+      var total = serving + count('joining');
+
+      if (changing) {
+        var j = nodes.filter(function (n) { return n.state === 'joining'; })[0];
+        if (j) { say(j.name + ' is being installed and given the live release. It takes traffic once that’s done.', true); }
+        else { say('Draining a server: it finishes the requests it has, then goes back to the pool.', true); }
+      } else if (busy && total < MAX && cooldown === 0) {
+        var next = nodes.filter(function (n) { return n.state === 'pool'; })[0];
+        next.state = 'joining';
+        next.timer = JOIN;
+        cooldown = COOLDOWN;
+        say('Busy: the 3-minute average is ' + fmt(avg(history.slice(-3))) + ' requests a minute per server, over the limit of ' + LIMIT + '. Adding ' + next.name + '.', true);
+      } else if (busy && total >= MAX) {
+        say('Still busy, but this site is at its maximum of ' + MAX + ' servers. The limit is yours to raise.', true);
+      } else if (busy) {
+        say('Busy. Waiting a moment after the last change before adding another server.', true);
+      } else {
+        var extra = nodes.filter(function (n) { return n.state === 'serving' && !n.base; });
+        var quiet = history.length >= QUIET && serving > MIN && extra.length &&
+          avg(history.slice(-QUIET)) * serving / (serving - 1) < LIMIT * 0.5;
+        if (quiet && cooldown === 0) {
+          var last = extra[extra.length - 1];
+          last.state = 'draining';
+          last.timer = 1;
+          cooldown = COOLDOWN;
+          history = history.slice(-3);
+          say('Quiet for 15 minutes and the rest can cope: handing ' + last.name + ' back to the pool.', true);
+        } else if (serving > MIN && extra.length) {
+          say('Comfortable at ' + fmt(rate / serving) + ' requests a minute per server. Extra servers are kept until it’s been quiet for 15 minutes.');
+        } else {
+          say(serving === MIN ? 'Two servers are plenty for this. Nothing to do.' : 'Comfortable. Nothing to do.');
+        }
+      }
+      render();
+    }
+
+    function setRate(v) {
+      rate = Number(v);
+      range.value = String(rate);
+      rateEl.textContent = fmt(rate);
+      sim.querySelectorAll('[data-preset]').forEach(function (b) { b.setAttribute('aria-pressed', Number(b.getAttribute('data-preset')) === rate ? 'true' : 'false'); });
+      render();
+    }
+
+    range.addEventListener('input', function () { setRate(range.value); });
+    sim.querySelectorAll('[data-preset]').forEach(function (b) {
+      b.addEventListener('click', function () { setRate(b.getAttribute('data-preset')); });
+    });
+    setRate(rate);
+
+    // Only run while the simulator is on screen.
+    var timer = null;
+    var start = function () { if (!timer) timer = setInterval(tick, TICK); };
+    var stop = function () { clearInterval(timer); timer = null; };
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(function (entries) { entries[0].isIntersecting ? start() : stop(); }).observe(sim);
+    } else {
+      start();
+    }
   }
 
-  document.querySelectorAll('[data-year]').forEach(function (el) { el.textContent = new Date().getFullYear(); });
-
-  // Contact form.
+  // ---------------------------------------------------------------- contact form
   var form = document.querySelector('form.enquiry');
   if (form) {
     var params = new URLSearchParams(location.search);
-    var type = (params.get('type') || '').replace(/[^a-z]/g, '');
+    var type = params.get('type');
     if (type) {
-      var radio = form.querySelector('input[name="type"][value="' + type + '"]');
+      var radio = form.querySelector('input[name="type"][value="' + type.replace(/[^a-z]/g, '') + '"]');
       if (radio) radio.checked = true;
     }
-    var tier = (params.get('tier') || '').replace(/[^a-z]/g, '');
-    var tierField = form.querySelector('select[name="tier"]');
-    if (tier && tierField) tierField.value = tier;
-    var status = params.get('sent') ? 'sent' : (params.get('error') || '').replace(/[^a-z]/g, '');
+    var status = params.get('sent') ? 'sent' : params.get('error');
     if (status) {
-      var notice = document.querySelector('[data-notice="' + status + '"]');
+      var notice = document.querySelector('[data-notice="' + status.replace(/[^a-z]/g, '') + '"]');
       if (notice) { notice.hidden = false; notice.scrollIntoView({ block: 'center' }); }
       if (status === 'sent') form.hidden = true;
     }
