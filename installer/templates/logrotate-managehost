@@ -8,3 +8,14 @@
     copytruncate
     su root root
 }
+
+/var/log/managehost-waf/audit.log {
+    daily
+    rotate 2
+    maxsize 200M
+    missingok
+    notifempty
+    compress
+    copytruncate
+    su root root
+}

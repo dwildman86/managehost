@@ -1,0 +1,150 @@
+<?php /** @var array $site @var array $servers @var array $overview @var array $events @var array $exclusions @var string $filterIp @var string $filterRule @var array $prefill @var bool $pending @var array $user @var array $errors @var array $old */
+use ManageHost\Core\Chart;
+$isAdmin = $user['role'] === 'admin';
+$id = (int) $site['id'];
+$mode = (string) $site['waf_mode'];
+$t = $overview['totals'];
+$missing = array_values(array_filter($servers, static fn ($s) => $s['waf_available'] !== null && (int) $s['waf_available'] === 0));
+$modeLabel = ['off' => 'Off', 'detect' => 'Detecting', 'block' => 'Blocking'][$mode] ?? $mode;
+$wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
+?>
+<?= \ManageHost\Core\View::capture('partials/site-head', ['site' => $site, 'subtitle' => 'Web application firewall: ModSecurity with the OWASP Core Rule Set, on every server']) ?>
+<?= \ManageHost\Core\View::capture('partials/site-tabs', ['site' => $site, 'active' => 'waf']) ?>
+<?php if ($pending): ?><div class="alert alert-info" data-autorefresh="4000">Applying firewall changes on the server<?= count($servers) > 1 ? 's' : '' ?>…</div><?php endif; ?>
+<?php if ($missing && $mode !== 'off'): ?>
+  <div class="alert alert-warning">The firewall isn’t available on <?= e(implode(', ', array_column($missing, 'name'))) ?> (ModSecurity didn’t load in its nginx), so requests served there aren’t inspected. Run the updater on <?= count($missing) > 1 ? 'those servers' : 'that server' ?> and check its output.</div>
+<?php endif; ?>
+<?php if ($mode === 'detect'): ?>
+  <div class="alert alert-info">Detect only: requests the rules would block are logged below but still reach the site. Watch it for a week or two, add exclusions for anything legitimate, then switch to blocking.</div>
+<?php endif; ?>
+
+<div class="stat-tiles">
+  <div class="stat-tile"><div class="stat-label">Mode</div><div class="stat-value"><?= e($modeLabel) ?></div><div class="stat-sub"><?= $mode === 'off' ? 'not inspected' : 'paranoia level ' . (int) $site['waf_paranoia'] . ', threshold ' . (int) $site['waf_threshold'] ?></div></div>
+  <div class="stat-tile"><div class="stat-label"><?= $mode === 'block' ? 'Blocked' : 'Would have blocked' ?></div><div class="stat-value"><?= e(Chart::compact((float) $wouldBlock)) ?></div><div class="stat-sub">last 7 days</div></div>
+  <div class="stat-tile"><div class="stat-label">Share of traffic</div><div class="stat-value"><?= (int) $t['requests'] > 0 ? e(rtrim(rtrim(number_format(($t['blocked'] + $t['detected']) / $t['requests'] * 100, 3), '0'), '.')) . '%' : '—' ?></div><div class="stat-sub">of <?= e(Chart::compact((float) $t['requests'])) ?> requests</div></div>
+  <div class="stat-tile"><div class="stat-label">Exclusions</div><div class="stat-value"><?= count($exclusions) ?></div><div class="stat-sub">rules tuned for this site</div></div>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <header class="card-head"><h3><?= icon('shield') ?> Settings</h3><?= status_badge($mode === 'block' ? 'active' : ($mode === 'detect' ? 'pending' : 'off'), $modeLabel) ?></header>
+    <?php if ($isAdmin): ?>
+      <form method="post" action="/sites/<?= $id ?>/waf" class="stack">
+        <?= csrf_field() ?>
+        <fieldset class="stack tight bare-fieldset">
+          <legend class="small muted">Mode</legend>
+          <label class="check"><input type="radio" name="waf_mode" value="block" <?= $mode === 'block' ? 'checked' : '' ?>> <span><strong>Block</strong> – refuse attacks with a 403</span></label>
+          <label class="check"><input type="radio" name="waf_mode" value="detect" <?= $mode === 'detect' ? 'checked' : '' ?>> <span><strong>Detect only</strong> – log what would be blocked</span></label>
+          <label class="check"><input type="radio" name="waf_mode" value="off" <?= $mode === 'off' ? 'checked' : '' ?>> <span><strong>Off</strong></span></label>
+        </fieldset>
+        <div class="grid-2 tight">
+          <label class="field"><span>Paranoia level</span>
+            <select name="waf_paranoia">
+              <?php foreach ([1 => '1 – few false positives (recommended)', 2 => '2 – stricter', 3 => '3 – strict, expect tuning', 4 => '4 – very strict'] as $pl => $label): ?>
+                <option value="<?= $pl ?>" <?= (int) $site['waf_paranoia'] === $pl ? 'selected' : '' ?>><?= e($label) ?></option>
+              <?php endforeach; ?>
+            </select><?= field_error($errors, 'waf_paranoia') ?></label>
+          <label class="field"><span>Blocking threshold</span><input name="waf_threshold" type="number" min="2" max="100" value="<?= (int) ($old['waf_threshold'] ?? $site['waf_threshold']) ?>"><?= field_error($errors, 'waf_threshold') ?></label>
+        </div>
+        <label class="check"><input type="checkbox" name="waf_autoban" value="1" <?= (int) $site['waf_autoban'] ? 'checked' : '' ?>> <span>Ban repeat offenders at Cloudflare for an hour</span></label>
+        <div><button class="btn btn-sm">Save</button></div>
+      </form>
+    <?php endif; ?>
+    <p class="hint">Each matching rule adds to a request’s score (5 for a critical match); at the threshold the request is blocked. Lower is stricter. Higher paranoia levels add rules that catch more, and also flag more legitimate traffic. Repeat offenders are addresses with <?= (int) config('waf.autoban_threshold', 20) ?> or more blocked requests within <?= (int) config('waf.autoban_window_minutes', 10) ?> minutes, across every site; they’re banned on every site, at the edge.</p>
+  </section>
+
+  <section class="card">
+    <header class="card-head"><h3><?= icon('activity') ?> Most frequent rules</h3><span class="muted small">last 7 days</span></header>
+    <?php if ($overview['rules']): ?>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Rule</th><th>Requests</th><th>Mostly on</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
+        <tbody>
+        <?php foreach ($overview['rules'] as $r): ?>
+          <tr>
+            <td><a class="link" href="?rule=<?= e($r['id']) ?>#events"><code><?= e($r['id']) ?></code></a> <span class="small muted"><?= e($r['msg']) ?></span></td>
+            <td><?= (int) $r['count'] ?></td>
+            <td><code class="small"><?= e($r['top_path']) ?></code></td>
+            <?php if ($isAdmin): ?><td class="right"><a class="link small" href="?ex_rule=<?= e($r['id']) ?>&ex_path=<?= e(rawurlencode($r['top_path'])) ?>#exclusions">Allow…</a></td><?php endif; ?>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+    <?php else: ?>
+      <p class="muted">Nothing yet.</p>
+    <?php endif; ?>
+    <?php if ($overview['ips']): ?>
+      <h4 class="mt">Top addresses</h4>
+      <ul class="plain-list small">
+        <?php foreach ($overview['ips'] as $ip): ?>
+          <li><a class="link" href="?ip=<?= e(rawurlencode($ip['client_ip'])) ?>#events"><code><?= e($ip['client_ip']) ?></code></a> – <?= (int) $ip['events'] ?> request<?= (int) $ip['events'] === 1 ? '' : 's' ?><?= $ip['banned'] ? ' · <span class="badge">banned (' . e($ip['banned']) . ')</span>' : '' ?></li>
+        <?php endforeach; ?>
+      </ul>
+    <?php endif; ?>
+  </section>
+</div>
+
+<section class="card" id="exclusions">
+  <header class="card-head"><h3><?= icon('settings') ?> Exclusions</h3><span class="muted small">rules switched off for this site</span></header>
+  <?php if ($exclusions): ?>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Rule</th><th>Where</th><th>Field</th><th>Note</th><th>Added</th><th></th></tr></thead>
+      <tbody>
+      <?php foreach ($exclusions as $x): ?>
+        <tr>
+          <td><code><?= e($x['rule_ids']) ?></code></td>
+          <td><?= $x['path_prefix'] ? 'under <code>' . e($x['path_prefix']) . '</code>' : '<span class="muted">everywhere</span>' ?></td>
+          <td><?= $x['target'] ? '<code>' . e($x['target']) . '</code>' : '<span class="muted">all</span>' ?></td>
+          <td class="small"><?= e($x['note']) ?></td>
+          <td class="small muted"><?= e(substr((string) $x['created_at'], 0, 10)) ?><?= $x['user_name'] ? ' · ' . e($x['user_name']) : '' ?></td>
+          <td class="right"><?php if ($isAdmin): ?>
+            <form method="post" action="/sites/<?= $id ?>/waf/exclusions/<?= (int) $x['id'] ?>/delete" data-confirm="Switch rule <?= e($x['rule_ids']) ?> back on?"><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove exclusion"><?= icon('trash', 16) ?></button></form>
+          <?php endif; ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table></div>
+  <?php else: ?>
+    <p class="muted">None. When a legitimate request is flagged, find it below and allow that rule – ideally only on the path, or only for the field, where it happens.</p>
+  <?php endif; ?>
+  <?php if ($isAdmin): ?>
+    <form method="post" action="/sites/<?= $id ?>/waf/exclusions" class="stack mt">
+      <?= csrf_field() ?>
+      <div class="grid-2 tight">
+        <label class="field"><span>Rule id or range</span><input name="rule_ids" value="<?= e($old['rule_ids'] ?? $prefill['rule_ids']) ?>" placeholder="942100" spellcheck="false"><?= field_error($errors, 'rule_ids') ?></label>
+        <label class="field"><span>Only under path <small class="muted">(optional)</small></span><input name="path_prefix" value="<?= e($old['path_prefix'] ?? $prefill['path_prefix']) ?>" placeholder="/api/import" spellcheck="false"><?= field_error($errors, 'path_prefix') ?></label>
+        <label class="field"><span>Only for field <small class="muted">(optional)</small></span><input name="target" value="<?= e($old['target'] ?? '') ?>" placeholder="ARGS:content" spellcheck="false"><?= field_error($errors, 'target') ?></label>
+        <label class="field"><span>Note</span><input name="note" value="<?= e($old['note'] ?? '') ?>" maxlength="255" placeholder="Rich-text editor posts HTML"></label>
+      </div>
+      <div><button class="btn btn-sm"><?= icon('plus', 15) ?> Add exclusion</button></div>
+    </form>
+  <?php endif; ?>
+</section>
+
+<section class="card" id="events">
+  <header class="card-head"><h3><?= icon('file') ?> Recent events</h3>
+    <span class="muted small"><?php if ($filterIp !== '' || $filterRule !== ''): ?>Showing <?= $filterIp !== '' ? 'address <code>' . e($filterIp) . '</code>' : 'rule <code>' . e($filterRule) . '</code>' ?> · <a class="link" href="/sites/<?= $id ?>/waf#events">show all</a><?php else: ?>newest first, times in UTC<?php endif; ?></span></header>
+  <?php if ($events): ?>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>When</th><th>Result</th><th>Address</th><th>Request</th><th>Matched</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
+      <tbody>
+      <?php foreach ($events as $ev): ?>
+        <tr>
+          <td class="small nowrap"><?= e(substr((string) $ev['occurred_at'], 5, 11)) ?><?= count($servers) > 1 && $ev['server_name'] ? '<br><span class="muted">' . e($ev['server_name']) . '</span>' : '' ?></td>
+          <td><?= $ev['action'] === 'blocked' ? status_badge('failed', 'Blocked ' . (int) $ev['status']) : status_badge('pending', 'Logged') ?><?= $ev['score'] !== null ? '<br><span class="small muted">score ' . (int) $ev['score'] . '</span>' : '' ?></td>
+          <td><a class="link small" href="?ip=<?= e(rawurlencode($ev['client_ip'])) ?>#events"><code><?= e($ev['client_ip']) ?></code></a></td>
+          <td class="small"><code><?= e($ev['method']) ?> <?= e(mb_strimwidth((string) $ev['uri'], 0, 90, '…')) ?></code><?= $ev['user_agent'] !== '' ? '<br><span class="muted">' . e(mb_strimwidth((string) $ev['user_agent'], 0, 70, '…')) . '</span>' : '' ?></td>
+          <td class="small">
+            <?php foreach ($ev['messages'] as $m): ?>
+              <div><code><?= (int) $m['id'] ?></code> <?= e((string) $m['msg']) ?><?php if (!empty($m['data'])): ?><br><span class="muted"><?= e(mb_strimwidth((string) $m['data'], 0, 120, '…')) ?></span><?php endif; ?></div>
+            <?php endforeach; ?>
+          </td>
+          <?php if ($isAdmin): ?><td class="right small"><?php $first = $ev['messages'][0]['id'] ?? null; if ($first): ?><a class="link" href="?ex_rule=<?= (int) $first ?>&ex_path=<?= e(rawurlencode($ev['path'])) ?>#exclusions">Allow…</a><?php endif; ?></td><?php endif; ?>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table></div>
+  <?php else: ?>
+    <p class="muted"><?= $mode === 'off' ? 'The firewall is off for this site.' : 'No blocked or flagged requests recorded.' ?></p>
+  <?php endif; ?>
+  <p class="hint">Only requests that scored over the threshold are recorded: method, address, path and query, user agent, and the rules that matched. Headers, cookies and request bodies are never stored. Events are kept for <?= (int) config('waf.retention_days', 30) ?> days.</p>
+</section>

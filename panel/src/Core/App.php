@@ -70,6 +70,10 @@ final class App
         $r->get('/deployments/{id}', [Controllers\DeployController::class, 'deployment']);
         $r->get('/sites/{id}/metrics', [Controllers\ObserveController::class, 'metrics']);
         $r->get('/sites/{id}/logs', [Controllers\ObserveController::class, 'logs']);
+        $r->get('/sites/{id}/waf', [Controllers\WafController::class, 'show']);
+        $r->post('/sites/{id}/waf', [Controllers\WafController::class, 'settings'], $admin);
+        $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);
+        $r->post('/sites/{id}/waf/exclusions/{exclusion}/delete', [Controllers\WafController::class, 'deleteExclusion'], $admin);
         $r->get('/sites/{id}/app', [Controllers\AppController::class, 'show']);
         $r->post('/sites/{id}/workers', [Controllers\AppController::class, 'saveWorker'], $admin);
         $r->post('/sites/{id}/workers/{worker}/delete', [Controllers\AppController::class, 'deleteWorker'], $admin);

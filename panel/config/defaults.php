@@ -88,5 +88,17 @@ return [
         'node_key' => '/etc/managehost/node.key',
         'vault_key' => '/etc/managehost/vault.key',
         'vault_pub' => '/etc/managehost/vault.pub',
+        'waf_http' => '/etc/nginx/managehost/waf-http.conf',
+        'waf_sites' => '/etc/managehost-waf/sites',
+        'waf_audit' => '/var/log/managehost-waf/audit.log',
+    ],
+    // Web application firewall (ModSecurity + OWASP CRS). Per-site settings live on the site.
+    'waf' => [
+        'enabled' => true,
+        'retention_days' => 30,          // detail events; per-minute counts follow metrics retention
+        'autoban' => true,               // ban repeat offenders at Cloudflare (sites can opt out)
+        'autoban_threshold' => 20,       // blocked requests from one address...
+        'autoban_window_minutes' => 10,  // ...within this many minutes, across all sites
+        'autoban_ttl_minutes' => 60,     // ban length
     ],
 ];

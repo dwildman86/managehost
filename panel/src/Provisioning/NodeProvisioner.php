@@ -62,6 +62,7 @@ final class NodeProvisioner
         (new AppServices($this->db, $this->system))->remove($site);
         $this->system->removeFile(Paths::nginxSite($domain));
         $this->system->removeFile(Paths::htpasswd($domain));
+        $this->system->removeFile(Waf::siteFile($domain));
         $this->testAndReloadNginx();
 
         foreach (Validator::phpVersions() as $version) {
@@ -448,6 +449,10 @@ final class NodeProvisioner
         // Password protection (staging sites, or on request) comes from the site record.
         $this->writeHtpasswd($site, $site['basic_auth_user'] && $site['basic_auth_hash'] ? "{$site['basic_auth_user']}:{$site['basic_auth_hash']}" : '');
 
+        $wafPath = Waf::siteFile($site['domain']);
+        $wafPrevious = is_file($wafPath) ? file_get_contents($wafPath) : null;
+        $wafFile = $suspended ? '' : $this->writeWafRules($site);
+
         $config = Templates::render('nginx-site.conf', [
             'domain' => $site['domain'],
             'serverNames' => $names,
@@ -463,6 +468,7 @@ final class NodeProvisioner
             'ipv6' => $this->system->ipv6Available(),
             'basicAuthFile' => $site['basic_auth_user'] && is_file($htpasswd) ? $htpasswd : '',
             'noindex' => ($site['environment'] ?? 'production') === 'staging',
+            'wafRules' => $wafFile,
         ]);
 
         $path = Paths::nginxSite($site['domain']);
@@ -473,8 +479,29 @@ final class NodeProvisioner
         } catch (\Throwable $e) {
             // Roll back so one broken vhost can never take down every site.
             $previous === null ? $this->system->removeFile($path) : $this->system->writeFile($path, $previous, 0644, 'root', 'root');
+            $wafPrevious === null ? $this->system->removeFile($wafPath) : $this->system->writeFile($wafPath, $wafPrevious, 0644, 'root', 'root');
             throw $e;
         }
+    }
+
+    /**
+     * Write (or remove) the site's WAF rules file. Returns its path when nginx
+     * should load it, '' when the WAF is off for the site or unavailable here.
+     * @param array<string, mixed> $site
+     */
+    private function writeWafRules(array $site): string
+    {
+        $path = Waf::siteFile($site['domain']);
+        $rules = Waf::available()
+            ? Waf::render($site, $this->db->all('SELECT * FROM waf_exclusions WHERE site_id = ? ORDER BY id', [$site['id']]))
+            : null;
+        if ($rules === null) {
+            $this->system->removeFile($path);
+            return '';
+        }
+        $this->system->ensureDir(Waf::sitesDir(), 0755, 'root', 'root');
+        $this->system->writeFile($path, $rules, 0644, 'root', 'root');
+        return $path;
     }
 
     /** fail2ban expands log globs at load time; reload so new sites' logs are watched. */

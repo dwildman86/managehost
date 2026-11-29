@@ -13,11 +13,13 @@
  * @var bool $http2Directive
  * @var bool $ipv6
  * @var string $basicAuthFile
+ * @var string $wafRules
  */
 $http2Directive ??= true;
 $ipv6 ??= true;
 $basicAuthFile ??= '';
 $noindex ??= false;
+$wafRules ??= '';
 $names = implode(' ', $serverNames);
 ?>
 # Managed by ManageHost — changes will be overwritten.
@@ -66,6 +68,12 @@ server {
     client_max_body_size 64m;
 
     include /etc/nginx/managehost/snippets/security-headers.conf;
+<?php if ($wafRules !== ''): ?>
+
+    # Web application firewall (ModSecurity + OWASP CRS); per-site settings.
+    modsecurity on;
+    modsecurity_rules_file <?= $wafRules ?>;
+<?php endif; ?>
 <?php if ($noindex): ?>
     # Staging: keep it out of search engines.
     add_header X-Robots-Tag "noindex, nofollow" always;
@@ -109,6 +117,9 @@ server {
     location ~* \.(?:css|js|mjs|jpg|jpeg|gif|png|webp|avif|svg|ico|woff2?|ttf)$ {
         expires 30d;
         access_log off;
+<?php if ($wafRules !== ''): ?>
+        modsecurity off; # static files never reach PHP: skip the ~1.5 ms inspection
+<?php endif; ?>
         try_files $uri =404;
     }
 <?php endif; ?>

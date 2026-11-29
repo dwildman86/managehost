@@ -53,6 +53,7 @@ final class Heartbeat
                 $db['db_fenced'] = $this->leaseFenced ? 1 : 0;
             }
             $this->db->update('servers', $stats + $db + [
+                'waf_available' => Waf::available() ? 1 : 0,
                 'status' => 'active',
                 'agent_version' => MH_VERSION,
                 'last_seen_at' => gmdate('Y-m-d H:i:s', $now),

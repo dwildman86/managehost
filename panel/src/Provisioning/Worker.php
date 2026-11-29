@@ -415,19 +415,29 @@ final class Worker
         } catch (\Throwable $e) {
             fwrite(STDERR, "metrics: {$e->getMessage()}\n");
         }
+        try {
+            (new WafEvents($this->db))->collect($this->serverId);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "waf events: {$e->getMessage()}\n");
+        }
         if (!$this->control) {
             return;
         }
         try {
             if (Config::get('cloudflare.api_token')) {
-                $expired = (new \ManageHost\Security\Firewall($this->db, $this->cf()))->expire();
+                $firewall = new \ManageHost\Security\Firewall($this->db, $this->cf());
+                $expired = $firewall->expire();
                 if ($expired > 0) {
                     fwrite(STDOUT, "expired {$expired} IP ban(s)\n");
+                }
+                foreach ((new \ManageHost\Services\WafService($this->db, $this->queue))->autoban($firewall) as $ip) {
+                    fwrite(STDOUT, "WAF: banned {$ip} at Cloudflare\n");
                 }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
             if ((int) gmdate('i') === 7) {
                 Metrics::prune($this->db);
+                WafEvents::prune($this->db);
             }
         } catch (\Throwable $e) {
             fwrite(STDERR, "maintenance: {$e->getMessage()}\n");

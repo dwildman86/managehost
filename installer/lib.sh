@@ -78,6 +78,26 @@ ensure_packages() {
     fi
 }
 
+# ModSecurity for nginx and the OWASP Core Rule Set. Skipped (with a warning)
+# rather than let apt replace or downgrade the installed nginx to satisfy the
+# module's build dependency.
+install_waf_packages() {
+    local pkgs=(libnginx-mod-http-modsecurity modsecurity-crs) sim
+    [[ "${MH_WAF:-yes}" == "yes" ]] || return 0
+    if dpkg -s "${pkgs[@]}" > /dev/null 2>&1; then
+        return 0
+    fi
+    if ! sim="$(DEBIAN_FRONTEND=noninteractive apt-get install -s -y "${pkgs[@]}" 2>&1)"; then
+        warn "ModSecurity packages not installable here: $(tail -1 <<< "${sim}")"
+        return 0
+    fi
+    if grep -qE '^(Remv |Inst nginx(-common|-core|-full|-light|-extras)? )' <<< "${sim}"; then
+        warn "installing ModSecurity would replace this server's nginx; WAF skipped"
+        return 0
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${pkgs[@]}" > /dev/null || warn "ModSecurity packages failed to install; WAF skipped"
+}
+
 # Directories, groups and log files the panel and worker expect. Idempotent.
 ensure_runtime_dirs() {
     id managehost > /dev/null 2>&1 || useradd --system --home-dir /var/lib/managehost --shell /usr/sbin/nologin managehost
@@ -99,6 +119,55 @@ ensure_runtime_dirs() {
     [[ -e /var/log/managehost/panel-auth.log ]] || install -m 0640 -o managehost -g adm /dev/null /var/log/managehost/panel-auth.log
     [[ -e /var/log/managehost/panel-access.log ]] || touch /var/log/managehost/panel-access.log
     [[ -e /etc/nginx/managehost/cloudflare-realip.conf ]] || : > /etc/nginx/managehost/cloudflare-realip.conf
+    [[ -e /etc/nginx/managehost/waf-http.conf ]] || : > /etc/nginx/managehost/waf-http.conf
+    install -d -m 0755 -o root -g root /etc/managehost-waf /etc/managehost-waf/sites
+    install -d -m 0750 -o www-data -g adm /var/log/managehost-waf
+}
+
+# The web application firewall (ModSecurity v3 + OWASP CRS). Wires the rule set
+# in at nginx's http level only if the module loads in this nginx; otherwise
+# the WAF is left out (sites keep working, uninspected) and the panel says so.
+# Call after the rest of the nginx config is written, before `nginx -t`.
+configure_waf() {
+    local http=/etc/nginx/managehost/waf-http.conf
+    local module=/usr/lib/nginx/modules/ngx_http_modsecurity_module.so
+    local load=/etc/nginx/modules-enabled/50-mod-http-modsecurity.conf
+    local out
+    printf '# Managed by ManageHost installer: WAF unavailable on this server.\n' > "${http}"
+    if [[ "${MH_WAF:-yes}" != "yes" || ! -f "${module}" || ! -d /usr/share/modsecurity-crs/rules ]]; then
+        rm -f "${load}"
+        waf_strip_sites
+        warn "web application firewall not installed (ModSecurity or the OWASP CRS package is missing)"
+        return 0
+    fi
+    [[ -e "${load}" ]] || ln -s /usr/share/nginx/modules-available/mod-http-modsecurity.conf "${load}"
+    # A module built for a different nginx refuses to load: take it out again.
+    if ! out="$(nginx -t 2>&1)" && grep -qi "modsecurity" <<< "${out}"; then
+        rm -f "${load}"
+        waf_strip_sites
+        warn "ModSecurity does not load in this nginx ($(grep -i modsecurity <<< "${out}" | head -1)); WAF left out"
+        return 0
+    fi
+    render modsecurity-managehost.conf /etc/managehost-waf/main.conf
+    render modsecurity-crs-setup.conf /etc/managehost-waf/crs-setup.conf
+    [[ -e /var/log/managehost-waf/audit.log ]] || install -m 0640 -o www-data -g adm /dev/null /var/log/managehost-waf/audit.log
+    printf '# Managed by ManageHost installer.\nmodsecurity_rules_file /etc/managehost-waf/main.conf;\n' > "${http}"
+    if ! out="$(nginx -t 2>&1)" && grep -qiE "modsecurity|/etc/managehost-waf" <<< "${out}"; then
+        printf '# Managed by ManageHost installer: WAF rule set failed to load.\n' > "${http}"
+        waf_strip_sites
+        warn "the WAF rule set failed to load ($(grep -iE 'modsecurity|managehost-waf' <<< "${out}" | head -1)); WAF left out"
+        return 0
+    fi
+    ok "web application firewall ready (ModSecurity + OWASP CRS $(dpkg-query -W -f='${Version}' modsecurity-crs 2>/dev/null))"
+}
+
+# Without the module, `modsecurity` lines in site vhosts would stop nginx from loading.
+waf_strip_sites() {
+    local f
+    for f in /etc/nginx/managehost/sites/*.conf; do
+        [[ -f "${f}" ]] && sed -i -E 's/(^|[[:space:];{])modsecurity(_rules_file)?[[:space:]]+[^;]*;/\1/g' "${f}"
+    done
+    return 0
 }
 
 # Write all managed system config and validate it. Needs: INSTALL_DIR, PANEL_PHP,
@@ -112,6 +181,7 @@ apply_system_config() {
         sed -i '/listen \[::\]/d' /etc/nginx/managehost/default.conf   # no IPv6 on this host
     fi
     render security-headers.conf /etc/nginx/managehost/snippets/security-headers.conf
+    configure_waf
 
     # PHP-FPM pool for the panel (only on the panel's PHP version)
     for v in "${PHP_LIST[@]}"; do

@@ -26,6 +26,7 @@ declare(strict_types=1);
  *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
  *                                      Network file storage (NFS, e.g. Krystal File Storage) for shared paths (root)
  *   mh sites fix-uids                  Give this server's site users their fixed IDs (100000 + site id) (root)
+ *   mh sites refresh-vhosts            Re-render this server's site web server and WAF config (root)
  *   mh node list | add --name= --ipv4= [--ipv6=] [--private-ip=] [--db-host=] [--customer=<email>]
  *           | join <bundle> [--force] | approve <id> --key= | retire <id> | refresh-access
  *                                      Servers in the cluster (dedicated / high-availability nodes)
@@ -203,11 +204,25 @@ try {
         case 'sites':
             requireRoot();
             requireConfig();
-            if (($args[0] ?? '') !== 'fix-uids') {
-                fail('usage: mh sites fix-uids');
+            if (!in_array($args[0] ?? '', ['fix-uids', 'refresh-vhosts'], true)) {
+                fail('usage: mh sites fix-uids|refresh-vhosts');
             }
             $db = Database::connection();
             $node = new \ManageHost\Provisioning\NodeProvisioner($db, new System());
+            if ($args[0] === 'refresh-vhosts') {
+                // Re-render every site's web server config here (after an update changes the template or WAF).
+                $done = 0;
+                foreach ($db->all("SELECT site_id FROM site_placements WHERE server_id = ? AND status = 'active'", [Placements::localServerId()]) as $row) {
+                    try {
+                        $node->refreshVhost((int) $row['site_id']);
+                        $done++;
+                    } catch (Throwable $e) {
+                        out("site {$row['site_id']}: {$e->getMessage()}");
+                    }
+                }
+                out("{$done} site config(s) refreshed" . (\ManageHost\Provisioning\Waf::available() ? '' : ' (WAF not available on this server)'));
+                break;
+            }
             $done = 0;
             foreach ($db->all('SELECT site_id FROM site_placements WHERE server_id = ?', [Placements::localServerId()]) as $row) {
                 try {

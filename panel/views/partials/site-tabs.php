@@ -5,6 +5,7 @@ $tabs = [
     'deploy' => ["{$base}/deploy", 'git', 'Deployments'],
     'app' => ["{$base}/app", 'layers', 'Application'],
     'environment' => ["{$base}/environment", 'key', 'Environment'],
+    'waf' => ["{$base}/waf", 'shield', 'Firewall'],
     'metrics' => ["{$base}/metrics", 'chart', 'Metrics'],
     'logs' => ["{$base}/logs", 'file', 'Logs'],
 ];

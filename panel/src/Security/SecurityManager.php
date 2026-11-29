@@ -269,7 +269,7 @@ final class SecurityManager
         };
 
         if ($s['blocklist']) {
-            $attempt('IP blocklist', fn () => $this->cf->ensureIpList(self::LIST_NAME, 'Managed by ManageHost: IPs banned by fail2ban and administrators'));
+            $attempt('IP blocklist', fn () => $this->cf->ensureIpList(self::LIST_NAME, 'Managed by ManageHost: IPs banned by fail2ban, the WAF and administrators'));
         }
         $attempt('Custom rules', function () use ($zoneId, $s): void {
             $existing = $this->cf->getPhaseRules($zoneId, 'http_request_firewall_custom');

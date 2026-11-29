@@ -77,6 +77,7 @@ server: mysqldump of every DB (incl. panel) + config tarball ───┴─▶ 
 nginx access logs (real visitor IP via CF-Connecting-IP) ┐
 panel failed sign-ins (/var/log/managehost/panel-auth.log) ├─▶ fail2ban ─▶ mh firewall ban ─▶ Cloudflare IP list ─▶ blocked at the edge on every zone
 sshd auth failures ─────────────────────────────────────────▶ fail2ban ─▶ local nftables ban (SSH isn't proxied)
+ModSecurity audit log (every server) ─▶ agent ─▶ waf_events ─▶ control: 20 blocks in 10 min ─▶ Cloudflare IP list (1 hour)
 ```
 
 - Web jails can't ban in the local firewall, because the connecting IP is always a Cloudflare edge. They use the `managehost-cloudflare` action instead.
