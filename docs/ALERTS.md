@@ -1,0 +1,76 @@
+# Email alerts
+
+The control server checks the platform every minute and emails administrators when something needs attention. Mail goes out through **GhostParse** (`POST https://ghostparse.com/v1/emails`). Everything is also listed on the panel's **Alerts** page.
+
+## What raises an alert
+
+| Alert | Kind | Severity |
+| --- | --- | --- |
+| A server is offline (no heartbeat for 5 minutes; not while it is being patched) | condition | critical |
+| The control worker has stopped (no job processed for 5 minutes; raised by the heartbeat) | condition | critical |
+| Disk at or above `alerts.disk_percent` (90%) | condition | warning (critical from 97%) |
+| Network storage not mounted or not answering on a server that uses it | condition | critical |
+| The WAF isn't running on a server serving sites with the firewall on | condition | warning |
+| MySQL unhealthy on a database cluster member | condition | critical |
+| Replication stopped on a standby | condition | critical |
+| A standby more than `alerts.replication_lag_seconds` (300 s) behind | condition | warning |
+| Jobs waiting more than 15 minutes | condition | warning |
+| A job failed (except log viewing and autoscaling checks) | event | warning |
+| A backup failed | event | critical |
+| A database cluster failed over, fenced a primary, degraded or reported an error | event | critical (fenced: warning) |
+| A site's Redis failed over | event | warning |
+| A Katapult cloud server failed to set up | event | warning |
+
+**Conditions** are emailed when they start, again every `alerts.repeat_hours` (6) while they last, and once more when they clear. A condition that clears before anyone was emailed stays quiet. **Events** are emailed once.
+
+## How emails are sent
+
+- **One digest per minute at most:** everything waiting goes in a single email (new, still open, resolved), worst first, each with a link to the panel page to look at.
+- **Recipients:** every active administrator who hasn't switched alert emails off on their *Account* page, plus any addresses in `alerts.recipients` (an on-call mailbox, for example). Up to 50 per email.
+- **Hourly limit:** at most `alerts.max_per_hour` (12) emails an hour; anything held back goes in the next one. Mind GhostParse's own limits: 1,000 emails a day per account on its plans, 120 API requests a minute.
+- **Failures:** a refused or failed send is recorded on the Alerts page and retried after five minutes, with nothing lost in between.
+- **If the worker stops,** the alerts can't run there, so the control server's heartbeat (a separate service) notices and sends the *worker stopped* alert itself.
+
+## Setting it up
+
+1. **In GhostParse**, add your domain under *Domains*, publish the SPF, DKIM and DMARC records it shows, and click *Verify*.
+2. **Still in GhostParse,** add the sending address (for example `alerts@yourcompany.co.uk`) under the domain's *Email addresses* with *Send* on.
+3. **Create an API key** with the `send` permission. It is shown once.
+4. **On the control server**, add the key to `/etc/managehost/secrets.php`:
+
+   ```php
+   'mail' => ['ghostparse' => ['api_key' => 'ek_live_…']],
+   ```
+5. **Set the sender and any extra recipients** in `/etc/managehost/config.php`:
+
+   ```php
+   'alerts' => [
+       'from' => 'alerts@yourcompany.co.uk',
+       'recipients' => ['oncall@yourcompany.co.uk'],   // optional
+   ],
+   ```
+6. **Check it:** *Alerts → Send a test email* in the panel, or `sudo mh alerts test`.
+
+The key never reaches the panel's web process (`secrets.php` is root only), so the test runs as a job on the control worker; its result is on the Activity page.
+
+## Settings
+
+| Key | Default | |
+| --- | --- | --- |
+| `alerts.enabled` | `true` | `false` keeps recording alerts but sends nothing |
+| `alerts.from`, `alerts.from_name` | —, `ManageHost alerts` | Sender (must be allowed to send in GhostParse) |
+| `alerts.recipients` | `[]` | Extra addresses |
+| `alerts.repeat_hours` | `6` | Reminder interval for open conditions |
+| `alerts.max_per_hour` | `12` | Email limit |
+| `alerts.disk_percent` | `90` | Disk alert threshold |
+| `alerts.replication_lag_seconds` | `300` | Standby lag threshold |
+| `mail.ghostparse.api_key` | — | In `secrets.php` |
+
+## Commands
+
+```bash
+sudo mh alerts run    # check now and send anything waiting
+sudo mh alerts test   # send a test email to every recipient
+```
+
+Alerts and delivery records are kept for 90 days.

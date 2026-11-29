@@ -1,0 +1,102 @@
+<?php /** @var array $open @var array $recent @var array $deliveries @var array $recipients @var array $admins @var string $from @var bool $enabled @var bool $testPending @var array $user */
+$sev = static fn (string $s) => status_badge(['critical' => 'failed', 'warning' => 'pending', 'info' => 'neutral'][$s] ?? 'neutral', ucfirst($s));
+$lastSent = null;
+foreach ($deliveries as $d) { if ($d['status'] === 'sent') { $lastSent = $d; break; } }
+$lastFailed = $deliveries && $deliveries[0]['status'] === 'failed' ? $deliveries[0] : null;
+?>
+<section class="hero">
+  <div>
+    <h2>Alerts</h2>
+    <p class="muted">The platform checks every minute for servers offline, full disks, storage or WAF problems, database and Redis failovers, broken replication, stuck jobs, and failed jobs, backups and cloud servers. New problems are emailed to administrators straight away through GhostParse, reminders every <?= (int) config('alerts.repeat_hours', 6) ?> hours while they last, and a note when they clear.</p>
+  </div>
+  <div class="site-actions">
+    <form method="post" action="/alerts/test"><?= csrf_field() ?><button class="btn" <?= $testPending ? 'disabled' : '' ?>><?= icon('zap') ?> Send a test email</button></form>
+  </div>
+</section>
+
+<?php if (!$enabled): ?>
+  <div class="alert alert-warning">Alert emails are switched off (<code>alerts.enabled</code>). Alerts are still recorded here.</div>
+<?php elseif ($from === ''): ?>
+  <div class="alert alert-warning">Alert emails aren't set up yet: set <code>alerts.from</code> in <code>/etc/managehost/config.php</code> and <code>mail.ghostparse.api_key</code> in <code>secrets.php</code> on the control server. Alerts are still recorded here.</div>
+<?php elseif ($lastFailed): ?>
+  <div class="alert alert-error">The last alert email failed: <?= e((string) $lastFailed['error']) ?></div>
+<?php endif; ?>
+
+<section class="card">
+  <header class="card-head"><h3><?= icon('activity') ?> Open now</h3><span class="muted small"><?= count($open) ?> open</span></header>
+  <?php if ($open): ?>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Severity</th><th>What</th><th>Since</th><th>Emailed</th></tr></thead>
+      <tbody>
+      <?php foreach ($open as $a): ?>
+        <tr>
+          <td><?= $sev((string) $a['severity']) ?></td>
+          <td><?= $a['url'] ? '<a class="link" href="' . e((string) $a['url']) . '">' . e((string) $a['subject']) . '</a>' : e((string) $a['subject']) ?><?php if ($a['detail']): ?><br><span class="small muted"><?= e(mb_strimwidth((string) $a['detail'], 0, 300, '…')) ?></span><?php endif; ?></td>
+          <td class="small nowrap"><?= e(substr((string) $a['opened_at'], 0, 16)) ?></td>
+          <td class="small"><?= $a['last_notified_at'] ? e(substr((string) $a['last_notified_at'], 5, 11)) . ((int) $a['notify_count'] > 1 ? ' · ' . (int) $a['notify_count'] . '×' : '') : '<span class="muted">not yet</span>' ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table></div>
+  <?php else: ?>
+    <p class="muted">Nothing wrong right now.</p>
+  <?php endif; ?>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <header class="card-head"><h3><?= icon('users') ?> Who gets them</h3></header>
+    <?php if ($recipients): ?>
+      <ul class="plain-list small"><?php foreach ($recipients as $r): ?><li><?= e($r) ?></li><?php endforeach; ?></ul>
+    <?php else: ?>
+      <p class="muted">Nobody: no active administrator has alert emails on, and <code>alerts.recipients</code> is empty.</p>
+    <?php endif; ?>
+    <?php $off = array_filter($admins, static fn ($a) => !(int) $a['alert_emails']); if ($off): ?>
+      <p class="hint">Switched off by: <?= e(implode(', ', array_column($off, 'name'))) ?>. Each administrator chooses on their Account page.</p>
+    <?php else: ?>
+      <p class="hint">Every administrator gets them unless they switch them off on their Account page.</p>
+    <?php endif; ?>
+    <p class="hint">From <code><?= e($from !== '' ? $from : 'not set') ?></code> via GhostParse<?= $lastSent ? ' · last sent ' . e(substr((string) $lastSent['sent_at'], 0, 16)) . ' UTC' : '' ?>. At most <?= (int) config('alerts.max_per_hour', 12) ?> emails an hour; anything held back goes in the next.</p>
+  </section>
+
+  <section class="card">
+    <header class="card-head"><h3><?= icon('file') ?> Recent emails</h3></header>
+    <?php if ($deliveries): ?>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>When</th><th>Subject</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($deliveries as $d): ?>
+          <tr>
+            <td class="small nowrap"><?= e(substr((string) $d['sent_at'], 5, 11)) ?></td>
+            <td class="small"><?= e((string) $d['subject']) ?><?= $d['error'] ? '<br><span class="muted">' . e((string) $d['error']) . '</span>' : '' ?></td>
+            <td><?= $d['status'] === 'sent' ? status_badge('active', 'Sent') : status_badge('failed', 'Failed') ?></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+    <?php else: ?>
+      <p class="muted">None yet.</p>
+    <?php endif; ?>
+  </section>
+</div>
+
+<section class="card">
+  <header class="card-head"><h3><?= icon('list') ?> Resolved in the last 7 days</h3></header>
+  <?php if ($recent): ?>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Severity</th><th>What</th><th>Opened</th><th>Resolved</th></tr></thead>
+      <tbody>
+      <?php foreach ($recent as $a): ?>
+        <tr>
+          <td><?= $sev((string) $a['severity']) ?></td>
+          <td class="small"><?= $a['url'] ? '<a class="link" href="' . e((string) $a['url']) . '">' . e((string) $a['subject']) . '</a>' : e((string) $a['subject']) ?></td>
+          <td class="small nowrap"><?= e(substr((string) $a['opened_at'], 5, 11)) ?></td>
+          <td class="small nowrap"><?= (int) $a['one_shot'] ? '<span class="muted">event</span>' : e(substr((string) $a['resolved_at'], 5, 11)) ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table></div>
+  <?php else: ?>
+    <p class="muted">Nothing in the last week.</p>
+  <?php endif; ?>
+</section>

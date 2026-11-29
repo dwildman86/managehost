@@ -81,6 +81,7 @@ function job_label(string $type): string
         'site.log_tail' => 'Read logs',
         'autoscale.evaluate' => 'Autoscaling check',
         'cloud.provision' => 'Create cloud server',
+        'alerts.test' => 'Send a test alert',
         'cloud.destroy' => 'Remove cloud server',
         'db.cluster_action' => 'Database cluster change',
         'db.cluster_step' => 'Database cluster step',

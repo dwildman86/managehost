@@ -53,6 +53,18 @@ final class AccountController extends Controller
         return $this->redirect('/account', 'Password changed.');
     }
 
+    /** Administrators choose whether platform alerts are emailed to them. */
+    public function alerts(Request $request): Response
+    {
+        if (($this->user()['role'] ?? '') !== 'admin') {
+            throw new \ManageHost\Core\HttpException(403);
+        }
+        $on = $request->bool('alert_emails');
+        $this->db()->update('users', ['alert_emails' => $on ? 1 : 0], 'id = ?', [Auth::id()]);
+        Auth::audit('account.alert_emails', $on ? 'on' : 'off');
+        return $this->redirect('/account', $on ? 'Platform alerts will be emailed to you.' : 'You will no longer get alert emails.');
+    }
+
     public function enableTwoFactor(Request $request): Response
     {
         $secret = Session::get('_totp_pending');

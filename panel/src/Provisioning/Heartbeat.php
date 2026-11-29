@@ -20,6 +20,7 @@ use ManageHost\Core\Database;
 final class Heartbeat
 {
     private int $lastOk;
+    private int $lastAlertCheck = 0;
     private bool $leaseFenced = false;
     /** @var array{role: string, auto: bool, after: int, is_primary: bool}|null */
     private ?array $role = null;
@@ -68,6 +69,7 @@ final class Heartbeat
             $this->enforceRole();
             if ($this->control) {
                 $this->db->query("UPDATE servers SET status = 'offline' WHERE status = 'active' AND last_seen_at < UTC_TIMESTAMP() - INTERVAL 5 MINUTE");
+                $this->watchWorker($now);
             }
         } catch (\Throwable $e) {
             fwrite(STDERR, "heartbeat: {$e->getMessage()}\n");
@@ -110,6 +112,28 @@ final class Heartbeat
                 $this->mysql->fence();
                 $this->db->update('servers', ['db_fenced' => 1, 'db_read_only' => 1], 'id = ?', [$this->serverId]);
             }
+        }
+    }
+
+    /**
+     * Control server: if the worker has stopped (it touches a file every
+     * minute), run the alerts from here so someone hears about it.
+     */
+    private function watchWorker(int $now): void
+    {
+        if ($now - $this->lastAlertCheck < 60) {
+            return;
+        }
+        $this->lastAlertCheck = $now;
+        $file = \ManageHost\Alerts\Alerts::aliveFile();
+        clearstatcache(true, $file);
+        if (!is_file($file) || filemtime($file) >= $now - 300) {
+            return;
+        }
+        try {
+            (new \ManageHost\Alerts\Alerts($this->db))->run($now);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "heartbeat alerts: {$e->getMessage()}\n");
         }
     }
 

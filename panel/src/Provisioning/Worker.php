@@ -27,7 +27,7 @@ final class Worker
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
-        'cloud.provision', 'cloud.destroy',
+        'cloud.provision', 'cloud.destroy', 'alerts.test',
     ];
 
     private bool $stop = false;
@@ -275,6 +275,9 @@ final class Worker
                     throw new DeferJob(30, 'another deployment is running; trying again shortly');
                 }
                 break;
+            case 'alerts.test':
+                $this->system->log('test alert sent to ' . (new \ManageHost\Alerts\Alerts($this->db))->sendTest());
+                break;
             case 'cloud.provision':
                 $this->cloud()->step((int) $payload['server_id']);
                 break;
@@ -447,6 +450,12 @@ final class Worker
                 }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
+            \ManageHost\Alerts\Alerts::workerAlive();
+            try {
+                (new \ManageHost\Alerts\Alerts($this->db))->run();
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "alerts: {$e->getMessage()}\n");
+            }
             if (\ManageHost\Cloud\CloudNodes::enabled()) {
                 foreach ($this->cloud()->reapIdle() as $id) {
                     fwrite(STDOUT, "cloud server #{$id} has been empty for a while: removing it\n");
@@ -455,6 +464,7 @@ final class Worker
             if ((int) gmdate('i') === 7) {
                 Metrics::prune($this->db);
                 WafEvents::prune($this->db);
+                \ManageHost\Alerts\Alerts::prune($this->db);
             }
         } catch (\Throwable $e) {
             fwrite(STDERR, "maintenance: {$e->getMessage()}\n");
