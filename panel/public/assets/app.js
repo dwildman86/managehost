@@ -209,6 +209,108 @@
       hit.addEventListener('pointerleave', hide);
     });
 
+    // SQL import: upload in pieces (resumable), then follow the import.
+    const imp = $('[data-sql-import]');
+    if (imp) {
+      const token = () => { const m = $('meta[name="csrf-token"]'); return m ? m.content : ''; };
+      const ui = {
+        form: $('[data-import-form]', imp), resume: $('[data-import-resume]', imp), note: $('[data-import-resume-note]', imp),
+        box: $('[data-import-progress]', imp), stage: $('[data-import-stage]', imp), figures: $('[data-import-figures]', imp),
+        bar: $('[data-import-bar]', imp), hint: $('[data-import-hint]', imp), error: $('[data-import-error]', imp),
+      };
+      const size = (n) => { const u = ['bytes', 'KB', 'MB', 'GB']; let i = 0; while (n >= 1024 && i < 3) { n /= 1024; i++; } return (i ? n.toFixed(1) : n) + ' ' + u[i]; };
+      const show = (stage, done, total, extra) => {
+        ui.box.hidden = false;
+        ui.stage.textContent = stage;
+        ui.figures.textContent = total ? `${size(done)} of ${size(total)} (${Math.floor(done / total * 100)}%)${extra || ''}` : (extra || '');
+        ui.bar.style.width = total ? `${Math.min(100, done / total * 100)}%` : '100%';
+      };
+      const fail = (msg) => { ui.error.textContent = msg; ui.error.hidden = false; ui.hint.hidden = true; };
+      const form = async (url, data) => {
+        const body = new URLSearchParams(data); body.append('_csrf', token());
+        const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' }, body });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || `Request failed (${res.status})`);
+        return json;
+      };
+      const upload = async (id, file, from) => {
+        let offset = from;
+        const started = Date.now();
+        let warned = false;
+        const leave = (e) => { e.preventDefault(); e.returnValue = ''; };
+        window.addEventListener('beforeunload', leave);
+        try {
+          while (offset < file.size) {
+            const piece = file.slice(offset, offset + Number(imp.dataset.chunk || 4194304));
+            let res = null;
+            for (let attempt = 1; ; attempt++) {
+              try {
+                res = await fetch(`/imports/${id}/chunk?offset=${offset}`, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': token() }, body: piece });
+                if (res.ok || res.status < 500) break;
+              } catch (e) { /* network hiccup: retry below */ }
+              if (attempt >= 8) throw new Error('The connection keeps dropping. Reload the page and choose the same file to carry on.');
+              if (!warned) { ui.hint.textContent = 'Connection interrupted, retrying…'; warned = true; }
+              await new Promise((r) => setTimeout(r, Math.min(30000, 1000 * 2 ** attempt)));
+            }
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(json.error || `Upload failed (${res.status})`);
+            offset = json.received;
+            const secs = (Date.now() - started) / 1000;
+            const rate = (offset - from) / Math.max(1, secs);
+            const left = rate > 0 ? Math.round((file.size - offset) / rate) : 0;
+            show('Uploading', offset, file.size, left > 5 ? ` · about ${left > 90 ? Math.round(left / 60) + ' min' : left + ' s'} left` : '');
+          }
+        } finally {
+          window.removeEventListener('beforeunload', leave);
+        }
+        show('Starting the import', file.size, file.size);
+        ui.hint.textContent = 'Uploaded. The import now runs on the database server: you can leave this page.';
+        await form(`/imports/${id}/complete`, {});
+        watch(id);
+      };
+      const watch = async (id) => {
+        const labels = { queued: 'Waiting to start', downloading: 'Copying to the database server', importing: 'Importing', done: 'Imported', failed: 'Import failed', cancelled: 'Cancelled' };
+        for (;;) {
+          const res = await fetch(`/imports/${id}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+          const s = await res.json().catch(() => ({}));
+          if (s.status === 'importing') show(labels.importing, s.processed, s.size, s.statements ? ` · ${s.statements.toLocaleString()} statements` : '');
+          else show(labels[s.status] || s.status, s.status === 'done' ? s.size : 0, s.status === 'done' ? s.size : 0, s.status === 'done' ? ` · ${s.statements.toLocaleString()} statements` : '');
+          if (['done', 'failed', 'cancelled'].includes(s.status)) {
+            if (s.status === 'failed') fail(s.error || 'The import failed; see its log.');
+            else ui.hint.textContent = s.status === 'done' ? 'Done.' : '';
+            setTimeout(() => location.reload(), s.status === 'done' ? 2500 : 6000);
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+      };
+      if (ui.form) ui.form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const file = ui.form.file.files[0];
+        if (!file) return;
+        if (ui.form.drop_existing.checked && !confirm('Drop everything in this database before importing?')) return;
+        ui.form.hidden = true; ui.error.hidden = true;
+        try {
+          const start = await form(imp.dataset.start, { filename: file.name, size: file.size, drop_existing: ui.form.drop_existing.checked ? '1' : '' });
+          imp.dataset.chunk = start.chunk;
+          await upload(start.id, file, start.received);
+        } catch (err) { fail(err.message); ui.form.hidden = false; }
+      });
+      if (ui.resume) ui.resume.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const file = ui.resume.file.files[0];
+        if (!file) return;
+        if (file.name !== imp.dataset.resumeName || String(file.size) !== imp.dataset.resumeSize) { fail('That isn\'t the same file (name and size must match).'); ui.error.hidden = false; ui.box.hidden = false; return; }
+        ui.resume.hidden = true; if (ui.note) ui.note.hidden = true; ui.error.hidden = true;
+        try {
+          const id = imp.dataset.resume;
+          const s = await (await fetch(`/imports/${id}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })).json();
+          await upload(id, file, s.received);
+        } catch (err) { fail(err.message); }
+      });
+      if (imp.dataset.watch) watch(imp.dataset.watch);
+    }
+
     // Auto-refresh pages with in-progress work.
     const auto = $('[data-autorefresh]');
     if (auto) setTimeout(() => location.reload(), Number(auto.dataset.autorefresh) || 5000);

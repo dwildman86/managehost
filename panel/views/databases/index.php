@@ -32,6 +32,7 @@
             <details class="menu">
               <summary class="icon-btn" aria-label="Actions">⋯</summary>
               <div class="menu-body">
+                <?php if ($user['role'] === 'admin' && $d['status'] === 'active'): ?><a class="menu-item" href="/databases/<?= (int) $d['id'] ?>/import"><?= icon('upload', 15) ?> Import SQL file…</a><?php endif; ?>
                 <form method="post" action="/databases/<?= (int) $d['id'] ?>/password" data-confirm="Generate a new password for <?= e($d['db_user']) ?>? Apps using the old one will stop connecting.">
                   <?= csrf_field() ?><button class="menu-item" <?= $d['status'] !== 'active' ? 'disabled' : '' ?>><?= icon('key', 15) ?> Reset password</button>
                 </form>

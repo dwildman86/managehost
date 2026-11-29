@@ -1769,7 +1769,10 @@ test('integration: the WAF inspects requests per site (detect, block, exclusions
         curl_close($ch);
         return $code;
     };
-    $collect = static fn () => (new \ManageHost\Provisioning\WafEvents($db))->collect(1);
+    $collect = static function () use ($db) {
+        usleep(500000); // let nginx finish writing the audit log
+        return (new \ManageHost\Provisioning\WafEvents($db))->collect(1);
+    };
     assert_same([1], array_map('intval', array_column($db->all('SELECT server_id FROM site_placements WHERE site_id = ?', [$id]), 'server_id')));
     (new \ManageHost\Services\Placements($db))->fanOut(Itest::$queue, $id, 'site.vhost', [], null);
     $site = $apply();
@@ -2177,6 +2180,121 @@ test('integration: alerts email administrators through GhostParse: new, reminder
     } finally {
         $db->update('users', ['alert_emails' => 1], 'id = ?', [Itest::$admin['id']]);
         $db->update('servers', ['status' => 'active', 'disk_used_gb' => 10], 'id IN (1, 2)');
+        Config::set($control);
+    }
+});
+
+test('integration: a SQL file uploaded in pieces is imported into one database only, safely, with progress', function () {
+    $db = Itest::$db;
+    $control = Config::all();
+    Config::set(Config::merge($control, ['paths' => ['imports' => '/srv/mh-test/imports']]));
+    try {
+        $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+        $bob = $db->first("SELECT * FROM users WHERE id = ?", [$site['user_id']]);
+        $svc = new DatabaseService($db, Itest::$queue);
+        [$dbId, $name, $dbUser] = $svc->create($bob, 'imp', (int) $site['id'], (int) Itest::$admin['id']);
+        assert_same('done', Itest::work()['status']);
+        $database = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        $imports = new \ManageHost\Services\ImportService($db, Itest::$queue);
+        $upload = function (string $content, string $filename, bool $drop = false) use ($imports, $database, $db): array {
+            $start = $imports->start($database, $filename, strlen($content), $drop, (int) Itest::$admin['id']);
+            $import = fn () => $db->first('SELECT * FROM db_imports WHERE id = ?', [$start['id']]);
+            $offset = 0;
+            $pieces = 0;
+            while ($offset < strlen($content)) {
+                $body = fopen('php://memory', 'w+b');
+                fwrite($body, substr($content, $offset, \ManageHost\Services\ImportService::CHUNK));
+                rewind($body);
+                $offset = $imports->chunk($import(), $offset, $body);
+                $pieces++;
+            }
+            $imports->complete($import(), (int) Itest::$admin['id']);
+            $job = Itest::work();
+            return [$import(), $job, $pieces];
+        };
+
+        // A mysqldump-style file: another database's name, replication lines, definers, a view, a trigger, a procedure.
+        $inserts = '';
+        for ($batch = 0; $batch < 300; $batch++) {
+            $values = [];
+            for ($i = $batch * 1000 + 1; $i <= ($batch + 1) * 1000; $i++) {
+                $values[] = "({$i},'post number {$i}','" . str_repeat('lorem ', 4) . "')";
+            }
+            $inserts .= 'INSERT INTO `posts` VALUES ' . implode(",\n", $values) . ";\n";
+        }
+        $dump = "-- MySQL dump\nSET NAMES utf8mb4;\nSET @MYSQLDUMP_TEMP_LOG_BIN = @@SESSION.SQL_LOG_BIN;\nSET @@SESSION.SQL_LOG_BIN= 0;\n"
+            . "SET @@GLOBAL.GTID_PURGED=/*!80000 '+'*/ '3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5';\n"
+            . "CREATE DATABASE /*!32312 IF NOT EXISTS*/ `u_somewhere_else` /*!40100 DEFAULT CHARACTER SET utf8mb4 */;\nUSE `u_somewhere_else`;\n"
+            . "DROP TABLE IF EXISTS `posts`;\nCREATE TABLE `posts` (`id` int NOT NULL, `title` varchar(100), `body` text, PRIMARY KEY (`id`)) ENGINE=InnoDB;\n"
+            . "LOCK TABLES `posts` WRITE;\n" . $inserts;
+        $dump .= "UNLOCK TABLES;\nCREATE TABLE `audit` (`n` int);\n"
+            . "/*!50001 CREATE ALGORITHM=UNDEFINED */\n/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */\n/*!50001 VIEW `recent` AS select `posts`.`id` AS `id` from `posts` where (`posts`.`id` > 299990) */;\n"
+            . "DELIMITER ;;\n/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `posts_ai` AFTER INSERT ON `posts` FOR EACH ROW INSERT INTO audit VALUES (NEW.id) */;;\n"
+            . "CREATE DEFINER=`root`@`%` PROCEDURE `post_count`()\nBEGIN\n  SELECT COUNT(*) FROM posts;\nEND ;;\nDELIMITER ;\n"
+            . "SET @@SESSION.SQL_LOG_BIN = @MYSQLDUMP_TEMP_LOG_BIN;\n";
+        $gz = gzencode($dump, 6);
+        assert_true(strlen($dump) > 3 * \ManageHost\Services\ImportService::CHUNK, 'the plain file needs several pieces');
+        $trustBefore = (int) Itest::$root->query('SELECT @@GLOBAL.log_bin_trust_function_creators')->fetchColumn();
+
+        [$import, $job, $pieces] = $upload($dump, 'shop-2026-11-29.sql');
+        assert_same('done', $job['status'], (string) $job['log']);
+        assert_true($pieces >= 4, "uploaded in {$pieces} pieces");
+        assert_same(['done', strlen($dump)], [$import['status'], (int) $import['processed_bytes']]);
+        assert_true((int) $import['statements'] > 5);
+        $count = fn (string $sql) => (int) Itest::$root->query($sql)->fetchColumn();
+        assert_same(300000, $count("SELECT COUNT(*) FROM `{$name}`.posts"), 'all rows imported into the chosen database');
+        assert_same(0, $count("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'u_somewhere_else'"), 'the dump\'s CREATE DATABASE / USE were ignored');
+        assert_same("{$dbUser}@localhost", (string) Itest::$root->query("SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA = '{$name}' AND TABLE_NAME = 'recent'")->fetchColumn(), 'the view belongs to the database user');
+        assert_same("{$dbUser}@localhost", (string) Itest::$root->query("SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = '{$name}'")->fetchColumn());
+        assert_same("{$dbUser}@localhost", (string) Itest::$root->query("SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '{$name}' AND ROUTINE_NAME = 'post_count'")->fetchColumn());
+        assert_same(10, $count("SELECT COUNT(*) FROM `{$name}`.recent"), 'the rehomed view works');
+        assert_same(0, $count("SELECT COUNT(*) FROM mysql.user WHERE user LIKE 'mh_imp_%'"), 'the temporary user is gone');
+        assert_same($trustBefore, $count('SELECT @@GLOBAL.log_bin_trust_function_creators'), 'global setting restored');
+
+        // Gzip, emptying the database first.
+        [$import, $job] = $upload(gzencode("CREATE TABLE `fresh` (`id` int);\nINSERT INTO `fresh` VALUES (1),(2);\n"), 'small.sql.gz', true);
+        assert_same('done', $job['status'], (string) $job['log']);
+        assert_same(0, $count("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{$name}' AND TABLE_NAME = 'posts'"), 'emptied first');
+        assert_same(0, $count("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '{$name}'"));
+        assert_same(2, $count("SELECT COUNT(*) FROM `{$name}`.fresh"));
+
+        // A dump that reaches for another database, or has an error, stops and says where.
+        [$import, $job] = $upload("INSERT INTO `fresh` VALUES (3);\nCREATE TABLE `managehost_itest`.`stolen` (id int);\n", 'sneaky.sql');
+        assert_same('failed', $job['status']);
+        assert_true(str_contains((string) $import['error'], 'denied') && str_contains((string) $import['error'], 'line 2'), (string) $import['error']);
+        assert_same(0, $count("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_NAME = 'stolen'"), 'least privilege: nothing outside the database');
+        [$import] = $upload("INSERT INTO `fresh` VALUES (4);\nINSERT INTO fresh VALUES (5;\n", 'broken.sql');
+        assert_true(str_contains((string) $import['error'], 'ERROR 1064') && str_contains((string) $import['error'], 'at line 2'), (string) $import['error']);
+        [$import] = $upload(substr(gzencode(str_repeat("INSERT INTO fresh VALUES (9);\n", 50000)), 0, 3000), 'cut.sql.gz');
+        assert_same('failed', $import['status']);
+        assert_true(str_contains((string) $import['error'], 'ends early'), (string) $import['error']);
+
+        // Upload rules: resumable from the server's offset, sizes enforced, one at a time, cancellable.
+        $start = $imports->start($database, 'next.sql', 10, false, null);
+        $row = fn () => $db->first('SELECT * FROM db_imports WHERE id = ?', [$start['id']]);
+        $piece = function (string $s) { $b = fopen('php://memory', 'w+b'); fwrite($b, $s); rewind($b); return $b; };
+        assert_same(5, $imports->chunk($row(), 0, $piece('hello')));
+        assert_same(5, $imports->chunk($row(), 0, $piece('hello')), 'a resent piece changes nothing');
+        assert_same(5, $imports->chunk($row(), 9, $piece('x')), 'a piece ahead of the server is refused; the client resumes at 5');
+        assert_throws(\ManageHost\Core\HttpException::class, fn () => $imports->chunk($row(), 5, $piece('worldTOOLONG')), 'beyond the declared size');
+        assert_throws(\ManageHost\Core\HttpException::class, fn () => $imports->complete($row(), null), 'incomplete');
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $imports->start($database, 'again.sql', 10, false, null), 'one at a time');
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $imports->start($database, 'notes.txt', 10, false, null));
+        $imports->cancel($row());
+        assert_same('cancelled', $row()['status']);
+        assert_true(!is_file(\ManageHost\Services\ImportService::path((int) $start['id'])));
+
+        // A node fetching the file: its token, from its own address only.
+        $db->insert('db_imports', ['database_id' => $dbId, 'server_id' => 2, 'filename' => 'x.sql', 'size_bytes' => 1, 'status' => 'queued', 'token_hash' => hash('sha256', str_repeat('ab', 24)), 'created_at' => gmdate('Y-m-d H:i:s'), 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        $nid = (int) $db->scalar('SELECT MAX(id) FROM db_imports');
+        $ip = (string) $db->scalar('SELECT public_ipv4 FROM servers WHERE id = 2');
+        $status = fn (callable $f) => (function () use ($f) { try { $f(); return 200; } catch (\ManageHost\Core\HttpException $e) { return $e->status; } })();
+        assert_same(404, $status(fn () => $imports->authorizeDownload($nid, str_repeat('cd', 24), $ip)));
+        assert_same(403, $status(fn () => $imports->authorizeDownload($nid, str_repeat('ab', 24), '203.0.113.50')));
+        assert_same(200, $status(fn () => $imports->authorizeDownload($nid, str_repeat('ab', 24), $ip)));
+        $db->update('db_imports', ['status' => 'done'], 'id = ?', [$nid]);
+        assert_same(410, $status(fn () => $imports->authorizeDownload($nid, str_repeat('ab', 24), $ip)));
+    } finally {
         Config::set($control);
     }
 });
