@@ -38,15 +38,31 @@ final class AppServices
             $plan['scheduler'] = false;
         }
         $redis = $plan['redis'] ?? null;
+        $proxy = $plan['redis_proxy'] ?? null;
+        $password = null;
         if ($redis !== null) {
-            $redis['password'] = Sealer::fromNode((string) $redis['password']);
+            $password = Sealer::fromNode((string) $redis['password']);
+            $redis['password'] = $password;
         }
 
-        $this->writeRedis($site, $redis);
+        $restart = $this->writeRedis($site, $redis);
         $this->writeSupervisor($site, $workers, $redis !== null);
+        if ($redis !== null) {
+            $this->applyRole($site, $redis, $restart);
+        }
         $this->writeCron($site, !empty($plan['scheduler']) ? (string) $site['scheduler_command'] : '');
         $this->firewallRedis($user, $redis);
-        $this->system->log(sprintf('app services: %d worker program(s), scheduler %s, redis %s', count($workers), !empty($plan['scheduler']) && $site['scheduler_command'] ? 'on' : 'off', $redis ? 'on :' . $redis['port'] : 'off'));
+        if ($proxy !== null && $password !== null) {
+            (new DbProxy($this->system))->applyRedis($siteId, ['site_id' => $siteId, 'password' => $password, 'servers' => $proxy['servers']]);
+        } else {
+            (new DbProxy($this->system))->applyRedis($siteId, null);
+        }
+        $this->system->log(sprintf(
+            'app services: %d worker program(s), scheduler %s, redis %s',
+            count($workers),
+            !empty($plan['scheduler']) && $site['scheduler_command'] ? 'on' : 'off',
+            $redis ? (($redis['role'] ?? 'primary') === 'replica' ? 'replica of ' . $redis['replica_of']['host'] . ':' . $redis['replica_of']['port'] : 'primary') . ' :' . $redis['port'] : 'off',
+        ));
     }
 
     /** Gracefully restart the site's queue workers (new release or new environment). */
@@ -57,10 +73,11 @@ final class AppServices
             return;
         }
         $user = (string) $site['system_user'];
-        if (!is_file(Paths::supervisorConf($user)) || !str_contains((string) file_get_contents(Paths::supervisorConf($user)), "[group:{$user}-workers]")) {
+        $prefix = Paths::programPrefix($user);
+        if (!is_file(Paths::supervisorConf($user)) || !str_contains((string) file_get_contents(Paths::supervisorConf($user)), "[group:{$prefix}-workers]")) {
             return;
         }
-        $this->system->run(['supervisorctl', 'restart', "{$user}-workers:*"], false);
+        $this->system->run(['supervisorctl', 'restart', "{$prefix}-workers:*"], false);
     }
 
     /** @param array<string, mixed> $site */
@@ -104,7 +121,7 @@ final class AppServices
 
         $conf = "; Managed by ManageHost for {$site['domain']} – changes are overwritten.\n";
         if ($redis) {
-            $conf .= "\n[program:{$user}-redis]\n"
+            $conf .= "\n[program:" . Paths::programPrefix($user) . "-redis]\n"
                 . 'command=/usr/bin/redis-server ' . Paths::redisConf($user) . "\n"
                 . "user={$user}\ndirectory={$home}/tmp\npriority=100\nautostart=true\nautorestart=true\nstartsecs=2\nstopwaitsecs=30\n"
                 . "stdout_logfile={$home}/logs/redis.log\nredirect_stderr=true\nstdout_logfile_maxbytes=5MB\nstdout_logfile_backups=2\n";
@@ -115,7 +132,7 @@ final class AppServices
             if (!preg_match('/^[a-z0-9][a-z0-9-]{0,39}$/', $name)) {
                 throw new ProvisioningException("Invalid worker name {$name}");
             }
-            $program = "{$user}-w-{$name}";
+            $program = Paths::programPrefix($user) . "-w-{$name}";
             $programs[] = $program;
             $conf .= "\n[program:{$program}]\n"
                 . 'command=/bin/bash -c "exec ' . self::supervisorQuote(self::validCommand((string) $w['command'])) . "\"\n"
@@ -126,14 +143,19 @@ final class AppServices
                 . "stdout_logfile={$home}/logs/worker-{$name}.log\nredirect_stderr=true\nstdout_logfile_maxbytes=10MB\nstdout_logfile_backups=3\n";
         }
         if ($programs) {
-            $conf .= "\n[group:{$user}-workers]\nprograms=" . implode(',', $programs) . "\n";
+            $conf .= "\n[group:" . Paths::programPrefix($user) . "-workers]\nprograms=" . implode(',', $programs) . "\n";
         }
         $this->system->writeFile($path, $conf, 0644, 'root', 'root');
         $this->supervisorUpdate();
     }
 
-    /** @param ?array{port: int, bind: list<string>, password: string, maxmemory_mb: int} $redis */
-    private function writeRedis(array $site, ?array $redis): void
+    /**
+     * Write the instance's configuration. Returns true when the running
+     * instance must restart to pick it up (anything but its replication role,
+     * which is changed live without losing data).
+     * @param ?array<string, mixed> $redis
+     */
+    private function writeRedis(array $site, ?array $redis): bool
     {
         $user = (string) $site['system_user'];
         $path = Paths::redisConf($user);
@@ -141,7 +163,7 @@ final class AppServices
             if (is_file($path)) {
                 $this->system->removeFile($path);
             }
-            return;
+            return false;
         }
         $home = Paths::siteHome($user);
         $port = (int) $redis['port'];
@@ -149,18 +171,67 @@ final class AppServices
         if ($port < 1024 || $port > 65535 || $binds === [] || !preg_match('/^[A-Za-z0-9]{32,128}$/', $redis['password'])) {
             throw new ProvisioningException('Invalid Redis settings');
         }
+        $replica = ($redis['role'] ?? 'primary') === 'replica';
+        if ($replica && (filter_var($redis['replica_of']['host'] ?? '', FILTER_VALIDATE_IP) === false || (int) ($redis['replica_of']['port'] ?? 0) < 1024)) {
+            throw new ProvisioningException('Invalid Redis primary address');
+        }
         $this->system->ensureDir("{$home}/tmp/redis", 0700, $user, $user);
+        $token = self::adminCommand($redis['password']);
         $conf = "# Managed by ManageHost for {$site['domain']}\n"
             . 'bind ' . implode(' ', $binds) . "\nport {$port}\nprotected-mode yes\n"
             . "requirepass {$redis['password']}\n"
+            . "masterauth {$redis['password']}\n"
             . 'maxmemory ' . max(16, min(65536, (int) $redis['maxmemory_mb'])) . "mb\n"
             . "maxmemory-policy noeviction\n"
-            . "dir {$home}/tmp/redis\ndbfilename dump.rdb\nsave 300 10\nappendonly no\n"
+            . "dir {$home}/tmp/redis\ndbfilename dump" . Paths::instanceSuffix() . ".rdb\nsave 300 10\nappendonly no\n"
             . "daemonize no\nlogfile \"\"\ntimeout 0\ntcp-keepalive 60\n"
+            . "replica-read-only yes\nreplica-serve-stale-data yes\nrepl-diskless-sync yes\n"
             // Nothing outside the app needs these, and they are the classic ways to turn Redis into a file writer.
-            . "rename-command CONFIG \"\"\nrename-command DEBUG \"\"\nrename-command MODULE \"\"\nrename-command SLAVEOF \"\"\nrename-command REPLICAOF \"\"\n";
+            // REPLICAOF is renamed to a secret only the platform uses, for live promotion and demotion.
+            . "rename-command CONFIG \"\"\nrename-command DEBUG \"\"\nrename-command MODULE \"\"\n"
+            . "rename-command SLAVEOF \"\"\nrename-command REPLICAOF {$token}\n";
+        $roleLine = $replica ? "replicaof {$redis['replica_of']['host']} " . (int) $redis['replica_of']['port'] . "\n" : '';
+        $old = is_file($path) ? (string) file_get_contents($path) : null;
         $this->system->ensureDir(dirname($path), 0755, 'root', 'root');
-        $this->system->writeFile($path, $conf, 0640, 'root', $user);
+        $this->system->writeFile($path, $conf . $roleLine, 0640, 'root', $user);
+        $strip = static fn (string $c): string => (string) preg_replace('/^replicaof .*\n/m', '', $c);
+        return $old !== null && $strip($old) !== $conf;
+    }
+
+    /** The secret name REPLICAOF is renamed to (derived from the password, never stored). */
+    public static function adminCommand(string $password): string
+    {
+        return 'MHREPL' . substr(hash_hmac('sha256', 'managehost-redis-replicaof', $password), 0, 32);
+    }
+
+    /**
+     * Bring the running instance to its role without a restart (REPLICAOF is
+     * live and keeps data); restart only when other settings changed.
+     * @param array<string, mixed> $redis
+     */
+    private function applyRole(array $site, array $redis, bool $restart): void
+    {
+        $program = Paths::programPrefix((string) $site['system_user']) . '-redis';
+        [, $status] = $this->system->run(['supervisorctl', 'status', $program], false);
+        if (!str_contains($status, 'RUNNING')) {
+            return; // starting now, from the file
+        }
+        if ($restart) {
+            $this->system->run(['supervisorctl', 'restart', $program], false);
+            return;
+        }
+        $replica = ($redis['role'] ?? 'primary') === 'replica';
+        $args = $replica ? [(string) $redis['replica_of']['host'], (string) (int) $redis['replica_of']['port']] : ['NO', 'ONE'];
+        [$code, $out] = $this->system->run(
+            ['redis-cli', '-h', '127.0.0.1', '-p', (string) (int) $redis['port'], '--no-auth-warning', self::adminCommand((string) $redis['password']), ...$args],
+            false,
+            null,
+            ['REDISCLI_AUTH' => (string) $redis['password']], // never on the command line
+        );
+        if ($code !== 0 || !str_contains($out, 'OK')) {
+            $this->system->log('could not change the Redis role live (' . trim($out) . '); restarting it');
+            $this->system->run(['supervisorctl', 'restart', $program], false);
+        }
     }
 
     /** @param array<string, mixed> $site */

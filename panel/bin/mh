@@ -290,6 +290,7 @@ try {
             $worker = new Worker($db, new JobQueue($db), $system);
             $beat = new \ManageHost\Provisioning\Heartbeat($db, $worker->mysqlAdmin(), Placements::localServerId(), Placements::isControl(), $system);
             $clusters = Placements::isControl() ? new \ManageHost\Provisioning\DbClusters($db, new JobQueue($db), $system) : null;
+            $apps = Placements::isControl() ? new \ManageHost\Provisioning\Applications($db, new JobQueue($db), $system) : null;
             $stop = false;
             if (function_exists('pcntl_async_signals')) {
                 pcntl_async_signals(true);
@@ -301,6 +302,7 @@ try {
                 if ($clusters !== null) {
                     try {
                         $clusters->monitor();
+                        $apps?->monitor();
                     } catch (Throwable $e) {
                         fwrite(STDERR, "monitor: {$e->getMessage()}\n");
                     }

@@ -68,19 +68,35 @@ final class Paths
         return rtrim((string) Config::get('paths.htpasswd', '/etc/nginx/managehost/htpasswd'), '/') . "/{$domain}";
     }
 
+    /**
+     * Distinguishes the services of several agents running on one machine
+     * (the integration tests). Always empty in production.
+     */
+    public static function instanceSuffix(): string
+    {
+        $s = (string) Config::get('node.instance_suffix', '');
+        return preg_match('/^[a-z0-9-]{0,16}$/', $s) ? $s : '';
+    }
+
     public static function supervisorConf(string $systemUser): string
     {
-        return rtrim((string) Config::get('paths.supervisor', '/etc/supervisor/conf.d'), '/') . "/managehost-{$systemUser}.conf";
+        return rtrim((string) Config::get('paths.supervisor', '/etc/supervisor/conf.d'), '/') . "/managehost-{$systemUser}" . self::instanceSuffix() . '.conf';
+    }
+
+    /** Supervisor program-name prefix for a site's services. */
+    public static function programPrefix(string $systemUser): string
+    {
+        return $systemUser . self::instanceSuffix();
     }
 
     public static function cronFile(string $systemUser): string
     {
-        return rtrim((string) Config::get('paths.cron', '/etc/cron.d'), '/') . '/managehost-' . str_replace('_', '-', $systemUser);
+        return rtrim((string) Config::get('paths.cron', '/etc/cron.d'), '/') . '/managehost-' . str_replace('_', '-', $systemUser) . self::instanceSuffix();
     }
 
     public static function redisConf(string $systemUser): string
     {
-        return rtrim((string) Config::get('paths.redis', '/etc/managehost-redis'), '/') . "/{$systemUser}.conf";
+        return rtrim((string) Config::get('paths.redis', '/etc/managehost-redis'), '/') . "/{$systemUser}" . self::instanceSuffix() . '.conf';
     }
 
     /** Root-only working directory for short-lived secrets (deploy keys during a fetch). */

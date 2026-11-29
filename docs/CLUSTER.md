@@ -64,7 +64,7 @@ The monitor requests `https://<origin>/` with the site's Host header and expects
 
 **Removing a server** takes it out of rotation first, then removes the site from it 30 seconds later. The first server can't be removed.
 
-**Databases.** The web and worker tier is redundant across servers. A site's databases live on its first server; put that server in a **database cluster** (primary + standby with automatic failover) for a redundant data tier. See [DATABASE-HA.md](DATABASE-HA.md). Redis and the scheduler run on the first server.
+**Databases.** The web and worker tier is redundant across servers. A site's databases live on its first server; put that server in a **database cluster** (primary + standby with automatic failover) for a redundant data tier. See [DATABASE-HA.md](DATABASE-HA.md). Redis runs on every server serving the site (one primary, replicas elsewhere, automatic failover) and the scheduler follows the Redis primary.
 
 Token permissions for load balancing: *Account → Load Balancing: Monitors and Pools → Edit* and *Zone → Load Balancers → Edit*.
 

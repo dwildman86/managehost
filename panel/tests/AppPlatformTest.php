@@ -7,15 +7,14 @@ use ManageHost\Provisioning\Environments;
 use ManageHost\Provisioning\Releases;
 use ManageHost\Services\EnvironmentService;
 
-test('apps: scheduler and Redis run on the first server only; Redis goes private-network with several servers', function () {
+test('apps: one Redis primary with replicas elsewhere, the endpoint tries the primary first, the scheduler follows it', function () {
     $site = ['id' => 7, 'scheduler_command' => 'php artisan schedule:run', 'redis_maxmemory_mb' => 128];
     $one = [['server_id' => 1, 'private_ip' => null, 'public_ipv4' => '192.0.2.10', 'server_role' => 'control']];
     $plan = Applications::plan($site, $one, str_repeat('a', 48));
     assert_same(true, $plan[0]['scheduler']);
-    assert_same(['127.0.0.1'], $plan[0]['redis']['bind']);
-    assert_same(20007, $plan[0]['redis']['port']);
-    assert_same('127.0.0.1', $plan[0]['redis_host']);
-    assert_same([], $plan[0]['redis']['allow_from']);
+    assert_same(['primary', null, 20007, ['127.0.0.1'], []], [$plan[0]['redis']['role'], $plan[0]['redis']['replica_of'], $plan[0]['redis']['port'], $plan[0]['redis']['bind'], $plan[0]['redis']['allow_from']]);
+    assert_same(null, $plan[0]['redis_proxy'], 'single server: no endpoint needed');
+    assert_same(['host' => '127.0.0.1', 'port' => 20007, 'password' => str_repeat('a', 48)], $plan[0]['env']);
 
     $three = [
         ['server_id' => 2, 'private_ip' => '10.0.0.2', 'public_ipv4' => '192.0.2.20', 'server_role' => 'node'],
@@ -24,13 +23,22 @@ test('apps: scheduler and Redis run on the first server only; Redis goes private
     ];
     $plan = Applications::plan($site, $three, str_repeat('b', 48));
     assert_same([true, false, false], array_column($plan, 'scheduler'), 'scheduler runs once');
-    assert_same(['127.0.0.1', '10.0.0.2'], $plan[0]['redis']['bind']);
-    assert_same(['10.0.0.3', '192.0.2.40'], $plan[0]['redis']['allow_from'], 'firewall opened only to the other servers');
-    assert_same([null, null], [$plan[1]['redis'], $plan[2]['redis']]);
-    assert_same('10.0.0.2', $plan[0]['redis_host']);
+    assert_same(['primary', 'replica', 'replica'], array_map(fn ($p) => $p['redis']['role'], $plan));
+    assert_same(['host' => '10.0.0.2', 'port' => 20007], $plan[2]['redis']['replica_of']);
+    assert_same(['127.0.0.1', '10.0.0.3'], $plan[1]['redis']['bind']);
+    assert_same(['10.0.0.2', '192.0.2.40'], $plan[1]['redis']['allow_from'], 'firewall opened only to the other servers');
+    assert_same([['host' => '10.0.0.2', 'port' => 20007], ['host' => '10.0.0.3', 'port' => 20007], ['host' => '192.0.2.40', 'port' => 20007]], $plan[1]['redis_proxy']['servers']);
+    assert_same(['host' => '127.0.0.1', 'port' => 45007], array_slice($plan[0]['env'], 0, 2), 'apps use the local endpoint');
+
+    // After a failover to server 3: it is primary, holds the scheduler, and the endpoint tries it first.
+    $plan = Applications::plan($site, $three, str_repeat('b', 48), 3);
+    assert_same([false, true, false], array_column($plan, 'scheduler'));
+    assert_same(['replica', 'primary', 'replica'], array_map(fn ($p) => $p['redis']['role'], $plan));
+    assert_same(['host' => '10.0.0.3', 'port' => 20007], $plan[0]['redis']['replica_of']);
+    assert_same('10.0.0.3', $plan[0]['redis_proxy']['servers'][0]['host']);
 
     $plan = Applications::plan(['scheduler_command' => ''] + $site, $one, null);
-    assert_same([false, null], [$plan[0]['scheduler'], $plan[0]['redis']]);
+    assert_same([false, null, null], [$plan[0]['scheduler'], $plan[0]['redis'], $plan[0]['redis_proxy']]);
 });
 
 test('env: values are quoted for dotenv and secrets are recognised by name', function () {
@@ -131,7 +139,7 @@ test('db proxy: one local endpoint per cluster, connections cut when a primary g
     assert_true(str_contains($cfg, 'server primary 10.0.0.5:3306 check') && str_contains($cfg, 'on-marked-down shutdown-sessions'));
     assert_true(str_contains($cfg, 'server primary [fd00::7]:3307'));
     assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Provisioning\DbProxy::render([['cluster_id' => 1, 'name' => 'x', 'host' => 'evil.example\n', 'port' => 3306]]));
-    file_put_contents('/tmp/mh-dbproxy-test.cfg', $cfg);
+    file_put_contents('/tmp/mh-dbproxy-test.cfg', \ManageHost\Provisioning\DbProxy::renderGlobal() . $cfg . \ManageHost\Provisioning\DbProxy::renderRedis(['site_id' => 9, 'password' => str_repeat('a', 48), 'servers' => [['host' => '10.0.0.1', 'port' => 20009], ['host' => '10.0.0.2', 'port' => 20009]]]));
     exec('haproxy -c -q -f /tmp/mh-dbproxy-test.cfg 2>&1', $out, $code);
     assert_same(0, $code, implode("\n", $out));
     unlink('/tmp/mh-dbproxy-test.cfg');

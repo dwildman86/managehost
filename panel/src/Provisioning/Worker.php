@@ -228,7 +228,7 @@ final class Worker
                 $this->node()->setSshPassword($site, isset($payload['hash']) && is_string($payload['hash']) ? $payload['hash'] : null);
                 break;
             case 'site.app_services':
-                (new AppServices($this->db, $this->system))->sync($site, ['scheduler' => (bool) ($payload['scheduler'] ?? false), 'redis' => $payload['redis'] ?? null]);
+                (new AppServices($this->db, $this->system))->sync($site, ['scheduler' => (bool) ($payload['scheduler'] ?? false), 'redis' => $payload['redis'] ?? null, 'redis_proxy' => $payload['redis_proxy'] ?? null]);
                 break;
             case 'site.write_env':
                 (new Environments($this->db, $this->queue, $this->system))->write($site, (string) $payload['env']);
