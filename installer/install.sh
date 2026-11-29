@@ -367,6 +367,8 @@ fi
 # ---------------------------------------------------------------- services
 step "Starting background services"
 svc enable --now managehost-worker.service > /dev/null
+[[ -f /etc/systemd/system/managehost-agent.service ]] && svc enable --now managehost-agent.service > /dev/null
+svc enable --now managehost-heartbeat.service > /dev/null
 write_install_env
 ok "managehost-worker running; Cloudflare IP refresh weekly; update check daily"
 if [[ "${BACKUPS_ENABLED}" == "true" ]]; then

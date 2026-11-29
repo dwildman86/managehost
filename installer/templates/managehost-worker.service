@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh worker
+ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh worker --scope={{WORKER_SCOPE}}
 Restart=always
 RestartSec=5
 # Let a running job (e.g. a backup) finish before the worker stops for an update.

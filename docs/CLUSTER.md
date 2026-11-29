@@ -64,7 +64,7 @@ The monitor requests `https://<origin>/` with the site's Host header and expects
 
 **Removing a server** takes it out of rotation first, then removes the site from it 30 seconds later. The first server can't be removed.
 
-**What is and isn't redundant.** The web and worker tier is redundant across servers. The site's databases, Redis and scheduler live on its first server. Point `DB_HOST` and `REDIS_HOST` at that server's private address (Redis is set for you). Database replication or clustering (for example, Percona XtraDB Cluster) is the next step for full data-tier redundancy.
+**Databases.** The web and worker tier is redundant across servers. A site's databases live on its first server; put that server in a **database cluster** (primary + standby with automatic failover) for a redundant data tier. See [DATABASE-HA.md](DATABASE-HA.md). Redis and the scheduler run on the first server.
 
 Token permissions for load balancing: *Account → Load Balancing: Monitors and Pools → Edit* and *Zone → Load Balancers → Edit*.
 

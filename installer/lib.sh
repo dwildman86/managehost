@@ -52,6 +52,8 @@ managed_paths() {
         /etc/fail2ban/filter.d/managehost-wp-login.conf \
         /etc/fail2ban/action.d/managehost-cloudflare.conf \
         /etc/systemd/system/managehost-worker.service \
+        /etc/systemd/system/managehost-agent.service \
+        /etc/systemd/system/managehost-heartbeat.service \
         /etc/systemd/system/managehost-cloudflare-ips.service \
         /etc/systemd/system/managehost-cloudflare-ips.timer \
         /etc/systemd/system/managehost-backup.service \
@@ -131,7 +133,16 @@ apply_system_config() {
 
     # systemd units and logrotate
     local fw=""; [[ "${FIREWALL}" == "yes" ]] && fw="--firewall"
-    render managehost-worker.service /etc/systemd/system/managehost-worker.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+    local role; role="$("/usr/bin/php${PANEL_PHP}" "${INSTALL_DIR}/bin/mh" config-get node.role 2>/dev/null || true)"
+    if [[ "${role:-control}" == "node" ]]; then
+        render managehost-worker.service /etc/systemd/system/managehost-worker.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}" "WORKER_SCOPE=all"
+        rm -f /etc/systemd/system/managehost-agent.service
+    else
+        # Control server: control-plane jobs and this server's own site jobs in separate services.
+        render managehost-worker.service /etc/systemd/system/managehost-worker.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}" "WORKER_SCOPE=control"
+        render managehost-agent.service /etc/systemd/system/managehost-agent.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+    fi
+    render managehost-heartbeat.service /etc/systemd/system/managehost-heartbeat.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-cloudflare-ips.service /etc/systemd/system/managehost-cloudflare-ips.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}" "FIREWALL_FLAG=${fw}"
     render managehost-cloudflare-ips.timer /etc/systemd/system/managehost-cloudflare-ips.timer
     render managehost-backup.service /etc/systemd/system/managehost-backup.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
@@ -165,6 +176,11 @@ reload_services() {
         svc reload-or-restart fail2ban
     fi
     svc enable --now managehost-cloudflare-ips.timer managehost-update-check.timer > /dev/null 2>&1 || true
+    svc enable managehost-heartbeat.service > /dev/null 2>&1 || true
+    svc restart managehost-heartbeat.service > /dev/null 2>&1 || true
+    if [[ -f /etc/systemd/system/managehost-agent.service ]]; then
+        svc enable managehost-agent.service > /dev/null 2>&1 || true
+    fi
     # Queue workers and per-site Redis instances run under Supervisor; the distribution's
     # shared Redis on 6379 is not used (every site gets its own, password-protected).
     if command -v supervisord > /dev/null; then

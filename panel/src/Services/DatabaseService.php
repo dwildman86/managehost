@@ -51,8 +51,12 @@ final class DatabaseService
 
         $password = random_password(28);
         $placements = new Placements($this->db);
-        $serverId = $siteId !== null ? $placements->primaryServerId($siteId) : $placements->defaultServerFor((int) $owner['id']);
-        $id = $this->db->transaction(function (Database $db) use ($owner, $siteId, $name, $password, $actorId, $serverId): int {
+        // Databases live on the site's first server – or, when that server is in a database cluster, on the cluster's primary.
+        $serverId = $siteId !== null
+            ? \ManageHost\Provisioning\DbClusters::databaseServerFor($this->db, $siteId, $placements->primaryServerId($siteId))
+            : $placements->defaultServerFor((int) $owner['id']);
+        $clustered = \ManageHost\Provisioning\DbClusters::isClustered($this->db, $serverId);
+        $id = $this->db->transaction(function (Database $db) use ($owner, $siteId, $name, $password, $actorId, $serverId, $clustered): int {
             $id = $db->insert('databases', [
                 'user_id' => $owner['id'],
                 'site_id' => $siteId,
@@ -62,7 +66,9 @@ final class DatabaseService
                 'status' => 'pending',
                 'created_at' => gmdate('Y-m-d H:i:s'),
             ]);
-            $this->jobs->dispatch('database.create', ['database_id' => $id, 'password' => $password], $actorId, $siteId, $id, $serverId);
+            $create = ['type' => 'database.create', 'payload' => ['database_id' => $id, 'password' => $password], 'site_id' => $siteId, 'database_id' => $id, 'server_id' => $serverId];
+            // Clustered: once created (and replicated), publish the endpoint and open access from the site's servers.
+            $this->jobs->fanOut([$create], $clustered ? [['type' => 'db.cluster_sync', 'payload' => [], 'site_id' => $siteId]] : [], $actorId);
             return $id;
         });
         return [$id, $name, $name, $password];

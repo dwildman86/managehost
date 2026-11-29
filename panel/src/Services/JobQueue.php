@@ -25,7 +25,7 @@ final class JobQueue
     }
 
     /** @param array<string, mixed> $payload */
-    public function dispatch(string $type, array $payload, ?int $createdBy, ?int $siteId = null, ?int $databaseId = null, ?int $serverId = null, ?int $barrierId = null, int $delaySeconds = 0): int
+    public function dispatch(string $type, array $payload, ?int $createdBy, ?int $siteId = null, ?int $databaseId = null, ?int $serverId = null, ?int $barrierId = null, int $delaySeconds = 0, int $priority = 0): int
     {
         return $this->db->insert('jobs', [
             'type' => $type,
@@ -37,6 +37,7 @@ final class JobQueue
             'server_id' => $serverId,
             'barrier_id' => $barrierId,
             'run_after' => $delaySeconds > 0 ? gmdate('Y-m-d H:i:s', time() + $delaySeconds) : null,
+            'priority' => $priority,
             'created_at' => gmdate('Y-m-d H:i:s'),
         ]);
     }
@@ -83,6 +84,7 @@ final class JobQueue
             isset($spec['server_id']) ? (int) $spec['server_id'] : null,
             $barrierId,
             (int) ($spec['delay'] ?? 0),
+            (int) ($spec['priority'] ?? 0),
         );
     }
 
@@ -91,13 +93,13 @@ final class JobQueue
      * worker also takes control-plane jobs (server_id NULL).
      * @return array<string, mixed>|null
      */
-    public function claim(int $serverId = 1, bool $control = true): ?array
+    public function claim(int $serverId = 1, bool $control = true, bool $local = true): ?array
     {
-        return $this->db->transaction(function (Database $db) use ($serverId, $control): ?array {
+        return $this->db->transaction(function (Database $db) use ($serverId, $control, $local): ?array {
             $job = $db->first(
                 "SELECT * FROM jobs WHERE status = 'queued' AND (run_after IS NULL OR run_after <= UTC_TIMESTAMP())
-                   AND (server_id = ? OR (? AND server_id IS NULL)) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
-                [$serverId, $control ? 1 : 0],
+                   AND ((? AND server_id = ?) OR (? AND server_id IS NULL)) ORDER BY priority DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED",
+                [$local ? 1 : 0, $serverId, $control ? 1 : 0],
             );
             if ($job === null) {
                 return null;

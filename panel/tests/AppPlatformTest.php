@@ -93,3 +93,46 @@ test('patching: apt upgradable output is parsed and security updates recognised'
     assert_same(['openssl', 'nginx', 'linux-image-6.8.0-45-generic'], array_column($list, 'name'));
     assert_same([true, false, true], array_column($list, 'security'));
 });
+
+test('db clusters: failover only when the primary is gone, a standby is caught up, and not twice in ten minutes', function () {
+    $now = 1_800_000_000;
+    $t = static fn (int $ago) => gmdate('Y-m-d H:i:s', $now - $ago);
+    $c = ['status' => 'healthy', 'primary_server_id' => 1, 'auto_failover' => 1, 'failover_after_seconds' => 90, 'max_lag_seconds' => 30, 'last_failover_at' => null, 'status_message' => null];
+    $primary = ['id' => 1, 'name' => 'db1', 'db_role' => 'primary', 'last_seen_at' => $t(5), 'db_healthy' => 1, 'db_unhealthy_since' => null];
+    $standby = ['id' => 2, 'name' => 'db2', 'db_role' => 'replica', 'last_seen_at' => $t(5), 'db_healthy' => 1, 'db_replica_io' => 'Yes', 'db_replica_sql' => 'Yes', 'db_lag_seconds' => 0, 'db_last_error' => null];
+    $d = \ManageHost\Provisioning\DbClusters::decide(...);
+    assert_same(['action' => 'status', 'status' => 'healthy', 'reason' => null], $d($c, [$primary, $standby], $now));
+    assert_same('degraded', $d($c, [$primary, ['db_replica_io' => 'Connecting'] + $standby], $now)['status']);
+    assert_same('degraded', $d($c, [$primary, ['db_lag_seconds' => 120] + $standby], $now)['status']);
+    assert_same('degraded', $d($c, [$primary], $now)['status'], 'no standby');
+
+    $gone = ['last_seen_at' => $t(60)] + $primary;
+    assert_same('status', $d($c, [$gone, $standby], $now)['action'], 'not before the delay');
+    $gone = ['last_seen_at' => $t(120)] + $primary;
+    assert_same('failover', $d($c, [$gone, $standby], $now)['action']);
+    $dbDown = ['db_unhealthy_since' => $t(100)] + $primary;
+    assert_same('failover', $d($c, [$dbDown, $standby], $now)['action'], 'MySQL down on a live server counts too');
+    assert_same('status', $d($c, [$gone, ['db_lag_seconds' => 45] + $standby], $now)['action'], 'standby too far behind');
+    assert_same('status', $d($c, [$gone, ['last_seen_at' => $t(90)] + $standby], $now)['action'], 'standby not reporting');
+    assert_same('status', $d(['auto_failover' => 0] + $c, [$gone, $standby], $now)['action'], 'manual mode');
+    assert_same('status', $d(['last_failover_at' => $t(300)] + $c, [$gone, $standby], $now)['action'], 'no flapping');
+    assert_same('none', $d(['status' => 'switching'] + $c, [$gone, $standby], $now)['action']);
+
+    $back = ['db_role' => 'failed'] + $standby;
+    assert_same(['action' => 'rejoin', 'server_id' => 2], $d($c, [$primary, $back], $now));
+});
+
+test('db proxy: one local endpoint per cluster, connections cut when a primary goes down', function () {
+    $cfg = \ManageHost\Provisioning\DbProxy::render([
+        ['cluster_id' => 4, 'name' => 'Acme DB', 'host' => '10.0.0.5', 'port' => 3306],
+        ['cluster_id' => 7, 'name' => 'v6', 'host' => 'fd00::7', 'port' => 3307],
+    ]);
+    assert_true(str_contains($cfg, "listen mh-db-4\n    bind 127.0.0.1:13304"));
+    assert_true(str_contains($cfg, 'server primary 10.0.0.5:3306 check') && str_contains($cfg, 'on-marked-down shutdown-sessions'));
+    assert_true(str_contains($cfg, 'server primary [fd00::7]:3307'));
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Provisioning\DbProxy::render([['cluster_id' => 1, 'name' => 'x', 'host' => 'evil.example\n', 'port' => 3306]]));
+    file_put_contents('/tmp/mh-dbproxy-test.cfg', $cfg);
+    exec('haproxy -c -q -f /tmp/mh-dbproxy-test.cfg 2>&1', $out, $code);
+    assert_same(0, $code, implode("\n", $out));
+    unlink('/tmp/mh-dbproxy-test.cfg');
+});
