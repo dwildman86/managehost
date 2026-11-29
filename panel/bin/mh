@@ -23,6 +23,9 @@ declare(strict_types=1);
  *   mh version | mh config-get <key>   Version / read one config value
  *   mh reset-2fa <email>               Lockout recovery: remove a user's authenticator app and passkeys
  *   mh vault --ensure                  Create the control vault and node keys (root)
+ *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
+ *                                      Network file storage (NFS, e.g. Krystal File Storage) for shared paths (root)
+ *   mh sites fix-uids                  Give this server's site users their fixed IDs (100000 + site id) (root)
  *   mh node list | add --name= --ipv4= [--ipv6=] [--private-ip=] [--db-host=] [--customer=<email>]
  *           | join <bundle> [--force] | approve <id> --key= | retire <id> | refresh-access
  *                                      Servers in the cluster (dedicated / high-availability nodes)
@@ -139,6 +142,81 @@ try {
                     out("warning: could not refresh node database access ({$e->getMessage()}); run: mh node refresh-access");
                 }
             }
+            break;
+
+        case 'storage':
+            requireRoot();
+            $sub = $args[0] ?? 'check';
+            $path = rtrim((string) ($opts['path'] ?? '/mnt/managehost-files'), '/');
+            if (!preg_match('#^/[A-Za-z0-9._/-]{1,200}$#', $path) || str_contains($path, '..')) {
+                fail('invalid --path');
+            }
+            if ($sub === 'mount') {
+                $source = (string) ($opts['source'] ?? '');
+                if (!preg_match('#^[A-Za-z0-9.\[\]:-]+:/[A-Za-z0-9._/-]*$#', $source)) {
+                    fail('--source must look like 10.0.0.5:/export/files');
+                }
+                $options = (string) ($opts['options'] ?? 'rw,hard,noatime,_netdev,nofail,timeo=600,retrans=2');
+                if (!preg_match('/^[A-Za-z0-9=,._-]+$/', $options)) {
+                    fail('invalid --options');
+                }
+                if (!is_executable('/sbin/mount.nfs') && !is_executable('/usr/sbin/mount.nfs')) {
+                    exec('DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nfs-common 2>&1', $o, $code);
+                    $code === 0 || fail('could not install nfs-common');
+                }
+                if (!is_dir($path)) {
+                    mkdir($path, 0755, true);
+                }
+                $fstab = (string) file_get_contents('/etc/fstab');
+                $line = "{$source} {$path} nfs {$options} 0 0";
+                if (!preg_match('#^\S+\s+' . preg_quote($path, '#') . '\s#m', $fstab)) {
+                    file_put_contents('/etc/fstab', rtrim($fstab, "\n") . "\n# ManageHost network storage\n{$line}\n");
+                    out("added to /etc/fstab: {$line}");
+                }
+                exec('mountpoint -q ' . escapeshellarg($path) . ' || mount ' . escapeshellarg($path) . ' 2>&1', $o, $code);
+                $code === 0 || fail('mount failed: ' . implode(' ', $o));
+                out("mounted {$source} at {$path}");
+            }
+            // check (also after mount)
+            exec('timeout 10 stat -f -c %T ' . escapeshellarg($path) . ' 2>&1', $fs, $code);
+            $code === 0 || fail("{$path} is not answering");
+            out("file system: " . trim(implode('', $fs)) . (\ManageHost\Provisioning\Releases::isMountPoint($path) ? ' (mounted)' : ' (NOT a mount point)'));
+            $probe = "{$path}/.mh-root-" . bin2hex(random_bytes(3));
+            if (@touch($probe)) {
+                $owner = posix_getpwuid((int) fileowner($probe))['name'] ?? '?';
+                @unlink($probe);
+                out($owner === 'root' ? 'root can write as root (no root_squash)' : "root is squashed to {$owner} (root_squash): fine, sites write as themselves");
+            } else {
+                out('root cannot write here (root_squash): fine, sites write as themselves');
+            }
+            $mode = fileperms($path) & 07777;
+            $dir = "{$path}/.mh-check-" . bin2hex(random_bytes(3));
+            exec('runuser -u nobody -- mkdir ' . escapeshellarg($dir) . ' 2>&1 && runuser -u nobody -- rmdir ' . escapeshellarg($dir), $o2, $code);
+            if ($code === 0) {
+                out(sprintf('site users can create their folders here (mode %04o) – ready', $mode));
+                out("Now set \"{$path}\" as the network storage mount point on this server's page in the panel.");
+            } else {
+                fail(sprintf('site users cannot create folders in %s (mode %04o). Ask the storage provider to set the export root to mode 1777 (or 1733), or create it that way from a client without root_squash.', $path, $mode));
+            }
+            break;
+
+        case 'sites':
+            requireRoot();
+            requireConfig();
+            if (($args[0] ?? '') !== 'fix-uids') {
+                fail('usage: mh sites fix-uids');
+            }
+            $db = Database::connection();
+            $node = new \ManageHost\Provisioning\NodeProvisioner($db, new System());
+            $done = 0;
+            foreach ($db->all('SELECT site_id FROM site_placements WHERE server_id = ?', [Placements::localServerId()]) as $row) {
+                try {
+                    $done += $node->fixUid((int) $row['site_id']) ? 1 : 0;
+                } catch (Throwable $e) {
+                    out("site {$row['site_id']}: {$e->getMessage()}");
+                }
+            }
+            out("{$done} site user(s) renumbered");
             break;
 
         case 'vault':

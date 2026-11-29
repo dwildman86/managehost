@@ -179,6 +179,9 @@ final class Releases
         }
         $rel = 'releases/' . basename($dir);
         $script = "set -e\ncd " . escapeshellarg($home) . "\numask 027\n";
+        if (($site['shared_storage'] ?? 'local') === 'network') {
+            $script .= $this->networkScript($site, array_values(array_filter($paths, static fn ($p) => $p !== '.env')), $rel);
+        }
         foreach ($paths as $path) {
             $p = escapeshellarg($path);
             $fileLike = preg_match('/(^|\/)\.[^\/]+$|\.[a-z0-9]{1,8}$/i', $path) === 1;
@@ -196,6 +199,63 @@ final class Releases
             throw new ProvisioningException('Linking shared paths failed: ' . trim($out));
         }
         $this->system->log('shared: ' . implode(', ', $paths));
+    }
+
+    /**
+     * Network storage: each shared path (except .env) lives on the NFS export
+     * under <mount>/<site user>/, and shared/<path> on this server is a link to
+     * it. Everything runs as the site user: with root_squash the share refuses
+     * root, and the site's fixed user ID is the same on every server.
+     *
+     * Paths under the web root are world-readable (nginx can't rely on group
+     * membership over NFS); everything else is readable by the site only.
+     * Existing local data is copied across once and kept as shared/.local-*.
+     * @param array<string, mixed> $site
+     * @param list<string> $paths
+     */
+    private function networkScript(array $site, array $paths, string $rel): string
+    {
+        $mount = rtrim((string) $this->db->scalar('SELECT shared_storage_path FROM servers WHERE id = ?', [Placements::localServerId()]), '/');
+        if ($mount === '' || !preg_match('#^/[A-Za-z0-9._/-]+$#', $mount) || str_contains($mount, '..')) {
+            throw new ProvisioningException('This server has no network storage configured');
+        }
+        if (!is_dir($mount) || (\ManageHost\Core\Config::get('storage.require_mount', true) && !self::isMountPoint($mount))) {
+            throw new ProvisioningException("Network storage is not mounted at {$mount} on this server");
+        }
+        $user = (string) $site['system_user'];
+        $siteDir = escapeshellarg("{$mount}/{$user}");
+        $docroot = trim((string) $site['docroot'], '/');
+        $stamp = gmdate('YmdHis');
+        $script = "if ! mkdir -p {$siteDir} 2>/dev/null; then echo 'The network storage root is not writable by site users: make it mode 1777 (or 1733) on the file server' >&2; exit 3; fi\n"
+            . "chmod 0711 {$siteDir}\n";
+        foreach ($paths as $path) {
+            $p = escapeshellarg($path);
+            $t = escapeshellarg("{$mount}/{$user}/{$path}");
+            $public = $docroot !== '' && str_starts_with($path . '/', $docroot . '/');
+            $fileLike = preg_match('/(^|\/)\.[^\/]+$|\.[a-z0-9]{1,8}$/i', $path) === 1;
+            $mode = $fileLike ? ($public ? '0644' : '0600') : ($public ? '0755' : '0700');
+            $script .= "( umask " . ($public ? '022' : '077') . "\n"
+                . "if [ ! -e {$t} ] && [ ! -L {$t} ]; then\n"
+                . "  mkdir -p \"\$(dirname {$t})\"\n"
+                . "  if [ -e shared/{$p} ] && [ ! -L shared/{$p} ]; then cp -a shared/{$p} {$t}\n"
+                . "  elif [ -e {$rel}/{$p} ] && [ ! -L {$rel}/{$p} ]; then cp -a {$rel}/{$p} {$t}\n"
+                . ($fileLike ? "  else : > {$t}\n" : "  else mkdir -p {$t}\n")
+                . "  fi\n"
+                . ($fileLike ? "  chmod {$mode} {$t}\n" : '  chmod -R ' . ($public ? 'u+rwX,go+rX,go-w' : 'u+rwX,go-rwx') . " {$t}\n")
+                . "fi )\n"
+                // Keep any local copy as a backup, then point shared/<path> at the network copy.
+                . "if [ -e shared/{$p} ] && [ ! -L shared/{$p} ]; then mv shared/{$p} \"shared/.local-\$(echo {$p} | tr / -)-{$stamp}\"; fi\n"
+                . "mkdir -p \"\$(dirname shared/{$p})\"\nln -sfn {$t} shared/{$p}\n"
+                . "echo on network storage: {$p}\n";
+        }
+        return $script;
+    }
+
+    public static function isMountPoint(string $path): bool
+    {
+        $a = @stat($path);
+        $b = @stat(dirname($path));
+        return $a !== false && $b !== false && ($a['dev'] !== $b['dev'] || $a['ino'] === $b['ino']);
     }
 
     /** @return list<string> */

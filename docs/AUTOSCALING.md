@@ -5,7 +5,7 @@ A busy site can grow onto more PHP servers and shrink back when traffic falls. T
 ## Setting it up
 
 1. **Build a pool.** On each server that may take extra load, open its page and tick **In the autoscaling pool**. These servers are used by every customer's sites, unless a server is dedicated to one customer: then only that customer's sites grow onto it.
-2. **Turn it on per site.** On the site's overview, use the **Autoscaling** card (administrators). The site must use git deployments, since every server it grows onto gets an identical release. Read [STORAGE.md](STORAGE.md) for files written at runtime.
+2. **Turn it on per site.** On the site's overview, use the **Autoscaling** card (administrators). The site must use git deployments, since every server it grows onto gets an identical release. For files written at runtime, put the site's shared paths on network storage (Deployments tab), or use object storage: see [STORAGE.md](STORAGE.md). With network storage, only pool servers that have it mounted are used.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

@@ -57,6 +57,22 @@ final class DeployService
                 $errors[$f] = 'Keep commands under 4,000 characters; put longer logic in a script in the repository.';
             }
         }
+        $storage = ($in['shared_storage'] ?? $site['shared_storage'] ?? 'local') === 'network' ? 'network' : 'local';
+        if ($storage === 'network' && ($site['shared_storage'] ?? 'local') !== 'network') {
+            $missing = $this->db->all(
+                "SELECT s.name FROM site_placements p JOIN servers s ON s.id = p.server_id
+                  WHERE p.site_id = ? AND p.status <> 'removing' AND (s.shared_storage_path IS NULL OR COALESCE(s.shared_storage_ok, 0) = 0)",
+                [$site['id']],
+            );
+            if ($missing) {
+                $errors['shared_storage'] = 'Network storage is not mounted on ' . implode(', ', array_column($missing, 'name')) . '. Mount it and set its path on the server page first.';
+            }
+            if ($repo === '') {
+                $errors['shared_storage'] = 'Network storage holds the shared paths of git deployments: connect a repository first.';
+            }
+        } elseif ($storage === 'local' && ($site['shared_storage'] ?? 'local') === 'network') {
+            $errors['shared_storage'] = 'Moving shared paths back from network storage to local disk is not automatic: copy the data back first, then ask an administrator.';
+        }
         if ($errors) {
             throw new ValidationException($errors);
         }
@@ -69,6 +85,7 @@ final class DeployService
             'release_commands' => trim(str_replace("\r", '', $in['release_commands'] ?? '')) ?: null,
             'shared_paths' => $shared ? implode("\n", $shared) : null,
             'keep_releases' => $keep,
+            'shared_storage' => $storage,
         ];
         if ($repo !== '' && (!$site['deploy_key_public'] || $repo !== $site['deploy_repo'])) {
             $data += $this->newKey($site);
@@ -77,6 +94,12 @@ final class DeployService
             $data['webhook_secret'] = bin2hex(random_bytes(24));
         }
         $this->db->update('sites', $data, 'id = ?', [$site['id']]);
+        if ($storage === 'network' && ($site['shared_storage'] ?? 'local') !== 'network' && $site['current_release']) {
+            // Same user ID on every server first (sites from before 0.9), then redeploy: the build moves the shared paths across.
+            (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.fix_uid', [], null, [
+                ['type' => 'site.redeploy', 'site_id' => (int) $site['id'], 'payload' => ['site_id' => (int) $site['id']]],
+            ]);
+        }
         if ($docroot !== $site['docroot'] && $site['current_release']) {
             (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.vhost', [], null);
         }

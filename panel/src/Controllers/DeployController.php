@@ -41,7 +41,7 @@ final class DeployController extends Controller
     {
         $site = Access::site((int) $request->param('id'));
         $this->service()->configure($site, array_map('strval', array_intersect_key($request->post, array_flip([
-            'deploy_repo', 'deploy_branch', 'docroot', 'build_commands', 'release_commands', 'shared_paths', 'keep_releases',
+            'deploy_repo', 'deploy_branch', 'docroot', 'build_commands', 'release_commands', 'shared_paths', 'keep_releases', 'shared_storage',
         ]))));
         Auth::audit('site.deploy_settings', $site['domain']);
         return $this->redirect("/sites/{$site['id']}/deploy", 'Deployment settings saved.');

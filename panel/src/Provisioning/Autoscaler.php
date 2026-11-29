@@ -184,8 +184,9 @@ final class Autoscaler
             "SELECT s.*, (SELECT COUNT(*) FROM site_placements p WHERE p.server_id = s.id) AS sites
                FROM servers s
               WHERE s.autoscale_pool = 1 AND s.status = 'active' AND s.public_key IS NOT NULL
-                AND (s.user_id IS NULL OR s.user_id = ?) AND s.last_seen_at > UTC_TIMESTAMP() - INTERVAL 2 MINUTE",
-            [$site['user_id']],
+                AND (s.user_id IS NULL OR s.user_id = ?) AND s.last_seen_at > UTC_TIMESTAMP() - INTERVAL 2 MINUTE
+                AND (? = 'local' OR (s.shared_storage_path IS NOT NULL AND s.shared_storage_ok = 1))",
+            [$site['user_id'], $site['shared_storage'] ?? 'local'],
         );
         return self::choose($candidates, $exclude);
     }

@@ -56,13 +56,14 @@ final class BackupManager
         return $this->run('site', $site['domain'], $siteId, $trigger, function (string $stage) use ($site, $databases): array {
             $home = Paths::siteHome($site['system_user']);
             $this->system->run(['tar', '-czf', "{$stage}/files.tar.gz", '-C', $home, 'public']);
+            $hasShared = $this->archiveShared($site, "{$stage}/shared.tar.gz");
             $names = [];
             foreach ($databases as $d) {
                 $this->dump($d['name'], "{$stage}/db-{$d['name']}.sql");
                 $names[] = $d['name'];
             }
             return [
-                'manifest' => ['site_id' => (int) $site['id'], 'domain' => $site['domain'], 'system_user' => $site['system_user'], 'php_version' => $site['php_version'], 'databases' => $names],
+                'manifest' => ['site_id' => (int) $site['id'], 'domain' => $site['domain'], 'system_user' => $site['system_user'], 'php_version' => $site['php_version'], 'databases' => $names, 'shared' => $hasShared],
                 'key' => "sites/{$site['domain']}/" . gmdate('Y'),
             ];
         });
@@ -187,6 +188,9 @@ final class BackupManager
             $this->system->run(['mv', $incoming, "{$home}/public"]);
             $this->system->run(['rm', '-rf', '--one-file-system', $previous]);
             $this->system->log('files restored to public/');
+            if (is_file("{$stage}/bundle/shared.tar.gz")) {
+                $this->restoreShared($site, "{$stage}/bundle/shared.tar.gz");
+            }
 
             // Databases: only ones that still exist and belong to the site's owner.
             foreach ((array) ($manifest['databases'] ?? []) as $name) {
@@ -280,6 +284,43 @@ final class BackupManager
         $this->encryptor->decryptFile($download, "{$stage}/backup.tar");
         unlink($download);
         return "{$stage}/backup.tar";
+    }
+
+    /**
+     * shared/ (uploads, storage…) as the site user, following its links: on
+     * network storage the data lives on the NFS export, which refuses root.
+     * .env is left out (the platform rewrites it).
+     * @param array<string, mixed> $site
+     */
+    private function archiveShared(array $site, string $file): bool
+    {
+        $user = (string) $site['system_user'];
+        $home = Paths::siteHome($user);
+        if (!is_dir("{$home}/shared")) {
+            return false;
+        }
+        $cmd = 'runuser -u ' . escapeshellarg($user) . ' -- tar -czhf - -C ' . escapeshellarg($home)
+            . " --exclude=shared/.env --exclude='shared/.local-*' --exclude=shared/.env.new shared > " . escapeshellarg($file);
+        [$code, $out] = $this->system->run(['bash', '-o', 'pipefail', '-c', $cmd], false);
+        if ($code !== 0) {
+            throw new ProvisioningException('Could not archive shared files: ' . mb_substr(trim($out), 0, 500));
+        }
+        return true;
+    }
+
+    /** @param array<string, mixed> $site */
+    private function restoreShared(array $site, string $file): void
+    {
+        $user = (string) $site['system_user'];
+        $home = Paths::siteHome($user);
+        // Extracted by the site user, through existing links (network storage), never as root.
+        $cmd = 'runuser -u ' . escapeshellarg($user) . ' -- tar -xzf - -C ' . escapeshellarg($home)
+            . ' --keep-directory-symlink --no-same-owner --no-overwrite-dir < ' . escapeshellarg($file);
+        [$code, $out] = $this->system->run(['bash', '-c', $cmd], false);
+        if ($code !== 0) {
+            throw new ProvisioningException('Could not restore shared files: ' . mb_substr(trim($out), 0, 500));
+        }
+        $this->system->log('shared files restored');
     }
 
     private function dump(string $database, string $file): void

@@ -26,7 +26,7 @@ final class Worker
     public const CONTROL_JOBS = [
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
-        'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate',
+        'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
     ];
 
     private bool $stop = false;
@@ -207,7 +207,7 @@ final class Worker
                 $this->node()->installCertificate($site, (string) $payload['certificate']);
                 break;
             case 'site.uninstall':
-                $this->node()->uninstall($site);
+                $this->node()->uninstall($site, (bool) ($payload['purge_storage'] ?? false));
                 break;
             case 'site.php_version':
                 $this->node()->changePhpVersion($site, (string) $payload['to']);
@@ -261,6 +261,18 @@ final class Worker
                     'remove' => $clusters->remove((int) $payload['cluster_id'], $actor),
                     default => throw new ProvisioningException('Unknown cluster action'),
                 };
+                break;
+            case 'site.fix_uid':
+                $this->node()->fixUid($site);
+                break;
+            case 'site.redeploy':
+                $siteRow = $this->db->first('SELECT * FROM sites WHERE id = ?', [$site]) ?? throw new ProvisioningException('Site not found');
+                $commit = $this->db->scalar('SELECT commit_sha FROM deployments WHERE site_id = ? AND release_id = ? AND commit_sha IS NOT NULL ORDER BY id DESC LIMIT 1', [$site, (string) $siteRow['current_release']]);
+                try {
+                    (new \ManageHost\Services\DeployService($this->db, $this->queue))->deploy($siteRow, $actor, 'panel', $commit !== null ? (string) $commit : null);
+                } catch (\ManageHost\Core\ValidationException $e) {
+                    throw new DeferJob(30, 'another deployment is running; trying again shortly');
+                }
                 break;
             case 'autoscale.evaluate':
                 (new Autoscaler($this->db, $this->queue, $this->system, $this->cf()))->run();

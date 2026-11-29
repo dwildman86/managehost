@@ -75,7 +75,8 @@ final class ControlProvisioner
         $this->db->query("UPDATE site_placements SET status = 'removing' WHERE site_id = ?", [$siteId]);
         $children = [];
         foreach ($this->placements->forSite($siteId, true) as $p) {
-            $children[] = ['type' => 'site.uninstall', 'payload' => ['site_id' => $siteId], 'server_id' => (int) $p['server_id'], 'site_id' => $siteId];
+            // Shared network storage is purged once, by the first server; other servers only remove their own copy.
+            $children[] = ['type' => 'site.uninstall', 'payload' => ['site_id' => $siteId, 'purge_storage' => $children === []], 'server_id' => (int) $p['server_id'], 'site_id' => $siteId];
         }
         $this->jobs->fanOut($children, [['type' => 'site.finalize_delete', 'payload' => ['site_id' => $siteId, 'domain' => $site['domain']]]], $actor);
     }

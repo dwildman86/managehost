@@ -67,6 +67,9 @@ final class AutoscaleService
      */
     public static function storageWarnings(array $site): array
     {
+        if (($site['shared_storage'] ?? 'local') === 'network') {
+            return []; // every server sees the same files
+        }
         $paths = array_filter(array_map('trim', preg_split('/[\s,]+/', (string) $site['shared_paths']) ?: []));
         return array_values(array_filter($paths, static fn ($p) => $p !== '.env' && !preg_match('#^(storage/framework|storage/logs|var/cache|var/log|bootstrap/cache)(/|$)#', $p)));
     }
