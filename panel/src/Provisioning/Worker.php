@@ -423,6 +423,11 @@ final class Worker
             fwrite(STDERR, "metrics: {$e->getMessage()}\n");
         }
         try {
+            NetworkBind::maintain($this->db, $this->system, $this->serverId);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "network storage: {$e->getMessage()}\n");
+        }
+        try {
             (new WafEvents($this->db))->collect($this->serverId);
         } catch (\Throwable $e) {
             fwrite(STDERR, "waf events: {$e->getMessage()}\n");

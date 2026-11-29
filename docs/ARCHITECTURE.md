@@ -46,7 +46,7 @@ browser ─▶ panel (validates input, checks ownership) ─▶ INSERT INTO jobs
 ```
 
 - Nginx (`www-data`) can read every site. Site users aren't in `www-data`, so they can't read each other's files.
-- **SFTP:** members of `mh-sftp` are chrooted to their site home by sshd (`ForceCommand internal-sftp -u 0027 -d /public`), with no shell or tunnels. **Shell:** members of `mh-ssh` (an admin enables this per site) get `/bin/bash` as the site user and still can't read other sites. Suspending a site switches its access off.
+- **SFTP:** members of `mh-sftp` are chrooted to their site home by sshd (`ForceCommand internal-sftp -u 0022 -d /public`; uploads are readable by nginx, and the site's `2750`/`0700` folders keep other users out), with no shell or tunnels. **Shell:** members of `mh-ssh` (an admin enables this per site) get `/bin/bash` as the site user and still can't read other sites. Suspending a site switches its access off.
 - **Passwords** for SFTP are generated in the panel and hashed there (SHA-512 crypt). Only the hash travels in the job, and it's scrubbed from the job once applied.
 - Each pool sets `open_basedir` to the site home and turns off `exec`, `shell_exec`, `proc_open` and similar functions.
 - The pool uses `pm = ondemand`, so idle sites use no PHP workers.

@@ -69,6 +69,8 @@ final class Itest
     public static function setUp(): void
     {
         $base = '/srv/mh-test';
+        // Network storage binds from an earlier run: unmount before deleting anything.
+        exec("awk '{print $5}' /proc/self/mountinfo | grep '^/srv/mh-test/' | sort -r | xargs -r -n1 umount -l 2>/dev/null");
         exec('rm -rf ' . escapeshellarg($base));
         self::$php = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
         Config::set([
@@ -443,7 +445,8 @@ test('integration: SFTP chroot, SSH keys, passwords and shell access via a real 
     assert_true(str_contains($out, 'public') && str_contains($out, 'logs'), 'sees only the site home: ' . $out);
     assert_true(str_contains($out, 'No such file or directory') || $code !== 0, 'cannot leave the chroot: ' . $out);
     assert_same("hello from sftp\n", file_get_contents("{$home}/public/hello.txt"));
-    assert_same("{$user}:www-data 640", trim((string) shell_exec("stat -c '%U:%G %a' {$home}/public/hello.txt")), 'uploads stay readable by nginx only');
+    assert_same("{$user}:www-data 644", trim((string) shell_exec("stat -c '%U:%G %a' {$home}/public/hello.txt")), 'uploads readable by nginx');
+    assert_same("{$user}:www-data 2750", trim((string) shell_exec("stat -c '%U:%G %a' {$home}/public")), 'the folder keeps other users out');
     [$code, $out] = $ssh('id');
     assert_true(!str_contains($out, 'uid='), 'no shell in SFTP mode: ' . $out);
 
@@ -1697,8 +1700,9 @@ test('integration: shared paths move to network storage, written only by the sit
     assert_same('active', $dep['status'], (string) $dep['error'] . ' ' . (string) $db->scalar('SELECT log FROM deployment_nodes WHERE deployment_id = ?', [$dep['id']]));
 
     $siteDir = "{$nfs}/{$user}";
-    assert_same("{$siteDir}/storage", readlink("{$home}/shared/storage"));
-    assert_same("{$siteDir}/public/uploads", readlink("{$home}/shared/public/uploads"));
+    assert_same('../network/storage', readlink("{$home}/shared/storage"), 'relative, so it resolves inside the SFTP chroot too');
+    assert_same('../../network/public/uploads', readlink("{$home}/shared/public/uploads"));
+    assert_true((new \ManageHost\Provisioning\NetworkBind(new TestSystem()))->bound($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), $nfs), 'the site\'s storage folder is mounted at network/');
     assert_same('keep me', file_get_contents("{$home}/current/storage/user-upload.txt"), 'existing data copied across and reachable from the release');
     assert_same('PNG', file_get_contents("{$home}/current/public/uploads/logo.png"));
     assert_true((bool) glob("{$home}/shared/.local-storage-*"), 'local copy kept as a backup');
@@ -1990,4 +1994,87 @@ test('integration: a Katapult pool server is built, enrols itself with a single-
         $db->query("DELETE FROM jobs WHERE type IN ('cloud.provision','cloud.destroy')");
         Config::set($control);
     }
+});
+
+test('integration: files uploaded over SFTP into network shared paths land on the storage, and the mount heals itself', function () {
+    if (!is_executable('/usr/sbin/sshd') || !is_executable('/usr/bin/sftp')) {
+        echo "    (skipped: openssh-server/client not installed)\n";
+        return;
+    }
+    $db = Itest::$db;
+    $nfs = '/srv/mh-test/nfs';
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    assert_same('network', $site['shared_storage']);
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+    $bind = new \ManageHost\Provisioning\NetworkBind(new TestSystem());
+    assert_true($bind->bound($site, $nfs));
+
+    // SFTP access with a key, through the installer's sshd drop-in.
+    $access = new \ManageHost\Services\AccessService($db, Itest::$queue);
+    $tmp = sys_get_temp_dir() . '/mh-sftp-nfs';
+    exec('rm -rf ' . escapeshellarg($tmp));
+    mkdir($tmp, 0700);
+    exec("ssh-keygen -q -t ed25519 -N '' -f {$tmp}/id 2>&1");
+    file_put_contents("{$tmp}/badge.png", "PNG from sftp\n");
+    $access->addKey($site, 'laptop', (string) file_get_contents("{$tmp}/id.pub"), (int) Itest::$admin['id']);
+    Itest::work();
+    $access->setMode($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), 'sftp', true, (int) Itest::$admin['id']);
+    assert_same('done', Itest::work()['status']);
+    copy(dirname(MH_ROOT) . '/installer/templates/sshd-managehost.conf', '/etc/ssh/sshd_config.d/10-managehost.conf');
+    exec('pkill -f "sshd -p 2223" 2>/dev/null; mkdir -p /run/sshd');
+    exec('/usr/sbin/sshd -p 2223 -o ListenAddress=127.0.0.1 2>&1', $o, $code);
+    assert_same(0, $code, implode("\n", $o));
+    usleep(300000);
+    $sftp = function (string $batch) use ($tmp, $user): array {
+        file_put_contents("{$tmp}/batch", $batch);
+        exec("cd {$tmp} && sftp -i {$tmp}/id -b {$tmp}/batch -P 2223 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR {$user}@127.0.0.1 2>&1", $out, $c);
+        return [$c, implode("\n", $out)];
+    };
+    try {
+        [$code, $out] = $sftp("put badge.png /shared/public/uploads/badge.png\nls /shared/public/uploads\nmkdir /shared/storage/imports\nput badge.png /shared/storage/imports/a.png\n");
+        assert_same(0, $code, $out);
+        assert_true(str_contains($out, 'logo.png'), 'existing uploads visible over SFTP: ' . $out);
+        $onShare = "{$nfs}/{$user}/public/uploads/badge.png";
+        assert_same("PNG from sftp\n", @file_get_contents($onShare), 'written straight onto the storage');
+        assert_same([100000 + (int) $site['id'], '0644'], [fileowner($onShare), substr(sprintf('%o', fileperms($onShare)), -4)], 'owned by the site user, readable by nginx');
+        assert_same("PNG from sftp\n", file_get_contents("{$home}/current/public/uploads/badge.png"), 'the app sees it at once');
+        assert_same('0700', substr(sprintf('%o', fileperms("{$nfs}/{$user}/storage")), -4), 'private paths stay private');
+        assert_true(is_file("{$nfs}/{$user}/storage/imports/a.png"));
+    } finally {
+        exec('pkill -f "sshd -p 2223" 2>/dev/null');
+    }
+
+    // Something else mounted at network/ is not accepted, and is replaced.
+    $point = "{$home}/network";
+    exec("umount {$point} && mkdir -p /srv/mh-test/decoy && mount --bind /srv/mh-test/decoy {$point}");
+    assert_true(!$bind->bound($site, $nfs), 'a different folder is not the site\'s storage');
+    $bind->ensure($site, $nfs);
+    assert_true($bind->bound($site, $nfs));
+
+    // A link swapped in for the site's folder is refused.
+    exec("umount {$point}");
+    rename("{$nfs}/{$user}", "{$nfs}/{$user}.real");
+    symlink('/etc', "{$nfs}/{$user}");
+    try {
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $bind->ensure($site, $nfs));
+        assert_true(!\ManageHost\Provisioning\NetworkBind::isMounted($point), 'nothing mounted');
+        assert_same([], array_diff(scandir($point), ['.', '..']), 'network/ stays an empty root-owned folder, so nothing is written to local disk');
+        assert_same('root', posix_getpwuid(fileowner($point))['name']);
+    } finally {
+        unlink("{$nfs}/{$user}");
+        rename("{$nfs}/{$user}.real", "{$nfs}/{$user}");
+    }
+
+    // The agent re-mounts it, and turns links from before this change into relative ones.
+    exec("runuser -u {$user} -- ln -sfn {$nfs}/{$user}/storage {$home}/shared/storage");
+    assert_same(1, \ManageHost\Provisioning\NetworkBind::maintain($db, new TestSystem(), 1));
+    assert_true($bind->bound($site, $nfs));
+    assert_same('../network/storage', readlink("{$home}/shared/storage"));
+    assert_same(0, \ManageHost\Provisioning\NetworkBind::maintain($db, new TestSystem(), 1), 'nothing to do the second time');
+
+    // Removing the site unmounts first; an archive of its home never includes the storage.
+    $bind->release($user);
+    assert_true(!\ManageHost\Provisioning\NetworkBind::isMounted($point));
+    \ManageHost\Provisioning\NetworkBind::maintain($db, new TestSystem(), 1);
 });
