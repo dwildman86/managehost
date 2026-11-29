@@ -31,6 +31,8 @@ final class Autoscaler
 {
     public const OUT_WINDOW = 3;   // minutes
     public const IN_WINDOW = 15;   // minutes
+    /** With a warm standby ready, scaling out is cheap and quickly undone, so it reacts to the last minute alone. */
+    public const WARM_OUT_WINDOW = 1;
 
     public function __construct(
         private readonly Database $db,
@@ -45,10 +47,23 @@ final class Autoscaler
         $now ??= time();
         foreach ($this->db->all("SELECT * FROM sites WHERE autoscale_enabled = 1 AND status = 'active'") as $site) {
             try {
-                $this->evaluateSite($site, $now);
+                if ($this->evaluateSite($site, $now) === null) {
+                    $this->ensureWarm($this->db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]) ?? $site);
+                }
             } catch (\Throwable $e) {
                 $this->status((int) $site['id'], 'Error: ' . $e->getMessage());
                 fwrite(STDERR, "autoscale {$site['domain']}: {$e->getMessage()}\n");
+            }
+        }
+        // A standby nobody wants any more (autoscaling or the standby switched off) is removed.
+        foreach ($this->db->all(
+            "SELECT p.site_id, p.server_id FROM site_placements p JOIN sites s ON s.id = p.site_id
+              WHERE p.rotation_hold IN ('warm','warming') AND p.status = 'active' AND (s.autoscale_enabled = 0 OR s.autoscale_warm = 0)",
+        ) as $p) {
+            try {
+                (new Clusters($this->db, $this->jobs, $this->system, $this->cf))->removePlacement((int) $p['site_id'], (int) $p['server_id'], null);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "autoscale: removing a warm standby: {$e->getMessage()}\n");
             }
         }
     }
@@ -57,7 +72,11 @@ final class Autoscaler
     public function evaluateSite(array $site, int $now): ?string
     {
         $siteId = (int) $site['id'];
-        $placements = (new Placements($this->db))->forSite($siteId, true);
+        $all = (new Placements($this->db))->forSite($siteId, true);
+        // A standby being prepared in the background doesn't hold up decisions about the servers serving.
+        $warmHolds = ['warm', 'warming'];
+        $placements = array_values(array_filter($all, static fn ($p) => !in_array($p['rotation_hold'], $warmHolds, true)));
+        $warm = self::readyWarm($all, $site);
         if (array_filter($placements, static fn ($p) => $p['status'] !== 'active' || $p['rotation_hold'] === 'joining')) {
             return $this->status($siteId, 'A server is being added or removed');
         }
@@ -72,11 +91,27 @@ final class Autoscaler
         }
 
         $servers = count($placements);
-        $out = $this->load($siteId, $now, self::OUT_WINDOW);
-        $in = $this->load($siteId, $now, self::IN_WINDOW);
-        $decision = self::decide($site, $servers, (int) count(array_filter($placements, static fn ($p) => (int) $p['autoscaled'] === 1)), $out, $in, $now);
-        $this->status($siteId, $decision['reason']);
+        $serving = array_map('intval', array_column($placements, 'server_id'));
+        $window = $warm !== null ? self::WARM_OUT_WINDOW : self::OUT_WINDOW;
+        $out = $this->load($siteId, $now, $window, $serving);
+        $in = $this->load($siteId, $now, self::IN_WINDOW, $serving);
+        $decision = self::decide($site, $servers, (int) count(array_filter($placements, static fn ($p) => (int) $p['autoscaled'] === 1)), $out, $in, $now, $window);
+        $this->status($siteId, $decision['reason'] . ($warm !== null && $decision['action'] === 'none' ? ' · warm standby ready on ' . $warm['server_name'] : ''));
 
+        if ($decision['action'] === 'out' && $warm !== null) {
+            // Already installed and on the live release: it only has to start taking traffic.
+            $this->db->update('site_placements', ['in_rotation' => 1, 'rotation_hold' => null, 'autoscaled' => 1], 'site_id = ? AND server_id = ?', [$siteId, $warm['server_id']]);
+            $this->db->update('sites', ['autoscaled_at' => gmdate('Y-m-d H:i:s', $now)], 'id = ?', [$siteId]);
+            try {
+                (new Clusters($this->db, $this->jobs, $this->system, $this->cf))->syncRotation($siteId);
+            } catch (\Throwable $e) {
+                $this->jobs->dispatch('site.dns_sync', ['site_id' => $siteId], null, $siteId); // retried as a job
+                fwrite(STDERR, "autoscale: rotation for {$site['domain']}: {$e->getMessage()}\n");
+            }
+            $this->event($siteId, 'scale_out', (int) $warm['server_id'], $servers + 1, $decision['reason'] . ' – warm standby put in rotation');
+            $this->status($siteId, "Scaled out in seconds: the warm standby on {$warm['server_name']} is taking traffic. A new standby is prepared next.");
+            return 'out';
+        }
         if ($decision['action'] === 'out') {
             $target = $this->pickServer($site, array_map('intval', array_column($placements, 'server_id')));
             if ($target === null) {
@@ -100,9 +135,22 @@ final class Autoscaler
             return 'out';
         }
         if ($decision['action'] === 'in') {
-            $victim = $this->db->first("SELECT server_id FROM site_placements WHERE site_id = ? AND autoscaled = 1 AND status = 'active' ORDER BY id DESC LIMIT 1", [$siteId]);
+            $victim = $this->db->first("SELECT server_id FROM site_placements WHERE site_id = ? AND autoscaled = 1 AND status = 'active' AND in_rotation = 1 ORDER BY id DESC LIMIT 1", [$siteId]);
             if ($victim === null) {
                 return null;
+            }
+            $hasStandby = (bool) array_filter($all, static fn ($p) => in_array($p['rotation_hold'], ['warm', 'warming'], true) && $p['status'] === 'active');
+            if ((int) ($site['autoscale_warm'] ?? 0) === 1 && !$hasStandby) {
+                // Keep it, out of rotation, as the next warm standby: nothing to reinstall next time.
+                $this->db->update('site_placements', ['in_rotation' => 0, 'rotation_hold' => 'warm', 'autoscaled' => 0], 'site_id = ? AND server_id = ?', [$siteId, $victim['server_id']]);
+                try {
+                    (new Clusters($this->db, $this->jobs, $this->system, $this->cf))->syncRotation($siteId);
+                } catch (\Throwable $e) {
+                    $this->jobs->dispatch('site.dns_sync', ['site_id' => $siteId], null, $siteId);
+                }
+                $this->db->update('sites', ['autoscaled_at' => gmdate('Y-m-d H:i:s', $now)], 'id = ?', [$siteId]);
+                $this->event($siteId, 'scale_in', (int) $victim['server_id'], $servers - 1, $decision['reason'] . ' – kept as the warm standby');
+                return 'in';
             }
             (new Clusters($this->db, $this->jobs, $this->system, $this->cf))->removePlacement($siteId, (int) $victim['server_id'], null);
             $this->db->update('sites', ['autoscaled_at' => gmdate('Y-m-d H:i:s', $now)], 'id = ?', [$siteId]);
@@ -116,14 +164,16 @@ final class Autoscaler
      * Per-server averages over the last $minutes complete minutes.
      * @return array{rpm: float, cpu: float, p95: int, minutes: int}
      */
-    public function load(int $siteId, int $now, int $minutes): array
+    public function load(int $siteId, int $now, int $minutes, ?array $servers = null): array
     {
         $end = gmdate('Y-m-d H:i:00', $now);              // the current minute is still filling up
         $start = gmdate('Y-m-d H:i:00', $now - $minutes * 60);
+        // Only servers taking traffic: a warm standby would pull the averages down.
+        $only = $servers !== null && $servers !== [] ? ' AND server_id IN (' . implode(',', array_map('intval', $servers)) . ')' : '';
         $row = $this->db->first(
             'SELECT COUNT(DISTINCT minute) AS minutes, COUNT(DISTINCT server_id) AS servers,
                     COALESCE(SUM(requests), 0) AS requests, COALESCE(AVG(cpu_pct), 0) AS cpu, COALESCE(MAX(p95_ms), 0) AS p95
-               FROM site_metrics WHERE site_id = ? AND minute >= ? AND minute < ?',
+               FROM site_metrics WHERE site_id = ? AND minute >= ? AND minute < ?' . $only,
             [$siteId, $start, $end],
         );
         $mins = max(1, (int) $row['minutes']);
@@ -138,7 +188,7 @@ final class Autoscaler
      * @param array{rpm: float, cpu: float, p95: int, minutes: int} $in long window
      * @return array{action: string, reason: string}
      */
-    public static function decide(array $site, int $servers, int $autoscaled, array $out, array $in, int $now): array
+    public static function decide(array $site, int $servers, int $autoscaled, array $out, array $in, int $now, int $outWindow = self::OUT_WINDOW): array
     {
         $rpm = max(1, (int) $site['autoscale_rpm']);
         $cpu = max(1, (int) $site['autoscale_cpu']);
@@ -151,7 +201,7 @@ final class Autoscaler
             return ['action' => 'none', 'reason' => "{$summary} – cooling down after the last change"];
         }
         $busy = [];
-        if ($out['minutes'] >= self::OUT_WINDOW - 1) {
+        if ($out['minutes'] >= max(1, $outWindow - 1)) {
             if ($out['rpm'] > $rpm) {
                 $busy[] = 'requests ' . number_format($out['rpm']) . '/min per server > ' . number_format($rpm);
             }
@@ -188,6 +238,58 @@ final class Autoscaler
      * headroom; lowest load first.
      * @param list<int> $exclude
      */
+    /**
+     * The site's warm standby, if it is ready to take traffic: installed, on
+     * the live release, and its server healthy and reporting in.
+     * @param list<array<string, mixed>> $placements
+     * @param array<string, mixed> $site
+     * @return array<string, mixed>|null
+     */
+    public static function readyWarm(array $placements, array $site): ?array
+    {
+        foreach ($placements as $p) {
+            if ($p['rotation_hold'] === 'warm' && $p['status'] === 'active' && (string) $p['release_id'] === (string) $site['current_release']
+                && ($p['server_status'] ?? 'active') === 'active'
+                && (!isset($p['last_seen_at']) || $p['last_seen_at'] === null || strtotime((string) $p['last_seen_at'] . ' UTC') > time() - 120)) {
+                return $p + ['server_name' => $p['server_name'] ?? $p['name'] ?? ('server #' . $p['server_id'])];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Keep one warm standby for a site that asks for it: the site installed
+     * and deployed on one more pool server, out of rotation. Prepared in the
+     * background with the usual add-a-server steps; deploys and variable
+     * changes reach it like any other server.
+     * @param array<string, mixed> $site
+     */
+    public function ensureWarm(array $site): void
+    {
+        if ((int) ($site['autoscale_warm'] ?? 0) !== 1 || !$site['current_release']) {
+            return;
+        }
+        $siteId = (int) $site['id'];
+        $all = (new Placements($this->db))->forSite($siteId, true);
+        if (array_filter($all, static fn ($p) => in_array($p['rotation_hold'], ['warm', 'warming', 'joining'], true) || $p['status'] !== 'active')) {
+            return; // one already, or a change under way
+        }
+        $serving = count($all);
+        if ($serving >= max(1, (int) $site['autoscale_max'])) {
+            return; // at the maximum: a standby could never be used
+        }
+        $target = $this->pickServer($site, array_map('intval', array_column($all, 'server_id')));
+        if ($target === null) {
+            if (\ManageHost\Cloud\CloudNodes::enabled() && \ManageHost\Core\Config::get('katapult.auto_provision', true)) {
+                (new \ManageHost\Cloud\CloudNodes($this->db, $this->jobs, $this->system))->request(null, "Warm standby for {$site['domain']}");
+            }
+            return;
+        }
+        (new Clusters($this->db, $this->jobs, $this->system, $this->cf))->addPlacement($siteId, $target, null, true);
+        $name = (string) $this->db->scalar('SELECT name FROM servers WHERE id = ?', [$target]);
+        $this->event($siteId, 'warm', $target, $serving, "Preparing a warm standby on {$name}");
+    }
+
     public function pickServer(array $site, array $exclude): ?int
     {
         $candidates = $this->db->all(

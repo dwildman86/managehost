@@ -108,7 +108,7 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
       <?php foreach ($sites as $s): ?>
         <li class="list-row"><span class="grow"><a class="link" href="/sites/<?= (int) $s['id'] ?>"><?= e($s['domain']) ?></a>
           <small class="muted"><?= (int) $s['servers'] > 1 ? 'highly available · ' . (int) $s['servers'] . ' servers' : 'this server only' ?><?= $s['release_id'] ? ' · release ' . e($s['release_id']) : '' ?></small></span>
-          <?= (int) $s['in_rotation'] ? status_badge($s['placement_status']) : status_badge('pending', 'Out of rotation' . ($s['rotation_hold'] ? " ({$s['rotation_hold']})" : '')) ?></li>
+          <?= (int) $s['in_rotation'] ? status_badge($s['placement_status']) : status_badge('pending', ['warm' => 'Warm standby', 'warming' => 'Preparing warm standby'][$s['rotation_hold']] ?? ('Out of rotation' . ($s['rotation_hold'] ? " ({$s['rotation_hold']})" : ''))) ?></li>
       <?php endforeach; ?>
     </ul>
   <?php endif; ?>
