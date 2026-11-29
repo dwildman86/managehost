@@ -25,7 +25,39 @@ final class ServerController extends Controller
                    FROM servers s LEFT JOIN users u ON u.id = s.user_id WHERE s.status <> 'retired' ORDER BY s.id",
             ),
             'patching' => $this->db()->first("SELECT r.*, s.name FROM patch_runs r JOIN servers s ON s.id = r.server_id WHERE r.status IN ('queued','draining','running','waiting') ORDER BY r.id DESC LIMIT 1"),
+            'cloud' => [
+                'enabled' => \ManageHost\Cloud\CloudNodes::enabled(),
+                'live' => (int) $this->db()->scalar("SELECT COUNT(*) FROM servers WHERE provider = 'katapult' AND provider_state IN ('creating','building','enrolling','ready')"),
+                'max' => (int) \ManageHost\Core\Config::get('katapult.max_nodes', 4),
+                'memory' => (int) \ManageHost\Core\Config::get('katapult.memory_gb', 4),
+                'recent' => $this->db()->all("SELECT id, name, provider_state, provider_message, provider_created_at FROM servers WHERE provider = 'katapult' AND (provider_state IN ('creating','building','enrolling','failed','destroying') OR provider_created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) ORDER BY id DESC LIMIT 10"),
+            ],
         ]);
+    }
+
+    /** Create a Katapult pool server now (the autoscaler also does this when the pool is full). */
+    public function cloudCreate(Request $request): Response
+    {
+        $why = null;
+        $id = (new \ManageHost\Cloud\CloudNodes($this->db(), $this->jobs(), new \ManageHost\Provisioning\System()))->request(Auth::id(), 'Created by ' . (Auth::user()['name'] ?? 'an administrator'), $why);
+        if ($id === null) {
+            throw new \ManageHost\Core\ValidationException(['cloud' => "No new server: {$why}."]);
+        }
+        Auth::audit('server.cloud_create', "server #{$id}");
+        return $this->redirect('/servers', 'Creating a pool server at Katapult. It sets itself up and joins the pool in about 5–10 minutes.');
+    }
+
+    /** Remove an empty Katapult server. */
+    public function cloudDestroy(Request $request): Response
+    {
+        $s = $this->db()->first("SELECT * FROM servers WHERE id = ? AND provider = 'katapult'", [(int) $request->param('id')]) ?? throw new \ManageHost\Core\HttpException(404);
+        if ((int) $this->db()->scalar('SELECT COUNT(*) FROM site_placements WHERE server_id = ?', [$s['id']]) > 0) {
+            throw new \ManageHost\Core\ValidationException(['cloud' => "{$s['name']} still serves sites. Remove them from it first."]);
+        }
+        $this->db()->update('servers', ['autoscale_pool' => 0, 'provider_message' => 'Removing'], 'id = ?', [$s['id']]);
+        $this->jobs()->dispatch('cloud.destroy', ['server_id' => (int) $s['id']], Auth::id());
+        Auth::audit('server.cloud_destroy', $s['name']);
+        return $this->redirect('/servers', "Removing {$s['name']} at Katapult.");
     }
 
     public function show(Request $request): Response

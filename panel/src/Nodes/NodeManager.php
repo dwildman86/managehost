@@ -87,26 +87,67 @@ final class NodeManager
 
         $schema = (string) Config::get('db.name', 'managehost');
         $password = (new NodeAccess($admin, $schema))->apply($id, $private ?: $spec['ipv4'], null, (bool) Config::get('cluster.db_require_tls', true));
+        return ['server_id' => $id, 'bundle' => $this->bundle($admin, $id, $name, $spec['ipv4'], $ipv6 ?: '', $dbHost, $password)];
+    }
 
+    /**
+     * A server created at a cloud provider: give it database access now that
+     * its addresses are known. The password is derived from the server's
+     * single-use enrolment token, so the join bundle (served to the new
+     * server by the panel) holds no secret: only the holder of the token can
+     * compute it. @return string the join bundle
+     */
+    public function prepareEnrolment(int $serverId, string $ipv4, ?string $ipv6, ?string $private, string $token): string
+    {
+        $admin = $this->admin ?? throw new \RuntimeException('Enrolling a node needs the MySQL administrator connection');
+        $server = $this->db->first("SELECT * FROM servers WHERE id = ? AND role = 'node'", [$serverId]) ?? throw new \InvalidArgumentException("No node #{$serverId}");
+        if (!Validator::ipv4($ipv4) || ($ipv6 !== null && $ipv6 !== '' && !Validator::ipv6($ipv6)) || ($private !== null && $private !== '' && !Validator::ipv4($private))) {
+            throw new \InvalidArgumentException('Invalid server addresses');
+        }
+        $dbHost = (string) Config::get('cluster.db_host', '');
+        if ($dbHost === '') {
+            throw new \InvalidArgumentException('Set cluster.db_host (the address nodes reach the control database on).');
+        }
+        $this->db->update('servers', ['public_ipv4' => $ipv4, 'public_ipv6' => $ipv6 ?: null, 'private_ip' => $private ?: null], 'id = ?', [$serverId]);
+        $schema = (string) Config::get('db.name', 'managehost');
+        $access = new NodeAccess($admin, $schema);
+        $host = $private ?: $ipv4;
+        $access->revoke($serverId); // a retry starts clean
+        $access->apply($serverId, $host, self::enrolPassword($token), (bool) Config::get('cluster.db_require_tls', true));
+        return $this->bundle($admin, $serverId, (string) $server['name'], $ipv4, $ipv6 ?: '', $dbHost, null);
+    }
+
+    /** The node's database password, derived from its enrolment token (both sides compute it). */
+    public static function enrolPassword(string $token): string
+    {
+        return substr(hash_hmac('sha256', 'managehost node database password', $token), 0, 32);
+    }
+
+    private function bundle(PDO $admin, int $id, string $name, string $ipv4, string $ipv6, string $dbHost, ?string $password): string
+    {
+        $schema = (string) Config::get('db.name', 'managehost');
         $bundle = [
             'v' => 1,
             'server_id' => $id,
             'name' => $name,
             'panel_domain' => (string) Config::get('app.panel_domain', ''),
-            'ipv4' => $spec['ipv4'],
-            'ipv6' => $ipv6 ?: '',
+            'ipv4' => $ipv4,
+            'ipv6' => $ipv6,
             'db' => [
                 'host' => $dbHost,
                 'port' => (int) Config::get('cluster.db_port', 3306),
                 'name' => NodeAccess::schemaFor($schema, $id),
                 'user' => NodeAccess::userFor($id),
                 'password' => $password,
+                'password_from_token' => $password === null,
                 'ca' => $this->mysqlCa($admin),
             ],
             // Site backups run on the server holding the site, so nodes need the backup target (never Cloudflare).
-            'backups' => (bool) Config::get('backups.enabled', false) ? Config::get('backups') : null,
+            // An enrolment bundle is served over the web, so it never carries the backup credentials:
+            // the control worker sends them sealed to the node's key once it has approved it.
+            'backups' => $password !== null && (bool) Config::get('backups.enabled', false) ? Config::get('backups') : null,
         ];
-        return ['server_id' => $id, 'bundle' => base64_encode(json_encode($bundle, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES))];
+        return base64_encode(json_encode($bundle, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
     }
 
     /** Record the public key a node printed when it joined, and bring it into service. */
@@ -151,11 +192,17 @@ final class NodeManager
      * @return array{config: string, server_id: int}
      */
     /** @param list<string> $phpVersions */
-    public static function configFromBundle(string $bundleB64, string $caPath, string $nodeKeyPath, array $phpVersions = []): array
+    public static function configFromBundle(string $bundleB64, string $caPath, string $nodeKeyPath, array $phpVersions = [], ?string $enrolToken = null): array
     {
         $bundle = json_decode((string) base64_decode(trim($bundleB64), true), true);
         if (!is_array($bundle) || ($bundle['v'] ?? null) !== 1 || !isset($bundle['server_id'], $bundle['db']['host'])) {
             throw new \InvalidArgumentException('That join bundle is not valid.');
+        }
+        if (!empty($bundle['db']['password_from_token'])) {
+            if ($enrolToken === null || $enrolToken === '') {
+                throw new \InvalidArgumentException('This join bundle needs the server\'s enrolment token (MH_ENROL_TOKEN).');
+            }
+            $bundle['db']['password'] = self::enrolPassword($enrolToken);
         }
         $config = [
             'app' => ['name' => 'ManageHost', 'panel_domain' => (string) $bundle['panel_domain'], 'timezone' => 'UTC', 'debug' => false],

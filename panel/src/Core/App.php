@@ -87,6 +87,11 @@ final class App
         $r->post('/sites/{id}/protection', [Controllers\AppController::class, 'protection'], $admin);
         // Push webhooks from GitHub/GitLab: authenticated by HMAC signature, not by session.
         $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
+        // A new cloud server setting itself up: authenticated by its single-use token and address.
+        $open = ['auth' => false, 'csrf' => false, 'session' => false];
+        $r->get('/enrol/{server}/{token}/package', [Controllers\EnrolController::class, 'package'], $open);
+        $r->get('/enrol/{server}/{token}/bundle', [Controllers\EnrolController::class, 'bundle'], $open);
+        $r->post('/enrol/{server}/{token}/key', [Controllers\EnrolController::class, 'key'], $open);
 
         $r->get('/jobs', [Controllers\JobController::class, 'index']);
         $r->get('/jobs/{id}', [Controllers\JobController::class, 'show']);
@@ -115,6 +120,8 @@ final class App
         $r->post('/db-clusters/{id}/action', [Controllers\DbClusterController::class, 'action'], $admin);
         $r->post('/db-clusters/{id}/settings', [Controllers\DbClusterController::class, 'settings'], $admin);
         $r->get('/servers/new', [Controllers\ServerController::class, 'create'], $admin);
+        $r->post('/servers/cloud', [Controllers\ServerController::class, 'cloudCreate'], $admin);
+        $r->post('/servers/{id}/cloud-destroy', [Controllers\ServerController::class, 'cloudDestroy'], $admin);
         $r->post('/servers/patch-all', [Controllers\ServerController::class, 'patchAll'], $admin);
         $r->get('/servers/{id}', [Controllers\ServerController::class, 'show'], $admin);
         $r->post('/servers/{id}/settings', [Controllers\ServerController::class, 'settings'], $admin);

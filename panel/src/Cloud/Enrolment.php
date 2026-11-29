@@ -1,0 +1,79 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Cloud;
+
+use ManageHost\Core\Database;
+use ManageHost\Core\HttpException;
+use ManageHost\Nodes\NodeManager;
+
+/**
+ * The panel side of a cloud server enrolling itself (no session, no CSRF).
+ * Every request needs the server's single-use token, and once the server's
+ * address is known it must come from that address. The token is spent when
+ * the server registers its key. Nothing served here is secret on its own:
+ * the database password in the join bundle is derived from the token.
+ */
+final class Enrolment
+{
+    public function __construct(private readonly Database $db)
+    {
+    }
+
+    /** @return array<string, mixed> the server, once the token and address check out */
+    public function verify(int $serverId, string $token, string $ip, bool $needAddress = true): array
+    {
+        $s = $this->db->first("SELECT * FROM servers WHERE id = ? AND provider = 'katapult'", [$serverId]);
+        if ($s === null || !preg_match('/^[0-9a-f]{48}$/D', $token) || $s['enrol_token_hash'] === null
+            || !hash_equals((string) $s['enrol_token_hash'], hash('sha256', $token))) {
+            throw new HttpException(404, 'Not found');
+        }
+        if ($s['enrol_expires_at'] !== null && strtotime((string) $s['enrol_expires_at'] . ' UTC') < time()) {
+            throw new HttpException(410, 'This enrolment has expired');
+        }
+        if ($s['provider_state'] !== 'enrolling') {
+            throw new HttpException(425, 'Not ready yet: try again shortly'); // still building at Katapult
+        }
+        if ($needAddress && !in_array($ip, array_filter([$s['public_ipv4'], $s['public_ipv6'], $s['private_ip']]), true)) {
+            throw new HttpException(403, 'Enrolment must come from the new server itself');
+        }
+        return $s;
+    }
+
+    public function package(int $serverId, string $token, string $ip): string
+    {
+        $this->verify($serverId, $token, $ip);
+        return $this->file("{$serverId}.tar.gz");
+    }
+
+    public function bundle(int $serverId, string $token, string $ip): string
+    {
+        $this->verify($serverId, $token, $ip);
+        return trim($this->file("{$serverId}.bundle"));
+    }
+
+    /** The server registers its public key: approve it and spend the token. */
+    public function register(int $serverId, string $token, string $ip, string $publicKey): void
+    {
+        $this->verify($serverId, $token, $ip);
+        try {
+            (new NodeManager($this->db))->approve($serverId, trim($publicKey));
+        } catch (\InvalidArgumentException $e) {
+            throw new HttpException(422, $e->getMessage());
+        }
+        $this->db->update('servers', [
+            'enrol_token_hash' => null,
+            'provider_message' => 'Enrolled; waiting for its first heartbeat',
+        ], 'id = ?', [$serverId]);
+    }
+
+    private function file(string $name): string
+    {
+        $path = CloudNodes::enrolDir() . '/' . $name;
+        $data = is_file($path) ? file_get_contents($path) : false;
+        if ($data === false) {
+            throw new HttpException(425, 'Not ready yet: try again shortly');
+        }
+        return $data;
+    }
+}

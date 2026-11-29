@@ -1,4 +1,4 @@
-<?php /** @var array $servers @var ?array $patching @var array $user */ ?>
+<?php /** @var array $servers @var ?array $patching @var array $cloud @var array $user @var array $errors */ ?>
 <section class="card flush">
   <header class="card-head"><h3><?= icon('server') ?> Servers</h3>
     <div class="danger-row">
@@ -18,8 +18,8 @@
       $disk = (float) $s['disk_total_gb'] > 0 ? round((float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100) : null; ?>
       <tr data-href="/servers/<?= (int) $s['id'] ?>">
         <td><a class="link" href="/servers/<?= (int) $s['id'] ?>"><strong><?= e($s['name']) ?></strong></a>
-          <small class="muted"><?= $s['role'] === 'control' ? 'control plane' : ($s['customer'] ? 'dedicated · ' . e($s['customer']) : 'shared node') ?></small></td>
-        <td><?= status_badge($s['status'] === 'offline' ? 'failed' : ($s['status'] === 'pending' ? 'pending' : 'active'), ucfirst($s['status'])) ?><?= !$s['public_key'] && $s['role'] === 'node' ? ' <span class="chip">awaiting approval</span>' : '' ?></td>
+          <small class="muted"><?= $s['role'] === 'control' ? 'control plane' : ($s['customer'] ? 'dedicated · ' . e($s['customer']) : 'shared node') ?><?= $s['provider'] === 'katapult' ? ' · Katapult' : '' ?><?= (int) $s['autoscale_pool'] ? ' · pool' : '' ?></small></td>
+        <td><?= status_badge($s['status'] === 'offline' ? 'failed' : ($s['status'] === 'pending' ? 'pending' : 'active'), ucfirst($s['status'])) ?><?= !$s['public_key'] && $s['role'] === 'node' ? ' <span class="chip">' . ($s['provider'] === 'katapult' ? 'setting itself up' : 'awaiting approval') . '</span>' : '' ?></td>
         <td class="mono small"><?= e($s['private_ip'] ?: ($s['public_ipv4'] ?: '—')) ?></td>
         <td><?= (int) $s['sites'] ?></td>
         <td class="mono small"><?= $s['load1'] !== null ? e($s['load1']) . ' / ' . (int) $s['cpu_count'] : '—' ?></td>
@@ -33,5 +33,38 @@
     <?php endforeach; ?>
     </tbody>
   </table></div>
+</section>
+<section class="card">
+  <header class="card-head"><h3><?= icon('cloud') ?> Cloud servers (Katapult)</h3>
+    <?php if ($cloud['enabled']): ?>
+      <form method="post" action="/servers/cloud" data-confirm="Create a <?= (int) $cloud['memory'] ?> GB pool server at Katapult now? It is billed by Katapult from now until it is removed."><?= csrf_field() ?>
+        <button class="btn btn-sm" <?= $cloud['live'] >= $cloud['max'] ? 'disabled' : '' ?>><?= icon('plus', 15) ?> Create a pool server</button></form>
+    <?php endif; ?>
+  </header>
+  <?= field_error($errors, 'cloud') ?>
+  <?php if (!$cloud['enabled']): ?>
+    <p class="muted">Off. With Katapult set up, autoscaling creates <?= (int) $cloud['memory'] ?> GB pool servers when the pool is full and removes them once they’ve been empty for a while. See <code>docs/KATAPULT.md</code>.</p>
+  <?php else: ?>
+    <p class="muted"><?= (int) $cloud['live'] ?> of at most <?= (int) $cloud['max'] ?> cloud servers in use. Autoscaling creates a <?= (int) $cloud['memory'] ?> GB server when a busy site finds no room in the pool; empty ones are removed after <?= (int) config('katapult.idle_minutes', 60) ?> minutes<?= (int) config('katapult.min_nodes', 0) > 0 ? ', keeping ' . (int) config('katapult.min_nodes', 0) : '' ?>.</p>
+    <?php if ($cloud['recent']): ?>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Server</th><th>State</th><th>Detail</th><th>Created</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($cloud['recent'] as $c):
+          $badge = ['ready' => 'active', 'failed' => 'failed', 'destroyed' => 'off'][$c['provider_state']] ?? 'pending'; ?>
+          <tr>
+            <td><a class="link" href="/servers/<?= (int) $c['id'] ?>"><?= e($c['name']) ?></a></td>
+            <td><?= status_badge($badge, ucfirst((string) $c['provider_state'])) ?></td>
+            <td class="small"><?= e((string) $c['provider_message']) ?></td>
+            <td class="small muted"><?= e(substr((string) $c['provider_created_at'], 0, 16)) ?></td>
+            <td class="right"><?php if (in_array($c['provider_state'], ['ready', 'failed'], true)): ?>
+              <form method="post" action="/servers/<?= (int) $c['id'] ?>/cloud-destroy" data-confirm="Remove <?= e($c['name']) ?> and delete its VM at Katapult?"><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove"><?= icon('trash', 16) ?></button></form>
+            <?php endif; ?></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+    <?php endif; ?>
+  <?php endif; ?>
 </section>
 <p class="hint">Each server reports its health every minute and checks for updates every 6 hours. Security updates install automatically in each server's weekly window unless turned off.</p>

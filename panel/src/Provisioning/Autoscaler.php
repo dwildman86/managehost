@@ -80,6 +80,15 @@ final class Autoscaler
         if ($decision['action'] === 'out') {
             $target = $this->pickServer($site, array_map('intval', array_column($placements, 'server_id')));
             if ($target === null) {
+                if (\ManageHost\Cloud\CloudNodes::enabled() && \ManageHost\Core\Config::get('katapult.auto_provision', true)) {
+                    $why = null;
+                    $new = (new \ManageHost\Cloud\CloudNodes($this->db, $this->jobs, $this->system))->request(null, "Requested by autoscaling for {$site['domain']}", $why);
+                    if ($new !== null) {
+                        $this->event($siteId, 'blocked', null, $servers, $decision['reason'] . ' – no pool server has room: creating one at Katapult');
+                        return $this->status($siteId, 'Busy: creating a new pool server at Katapult (usually 5–10 minutes)');
+                    }
+                    return $this->status($siteId, "Busy, but no pool server has room and no new one can be created yet: {$why}");
+                }
                 $this->event($siteId, 'blocked', null, $servers, $decision['reason'] . ' – but no pool server has room');
                 return $this->status($siteId, 'Busy, but no pool server has room to take it');
             }

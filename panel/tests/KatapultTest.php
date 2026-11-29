@@ -1,0 +1,120 @@
+<?php
+declare(strict_types=1);
+
+use ManageHost\Cloud\CloudNodes;
+use ManageHost\Cloud\KatapultClient;
+use ManageHost\Cloud\KatapultException;
+use ManageHost\Nodes\NodeManager;
+
+/** An in-memory Katapult Core API, enough for provisioning. */
+final class FakeKatapult
+{
+    /** @var list<string> */
+    public array $calls = [];
+    /** @var list<array<string, mixed>> */
+    public array $builds = [];
+    public string $buildState = 'pending';
+    /** @var list<array<string, mixed>> */
+    public array $ips = [['address' => '198.51.100.40'], ['address' => '2a03:2800:1::40'], ['address' => '10.10.0.40']];
+    /** @var list<string> */
+    public array $deleted = [];
+    /** @var array<string, mixed> */
+    public array $volume = ['id' => 'fsv_1', 'name' => 'uploads', 'associations' => ['vm_web1'], 'nfs_location' => '10.20.0.5:/exports/uploads', 'state' => 'ready'];
+    public ?int $failWith = null;
+
+    public function client(): KatapultClient
+    {
+        return new KatapultClient('test-token', 'https://api.katapult.test/core/v1', fn (string $m, string $url, array $h, ?string $body) => $this->handle($m, $url, $h, $body));
+    }
+
+    /** @return array{int, string} */
+    private function handle(string $method, string $url, array $headers, ?string $body): array
+    {
+        $parts = parse_url($url);
+        $path = substr((string) $parts['path'], strlen('/core/v1'));
+        parse_str((string) ($parts['query'] ?? ''), $q);
+        $this->calls[] = "{$method} {$path}";
+        assert_true(in_array('Authorization: Bearer test-token', $headers, true), 'bearer token sent');
+        $data = $body !== null ? json_decode($body, true) : [];
+        if ($this->failWith !== null) {
+            return [$this->failWith, json_encode(['code' => 'service_unavailable', 'description' => 'Down for maintenance'])];
+        }
+        $ok = static fn (array $d) => [200, json_encode($d)];
+        return match ("{$method} {$path}") {
+            'GET /virtual_machine_packages' => $ok(['pagination' => ['current_page' => 1, 'total_pages' => 1], 'virtual_machine_packages' => [
+                ['id' => 'vmpkg_2', 'name' => 'Rock 2', 'permalink' => 'rock-2', 'memory_in_gb' => 2, 'cpu_cores' => 1],
+                ['id' => 'vmpkg_4d', 'name' => 'Dedicated 4', 'permalink' => 'ded-4', 'memory_in_gb' => 4, 'cpu_cores' => 2, 'use_dedicated_cpus' => true],
+                ['id' => 'vmpkg_4b', 'name' => 'Rock 4 big', 'permalink' => 'rock-4-big', 'memory_in_gb' => 4, 'cpu_cores' => 4],
+                ['id' => 'vmpkg_4', 'name' => 'Rock 4', 'permalink' => 'rock-4', 'memory_in_gb' => 4, 'cpu_cores' => 2],
+            ]]),
+            'GET /organizations/_/disk_templates' => $ok(['pagination' => ['total_pages' => 1], 'disk_templates' => [
+                ['id' => 'dtpl_2204', 'name' => 'Ubuntu 22.04', 'permalink' => 'templates/ubuntu-22-04', 'operating_system' => ['name' => 'Ubuntu']],
+                ['id' => 'dtpl_2404', 'name' => 'Ubuntu 24.04', 'permalink' => 'templates/ubuntu-24-04', 'operating_system' => ['name' => 'Ubuntu']],
+            ]]),
+            'POST /organizations/_/virtual_machines/build' => (function () use ($data) {
+                $this->builds[] = $data;
+                return [201, json_encode(['task' => ['id' => 'task_1', 'status' => 'pending'], 'virtual_machine_build' => ['id' => 'vmbuild_' . count($this->builds), 'state' => 'pending'], 'hostname' => $data['hostname']])];
+            })(),
+            'GET /virtual_machines/builds/_' => $ok(['virtual_machine_build' => ['id' => $q['virtual_machine_build']['id'] ?? '', 'state' => $this->buildState,
+                'virtual_machine' => $this->buildState === 'complete' ? ['id' => 'vm_new', 'hostname' => 'pool'] : null]]),
+            'GET /virtual_machines/_' => $ok(['virtual_machine' => ['id' => $q['virtual_machine']['id'] ?? '', 'state' => 'started', 'ip_addresses' => $this->ips]]),
+            'DELETE /virtual_machines/_' => (function () use ($data) {
+                $this->deleted[] = (string) $data['virtual_machine']['id'];
+                return [200, json_encode(['trash_object' => ['id' => 'trsh_1', 'keep_until' => time() + 86400]])];
+            })(),
+            'DELETE /trash_objects/_' => $ok(['trash_object' => ['id' => 'trsh_1']]),
+            'GET /file_storage_volumes/_' => $ok(['file_storage_volume' => $this->volume]),
+            'PATCH /file_storage_volumes/_' => (function () use ($data) {
+                $this->volume['associations'] = $data['properties']['associations'];
+                return [200, json_encode(['file_storage_volume' => $this->volume])];
+            })(),
+            default => [404, json_encode(['code' => 'route_not_found', 'description' => "No route {$method} {$path}"])],
+        };
+    }
+}
+
+test('katapult: picks public, IPv6 and private addresses from a VM', function () {
+    assert_same(['198.51.100.40', '2a03:2800:1::40', '10.10.0.40'], CloudNodes::addresses([['address' => '10.10.0.40'], ['address' => '198.51.100.40'], ['address' => '2a03:2800:1::40'], ['address' => 'fe80::1'], ['address' => '127.0.0.1']]));
+    assert_same([null, null, null], CloudNodes::addresses([]));
+});
+
+test('katapult: API errors carry the code; requests go to the documented paths', function () {
+    $fake = new FakeKatapult();
+    $api = $fake->client();
+    assert_same(4, count($api->packages('acme')));
+    $fake->failWith = 503;
+    $e = assert_throws(KatapultException::class, fn () => $api->vm('vm_1'));
+    assert_same([503, 'service_unavailable'], [$e->status, $e->errorCode]);
+    assert_true(str_contains($e->getMessage(), 'Down for maintenance'));
+    assert_same(['GET /virtual_machine_packages', 'GET /virtual_machines/_'], $fake->calls);
+});
+
+test('katapult: an enrolment bundle carries no password; only the token holder can derive it', function () {
+    $token = str_repeat('ab', 24);
+    $bundle = base64_encode(json_encode(['v' => 1, 'server_id' => 9, 'name' => 'pool-9', 'panel_domain' => 'panel.test', 'ipv4' => '198.51.100.40', 'ipv6' => '',
+        'db' => ['host' => '192.0.2.10', 'port' => 3306, 'name' => 'mh_node_9', 'user' => 'mh_node_9', 'password' => null, 'password_from_token' => true, 'ca' => ''], 'backups' => null]));
+    assert_throws(InvalidArgumentException::class, fn () => NodeManager::configFromBundle($bundle, '/x/ca.pem', '/x/node.key'));
+    $config = NodeManager::configFromBundle($bundle, '/x/ca.pem', '/x/node.key', [], $token)['config'];
+    assert_true(str_contains($config, "'password' => '" . NodeManager::enrolPassword($token) . "'"));
+    assert_same(32, strlen(NodeManager::enrolPassword($token)));
+    assert_true(NodeManager::enrolPassword($token) !== NodeManager::enrolPassword(str_repeat('cd', 24)));
+});
+
+test('katapult: the cloud-init script is valid bash and uses the token only against our panel', function () {
+    $saved = \ManageHost\Core\Config::all();
+    \ManageHost\Core\Config::set(['app' => ['panel_domain' => 'panel.example.com'], 'php' => ['versions' => ['8.4', '8.3']]]);
+    try {
+        $script = CloudNodes::bootstrapScript(['id' => 12, 'name' => 'pool-12'], str_repeat('0f', 24));
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+    }
+    $file = tempnam(sys_get_temp_dir(), 'boot');
+    file_put_contents($file, $script);
+    exec('bash -n ' . escapeshellarg($file) . ' 2>&1', $out, $code);
+    unlink($file);
+    assert_same(0, $code, implode("\n", $out));
+    assert_true(str_starts_with($script, "#!/bin/bash\n"));
+    assert_true(str_contains($script, "BASE='https://panel.example.com/enrol/12/" . str_repeat('0f', 24) . "'"));
+    assert_true(str_contains($script, "install.sh --join=\"\$BUNDLE\" --php-versions '8.4 8.3'"));
+    assert_true(str_contains($script, 'curl -4 -fsS'), 'IPv4, so the panel sees the address Katapult gave it');
+});

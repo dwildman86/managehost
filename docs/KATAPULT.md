@@ -1,0 +1,110 @@
+# Cloud pool servers on Katapult
+
+The control server can create pool servers at **Katapult** (Krystal Cloud) when autoscaling needs room, and remove them when they're no longer needed. Each new server installs and enrols itself as a node with no one at the keyboard, then joins the autoscaling pool. The *Servers* page also has a **Create a pool server** button.
+
+## What happens
+
+```
+busy site, no room in the pool
+        │
+        ▼
+control: cloud.provision ─▶ Katapult API: build VM (4 GB package, Ubuntu 24.04, cloud-init script)
+        │                                       │
+        │  every 30 s: build complete? ◀────────┘
+        ▼
+record the VM's addresses · create its database user · open the control database port to it
+· allow it on the file storage volume · prepare its install package
+        │
+        ▼                                   new VM (cloud-init, as root)
+panel /enrol/<id>/<token>/package ◀──────── download installer + panel code
+panel /enrol/<id>/<token>/bundle  ◀──────── download join bundle
+                                             install.sh --join (nginx, PHP, WAF, agent…)
+                                             mount network storage
+panel /enrol/<id>/<token>/key     ◀──────── register its public key  → approved, token spent
+        │
+        ▼
+first heartbeat ─▶ ready: in the autoscaling pool ─▶ the busy site scales onto it
+        …
+empty for idle_minutes ─▶ cloud.destroy: retire · close firewall · remove storage access · delete VM
+```
+
+A new server usually takes **5–10 minutes** from request to taking traffic. Katapult builds the VM, the installer sets up nginx, PHP and the WAF, then the site is deployed to it. Until then the site's Autoscaling card says *creating a new pool server at Katapult*. Set autoscaling thresholds a little lower when the pool relies on new servers.
+
+**Removal:** a cloud server that has served no sites for `idle_minutes` (60 by default) is taken out of the pool and removed. `min_nodes` of them are always kept. Sites leave a server through the usual scale-in (drained first), so a server is only removed once it's empty.
+
+## Security
+
+- **Single-use enrolment token.** Each server gets a random 192-bit token in its cloud-init script. The panel stores only its SHA-256 hash; the control worker keeps it sealed to its vault.
+- **Three checks on every enrolment request:** the token must match, the request must come from the VM's own public address (as Katapult reported it, restored from Cloudflare's `CF-Connecting-IP`), and the server must be in the enrolling state. The token is spent as soon as the server registers its key, and expires after `enrol_timeout_minutes`.
+- **Nothing served is secret on its own.** The node's database password is derived from the token (HMAC), so the join bundle the panel serves doesn't contain it. The bundle never carries backup credentials either: pool servers never run site backups, because a site's backups run on its primary server.
+- **The node gets the same least-privilege access as any other.** Its own row-filtered database views, over TLS, from its own address only. The control database port is opened in the firewall to that address alone.
+- **The Katapult API token is only on the control server**, in `secrets.php`, readable by root only. The panel's web process can't read it. Restrict the token to the control server's IP address in Katapult.
+
+## Setting it up
+
+1. **In Katapult, create an API token** for your organisation, restricted to the control server's IP, with these scopes:
+   - `virtual_machines` and `virtual_machine_packages:read`
+   - `disk_templates:read` and `tasks:read`
+   - `file_storage_volumes`, only if you use a file storage volume
+   - `trash_objects:purge`, only with `purge_trash`
+2. **On the control server**, add the token to `/etc/managehost/secrets.php`:
+   ```php
+   'katapult' => ['api_token' => '…'],
+   ```
+3. **Turn it on in `/etc/managehost/config.php`:**
+   ```php
+   'cluster' => ['db_host' => '<control server public IP>'],   // where nodes reach the database
+   'katapult' => [
+       'enabled' => true,
+       'organization' => 'acme',          // your organisation's sub-domain
+       'data_center' => 'uk-lon-01',      // data centre permalink
+       'memory_gb' => 4,                  // or 'package' => '<package permalink>'
+       'max_nodes' => 4,
+       'file_storage_volume' => 'fsv_…',  // if sites use network storage (see STORAGE.md)
+   ],
+   ```
+4. **Check it** with **Create a pool server** on the *Servers* page. Then watch the job on the Activity page. If the server doesn't come up, look at `/var/log/managehost-bootstrap.log` on the VM.
+
+### All settings
+
+| Setting | Default | |
+| --- | --- | --- |
+| `enabled` | `false` | Master switch |
+| `organization`, `data_center` | — | Required |
+| `package` / `memory_gb` | — / `4` | A package permalink, or the smallest shared-CPU package with this much memory |
+| `disk_template` | Ubuntu 24.04 | A disk template permalink, if the lookup by name picks the wrong one |
+| `min_nodes` / `max_nodes` | `0` / `4` | Cloud servers always kept / never exceeded |
+| `auto_provision` | `true` | Whether autoscaling may create servers (`false`: only the button does) |
+| `idle_minutes` | `60` | How long an empty cloud server is kept |
+| `enrol_timeout_minutes` | `45` | Give up on a server that hasn't set itself up by then |
+| `destroy_failed` | `true` | Remove servers that fail to set up (`false` keeps the VM for inspection) |
+| `purge_trash` | `false` | Also purge removed VMs from Katapult's trash |
+| `file_storage_volume`, `storage_path` | — / `/mnt/managehost-files` | Share a Katapult file storage volume with every new server and mount it |
+| `private_network` | `false` | Use the VM's private address for the database connection (only if Katapult gives it one that reaches the control server) |
+| `manage_firewall` | `true` | Open and close the control database port per server (ufw) |
+| `source_dir` | the update checkout | Where `installer/` and `panel/` are, for the install package |
+
+## Network storage
+
+Sites using network storage can only scale onto servers that have it mounted. With `file_storage_volume` set:
+
+- The VM is added to the volume's allowed list (`associations`) as soon as Katapult has built it.
+- The volume's NFS location goes into the install package, and the server mounts it after installing.
+- The server's storage path is set when it becomes ready. Its heartbeat then confirms the mount before autoscaling uses it.
+
+On removal, the VM is taken off the volume's allowed list.
+
+## Checks before production use
+
+The client follows Katapult's published Core API v1 documentation. These points could not be confirmed against the live API while building it:
+
+- **Path form.** The client uses the documented placeholder form: `/organizations/_/virtual_machines/build`, with the object in the body or query (`organization[sub_domain]`, `virtual_machine[id]`). The client keeps this in one place, so it can be changed easily if needed.
+- **The meaning of `associations`** on file storage volumes. The client assumes they hold VM IDs. If not, leave `file_storage_volume` empty and allow new servers on the volume in Katapult's console instead.
+- **The Ubuntu 24.04 template name** is found by name. If the lookup picks the wrong one, set `disk_template` to its permalink.
+- **The VM's outbound address.** The VM must reach the panel from the IPv4 address Katapult lists for it. The bootstrap forces IPv4 for this.
+
+Run the first build with `destroy_failed = false`, so any problem can be inspected on the VM.
+
+## Costs
+
+Katapult bills each VM from build until deletion. `max_nodes` caps how many exist at once. `idle_minutes` decides how quickly empty ones go: shorter saves money, longer means fewer rebuilds for bursty traffic. Removed VMs sit in Katapult's trash until purged (`purge_trash`).
