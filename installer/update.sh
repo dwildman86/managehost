@@ -111,15 +111,16 @@ if [[ "$(printf '%s\n%s\n' "${OLD_VERSION}" "${NEW_VERSION}" | sort -V | head -1
     die "v${NEW_VERSION} is older than the installed v${OLD_VERSION} (use --force to downgrade)"
 fi
 
+install -d -m 0700 /var/backups/managehost
+# Hold the backup lock for the whole update so a scheduled backup can't start mid-way.
+exec 9> /var/backups/managehost/.lock
+flock -n 9 || die "a backup is running right now; try again when it finishes"
+
 lint_errors="$(find "${REPO_DIR}/panel" -name '*.php' -print0 | xargs -0 -n1 "${PHP_BIN}" -l 2>&1 | grep -v '^No syntax errors' || true)"
 [[ -z "${lint_errors}" ]] || die "the new code does not pass PHP ${PANEL_PHP} lint:"$'\n'"${lint_errors}"
 "${PHP_BIN}" -l "${REPO_DIR}/panel/bin/mh" > /dev/null || die "panel/bin/mh does not pass lint"
 ok "new code passes PHP ${PANEL_PHP} lint"
 
-install -d -m 0700 /var/backups/managehost
-# Hold the backup lock for the whole update so a scheduled backup can't start mid-way.
-exec 9> /var/backups/managehost/.lock
-flock -n 9 || die "a backup is running right now; try again when it finishes"
 
 # -------------------------------------------------------------------- snapshot
 step "Snapshotting the current installation"
