@@ -208,9 +208,12 @@ $isAdmin = $user['role'] === 'admin';
     <p class="hint">Adds a server when the 3-minute average per server is over any threshold; removes servers it added when 15 minutes would stay under half of them. A new server takes traffic only once the live release is deployed on it (usually 1–3 minutes). <?= $poolServers ? $poolServers . ' pool server(s) available.' : 'No servers are in the pool yet – tick “In the autoscaling pool” on a server’s page.' ?></p>
     <div><button class="btn btn-sm">Save</button></div>
   </form>
+  <?php if (!empty($burstMinutes)): $hours = $burstMinutes / 60; $included = (\ManageHost\Billing\Catalogue::BURST_INCLUDED_MINUTES[$burstPlan] ?? 0) / 60; ?>
+    <p class="small muted mt">Burst this month: <strong><?= e(number_format($hours, 1)) ?> server-hours</strong> on servers autoscaling added<?php if ($burstPlan !== ''): ?> (the customer's plan includes <?= e(number_format($included)) ?> hours across their sites; then £0.15 an hour)<?php endif; ?>. The maximum servers setting is the spend cap.</p>
+  <?php endif; ?>
   <?php if ($autoscaleEvents): ?>
     <ul class="list mt"><?php foreach ($autoscaleEvents as $ev): ?>
-      <li class="list-row"><span class="grow"><strong><?= ['scale_out' => 'Scaled out', 'scale_in' => 'Scaled in', 'blocked' => 'Could not scale'][$ev['action']] ?></strong><?= $ev['server_name'] ? ' · ' . e($ev['server_name']) : '' ?> · <?= (int) $ev['servers'] ?> server(s)<small class="muted"><?= e($ev['reason']) ?> · <?= e(time_ago($ev['created_at'])) ?></small></span></li>
+      <li class="list-row"><span class="grow"><strong><?= (['scale_out' => 'Scaled out', 'scale_in' => 'Scaled in', 'blocked' => 'Could not scale', 'warm' => 'Warm standby'][$ev['action']] ?? e($ev['action'])) ?></strong><?= $ev['server_name'] ? ' · ' . e($ev['server_name']) : '' ?> · <?= (int) $ev['servers'] ?> server(s)<small class="muted"><?= e($ev['reason']) ?> · <?= e(time_ago($ev['created_at'])) ?></small></span></li>
     <?php endforeach; ?></ul>
   <?php endif; ?>
 </section>

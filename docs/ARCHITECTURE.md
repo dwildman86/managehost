@@ -60,7 +60,7 @@ browser ─▶ panel (validates input, checks ownership) ─▶ INSERT INTO jobs
 
 ## Backups
 
-`managehost-backup.timer` runs `mh backup run` daily: every active site, then the server, then retention. *Back up now* and *Restore* in the panel run the same code through the worker.
+`managehost-backup.timer` runs `mh backup run` hourly and does what is due: each site's daily full backup (on its primary server only), and for sites on the frequent schedule a full backup every 6 hours and a databases-only one every other hour; the server at the daily hour; then retention. *Back up now* and *Restore* in the panel run the same code through the worker.
 
 ```
 site:   tar public/ + mysqldump of linked DBs + manifest.json ─┐
@@ -69,7 +69,11 @@ server: mysqldump of every DB (incl. panel) + config tarball ───┴─▶ 
 
 - **Encryption** is XChaCha20-Poly1305 in 1 MiB authenticated chunks, so truncation or tampering is detected on restore. The key lives in `/etc/managehost/secrets.php` (mode 0600, root only), along with the S3 credentials. The panel's web process can't read either.
 - **Restore** downloads and decrypts the archive, checks the manifest belongs to the site, extracts into a staging directory, and swaps `public/` in atomically. Databases are only restored if they still belong to the site's owner.
-- **Retention** deletes backups older than `backups.retention_days`, but always keeps the newest successful one per site and for the server.
+- **Retention** keeps one backup a day for `backups.retention_days` (plus 12 weekly and 12 monthly with extended retention), databases-only backups for 48 hours and frequent full backups for 7 days, and always the newest successful one per site and for the server.
+
+## Billing
+
+With `billing.enabled`, customers are billed through Stripe (docs/BILLING.md). The panel works out each customer's subscription items from their plan, their sites' settings and admin-set extras, and pushes them to Stripe whenever something changes (prorated). The control worker counts burst server-minutes every minute and sends each finished day to a Stripe meter. Stripe's signed webhooks (`/hooks/stripe`) bring back subscription and payment status. The restricted Stripe key is in `config.php`, because the web process needs it for price previews, Checkout and the Customer Portal; it carries no refund or payout permissions.
 
 ## Attack mitigation pipeline
 

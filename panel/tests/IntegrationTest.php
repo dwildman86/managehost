@@ -2435,3 +2435,142 @@ test('integration: a SQL file uploaded in pieces is imported into one database o
         Config::set($control);
     }
 });
+
+test('integration: billing through Stripe: catalogue, checkout, add-ons prorated, burst usage, failed payments and minimum terms', function () {
+    $db = Itest::$db;
+    $control = Config::all();
+    Config::set(Config::merge($control, ['billing' => ['enabled' => true, 'stripe' => ['secret_key' => 'rk_test_fake', 'webhook_secret' => 'whsec_test']]]));
+    $fake = new FakeStripe();
+    $billing = new \ManageHost\Billing\Billing($db, $fake->client());
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $bobId = (int) $site['user_id'];
+    $bob = fn () => $db->first('SELECT * FROM users WHERE id = ?', [$bobId]);
+    $siteRow = fn () => $db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]);
+    $saved = $db->first('SELECT autoscale_enabled, autoscale_warm, backup_frequency, backup_retention FROM sites WHERE id = ?', [$site['id']]);
+    $db->query("UPDATE sites SET autoscale_enabled = 0, autoscale_warm = 0, backup_frequency = 'daily', backup_retention = 'standard' WHERE user_id = ?", [$bobId]);
+    try {
+        // 1. The catalogue: every price, the meter, VAT and the portal; a second run changes nothing.
+        $log = $billing->syncCatalogue();
+        assert_same(12, count(array_filter($fake->prices, fn ($p) => $p['recurring']['usage_type'] === 'licensed')), implode("\n", $log));
+        $burst = array_values(array_filter($fake->prices, fn ($p) => $p['lookup_key'] === 'mh_burst_critical'))[0];
+        assert_same(['12000', '0'], [$burst['tiers'][0]['up_to'], $burst['tiers'][0]['unit_amount']], '200 free hours on Critical');
+        assert_same('0.25', $burst['tiers'][1]['unit_amount_decimal']);
+        assert_same(1, count($fake->taxRates));
+        assert_same(20.0, array_values($fake->taxRates)[0]['percentage']);
+        assert_same('false', array_values($fake->portalConfigs)[0]['features']['subscription_cancel']['enabled'], 'cancellations go through us');
+        $before = count($fake->prices);
+        assert_same(['the catalogue is up to date'], $billing->syncCatalogue());
+        assert_same($before, count($fake->prices));
+
+        // 2. A plan and a Stripe customer; Checkout carries the plan, the burst price and VAT.
+        $billing->setPlan($bob(), 'production');
+        assert_same('production', $bob()['billing_plan']);
+        assert_true(str_starts_with((string) $bob()['stripe_customer_id'], 'cus_'));
+        $url = $billing->checkoutUrl($bob());
+        $session = end($fake->sessions);
+        assert_same("https://checkout.stripe.test/{$session['id']}", $url);
+        assert_same(['bacs_debit', 'card'], $session['payment_method_types']);
+        $lines = array_map(fn ($li) => [$fake->prices[$li['price']]['lookup_key'], $li['quantity'] ?? null], $session['line_items']);
+        assert_same([['mh_plan_production', '1'], ['mh_burst_production', null]], $lines, 'metered burst has no quantity');
+        assert_true(!empty($session['line_items'][0]['tax_rates'][0]), 'VAT on every line');
+
+        // 3. The customer completes Checkout; the webhook records the subscription. A repeat is ignored.
+        $sub = $fake->completeCheckout($session['id']);
+        $event = FakeStripe::event('checkout.session.completed', ['id' => $session['id'], 'mode' => 'subscription', 'customer' => $session['customer'], 'subscription' => $sub['id'], 'client_reference_id' => (string) $bobId]);
+        assert_true($billing->handleEvent($event));
+        assert_true(!$billing->handleEvent($event), 'the same event twice is applied once');
+        assert_same([$sub['id'], 'active'], [$bob()['stripe_subscription_id'], $bob()['billing_status']]);
+        assert_true($bob()['billing_period_end'] !== null && $bob()['billing_term_ends_at'] === null, 'Production has no minimum term');
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $billing->checkoutUrl($bob()), 'only one subscription');
+
+        // 4. Self-service add-ons: switched on, synced to Stripe, with VAT set on the subscription.
+        assert_same(null, $billing->setSiteAddon($bob(), $siteRow(), 'frequent_backups', true));
+        assert_same('frequent', $siteRow()['backup_frequency']);
+        assert_same(['mh_addon_frequent_backups' => 1, 'mh_burst_production' => null, 'mh_plan_production' => 1], $fake->items($sub['id']));
+        assert_true(!empty($fake->subscriptions[$sub['id']]['default_tax_rates']), 'VAT on the subscription');
+        $e = assert_throws(\ManageHost\Core\ValidationException::class, fn () => $billing->setSiteAddon($bob(), $siteRow(), 'warm_standby', true));
+        assert_true(str_contains($e->getMessage(), 'autoscaling'), $e->getMessage());
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $billing->setSiteAddon($bob(), $siteRow(), 'autoscaling', true), 'autoscaling is set up by an admin');
+
+        // An admin turns autoscaling on: billed through afterChange.
+        $db->update('sites', ['autoscale_enabled' => 1], 'id = ?', [$site['id']]);
+        assert_same(null, $billing->afterChange($bobId));
+        assert_same(1, $fake->items($sub['id'])['mh_addon_autoscaling']);
+
+        // 5. The price preview: half the period left in the fake, so half of £49.
+        $p = $billing->preview($bob(), $siteRow(), 'warm_standby', true);
+        assert_same(4900, $p['after'] - $p['before']);
+        assert_same(2450, $p['proration']);
+        assert_same(null, $billing->setSiteAddon($bob(), $siteRow(), 'warm_standby', true));
+        assert_same(1, (int) $siteRow()['autoscale_warm']);
+        assert_same(1, $fake->items($sub['id'])['mh_addon_warm_standby']);
+
+        // 6. A price review: a new price takes the lookup key; the next sync moves the item to it.
+        Config::set(Config::merge(Config::all(), ['billing' => ['prices' => ['warm_standby' => 5900]]]));
+        assert_true(in_array('repriced mh_addon_warm_standby at £59.00/month', $billing->syncCatalogue(), true));
+        assert_true($billing->sync($bob()));
+        $warm = array_values(array_filter($fake->subscriptions[$sub['id']]['items']['data'], fn ($i) => ($i['price']['metadata']['managehost'] ?? '') === 'mh_addon_warm_standby'));
+        assert_same(1, count($warm), 'moved to the new price, not added twice');
+        assert_same(5900, $warm[0]['price']['unit_amount']);
+        assert_true(!$billing->sync($bob()), 'nothing more to change');
+
+        // 7. Burst minutes: one per autoscaled server per minute, counted once per minute, sent once a day.
+        $placement = $db->first('SELECT * FROM site_placements WHERE site_id = ? ORDER BY id LIMIT 1', [$site['id']]);
+        $db->update('site_placements', ['autoscaled' => 1, 'in_rotation' => 1, 'rotation_hold' => null, 'status' => 'active'], 'id = ?', [$placement['id']]);
+        $db->query("DELETE FROM billing_catalogue WHERE name = 'state:usage_minute'");
+        $day = gmdate('Y-m-d', time() - 2 * 86400);
+        $t = (int) strtotime("{$day} 10:00:30 UTC");
+        assert_true($billing->recordUsage($t) >= 1);
+        assert_same(0, $billing->recordUsage($t + 20), 'same minute: not counted again');
+        assert_true($billing->recordUsage($t + 60) >= 1);
+        $db->update('site_placements', ['autoscaled' => (int) $placement['autoscaled'], 'in_rotation' => (int) $placement['in_rotation'], 'rotation_hold' => $placement['rotation_hold'], 'status' => $placement['status']], 'id = ?', [$placement['id']]);
+        assert_same(2, (int) $db->scalar('SELECT minutes FROM billing_usage WHERE site_id = ? AND day = ?', [$site['id'], $day]));
+        assert_same(['sent' => 0, 'skipped' => 0, 'failed' => 0], $billing->reportUsage($t), 'today is not finished');
+        $r = $billing->reportUsage($t + 86400);
+        assert_same(1, $r['sent'], json_encode($r));
+        $ev = end($fake->meterEvents);
+        assert_same(['managehost_burst_minutes', '2', (string) $bob()['stripe_customer_id'], "mh-burst-{$site['id']}-{$day}"], [$ev['event_name'], $ev['payload']['value'], $ev['payload']['stripe_customer_id'], $ev['identifier']]);
+        assert_same(['sent' => 0, 'skipped' => 0, 'failed' => 0], $billing->reportUsage($t + 86400), 'sent once');
+
+        // 8. A failed payment: the panel shows it, admins are alerted at 7 days, optional add-ons pause at 14.
+        $now = time();
+        $billing->handleEvent(FakeStripe::event('invoice.payment_failed', ['id' => 'in_1', 'customer' => $bob()['stripe_customer_id'], 'amount_due' => 99000, 'number' => 'MH-0001']));
+        assert_true($bob()['billing_past_due_since'] !== null);
+        $keys = fn (int $at) => array_column((new \ManageHost\Alerts\Alerts($db))->conditions($at), 'key');
+        assert_true(!in_array("billing.overdue:{$bobId}", $keys($now + 3 * 86400), true), 'no alert in the first days');
+        assert_true(in_array("billing.overdue:{$bobId}", $keys($now + 8 * 86400), true), 'admins alerted after 7 days');
+        assert_same([], $billing->enforceGrace($now + 10 * 86400));
+        assert_same([$bobId], $billing->enforceGrace($now + 15 * 86400));
+        assert_same(['daily', 0, 'warm_standby,frequent_backups'], [$siteRow()['backup_frequency'], (int) $siteRow()['autoscale_warm'], $siteRow()['billing_paused']]);
+        assert_same(1, (int) $siteRow()['autoscale_enabled'], 'autoscaling is never paused');
+        assert_true(!isset($fake->items($sub['id'])['mh_addon_frequent_backups']), 'paused add-ons are credited');
+        $e = assert_throws(\ManageHost\Core\ValidationException::class, fn () => $billing->setSiteAddon($bob(), $siteRow(), 'frequent_backups', true));
+        assert_true(str_contains($e->getMessage(), 'paused'), $e->getMessage());
+
+        // Paid: everything comes back on its own.
+        $billing->handleEvent(FakeStripe::event('invoice.paid', ['id' => 'in_1', 'customer' => $bob()['stripe_customer_id']]));
+        assert_same([null, null], [$bob()['billing_past_due_since'], $bob()['billing_paused_at']]);
+        assert_same(['frequent', 1, null], [$siteRow()['backup_frequency'], (int) $siteRow()['autoscale_warm'], $siteRow()['billing_paused']]);
+        assert_same(1, $fake->items($sub['id'])['mh_addon_frequent_backups']);
+
+        // 9. Critical: a 12-month minimum term; cancelling early needs an admin override.
+        $billing->setPlan($bob(), 'critical');
+        assert_same(gmdate('Y-m-d', strtotime('+12 months')), $bob()['billing_term_ends_at']);
+        $items = $fake->items($sub['id']);
+        assert_true(isset($items['mh_plan_critical']) && !isset($items['mh_plan_production']) && !isset($items['mh_addon_autoscaling']) && !isset($items['mh_addon_warm_standby']), json_encode($items));
+        assert_true(array_key_exists('mh_burst_critical', $items) && !array_key_exists('mh_burst_production', $items), 'burst price follows the plan');
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $billing->cancel($bob()));
+        $billing->cancel($bob(), true);
+        assert_true($bob()['billing_cancel_at'] !== null);
+
+        // 10. Subscription deleted at Stripe: recorded, and nothing more is reported or synced.
+        $billing->handleEvent(FakeStripe::event('customer.subscription.deleted', $fake->subscriptions[$sub['id']]));
+        assert_same('canceled', $bob()['billing_status']);
+        assert_same(null, $billing->afterChange($bobId));
+    } finally {
+        Config::set($control);
+        $db->update('sites', $saved, 'id = ?', [$site['id']]);
+        $db->query("UPDATE sites SET billing_paused = NULL WHERE user_id = ?", [$bobId]);
+        $db->query("UPDATE users SET billing_plan = NULL, stripe_customer_id = NULL, stripe_subscription_id = NULL, billing_status = NULL, billing_period_end = NULL, billing_term_ends_at = NULL, billing_cancel_at = NULL, billing_past_due_since = NULL, billing_paused_at = NULL WHERE id = ?", [$bobId]);
+    }
+});

@@ -157,6 +157,13 @@ final class Alerts
             }
         }
 
+        $overdue = (int) Config::get('billing.alert_after_days', 7);
+        foreach ($this->db->all("SELECT id, name, company, billing_past_due_since, billing_paused_at FROM users WHERE billing_past_due_since IS NOT NULL AND billing_past_due_since <= ?", [gmdate('Y-m-d H:i:s', $now - $overdue * 86400)]) as $u) {
+            $who = (string) ($u['company'] ?: $u['name']);
+            $days = (int) floor(($now - strtotime($u['billing_past_due_since'] . ' UTC')) / 86400);
+            $add("billing.overdue:{$u['id']}", 'billing', 'warning', "{$who} has an unpaid invoice ({$days} days)", 'Payment has failed since ' . $u['billing_past_due_since'] . ' UTC.' . ($u['billing_paused_at'] ? ' Their optional add-ons are paused.' : ' Optional add-ons are paused at 14 days.') . ' Suspending sites is your decision; nothing else happens automatically.', "/customers/{$u['id']}#billing");
+        }
+
         $stuck = $this->db->first(
             "SELECT COUNT(*) AS n, MIN(type) AS type, MIN(COALESCE(run_after, created_at)) AS since FROM jobs
               WHERE status = 'queued' AND COALESCE(run_after, created_at) < ?

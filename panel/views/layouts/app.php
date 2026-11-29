@@ -7,6 +7,7 @@ $nav = [
     ['/databases', 'Databases', 'database'],
     ['/dns', 'DNS & Cloudflare', 'cloud'],
     ['/jobs', 'Activity', 'activity'],
+    ...((($user['role'] ?? '') === 'customer' && \ManageHost\Billing\Billing::enabled()) ? [['/billing', 'Billing', 'list']] : []),
 ];
 $adminNav = [
     ['/servers', 'Servers', 'server'],
@@ -69,6 +70,9 @@ $isActive = static fn (string $href): bool => $href === '/' ? $currentPath === '
     </header>
 
     <main class="content">
+      <?php if (($user['role'] ?? '') === 'customer' && !empty($user['billing_past_due_since']) && !str_starts_with($currentPath, '/billing')): ?>
+        <div class="alert alert-error" role="status"><strong>A payment has failed.</strong> Your sites keep running. <a class="link" href="/billing">Pay or update your payment details</a>.</div>
+      <?php endif; ?>
       <?php foreach ($flash as $f): ?>
         <div class="alert alert-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
       <?php endforeach; ?>

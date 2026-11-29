@@ -94,6 +94,8 @@ final class App
         $r->post('/sites/{id}/protection', [Controllers\AppController::class, 'protection'], $admin);
         // Push webhooks from GitHub/GitLab: authenticated by HMAC signature, not by session.
         $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
+        // Stripe's billing events: authenticated by their signature.
+        $r->post('/hooks/stripe', [Controllers\BillingController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
         // A new cloud server setting itself up: authenticated by its single-use token and address.
         $open = ['auth' => false, 'csrf' => false, 'session' => false];
         // The database's server fetching an uploaded SQL file: token + its own address.
@@ -123,6 +125,18 @@ final class App
         $r->post('/users', [Controllers\UserController::class, 'store'], $admin);
         $r->get('/users/{id}', [Controllers\UserController::class, 'edit'], $admin);
         $r->post('/users/{id}', [Controllers\UserController::class, 'update'], $admin);
+
+        $r->get('/billing', [Controllers\BillingController::class, 'show']);
+        $r->get('/billing/addon', [Controllers\BillingController::class, 'previewAddon']);
+        $r->post('/billing/addon', [Controllers\BillingController::class, 'setAddon']);
+        $r->post('/billing/checkout', [Controllers\BillingController::class, 'checkout']);
+        $r->post('/billing/portal', [Controllers\BillingController::class, 'portal']);
+        $r->post('/customers/{id}/billing/plan', [Controllers\BillingController::class, 'plan'], $admin);
+        $r->post('/customers/{id}/billing/extras', [Controllers\BillingController::class, 'extras'], $admin);
+        $r->post('/customers/{id}/billing/adopt', [Controllers\BillingController::class, 'adopt'], $admin);
+        $r->post('/customers/{id}/billing/sync', [Controllers\BillingController::class, 'sync'], $admin);
+        $r->post('/customers/{id}/billing/cancel', [Controllers\BillingController::class, 'cancel'], $admin);
+        $r->post('/customers/{id}/billing/resume', [Controllers\BillingController::class, 'resume'], $admin);
 
         $r->get('/alerts', [Controllers\AlertController::class, 'index'], $admin);
         $r->post('/alerts/test', [Controllers\AlertController::class, 'test'], $admin);
