@@ -52,6 +52,19 @@ final class SecurityManager
         'into outfile', "' or '1'='1", '<script', 'javascript:', 'onerror=', '/etc/passwd', '${jndi:',
         'base64_decode(', 'eval(',
     ];
+    /**
+     * AI crawlers and fetchers that identify themselves (training, AI search
+     * and assistants). Cloudflare's own AI-bot blocking catches more, including
+     * ones that hide; this list also stops the honest ones on any plan.
+     */
+    public const AI_USER_AGENTS = [
+        'gptbot', 'oai-searchbot', 'chatgpt-user', 'claudebot', 'claude-user', 'claude-searchbot', 'anthropic-ai',
+        'perplexitybot', 'perplexity-user', 'ccbot', 'bytespider', 'amazonbot', 'meta-externalagent',
+        'meta-externalfetcher', 'google-cloudvertexbot', 'applebot-extended', 'cohere-ai', 'diffbot', 'youbot',
+        'duckassistbot', 'mistralai-user', 'ai2bot', 'timpibot', 'omgili', 'img2dataset',
+    ];
+    /** Search-engine crawlers scrapers like to pretend to be: blocked unless Cloudflare verifies them. */
+    public const IMPERSONATED_BOTS = ['googlebot', 'bingbot', 'applebot', 'duckduckbot', 'yandexbot', 'baiduspider', 'slurp'];
     public const LOGIN_PATHS = ['/wp-login.php', '/xmlrpc.php', '/administrator/index.php', '/user/login', '/admin/login', '/login'];
 
     private const DEFAULTS = [
@@ -70,6 +83,10 @@ final class SecurityManager
         'api_rate_limit' => false,
         'api_requests' => 200,       // per 10 seconds per IP
         'api_path' => '/',
+        'block_ai_bots' => true,     // AI training, search and assistant crawlers
+        'ai_labyrinth' => true,      // feed AI crawlers that ignore the rules a maze of decoy pages
+        'ai_robots_txt' => true,     // Cloudflare-managed robots.txt: no AI use
+        'block_fake_bots' => true,   // "Googlebot" etc. that Cloudflare can't verify
     ];
 
     /** What the API profile changes from the website defaults. */
@@ -82,6 +99,7 @@ final class SecurityManager
         'security_level' => 'essentially_off',
         'browser_check' => false,
         'bot_fight_mode' => false,
+        'ai_labyrinth' => false,     // API responses aren't HTML pages
     ];
 
     public function __construct(private readonly Database $db, private readonly Client $cf)
@@ -165,6 +183,10 @@ final class SecurityManager
                 'api_rate_limit' => $bool('api_rate_limit'),
                 'api_requests' => $apiRequests,
                 'api_path' => $apiPath,
+                'block_ai_bots' => $bool('block_ai_bots'),
+                'ai_labyrinth' => false,
+                'ai_robots_txt' => $bool('ai_robots_txt'),
+                'block_fake_bots' => $bool('block_fake_bots'),
             ];
         }
 
@@ -184,11 +206,15 @@ final class SecurityManager
             'api_rate_limit' => false,
             'api_requests' => $apiRequests,
             'api_path' => $apiPath,
+            'block_ai_bots' => $bool('block_ai_bots'),
+            'ai_labyrinth' => $bool('ai_labyrinth'),
+            'ai_robots_txt' => $bool('ai_robots_txt'),
+            'block_fake_bots' => $bool('block_fake_bots'),
         ];
     }
 
     /** @param array<string, mixed> $s @return list<array<string, mixed>> */
-    public static function customRules(array $s): array
+    public static function customRules(array $s, bool $verifiedBotField = true): array
     {
         $rules = [];
         if ($s['blocklist']) {
@@ -207,12 +233,27 @@ final class SecurityManager
                 $parts[] = '(lower(url_decode(http.request.uri)) contains "' . $p . '")';
             }
         }
+        $extra = [];
+        if ($s['block_ai_bots'] ?? true) {
+            $extra[] = 'AI crawlers';
+            foreach (self::AI_USER_AGENTS as $ua) {
+                $parts[] = '(lower(http.user_agent) contains "' . $ua . '")';
+            }
+        }
+        if (($s['block_fake_bots'] ?? true) && $verifiedBotField) {
+            $extra[] = 'fake search-engine bots';
+            $claims = implode(' or ', array_map(static fn ($b) => '(lower(http.user_agent) contains "' . $b . '")', self::IMPERSONATED_BOTS));
+            $parts[] = "(({$claims}) and not cf.client.bot)";
+        }
         if ($parts !== []) {
             $label = match (true) {
                 $s['block_probes'] && ($s['block_attacks'] ?? true) => 'Block exploit probes and attack payloads',
                 (bool) $s['block_probes'] => 'Block probes for secrets and exploit paths',
-                default => 'Block attack payloads in URLs',
+                ($s['block_attacks'] ?? true) => 'Block attack payloads in URLs',
+                default => 'Block unwanted bots',
             };
+            $label .= $extra ? ', ' . implode(' and ', $extra) : '';
+            // All blocks share one rule: the Free plan allows five custom rules.
             $rules[] = self::rule('probes', $label, implode(' or ', $parts), 'block');
         }
         if ($s['block_countries']) {
@@ -301,9 +342,18 @@ final class SecurityManager
         if ($s['blocklist']) {
             $attempt('IP blocklist', fn () => $this->cf->ensureIpList(self::LIST_NAME, 'Managed by ManageHost: IPs banned by fail2ban, the WAF and administrators'));
         }
-        $attempt('Custom rules', function () use ($zoneId, $s): void {
+        $attempt('Custom rules', function () use ($zoneId, $s, &$warnings): void {
             $existing = $this->cf->getPhaseRules($zoneId, 'http_request_firewall_custom');
-            $this->cf->putPhaseRules($zoneId, 'http_request_firewall_custom', self::merge($existing, self::customRules($s)));
+            try {
+                $this->cf->putPhaseRules($zoneId, 'http_request_firewall_custom', self::merge($existing, self::customRules($s)));
+            } catch (\Throwable $e) {
+                // Verified-bot detection (cf.client.bot) may not be on this plan: apply everything else.
+                if (!($s['block_fake_bots'] ?? true) || self::customRules($s, false) === self::customRules($s)) {
+                    throw $e;
+                }
+                $this->cf->putPhaseRules($zoneId, 'http_request_firewall_custom', self::merge($existing, self::customRules($s, false)));
+                $warnings[] = 'Fake search-engine bot blocking needs Cloudflare\'s verified-bot detection, which this zone\'s plan refused (' . $e->getMessage() . '); everything else was applied';
+            }
         });
         $attempt('Rate limiting', function () use ($zoneId, $s): void {
             $existing = $this->cf->getPhaseRules($zoneId, 'http_ratelimit');
@@ -315,6 +365,12 @@ final class SecurityManager
         $attempt('Security level', fn () => $this->cf->setZoneSetting($zoneId, 'security_level', $s['security_level']));
         $attempt('Browser Integrity Check', fn () => $this->cf->setZoneSetting($zoneId, 'browser_check', $s['browser_check'] ? 'on' : 'off'));
         $attempt('Bot Fight Mode', fn () => $this->cf->setBotFightMode($zoneId, (bool) $s['bot_fight_mode']));
+        $attempt('AI crawlers', function () use ($zoneId, $s, &$warnings): void {
+            $note = $this->cf->setAiCrawlers($zoneId, (bool) ($s['block_ai_bots'] ?? true), (bool) ($s['ai_labyrinth'] ?? true), (bool) ($s['ai_robots_txt'] ?? true));
+            if ($note !== null) {
+                $warnings[] = "AI crawlers: {$note}";
+            }
+        });
 
         $this->db->update('zones', [
             'security' => json_encode($s),

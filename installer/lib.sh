@@ -50,6 +50,7 @@ managed_paths() {
         /etc/fail2ban/filter.d/managehost-panel.conf \
         /etc/fail2ban/filter.d/managehost-probes.conf \
         /etc/fail2ban/filter.d/managehost-wp-login.conf \
+        /etc/fail2ban/filter.d/managehost-scan.conf \
         /etc/fail2ban/action.d/managehost-cloudflare.conf \
         /etc/systemd/system/managehost-worker.service \
         /etc/systemd/system/managehost-agent.service \
@@ -208,7 +209,7 @@ apply_system_config() {
     # fail2ban
     if [[ -d /etc/fail2ban ]]; then
         render fail2ban/jail-managehost.conf /etc/fail2ban/jail.d/managehost.conf "IGNORE_IPS=${ALLOWLIST}"
-        for f in panel probes wp-login; do
+        for f in panel probes wp-login scan; do
             render "fail2ban/filter-managehost-${f}.conf" "/etc/fail2ban/filter.d/managehost-${f}.conf"
         done
         render fail2ban/action-managehost-cloudflare.conf /etc/fail2ban/action.d/managehost-cloudflare.conf

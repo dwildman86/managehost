@@ -79,6 +79,23 @@ Each is written as `(lower(url_decode(http.request.uri)) contains "…")`. These
 - **The blocklist** is one account-level IP list (`managehost_blocklist`) shared by every zone. A ban therefore protects every site at once. Add entries on the *Firewall* page, with `mh firewall ban <ip>`, or automatically from fail2ban.
 - **Under attack?** Set the zone's security level to *I'm Under Attack!* on its DNS page.
 
+### AI crawlers and automated scanners
+
+On by default on every zone, and switchable per zone on its Security card:
+
+| Setting | What it does |
+| --- | --- |
+| **Block AI crawlers** | Cloudflare's AI-bot blocking (\`ai_bots_protection\`, plus training, AI search and AI assistants set to block), and the shared block rule also matches the user agents of known AI crawlers (GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-User, PerplexityBot, Perplexity-User, CCBot, Bytespider, Amazonbot, meta-externalagent and others). Sites won't appear in AI answers. |
+| **AI Labyrinth** | AI crawlers that ignore the rules are given a maze of decoy pages (website profile only). |
+| **robots.txt: no AI use** | Cloudflare's managed robots.txt, prepended to the site's own: AI crawlers disallowed, Content Signals \`ai-train=no\`. Honest crawlers obey it; the blocks above deal with the rest. |
+| **Block fake search-engine bots** | Requests claiming to be Googlebot, Bingbot, Applebot, DuckDuckBot, YandexBot, Baiduspider or Slurp that Cloudflare can't verify (\`not cf.client.bot\`). If a zone's plan refuses verified-bot detection, this part is left out, everything else is applied, and the Security card says so. |
+
+All blocks share the one "probes" custom rule, so a Free-plan zone stays within its five custom rules. A test keeps that expression under Cloudflare's 4,096-character limit.
+
+**Automated scanning** (including AI-driven scanners, which don't identify themselves): besides the edge rules and the origin WAF, the \`managehost-scan\` fail2ban jail bans an IP at Cloudflare's edge, on every zone, for an hour after 40 "not found" answers in two minutes. Favicons, touch icons, source maps and robots.txt don't count.
+
+The token needs **Bot Management: Edit** (zone) for the AI settings and Bot Fight Mode. Without it those parts are reported on the Security card and the rest still applies.
+
 ### Website and API profiles
 
 Each zone uses one of two profiles, chosen on its DNS page. For a new zone, the profile comes from the site's *Application* type when it's created.
