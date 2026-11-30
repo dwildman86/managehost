@@ -448,7 +448,9 @@ apt-get -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-con
 for v in {$php}; do
     if ! dpkg -s "php\$v-fpm" > /dev/null 2>&1; then
         echo "installing PHP \$v"
-        apt-get install -y -qq php\$v-{fpm,cli,common,mysql,curl,mbstring,xml,zip,gd,intl,bcmath,opcache,readline,soap}
+        apt-get install -y -qq php\$v-{fpm,cli,common,mysql,curl,mbstring,xml,zip,gd,intl,bcmath,readline,soap}
+        # OPcache is built into PHP 8.5 and later (no separate package).
+        if apt-cache show "php\$v-opcache" > /dev/null 2>&1; then apt-get install -y -qq "php\$v-opcache"; fi
         apt-get install -y -qq "php\$v-redis" "php\$v-imagick" || echo "note: php\$v-redis/imagick not available"
         rm -f "/etc/php/\$v/fpm/pool.d/www.conf"
         sed -i 's/^;\\?expose_php.*/expose_php = Off/' "/etc/php/\$v/fpm/php.ini"
