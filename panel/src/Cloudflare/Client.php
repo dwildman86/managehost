@@ -424,7 +424,17 @@ final class Client
         }
         if (($decoded['success'] ?? false) !== true) {
             $errors = $decoded['errors'] ?? [];
-            $messages = array_map(static fn ($e) => ($e['message'] ?? 'error') . (isset($e['code']) ? " ({$e['code']})" : ''), $errors);
+            // Cloudflare often puts the real reason in a nested error_chain, or in messages.
+            $messages = array_map(static function ($e): string {
+                $text = ($e['message'] ?? 'error') . (isset($e['code']) ? " ({$e['code']})" : '');
+                foreach ((array) ($e['error_chain'] ?? []) as $c) {
+                    $text .= ': ' . ($c['message'] ?? '') . (isset($c['code']) ? " ({$c['code']})" : '');
+                }
+                return $text;
+            }, $errors);
+            foreach ((array) ($decoded['messages'] ?? []) as $m) {
+                $messages[] = is_array($m) ? (string) ($m['message'] ?? json_encode($m)) : (string) $m;
+            }
             throw new CloudflareException(
                 "Cloudflare API error on {$method} {$path}: " . ($messages ? implode('; ', $messages) : "HTTP {$status}"),
                 $status,
