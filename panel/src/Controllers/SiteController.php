@@ -125,6 +125,18 @@ final class SiteController extends Controller
         return $this->redirect("/sites/{$site['id']}", $message);
     }
 
+    public function moveToNetwork(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        try {
+            $this->service()->publicToNetwork($site, Auth::id());
+        } catch (\ManageHost\Core\ValidationException $e) {
+            return $this->redirect("/sites/{$site['id']}", implode(' ', $e->errors), 'error');
+        }
+        Auth::audit('site.public_to_network', $site['domain']);
+        return $this->redirect("/sites/{$site['id']}", 'Moving the site\'s files to network storage. The local copy is kept until you remove it.');
+    }
+
     public function destroy(Request $request): Response
     {
         $site = Access::site((int) $request->param('id'));

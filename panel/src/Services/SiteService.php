@@ -96,6 +96,36 @@ final class SiteService
         $this->jobs->dispatch('site.delete', ['site_id' => (int) $site['id']], $actorId, (int) $site['id']);
     }
 
+    /**
+     * Move a site without git deployments onto network storage: its whole
+     * public/ folder, on every server that serves it.
+     * @param array<string, mixed> $site
+     */
+    public function publicToNetwork(array $site, int $actorId): void
+    {
+        $this->assertIdle($site);
+        if (!empty($site['deploy_repo'])) {
+            throw new ValidationException(['site' => 'This site deploys from git: put its shared paths on network storage in Deployments → settings instead.']);
+        }
+        if (($site['shared_storage'] ?? 'local') === 'network') {
+            throw new ValidationException(['site' => 'This site\'s files are already on network storage.']);
+        }
+        if ($site['status'] !== 'active') {
+            throw new ValidationException(['site' => 'The site must be active first.']);
+        }
+        $missing = $this->db->all(
+            "SELECT s.name FROM site_placements p JOIN servers s ON s.id = p.server_id
+              WHERE p.site_id = ? AND p.status <> 'removing' AND (s.shared_storage_path IS NULL OR COALESCE(s.shared_storage_ok, 0) = 0)",
+            [$site['id']],
+        );
+        if ($missing) {
+            throw new ValidationException(['site' => 'Network storage is not mounted on ' . implode(', ', array_column($missing, 'name')) . '. Mount it and set its path on the server page first.']);
+        }
+        (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.public_to_network', [], $actorId, [
+            ['type' => 'site.public_network_done', 'site_id' => (int) $site['id'], 'payload' => ['site_id' => (int) $site['id']]],
+        ]);
+    }
+
     /** @param array<string, mixed> $site */
     public function queue(array $site, string $type, int $actorId): void
     {

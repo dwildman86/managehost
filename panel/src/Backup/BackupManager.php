@@ -62,7 +62,8 @@ final class BackupManager
             $home = Paths::siteHome($site['system_user']);
             $hasShared = false;
             if ($scope === 'full') {
-                $this->system->run(['tar', '-czf', "{$stage}/files.tar.gz", '-C', $home, 'public']);
+                // public/ may be the link network/public (a site without git on network storage): archive what it points at.
+                $this->system->run(['tar', '-czf', "{$stage}/files.tar.gz", '-C', self::publicParent($home), 'public']);
                 $hasShared = $this->archiveShared($site, "{$stage}/shared.tar.gz");
             }
             $names = [];
@@ -100,6 +101,21 @@ final class BackupManager
     }
 
     /** The UTC hour of the daily backup: backups.daily_hour, or the hour in backups.schedule (03:30 by default). */
+    /**
+     * The folder that holds the site's real public/: its home, or <home>/network
+     * when public is the link network/public onto network storage.
+     */
+    public static function publicParent(string $home): string
+    {
+        if (is_link("{$home}/public")) {
+            if (readlink("{$home}/public") !== 'network/public' || !is_dir("{$home}/network/public")) {
+                throw new ProvisioningException('public/ points at network storage, which is not mounted here right now');
+            }
+            return "{$home}/network";
+        }
+        return $home;
+    }
+
     public static function dailyHour(): int
     {
         if (Config::get('backups.daily_hour') !== null) {
@@ -316,14 +332,16 @@ final class BackupManager
             if (!is_dir("{$stage}/files/public")) {
                 throw new ProvisioningException('Backup does not contain a public/ directory');
             }
-            $incoming = "{$home}/.restore-incoming";
-            $previous = "{$home}/.restore-previous";
+            // On network storage the swap happens there, keeping the public -> network/public link.
+            $parent = self::publicParent($home);
+            $incoming = "{$parent}/.restore-incoming";
+            $previous = "{$parent}/.restore-previous";
             $this->system->run(['rm', '-rf', '--one-file-system', $incoming, $previous]);
             $this->system->run(['mv', "{$stage}/files/public", $incoming]);
             $this->system->run(['chown', '-R', '-h', "{$site['system_user']}:www-data", $incoming]);
             $this->system->run(['chmod', '2750', $incoming]);
-            $this->system->run(['mv', "{$home}/public", $previous]);
-            $this->system->run(['mv', $incoming, "{$home}/public"]);
+            $this->system->run(['mv', "{$parent}/public", $previous]);
+            $this->system->run(['mv', $incoming, "{$parent}/public"]);
             $this->system->run(['rm', '-rf', '--one-file-system', $previous]);
             $this->system->log('files restored to public/');
             if (is_file("{$stage}/bundle/shared.tar.gz")) {

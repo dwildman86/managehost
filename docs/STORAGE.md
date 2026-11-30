@@ -69,6 +69,23 @@ From then on, servers added to the site, by hand or by autoscaling, must have th
 - **Switching back to local disk isn't automatic,** to avoid silently splitting the files again.
 - **Backups** of a site now include its shared paths (from the share, read as the site user). Before this release they included only `public/`, so git-deployed sites' uploads weren't in their backups.
 
+### Sites without git: the whole public folder
+
+A site that isn't deployed from git (files uploaded straight into `public/` over SFTP) can keep its **whole `public/` folder** on network storage. On the site's **Overview**, an admin presses **Move files to network storage**:
+
+1. The site's folder on the share is created and mounted at `<home>/network` (the same checked bind mount as above).
+2. `public/` is copied across with its owners and permissions. File counts are compared, and nothing switches if the copy is short.
+3. `public` becomes the relative link `network/public`. nginx, PHP and SFTP (inside its chroot) all follow it, so every upload, whether code, images or anything else, lands on the share.
+4. The local copy is kept as `<home>/.public-local-<time>` until you delete it.
+
+**Privacy is kept as on local disk:** files stay owned by the site's user with group `www-data` and `2750` folders. Another site's user can't read them, which matters because `public/` usually holds config files with database passwords. Root has to keep its identity on the share to set that group, so **this mode needs an export without `root_squash`**. The move checks that first and refuses with a clear message if root is squashed. Git deployments work either way.
+
+**Things to know:**
+- PHP code is read over NFS on each request, so pages are a little slower than from local disk; OPcache keeps the compiled code in memory and absorbs most of it. For busy sites, git deployments (code on local disk, uploads on the share) are faster.
+- **Backups** archive the network copy, and a restore swaps it on the share, keeping the link.
+- Connecting a git repository to such a site isn't supported; create a new site for the git version.
+- Moving back to local disk isn't automatic. The local copy from before the move is there if you need it.
+
 ## Recommendation: keep servers stateless and put user files in object storage
 
 This is how large PHP platforms run, and it is the most robust and cheapest choice with the Cloudflare account you already use:

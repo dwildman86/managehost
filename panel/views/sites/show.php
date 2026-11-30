@@ -60,8 +60,17 @@ $isAdmin = $user['role'] === 'admin';
       <dt>Logs</dt><dd><code><?= e($home) ?>/logs</code></dd>
       <dt>Application</dt><dd><?= ($site['app_type'] ?? 'website') === 'api' ? 'API / app backend' : 'Website' ?></dd>
       <dt>Web server</dt><dd>Nginx → PHP-FPM (ondemand)</dd>
+      <?php if (empty($site['deploy_repo'])): ?>
+        <dt>Files</dt><dd><?= ($site['shared_storage'] ?? 'local') === 'network' ? '<span class="chip chip-ok">network storage</span>' : 'this server\'s disk' ?></dd>
+      <?php endif; ?>
       <dt>Created</dt><dd><?= e(date('M j, Y', strtotime($site['created_at']))) ?></dd>
     </dl>
+    <?php if ($user['role'] === 'admin' && empty($site['deploy_repo']) && ($site['shared_storage'] ?? 'local') !== 'network' && $site['status'] === 'active'
+        && \ManageHost\Core\Database::connection()->scalar("SELECT 1 FROM site_placements p JOIN servers s ON s.id = p.server_id WHERE p.site_id = ? AND s.shared_storage_path IS NOT NULL LIMIT 1", [$site['id']])): ?>
+      <form method="post" action="/sites/<?= (int) $site['id'] ?>/storage/network" class="mt" data-confirm="Move <?= e($site['domain']) ?>'s public folder to network storage? Its files are copied across, then the site serves them from the storage. The local copy is kept as a backup.">
+        <?= csrf_field() ?><button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>><?= icon('cloud') ?> Move files to network storage</button>
+      </form>
+    <?php endif; ?>
     <form method="post" action="/sites/<?= (int) $site['id'] ?>/php" class="inline-form">
       <?= csrf_field() ?>
       <select name="php_version" <?= $busy ? 'disabled' : '' ?>>
