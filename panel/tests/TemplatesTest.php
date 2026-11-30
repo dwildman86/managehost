@@ -49,4 +49,6 @@ test('templates: fpm pool isolates the site', function () {
     assert_true(str_contains($conf, "[managehost-mh_site1]\nuser = mh_site1\ngroup = mh_site1\n"));
     assert_true(str_contains($conf, 'php_admin_value[open_basedir] = /home/sites/mh_site1/:'));
     assert_true(str_contains($conf, "listen = /run/php/managehost-mh_site1.sock\nlisten.owner = www-data"));
+    assert_true(str_contains($conf, "\nchdir = /home/sites/mh_site1/\n"), 'starts in the home folder, which always exists');
+    assert_true(!str_contains($conf, 'chdir = /home/sites/mh_site1/public'), 'never public/: if it were missing, PHP-FPM (and the panel) would not start');
 });

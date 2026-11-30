@@ -88,10 +88,30 @@ final class NetworkBind
             && isset($at['source'], $fs['source']) && $at['source'] === rtrim((string) $fs['source'], '/') . $sub;
     }
 
-    /** @return list<array{dev: string, root: string, point: string, fstype: string, source: string}> from /proc/self/mountinfo */
+    /**
+     * The server's own mount table (PID 1's view). A worker started by systemd
+     * with namespacing options lives in a private mount namespace: its own
+     * view would show mounts nginx and PHP-FPM never see.
+     * @return list<array{dev: string, root: string, point: string, fstype: string, source: string}>
+     */
     public static function mounts(): array
     {
-        return self::parseMountinfo(@file('/proc/self/mountinfo', FILE_IGNORE_NEW_LINES) ?: []);
+        $file = self::privateNamespace() ? '/proc/1/mountinfo' : '/proc/self/mountinfo';
+        return self::parseMountinfo(@file($file, FILE_IGNORE_NEW_LINES) ?: []);
+    }
+
+    /** Is this process in a different mount namespace from the server's (PID 1)? */
+    public static function privateNamespace(): bool
+    {
+        $mine = @readlink('/proc/self/ns/mnt');
+        $host = @readlink('/proc/1/ns/mnt');
+        return $mine !== false && $host !== false && $mine !== $host;
+    }
+
+    /** A mount command run in the server's mount namespace, so everything on the server sees it. @param list<string> $args @return list<string> */
+    public static function hostCommand(array $args): array
+    {
+        return self::privateNamespace() ? ['nsenter', '--mount=/proc/1/ns/mnt', '--', ...$args] : $args;
     }
 
     /**
@@ -170,7 +190,7 @@ final class NetworkBind
         if (is_link($source) || !is_dir($source)) {
             throw new ProvisioningException("The site's folder on network storage is missing or not a folder: {$source}");
         }
-        [$code, $out] = $this->system->run(['mount', '--bind', $source, $point], false);
+        [$code, $out] = $this->system->run(self::hostCommand(['mount', '--bind', $source, $point]), false);
         if ($code !== 0) {
             throw new ProvisioningException('Could not mount the site\'s network storage folder: ' . trim($out));
         }
@@ -194,9 +214,9 @@ final class NetworkBind
 
     private function unmount(string $point): bool
     {
-        [$code] = $this->system->run(['umount', $point], false);
+        [$code] = $this->system->run(self::hostCommand(['umount', $point]), false);
         if ($code !== 0) {
-            [$code] = $this->system->run(['umount', '-l', $point], false); // busy: detach now, finish when released
+            [$code] = $this->system->run(self::hostCommand(['umount', '-l', $point]), false); // busy: detach now, finish when released
         }
         return $code === 0;
     }
