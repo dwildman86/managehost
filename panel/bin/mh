@@ -17,6 +17,7 @@ declare(strict_types=1);
  *   mh firewall ban <ip> [--reason=] [--ttl=seconds] [--source=fail2ban] | unban <ip> [--source=] | expire | reconcile | list
  *                                      Platform-wide IP bans enforced at Cloudflare's edge
  *   mh security sync [--all | <zone>]  Re-apply Cloudflare WAF rules to zones
+ *   mh origin-pulls --all              Make Cloudflare present its certificate to our origins on every zone (repair)
  *   mh self-update [--ref=v1.2.3] [--force]   Update the panel (runs installer/update.sh)
  *   mh update-check                    Look for a newer release tag (daily timer)
  *   mh health                          Post-update health check (exit 1 on failure)
@@ -676,6 +677,32 @@ try {
                     fail('usage: mh firewall ban|unban|expire|reconcile|list');
             }
             break;
+
+        case 'origin-pulls':
+            requireConfig();
+            if (!Config::get('cloudflare.authenticated_origin_pulls', true)) {
+                out('Authenticated Origin Pulls is switched off in the config; nothing to do');
+                break;
+            }
+            $cf = Client::fromConfig();
+            $db = Database::connection();
+            $zones = array_map(static fn ($z) => ['id' => (string) $z['cf_zone_id'], 'name' => (string) $z['name']], $db->all('SELECT name, cf_zone_id FROM zones ORDER BY name'));
+            $panel = (string) Config::get('app.panel_domain', '');
+            if ($panel !== '' && ($pz = $cf->findZoneForHost($panel)) !== null && !in_array((string) $pz['id'], array_column($zones, 'id'), true)) {
+                $zones[] = ['id' => (string) $pz['id'], 'name' => (string) $pz['name']];
+            }
+            $failed = 0;
+            foreach ($zones as $z) {
+                try {
+                    $cf->ensureAuthenticatedOriginPulls($z['id']);
+                    $db->query('UPDATE zones SET aop_enabled = 1 WHERE cf_zone_id = ?', [$z['id']]);
+                    out("{$z['name']}: ok");
+                } catch (\Throwable $e) {
+                    $failed++;
+                    out("{$z['name']}: {$e->getMessage()}");
+                }
+            }
+            exit($failed > 0 ? 2 : 0);
 
         case 'security':
             requireConfig();

@@ -49,21 +49,25 @@ test('cloudflare: Origin CA uses the legacy key header only when configured', fu
     assert_true(in_array('X-Auth-User-Service-Key: v1.0-key', $seen, true));
 });
 
-test('cloudflare: Authenticated Origin Pulls is read back, retried, and reported if Cloudflare never applies it', function () {
+test('cloudflare: Origin Pulls uses Cloudflare\'s certificate (global), turns zone-level off, reads back and retries', function () {
     $fake = new FakeCloudflare();
     $zone = $fake->addZone('wildye.test');
     $cf = $fake->client();
     $waits = [];
     $sleep = function (int $s) use (&$waits) { $waits[] = $s; };
 
+    // Zone-level on (as the old code left it): it overrides global and Cloudflare sends no certificate.
+    $fake->zoneLevelPulls[$zone] = true;
     $fake->ignoreOriginPulls = 1;   // the first request is acknowledged but not applied
     $cf->ensureAuthenticatedOriginPulls($zone, 3, $sleep);
-    assert_same(true, $fake->originPulls[$zone]);
-    assert_same([2, 4], $waits, 'retried once after reading it back off');
+    assert_same(true, $fake->originPulls[$zone], 'global AOP on (settings/tls_client_auth)');
+    assert_same(false, $fake->zoneLevelPulls[$zone], 'zone-level AOP off');
+    assert_same([2], $waits, 'retried once after reading it back off');
+    assert_true(in_array("PATCH /zones/{$zone}/settings/tls_client_auth", $fake->calls, true));
 
     $other = $fake->addZone('stubborn.test');
     $fake->ignoreOriginPulls = 99;
     $e = assert_throws(\ManageHost\Cloudflare\CloudflareException::class, fn () => $cf->ensureAuthenticatedOriginPulls($other, 3, $sleep));
-    assert_true(str_contains($e->getMessage(), 'SSL/TLS → Origin Server'), $e->getMessage());
+    assert_true(str_contains($e->getMessage(), 'turn on the global setting'), $e->getMessage());
     assert_same(false, $cf->authenticatedOriginPulls($other));
 });
