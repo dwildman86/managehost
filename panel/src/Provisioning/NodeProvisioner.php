@@ -217,8 +217,10 @@ final class NodeProvisioner
         if (!is_dir($to)) {
             throw new ProvisioningException("The staging site's public/ is missing ({$to})");
         }
-        // Trailing slashes: copy the contents, following public/ itself if it is the link onto network storage.
-        $this->system->run(['rsync', '-a', '--delete', '--', "{$from}/", "{$to}/"]);
+        // Empty staging's folder, then copy production's contents ("<dir>/." also follows public/ itself
+        // when it is the link onto network storage). Core tools only, so it runs on any server.
+        $this->system->run(['find', "{$to}/", '-mindepth', '1', '-delete']);
+        $this->system->run(['cp', '-a', '--', "{$from}/.", "{$to}/"]);
         $this->system->run(['chown', '-R', '-h', "{$site['system_user']}:www-data", "{$to}/"]);
         $this->system->run(['chmod', '2750', "{$to}/"]);
         $this->system->log("copied {$parent['domain']}'s files into {$site['domain']}");
