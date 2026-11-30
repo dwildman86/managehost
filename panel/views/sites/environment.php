@@ -69,6 +69,17 @@ $subtitle = $isStaging && $parent ? 'Staging for <a class="link" href="/sites/' 
     <?php endif; ?>
   </section>
 
+  <?php if ($isStaging && empty($site['deploy_repo']) && $parent): ?>
+  <section class="card">
+    <header class="card-head"><h3><?= icon('layers') ?> Files from production</h3></header>
+    <p class="muted">This staging site started with a copy of <?= e($parent['domain']) ?>'s files. Copy them across again to start over from what's live: staging's current files are <strong>replaced</strong>.</p>
+    <div class="alert alert-warning small">Copied files keep production's config, so they connect to <strong>production's database</strong> unless you point them at staging's own.</div>
+    <?php if ($isAdmin): ?>
+      <form method="post" action="/sites/<?= $id ?>/staging/copy" data-confirm="Replace <?= e($site['domain']) ?>'s files with a fresh copy of <?= e($parent['domain']) ?>'s?"><?= csrf_field() ?><button class="btn btn-sm" <?= $pending ? 'disabled' : '' ?>><?= icon('refresh', 15) ?> Copy production files to staging</button></form>
+    <?php endif; ?>
+  </section>
+  <?php endif; ?>
+
   <?php if (!$isStaging): ?>
   <section class="card">
     <header class="card-head"><h3><?= icon('layers') ?> Staging</h3></header>
@@ -78,6 +89,9 @@ $subtitle = $isStaging && $parent ? 'Staging for <a class="link" href="/sites/' 
           <li class="list-row"><span class="grow"><a class="link" href="/sites/<?= (int) $s['id'] ?>"><?= e($s['domain']) ?></a><small class="muted"><?= $s['deploy_branch'] ? 'branch ' . e($s['deploy_branch']) : '' ?></small></span><?= status_badge($s['status']) ?></li>
         <?php endforeach; ?>
       </ul>
+    <?php elseif (empty($site['deploy_repo'])): ?>
+      <p class="muted">A password-protected copy on its own hostname, with a <strong>copy of this site's files</strong> (and its variables and workers). Change files there over SFTP without touching the live site, and copy production's files across again whenever you like.</p>
+      <div class="alert alert-warning small">The copied files are an exact copy, so their config still connects to <strong>this site's database</strong>. Before changing anything on staging, give it its own database: create one, import a copy of production's (Databases → Import), and point staging's config at it.</div>
     <?php else: ?>
       <p class="muted">A password-protected copy on its own hostname: same build settings, workers and variables (copied), its own files, databases and releases.</p>
     <?php endif; ?>
@@ -86,7 +100,9 @@ $subtitle = $isStaging && $parent ? 'Staging for <a class="link" href="/sites/' 
         <?= csrf_field() ?>
         <div class="grid-2 tight">
           <label class="field"><span>Hostname</span><div class="input-affix"><input name="staging_label" value="<?= e($old['staging_label'] ?? 'staging') ?>" spellcheck="false"><span class="muted">.<?= e($site['domain']) ?></span></div><?= field_error($errors, 'staging_label') ?></label>
+          <?php if (!empty($site['deploy_repo'])): ?>
           <label class="field"><span>Deploys branch</span><input name="staging_branch" value="<?= e($old['staging_branch'] ?? 'staging') ?>" spellcheck="false"><?= field_error($errors, 'staging_branch') ?></label>
+          <?php endif; ?>
         </div>
         <?= field_error($errors, 'staging') ?>
         <div><button class="btn btn-sm"><?= icon('plus', 15) ?> Create staging</button></div>

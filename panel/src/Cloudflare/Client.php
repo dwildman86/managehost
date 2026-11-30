@@ -117,6 +117,12 @@ final class Client
         $this->request('PATCH', "/zones/{$zoneId}/settings/{$setting}", ['value' => $value]);
     }
 
+    public function zoneSetting(string $zoneId, string $setting): mixed
+    {
+        $result = $this->request('GET', "/zones/{$zoneId}/settings/{$setting}");
+        return is_array($result) ? ($result['value'] ?? null) : null;
+    }
+
     /** Apply the platform's security baseline to a zone. */
     public function hardenZone(string $zoneId): void
     {

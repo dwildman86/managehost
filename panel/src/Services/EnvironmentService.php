@@ -141,7 +141,7 @@ final class EnvironmentService
             throw new ValidationException(['staging_label' => 'Use letters, digits and hyphens, e.g. staging.']);
         }
         $branch = trim($branch) ?: 'staging';
-        if (!\ManageHost\Provisioning\Git::validBranch($branch)) {
+        if (!empty($parent['deploy_repo']) && !\ManageHost\Provisioning\Git::validBranch($branch)) {
             throw new ValidationException(['staging_branch' => 'That is not a valid branch name.']);
         }
         $owner = $this->db->first('SELECT * FROM users WHERE id = ?', [$parent['user_id']]) ?? throw new ValidationException(['staging' => 'The site has no owner.']);
@@ -153,7 +153,7 @@ final class EnvironmentService
             'parent_site_id' => $parent['id'],
             'docroot' => $parent['docroot'],
             'deploy_repo' => $parent['deploy_repo'],
-            'deploy_branch' => $branch,
+            'deploy_branch' => empty($parent['deploy_repo']) ? null : $branch,
             'deploy_key_public' => $parent['deploy_key_public'],
             'deploy_key_sealed' => $parent['deploy_key_sealed'],
             'build_commands' => $parent['build_commands'],
@@ -166,6 +166,8 @@ final class EnvironmentService
             'redis_maxmemory_mb' => min(256, (int) $parent['redis_maxmemory_mb']),
             'basic_auth_user' => 'staging',
             'basic_auth_hash' => self::hashPassword($password),
+            // Without git there is no branch to deploy: production's files are copied in once it is installed.
+            'copy_from_parent' => empty($parent['deploy_repo']) ? 1 : 0,
         ]);
         // Copy variables (secrets stay sealed – they are copied without ever being opened).
         $this->db->query(

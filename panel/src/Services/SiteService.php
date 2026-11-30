@@ -126,6 +126,27 @@ final class SiteService
         ]);
     }
 
+    /**
+     * Copy a production site's files into its staging copy again (sites
+     * without git: staging has no branch to deploy).
+     * @param array<string, mixed> $staging
+     */
+    public function copyFromParent(array $staging, int $actorId): void
+    {
+        $this->assertIdle($staging);
+        if (($staging['environment'] ?? 'production') !== 'staging' || empty($staging['parent_site_id'])) {
+            throw new ValidationException(['site' => 'Only a staging copy takes files from its production site.']);
+        }
+        if (!empty($staging['deploy_repo'])) {
+            throw new ValidationException(['site' => 'This staging site deploys from git: deploy its branch instead.']);
+        }
+        $parent = $this->db->first('SELECT * FROM sites WHERE id = ?', [$staging['parent_site_id']]);
+        if ($parent === null || $parent['status'] !== 'active') {
+            throw new ValidationException(['site' => 'The production site isn\'t active.']);
+        }
+        (new Placements($this->db))->fanOut($this->jobs, (int) $staging['id'], 'site.copy_from_parent', [], $actorId);
+    }
+
     /** @param array<string, mixed> $site */
     public function queue(array $site, string $type, int $actorId): void
     {

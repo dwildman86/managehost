@@ -150,7 +150,13 @@ final class Worker
                 break;
             case 'site.activated':
                 $this->controlPlane()->activateSite($site);
-                $row = $this->db->first('SELECT id, deploy_repo, shared_storage, network_requested FROM sites WHERE id = ?', [$site]);
+                $row = $this->db->first('SELECT id, deploy_repo, shared_storage, network_requested, copy_from_parent FROM sites WHERE id = ?', [$site]);
+                if ($row !== null && (int) $row['copy_from_parent'] === 1) {
+                    // A staging copy of a site without git: production's files go in now.
+                    $this->db->update('sites', ['copy_from_parent' => 0], 'id = ?', [$site]);
+                    (new \ManageHost\Services\Placements($this->db))->fanOut($this->queue, $site, 'site.copy_from_parent', [], $actor);
+                    $this->system->log("copying production's files into the staging site");
+                }
                 if ($row !== null && (int) $row['network_requested'] === 1 && empty($row['deploy_repo']) && $row['shared_storage'] !== 'network') {
                     // Asked for at creation: the files go onto network storage now, while there is only the placeholder.
                     (new \ManageHost\Services\Placements($this->db))->fanOut($this->queue, $site, 'site.public_to_network', [], $actor, [
@@ -214,6 +220,9 @@ final class Worker
                 break;
             case 'site.install_certificate':
                 $this->node()->installCertificate($site, (string) $payload['certificate']);
+                break;
+            case 'site.copy_from_parent':
+                $this->node()->copyFromParent($site);
                 break;
             case 'site.public_to_network':
                 $this->node()->publicToNetwork($site);

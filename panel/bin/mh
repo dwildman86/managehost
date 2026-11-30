@@ -708,7 +708,8 @@ try {
             requireConfig();
             ($args[0] ?? '') === 'sync' || fail('usage: mh security sync [--all | <zone>]');
             $db = Database::connection();
-            $zones = isset($opts['all']) ? $db->all('SELECT * FROM zones') : $db->all('SELECT * FROM zones WHERE name = ?', [(string) ($args[1] ?? '')]);
+            // --all leaves out zones an admin chose to keep as they were.
+            $zones = isset($opts['all']) ? $db->all('SELECT * FROM zones WHERE managed_settings = 1') : $db->all('SELECT * FROM zones WHERE name = ?', [(string) ($args[1] ?? '')]);
             $zones || fail('no matching zones');
             $manager = new \ManageHost\Security\SecurityManager($db, Client::fromConfig());
             foreach ($zones as $zone) {

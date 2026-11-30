@@ -2680,3 +2680,69 @@ test('integration: a new site asked to keep its files on network storage is crea
     assert_same('network/public', readlink("{$home}/public"));
     assert_true(is_file("{$nfs}/{$site['system_user']}/public/index.php"), 'the placeholder page is on the storage');
 });
+
+test('integration: an existing zone serving other names is only changed zone-wide when an admin chooses', function () {
+    $db = Itest::$db;
+    $retry = function (int $id, string $choice) use ($db): array {
+        $db->update('sites', ['zone_settings' => $choice], 'id = ?', [$id]);
+        Itest::sites()->queue($db->first('SELECT * FROM sites WHERE id = ?', [$id]), 'site.create', (int) Itest::$admin['id']);
+        Itest::work();
+        return $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    };
+    // A zone already in the account, proxying another name on some other server.
+    $z = Itest::$cf->addZone('zone-keep.test');
+    Itest::$cf->records[$z] = ['o' => ['id' => 'o', 'type' => 'A', 'name' => 'shop.zone-keep.test', 'content' => '203.0.113.5', 'proxied' => true, 'proxiable' => true]];
+    Itest::$cf->settings[$z]['ssl'] = 'flexible';
+    $id = Itest::sites()->create(Itest::$admin, 'zone-keep.test', Itest::$php, false, (int) Itest::$admin['id']);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same('error', $site['status']);
+    assert_true(str_contains((string) $site['status_message'], 'shop.zone-keep.test') && str_contains((string) $site['status_message'], 'Choose how to handle the zone settings'), (string) $site['status_message']);
+    assert_same('flexible', Itest::$cf->settings[$z]['ssl'], 'nothing changed before the choice');
+    assert_same(null, $db->scalar("SELECT id FROM zones WHERE name = 'zone-keep.test'"));
+
+    // "Leave as it is" is refused while the zone's SSL mode would break the site...
+    $site = $retry($id, 'keep');
+    assert_true(str_contains((string) $site['status_message'], 'SSL mode "flexible"'), (string) $site['status_message']);
+    // ...and works once it is Full: settings and security rules left alone, and kept out of sync --all.
+    Itest::$cf->settings[$z]['ssl'] = 'full';
+    $site = $retry($id, 'keep');
+    assert_same('active', $site['status'], (string) $site['status_message']);
+    $zone = $db->first("SELECT * FROM zones WHERE name = 'zone-keep.test'");
+    assert_same([0, null], [(int) $zone['managed_settings'], $zone['security_synced_at']]);
+    assert_same('full', Itest::$cf->settings[$z]['ssl']);
+    assert_true(!isset(Itest::$cf->settings[$z]['always_use_https']), 'zone hardening skipped');
+
+    // "Apply" hardens the zone as usual.
+    $z2 = Itest::$cf->addZone('zone-apply.test');
+    Itest::$cf->records[$z2] = ['o' => ['id' => 'o', 'type' => 'CNAME', 'name' => 'blog.zone-apply.test', 'content' => 'elsewhere.example.net', 'proxied' => true, 'proxiable' => true]];
+    $id2 = Itest::sites()->create(Itest::$admin, 'zone-apply.test', Itest::$php, false, (int) Itest::$admin['id']);
+    Itest::work();
+    $site2 = $retry($id2, 'apply');
+    assert_same('active', $site2['status'], (string) $site2['status_message']);
+    assert_same(['strict', 'on'], [Itest::$cf->settings[$z2]['ssl'], Itest::$cf->settings[$z2]['always_use_https']]);
+    assert_same(1, (int) $db->scalar("SELECT managed_settings FROM zones WHERE name = 'zone-apply.test'"));
+});
+
+test('integration: staging for a site without git starts with a copy of production\'s files and can copy them again', function () {
+    $db = Itest::$db;
+    $parent = $db->first("SELECT * FROM sites WHERE domain = 'plain-files.test'"); // its public/ is on network storage
+    $env = new \ManageHost\Services\EnvironmentService($db, Itest::$queue);
+    $result = $env->createStaging($parent, 'staging', '', (int) Itest::$admin['id']);
+    Itest::work();
+    $staging = $db->first('SELECT * FROM sites WHERE id = ?', [$result['site_id']]);
+    assert_same(['active', null, 0], [$staging['status'], $staging['deploy_branch'], (int) $staging['copy_from_parent']], (string) $staging['status_message']);
+    $home = "/srv/mh-test/sites/{$staging['system_user']}";
+    assert_same('hello', file_get_contents("{$home}/public/hello.html"), 'production\'s files copied in');
+    assert_same([100000 + (int) $staging['id'], 'www-data'], [fileowner("{$home}/public/config.php"), posix_getgrgid(filegroup("{$home}/public/config.php"))['name']], 'owned by the staging site');
+    assert_same('0640', substr(sprintf('%o', fileperms("{$home}/public/config.php")), -4));
+
+    // Work on staging, then start over from production.
+    file_put_contents("{$home}/public/hello.html", 'changed on staging');
+    file_put_contents("{$home}/public/new.html", 'only on staging');
+    Itest::sites()->copyFromParent($staging, (int) Itest::$admin['id']);
+    Itest::work();
+    assert_same('hello', file_get_contents("{$home}/public/hello.html"));
+    assert_true(!is_file("{$home}/public/new.html"), 'staging matches production again');
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => Itest::sites()->copyFromParent($parent, (int) Itest::$admin['id']), 'only staging copies take files from production');
+});

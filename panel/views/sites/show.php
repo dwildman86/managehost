@@ -18,6 +18,13 @@ $isAdmin = $user['role'] === 'admin';
         <?php if (str_contains((string) $site['status_message'], 'DNS records') || str_contains((string) $site['status_message'], 'record with that host already exists') || (int) ($site['dns_replace'] ?? 0)): ?>
           <label class="check small" title="Delete A, AAAA and CNAME records ManageHost didn't create for <?= e($site['domain']) ?><?= (int) $site['include_www'] ? ' and www' : '' ?>, so the site can take over the name. The job log lists what was removed."><input type="checkbox" name="replace_dns" value="1" <?= (int) ($site['dns_replace'] ?? 0) ? 'checked' : '' ?>> <span>Replace existing DNS records</span></label>
         <?php endif; ?>
+        <?php if (str_contains((string) $site['status_message'], 'zone settings') || str_contains((string) $site['status_message'], 'SSL mode') || ($site['zone_settings'] ?? 'ask') !== 'ask'): ?>
+          <select name="zone_settings" class="small" title="The Cloudflare zone already serves other names: ManageHost's zone-wide settings would apply to them too.">
+            <option value="">Zone settings: choose…</option>
+            <option value="apply" <?= ($site['zone_settings'] ?? '') === 'apply' ? 'selected' : '' ?>>Apply ManageHost's settings to the whole zone</option>
+            <option value="keep" <?= ($site['zone_settings'] ?? '') === 'keep' ? 'selected' : '' ?>>Leave the zone's settings as they are</option>
+          </select>
+        <?php endif; ?>
         <button class="btn btn-primary"><?= icon('refresh') ?> Retry provisioning</button></form>
     <?php endif; ?>
   </div>

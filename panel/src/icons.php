@@ -103,6 +103,7 @@ function job_label(string $type): string
         'site.activated' => 'Mark site live',
         'site.uninstall' => 'Remove from server',
         'site.public_to_network' => 'Move files to network storage',
+        'site.copy_from_parent' => 'Copy production files to staging',
         'site.public_network_done' => 'Network storage switched on',
         'site.finalize_delete' => 'Finish deleting site',
         'site.install_certificate' => 'Install certificate',
