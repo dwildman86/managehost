@@ -127,35 +127,57 @@ final class Client
         $this->setZoneSetting($zoneId, 'http3', 'on');                // HTTP/3 (QUIC) to visitors
     }
 
+    /**
+     * Global Authenticated Origin Pulls: Cloudflare presents its own shared
+     * certificate (the CA in cloudflare-origin-pull-ca.pem) to the origin.
+     * This is the zone setting tls_client_auth. It is NOT the zone-level
+     * setting at /origin_tls_client_auth/settings, which presents a
+     * certificate the account has uploaded and overrides the global one.
+     */
     public function setAuthenticatedOriginPulls(string $zoneId, bool $enabled): void
     {
-        $this->request('PUT', "/zones/{$zoneId}/origin_tls_client_auth/settings", ['enabled' => $enabled]);
+        $this->setZoneSetting($zoneId, 'tls_client_auth', $enabled ? 'on' : 'off');
     }
 
     public function authenticatedOriginPulls(string $zoneId): bool
+    {
+        $result = $this->request('GET', "/zones/{$zoneId}/settings/tls_client_auth");
+        return is_array($result) && ($result['value'] ?? '') === 'on';
+    }
+
+    /** Zone-level AOP (presents an uploaded certificate; takes precedence over global). */
+    public function zoneLevelOriginPulls(string $zoneId): bool
     {
         $result = $this->request('GET', "/zones/{$zoneId}/origin_tls_client_auth/settings");
         return is_array($result) && !empty($result['enabled']);
     }
 
+    public function setZoneLevelOriginPulls(string $zoneId, bool $enabled): void
+    {
+        $this->request('PUT', "/zones/{$zoneId}/origin_tls_client_auth/settings", ['enabled' => $enabled]);
+    }
+
     /**
-     * Switch Authenticated Origin Pulls on and read it back. Cloudflare has been
-     * seen to accept the change without applying it, which leaves an origin that
-     * requires the certificate rejecting every visitor ("No required SSL
-     * certificate was sent"), so it is retried and confirmed.
+     * Make Cloudflare present its own certificate to our origins: global AOP on,
+     * and zone-level AOP off (ManageHost uploads no zone-level certificate, and
+     * zone-level would override global, so Cloudflare would send none and nginx
+     * answer "No required SSL certificate was sent"). Read back and retried.
      * @param callable(int): void|null $sleep
      */
     public function ensureAuthenticatedOriginPulls(string $zoneId, int $attempts = 3, ?callable $sleep = null): void
     {
         $sleep ??= static fn (int $s) => sleep($s);
         for ($i = 1; $i <= $attempts; $i++) {
+            if ($this->zoneLevelOriginPulls($zoneId)) {
+                $this->setZoneLevelOriginPulls($zoneId, false);
+            }
             $this->setAuthenticatedOriginPulls($zoneId, true);
-            $sleep(2 * $i);
-            if ($this->authenticatedOriginPulls($zoneId)) {
+            if ($this->authenticatedOriginPulls($zoneId) && !$this->zoneLevelOriginPulls($zoneId)) {
                 return;
             }
+            $sleep(2 * $i);
         }
-        throw new CloudflareException("Cloudflare accepted Authenticated Origin Pulls but it is still off on the zone. Turn it on under SSL/TLS → Origin Server → Authenticated Origin Pulls in the Cloudflare dashboard, then try again.");
+        throw new CloudflareException("Authenticated Origin Pulls isn't set up as ManageHost needs on this zone. In the Cloudflare dashboard, under SSL/TLS → Origin Server → Authenticated Origin Pulls, turn on the global setting (Cloudflare's certificate) and turn off zone-level, then try again.");
     }
 
     public function purgeCache(string $zoneId, ?array $hosts = null): void

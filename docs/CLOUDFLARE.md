@@ -45,7 +45,7 @@ When a site's zone is first linked, the worker:
 
 1. **Finds or creates the zone** in the platform account. A newly created zone starts as `pending`, and the panel shows the customer the two Cloudflare nameservers to set at their registrar. *Check status* on the DNS page refreshes this.
 2. **Hardens the zone.** It sets SSL mode to *Full (strict)*, turns on Always Use HTTPS and Automatic HTTPS Rewrites, and sets the minimum TLS version to 1.2.
-3. **Enables Authenticated Origin Pulls** (zone-level, using Cloudflare's shared origin-pull certificate). Nginx then rejects any TLS connection that doesn't present it.
+3. **Enables Authenticated Origin Pulls** with Cloudflare's own certificate (the *global* setting, `tls_client_auth`), and makes sure the *zone-level* setting is off, since zone-level presents an uploaded certificate and would override it. Nginx then rejects any TLS connection that doesn't present it.
 4. **Creates proxied DNS records:** `A` (and `AAAA`) for the site, plus a `CNAME` for `www` when selected. Their IDs are stored so that deleting the site removes exactly those records.
 5. **Issues an Origin CA certificate.** An ECDSA P-256 key is generated on the server and only the CSR is sent to Cloudflare. The certificate covers the site's hostnames and is valid for 15 years. It's stored in `/etc/managehost/ssl/` (key mode 0600).
 

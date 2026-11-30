@@ -15,7 +15,9 @@ final class FakeCloudflare
     public array $settings = [];
     /** @var array<string, bool> */
     public array $originPulls = [];
-    public int $ignoreOriginPulls = 0;   // PUTs that are acknowledged but not applied
+    public int $ignoreOriginPulls = 0;
+    /** Zone-level AOP (uploaded certificate), which overrides the global setting. @var array<string, bool> */
+    public array $zoneLevelPulls = [];   // PUTs that are acknowledged but not applied
     /** @var array<string, array<string, mixed>> */
     public array $certificates = [];
     /** @var list<string> */
@@ -74,19 +76,26 @@ final class FakeCloudflare
         if (preg_match('#^/zones/(\w+)$#', $path, $m)) {
             return isset($this->zones[$m[1]]) ? $ok($this->zones[$m[1]]) : $err(404, 1001, 'zone not found');
         }
-        if (preg_match('#^/zones/(\w+)/settings/(\w+)$#', $path, $m) && $method === 'PATCH') {
+        if (preg_match('#^/zones/(\w+)/settings/(\w+)$#', $path, $m)) {
+            if ($method === 'GET') {
+                $value = $m[2] === 'tls_client_auth' ? (($this->originPulls[$m[1]] ?? false) ? 'on' : 'off') : ($this->settings[$m[1]][$m[2]] ?? null);
+                return $ok(['id' => $m[2], 'value' => $value]);
+            }
+            if ($m[2] === 'tls_client_auth') {
+                if ($this->ignoreOriginPulls > 0) {
+                    $this->ignoreOriginPulls--;   // like Cloudflare once did: says yes, doesn't apply it
+                    return $ok(['id' => $m[2], 'value' => $body['value']]);
+                }
+                $this->originPulls[$m[1]] = $body['value'] === 'on';
+            }
             $this->settings[$m[1]][$m[2]] = $body['value'];
             return $ok(['id' => $m[2], 'value' => $body['value']]);
         }
         if (preg_match('#^/zones/(\w+)/origin_tls_client_auth/settings$#', $path, $m)) {
             if ($method === 'GET') {
-                return $ok(['enabled' => $this->originPulls[$m[1]] ?? false]);
+                return $ok(['enabled' => $this->zoneLevelPulls[$m[1]] ?? false]);
             }
-            if ($this->ignoreOriginPulls > 0) {
-                $this->ignoreOriginPulls--;   // like Cloudflare: says yes, doesn't apply it
-                return $ok(['enabled' => $body['enabled']]);
-            }
-            $this->originPulls[$m[1]] = (bool) $body['enabled'];
+            $this->zoneLevelPulls[$m[1]] = (bool) $body['enabled'];
             return $ok(['enabled' => $body['enabled']]);
         }
         if (preg_match('#^/zones/(\w+)/dns_records(?:/(\w+))?$#', $path, $m)) {
