@@ -193,7 +193,9 @@ final class Client
 
     public function setBotFightMode(string $zoneId, bool $enabled): void
     {
-        $this->request('PUT', "/zones/{$zoneId}/bot_management", ['fight_mode' => $enabled]);
+        // Cloudflare refuses Bot Fight Mode without its JavaScript detections ("cannot enable
+        // Fight_Mode while EnableJS is disabled"), so both go together.
+        $this->request('PUT', "/zones/{$zoneId}/bot_management", $enabled ? ['enable_js' => true, 'fight_mode' => true] : ['fight_mode' => false]);
     }
 
     /**
@@ -218,11 +220,19 @@ final class Client
         ];
         try {
             $this->request('PUT', "/zones/{$zoneId}/bot_management", $detailed);
-            return null;
         } catch (CloudflareException $e) {
             $this->request('PUT', "/zones/{$zoneId}/bot_management", $basic);
             return 'per-purpose AI settings (training/search/assistants) not accepted here, so the all-in-one "Block AI bots" switch was used';
         }
+        // AI agents that browse on a person's behalf (OpenAI, Anthropic, Google…): on their own, so a
+        // refusal can't undo the rest.
+        $agents = array_fill_keys(['anthropic_agent', 'google_agent', 'instinct', 'muse', 'openai_agent'], $block ? 'block' : 'disabled');
+        try {
+            $this->request('PUT', "/zones/{$zoneId}/bot_management", ['ai_agents' => $agents]);
+        } catch (CloudflareException $e) {
+            return 'AI browsing agents could not be set here (' . $e->getMessage() . '); training, search and assistants are blocked';
+        }
+        return null;
     }
 
     // ---------------------------------------------------------------- rulesets (WAF)
