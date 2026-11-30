@@ -15,6 +15,7 @@ final class FakeCloudflare
     public array $settings = [];
     /** @var array<string, bool> */
     public array $originPulls = [];
+    public int $ignoreOriginPulls = 0;   // PUTs that are acknowledged but not applied
     /** @var array<string, array<string, mixed>> */
     public array $certificates = [];
     /** @var list<string> */
@@ -78,6 +79,13 @@ final class FakeCloudflare
             return $ok(['id' => $m[2], 'value' => $body['value']]);
         }
         if (preg_match('#^/zones/(\w+)/origin_tls_client_auth/settings$#', $path, $m)) {
+            if ($method === 'GET') {
+                return $ok(['enabled' => $this->originPulls[$m[1]] ?? false]);
+            }
+            if ($this->ignoreOriginPulls > 0) {
+                $this->ignoreOriginPulls--;   // like Cloudflare: says yes, doesn't apply it
+                return $ok(['enabled' => $body['enabled']]);
+            }
             $this->originPulls[$m[1]] = (bool) $body['enabled'];
             return $ok(['enabled' => $body['enabled']]);
         }

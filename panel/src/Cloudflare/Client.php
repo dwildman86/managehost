@@ -132,6 +132,32 @@ final class Client
         $this->request('PUT', "/zones/{$zoneId}/origin_tls_client_auth/settings", ['enabled' => $enabled]);
     }
 
+    public function authenticatedOriginPulls(string $zoneId): bool
+    {
+        $result = $this->request('GET', "/zones/{$zoneId}/origin_tls_client_auth/settings");
+        return is_array($result) && !empty($result['enabled']);
+    }
+
+    /**
+     * Switch Authenticated Origin Pulls on and read it back. Cloudflare has been
+     * seen to accept the change without applying it, which leaves an origin that
+     * requires the certificate rejecting every visitor ("No required SSL
+     * certificate was sent"), so it is retried and confirmed.
+     * @param callable(int): void|null $sleep
+     */
+    public function ensureAuthenticatedOriginPulls(string $zoneId, int $attempts = 3, ?callable $sleep = null): void
+    {
+        $sleep ??= static fn (int $s) => sleep($s);
+        for ($i = 1; $i <= $attempts; $i++) {
+            $this->setAuthenticatedOriginPulls($zoneId, true);
+            $sleep(2 * $i);
+            if ($this->authenticatedOriginPulls($zoneId)) {
+                return;
+            }
+        }
+        throw new CloudflareException("Cloudflare accepted Authenticated Origin Pulls but it is still off on the zone. Turn it on under SSL/TLS → Origin Server → Authenticated Origin Pulls in the Cloudflare dashboard, then try again.");
+    }
+
     public function purgeCache(string $zoneId, ?array $hosts = null): void
     {
         $this->request('POST', "/zones/{$zoneId}/purge_cache", $hosts ? ['hosts' => $hosts] : ['purge_everything' => true]);

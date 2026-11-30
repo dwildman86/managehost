@@ -48,3 +48,22 @@ test('cloudflare: Origin CA uses the legacy key header only when configured', fu
     (new Client('tok', 'acct', 'v1.0-key', $transport))->createOriginCertificate('csr', ['a.com']);
     assert_true(in_array('X-Auth-User-Service-Key: v1.0-key', $seen, true));
 });
+
+test('cloudflare: Authenticated Origin Pulls is read back, retried, and reported if Cloudflare never applies it', function () {
+    $fake = new FakeCloudflare();
+    $zone = $fake->addZone('wildye.test');
+    $cf = $fake->client();
+    $waits = [];
+    $sleep = function (int $s) use (&$waits) { $waits[] = $s; };
+
+    $fake->ignoreOriginPulls = 1;   // the first request is acknowledged but not applied
+    $cf->ensureAuthenticatedOriginPulls($zone, 3, $sleep);
+    assert_same(true, $fake->originPulls[$zone]);
+    assert_same([2, 4], $waits, 'retried once after reading it back off');
+
+    $other = $fake->addZone('stubborn.test');
+    $fake->ignoreOriginPulls = 99;
+    $e = assert_throws(\ManageHost\Cloudflare\CloudflareException::class, fn () => $cf->ensureAuthenticatedOriginPulls($other, 3, $sleep));
+    assert_true(str_contains($e->getMessage(), 'SSL/TLS → Origin Server'), $e->getMessage());
+    assert_same(false, $cf->authenticatedOriginPulls($other));
+});

@@ -505,8 +505,8 @@ try {
                 out('zone SSL mode: Full (strict)');
                 $aop = (bool) Config::get('cloudflare.authenticated_origin_pulls', true) && is_file(Paths::originPullCa());
                 if ($aop) {
-                    $cf->setAuthenticatedOriginPulls($zone['id'], true);
-                    out('Authenticated Origin Pulls enabled on the zone');
+                    $cf->ensureAuthenticatedOriginPulls($zone['id']);
+                    out('Authenticated Origin Pulls enabled on the zone (confirmed)');
                 }
                 $certs = new OriginCertificates($cf, $system);
                 if (!$certs->exists($domain) || isset($opts['force'])) {

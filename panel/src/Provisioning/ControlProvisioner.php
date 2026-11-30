@@ -292,7 +292,7 @@ final class ControlProvisioner
             $this->db->update('sites', ['zone_id' => $zone['id']], 'id = ?', [$site['id']]);
         }
         if (Config::get('cloudflare.authenticated_origin_pulls', true) && !(int) $zone['aop_enabled']) {
-            $this->cf->setAuthenticatedOriginPulls($zone['cf_zone_id'], true);
+            $this->cf->ensureAuthenticatedOriginPulls($zone['cf_zone_id']);
             $this->db->update('zones', ['aop_enabled' => 1], 'id = ?', [$zone['id']]);
             $zone['aop_enabled'] = 1;
             $this->system->log('enabled Authenticated Origin Pulls on the zone');
