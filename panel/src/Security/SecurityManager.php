@@ -380,6 +380,33 @@ final class SecurityManager
         return $warnings;
     }
 
+    /**
+     * Take ManageHost's rules out of a zone (its last site is gone), keeping
+     * any rules the customer added. The zone itself stays in Cloudflare.
+     * @param array<string, mixed> $zone
+     * @return list<string> warnings
+     */
+    public function removeFromZone(array $zone): array
+    {
+        $zoneId = (string) $zone['cf_zone_id'];
+        $warnings = [];
+        foreach (['http_request_firewall_custom' => 'Custom rules', 'http_ratelimit' => 'Rate limiting'] as $phase => $what) {
+            try {
+                $existing = $this->cf->getPhaseRules($zoneId, $phase);
+                if ($existing === null) {
+                    continue;
+                }
+                $kept = self::merge($existing, []);
+                if (count($kept) !== count($existing)) {
+                    $this->cf->putPhaseRules($zoneId, $phase, $kept);
+                }
+            } catch (\Throwable $e) {
+                $warnings[] = "{$what}: {$e->getMessage()}";
+            }
+        }
+        return $warnings;
+    }
+
     /** @return array<string, mixed> */
     private static function rule(string $ref, string $description, string $expression, string $action): array
     {

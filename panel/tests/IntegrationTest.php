@@ -604,6 +604,24 @@ test('integration: site.delete removes everything and archives files', function 
     assert_same(1, count(glob('/srv/mh-test/backups/alice-shop.test-*.tar.gz') ?: []), 'files archived');
     exec('nginx -t 2>&1', $out, $code);
     assert_same(0, $code, implode("\n", $out));
+
+    // blog.alice-shop.test still uses the zone: it stays, rules and all.
+    $cfZone = (string) $zone['cf_zone_id'];
+    assert_true(Itest::$db->scalar('SELECT 1 FROM zones WHERE id = ?', [$zone['id']]) !== null, 'zone kept while another site uses it');
+    // The last site goes: ManageHost's rules come out, the customer's own rule and records stay, and the
+    // zone leaves the panel but not the Cloudflare account. A record whose ID was lost is swept up too.
+    Itest::$cf->rulesets[$cfZone]['http_request_firewall_custom'][] = ['id' => 'c9', 'ref' => 'customer-own', 'expression' => 'true', 'action' => 'log'];
+    Itest::$cf->records[$cfZone]['mx1'] = ['id' => 'mx1', 'type' => 'MX', 'name' => 'alice-shop.test', 'content' => 'mail.example.net', 'proxiable' => false];
+    Itest::$cf->records[$cfZone]['lost'] = ['id' => 'lost', 'type' => 'A', 'name' => 'blog.alice-shop.test', 'content' => '192.0.2.99', 'proxied' => true, 'proxiable' => true, 'comment' => 'Managed by ManageHost'];
+    $blog = Itest::$db->first("SELECT * FROM sites WHERE domain = 'blog.alice-shop.test'");
+    Itest::sites()->delete($blog, 1);
+    Itest::work();
+    assert_same(null, Itest::$db->scalar('SELECT id FROM zones WHERE id = ?', [$zone['id']]), 'zone no longer in the panel');
+    assert_true(isset(Itest::$cf->zones[$cfZone]), 'zone still in the Cloudflare account');
+    assert_same(['customer-own'], array_column(Itest::$cf->rulesets[$cfZone]['http_request_firewall_custom'], 'ref'), 'only the customer\'s own rule is left');
+    assert_same([], array_values(array_filter(Itest::$cf->rulesets[$cfZone]['http_ratelimit'] ?? [], fn ($r) => str_starts_with((string) ($r['ref'] ?? ''), 'managehost_'))));
+    assert_true(isset(Itest::$cf->records[$cfZone]['mx1']), 'records ManageHost didn\'t make stay');
+    assert_true(!isset(Itest::$cf->records[$cfZone]['lost']), 'a ManageHost record whose ID was lost is removed too');
 });
 
 test('integration: a second node joins with least-privilege TLS database access and serves an HA site', function () {

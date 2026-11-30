@@ -11,6 +11,9 @@ $short = static function (string $name) use ($zone): string {
   <div class="site-actions">
     <form method="post" action="/dns/<?= (int) $zone['id'] ?>/refresh"><?= csrf_field() ?><button class="btn"><?= icon('refresh') ?> Check status</button></form>
     <form method="post" action="/dns/<?= (int) $zone['id'] ?>/purge" data-confirm="Purge everything from Cloudflare's cache for <?= e($zone['name']) ?>?"><?= csrf_field() ?><button class="btn"><?= icon('zap') ?> Purge cache</button></form>
+    <?php if (($user['role'] ?? '') === 'admin' && !\ManageHost\Core\Database::connection()->scalar('SELECT 1 FROM sites WHERE zone_id = ? LIMIT 1', [$zone['id']])): ?>
+      <form method="post" action="/dns/<?= (int) $zone['id'] ?>/release" data-confirm="Remove <?= e($zone['name']) ?> from the panel? ManageHost's Cloudflare rules are taken out of it. The zone and its other DNS records stay in your Cloudflare account."><?= csrf_field() ?><button class="btn"><?= icon('logout') ?> Remove from panel</button></form>
+    <?php endif; ?>
   </div>
 </section>
 

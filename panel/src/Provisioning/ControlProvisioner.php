@@ -83,9 +83,36 @@ final class ControlProvisioner
 
     public function finalizeDelete(int $siteId): void
     {
+        $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
         $this->db->query('UPDATE `databases` SET site_id = NULL WHERE site_id = ?', [$siteId]);
         $this->db->query('DELETE FROM sites WHERE id = ?', [$siteId]);
         $this->system->log("site #{$siteId} deleted from every node");
+        if ($site !== null && $site['zone_id']) {
+            $this->releaseZone((int) $site['zone_id']);
+        }
+    }
+
+    /**
+     * A zone no site uses any more: take ManageHost's rules out of it and stop
+     * tracking it in the panel. The zone stays in the Cloudflare account, with
+     * every record and rule ManageHost didn't add. Returns false if a site still
+     * uses it.
+     */
+    public function releaseZone(int $zoneId): bool
+    {
+        $zone = $this->db->first('SELECT * FROM zones WHERE id = ?', [$zoneId]);
+        if ($zone === null) {
+            return true;
+        }
+        if ($this->db->scalar('SELECT 1 FROM sites WHERE zone_id = ? LIMIT 1', [$zoneId])) {
+            return false;
+        }
+        foreach ((new \ManageHost\Security\SecurityManager($this->db, $this->cf))->removeFromZone($zone) as $warning) {
+            $this->system->log("could not remove ManageHost's Cloudflare rules from {$zone['name']} (continuing): {$warning}");
+        }
+        $this->db->query('DELETE FROM zones WHERE id = ?', [$zoneId]);
+        $this->system->log("{$zone['name']} is no longer managed by the panel; ManageHost's rules were removed and the zone stays in the Cloudflare account");
+        return true;
     }
 
     public function reissueCertificate(int $siteId, ?int $actor): void
@@ -256,7 +283,20 @@ final class ControlProvisioner
         if ($zone === null) {
             return;
         }
-        foreach (json_decode((string) $site['dns_record_ids'], true) ?: [] as $recordId) {
+        $ids = array_map('strval', json_decode((string) $site['dns_record_ids'], true) ?: []);
+        // Also records ManageHost made for this site whose IDs weren't kept (older versions, retries).
+        foreach ([$site['domain'], 'www.' . $site['domain']] as $name) {
+            try {
+                foreach ($this->cf->listDnsRecords($zone['cf_zone_id'], ['name' => $name]) as $r) {
+                    if (str_starts_with((string) ($r['comment'] ?? ''), 'Managed by ManageHost') && in_array($r['type'], ['A', 'AAAA', 'CNAME'], true)) {
+                        $ids[] = (string) $r['id'];
+                    }
+                }
+            } catch (\Throwable $e) {
+                $this->system->log("could not list DNS records for {$name} (continuing): {$e->getMessage()}");
+            }
+        }
+        foreach (array_values(array_unique($ids)) as $recordId) {
             try {
                 $this->cf->deleteDnsRecord($zone['cf_zone_id'], (string) $recordId);
                 $this->system->log("deleted DNS record {$recordId}");
