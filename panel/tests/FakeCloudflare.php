@@ -148,6 +148,10 @@ final class FakeCloudflare
         }
         if (preg_match('#^/zones/(\w+)/bot_management$#', $path, $m)) {
             if (array_key_exists('fight_mode', $body)) {
+                $js = $body['enable_js'] ?? ($this->botManagement[$m[1]]['enable_js'] ?? false);
+                if ($body['fight_mode'] && !$js) {   // what Cloudflare answers
+                    return [400, json_encode(['success' => false, 'errors' => [['code' => 10400, 'message' => 'Bad Request']], 'messages' => [['code' => 10400, 'message' => 'cannot enable Fight_Mode while EnableJS is disabled']], 'result' => null])];
+                }
                 $this->botFight[$m[1]] = (bool) $body['fight_mode'];
             }
             if ($this->aiPerPurposeUnsupported && isset($body['ai_training'])) {

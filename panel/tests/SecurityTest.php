@@ -77,7 +77,8 @@ test('security: sync applies rules via Cloudflare and reports plan-limit failure
     assert_true(str_contains((string) $row['security_message'], 'exceeded maximum'));
     assert_same(true, json_decode($row['security'], true)['block_probes']);
     // AI crawlers: training, search and assistants blocked; Labyrinth and the managed robots.txt on.
-    assert_same(['ai_bots_protection' => 'block', 'crawler_protection' => 'enabled', 'is_robots_txt_managed' => true, 'ai_training' => 'block', 'ai_search' => 'block', 'ai_user' => 'block'], $fake->botManagement[$zoneId]);
+    $agents = array_fill_keys(['anthropic_agent', 'google_agent', 'instinct', 'muse', 'openai_agent'], 'block');
+    assert_same(['enable_js' => true, 'ai_bots_protection' => 'block', 'crawler_protection' => 'enabled', 'is_robots_txt_managed' => true, 'ai_training' => 'block', 'ai_search' => 'block', 'ai_user' => 'block', 'ai_agents' => $agents], $fake->botManagement[$zoneId], 'Bot Fight Mode goes with JS detections; AI training, search, assistants and agents blocked');
     $probes = $fake->rulesets[$zoneId]['http_request_firewall_custom'][1]['expression'];
     assert_true(str_contains($probes, '(lower(http.user_agent) contains "gptbot")') && str_contains($probes, '(lower(http.user_agent) contains "claudebot")') && str_contains($probes, '(lower(http.user_agent) contains "perplexity-user")'), 'AI user agents blocked in the same rule');
     assert_true(str_contains($probes, '(lower(http.user_agent) contains "googlebot")') && str_contains($probes, ') and not cf.client.bot)'), 'claimed search-engine bots blocked unless verified');
@@ -145,4 +146,13 @@ test('security: API profile never challenges and rate-limits the API path instea
     assert_same('essentially_off', SecurityManager::normalize(['profile' => 'api', 'security_level' => 'under_attack'])['security_level'], 'any challenging level is overridden for APIs');
     assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['profile' => 'api', 'api_path' => '/v1/" or true or "']));
     assert_same('website', SecurityManager::settingsFor(['security' => null])['profile'], 'existing zones stay on the website profile');
+});
+
+test('cloudflare: refusals show the reason Cloudflare gives in messages, not just "Bad Request"', function () {
+    $fake = new FakeCloudflare();
+    $zoneId = $fake->addZone('example.net');
+    $e = assert_throws(\ManageHost\Cloudflare\CloudflareException::class, fn () => $fake->client()->request('PUT', "/zones/{$zoneId}/bot_management", ['fight_mode' => true]));
+    assert_true(str_contains($e->getMessage(), 'Bad Request (10400)') && str_contains($e->getMessage(), 'cannot enable Fight_Mode while EnableJS is disabled'), $e->getMessage());
+    $fake->client()->setBotFightMode($zoneId, true);   // sends JS detections with it
+    assert_same(true, $fake->botFight[$zoneId]);
 });
