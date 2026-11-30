@@ -62,7 +62,7 @@ sudo ./installer/install.sh \
 
 Add `--s3-endpoint … --s3-bucket … --s3-access-key … --s3-secret-key …` to turn on off-site backups (Cloudflare R2: `--s3-endpoint https://<account-id>.r2.cloudflarestorage.com --s3-region auto`). Add `--allowlist "<your office IP>"` so admin addresses are never banned.
 
-The installer sets up Nginx (ondrej PPA), PHP 8.5/8.4/8.3, Percona Server 8.4 LTS, the panel and the provisioning worker, plus SFTP, fail2ban, the web application firewall (ModSecurity + OWASP CRS) and the backup timer. It then issues the panel's own Origin CA certificate, locks the firewall down to Cloudflare, and prints the admin password and the **backup encryption key** (store it somewhere safe). Run `install.sh --help` for all options.
+The installer sets up Nginx (Ubuntu's, or the ondrej PPA with `--nginx-ppa`), PHP 8.5/8.4/8.3, Percona Server 8.4 LTS, the panel and the provisioning worker, plus SFTP, fail2ban, the web application firewall (ModSecurity + OWASP CRS) and the backup timer. It then issues the panel's own Origin CA certificate, locks the firewall down to Cloudflare, and prints the admin password and the **backup encryption key** (store it somewhere safe). Run `install.sh --help` for all options.
 
 ## Repository layout
 
