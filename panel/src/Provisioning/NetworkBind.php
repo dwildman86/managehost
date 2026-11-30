@@ -174,12 +174,32 @@ final class NetworkBind
         if (!Validator::systemUser($user) || !preg_match('#^/[A-Za-z0-9._/-]+$#', $mount) || str_contains($mount, '..')) {
             throw new ProvisioningException('Invalid site user or storage path');
         }
+        $lock = fopen('/run/managehost-network-bind.lock', 'c');
+        if ($lock !== false) {
+            flock($lock, LOCK_EX); // one mount at a time on this server, whichever worker asks
+        }
+        try {
+            $this->ensureLocked($site, $mount, $user);
+        } finally {
+            if ($lock !== false) {
+                flock($lock, LOCK_UN);
+                fclose($lock);
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $site */
+    private function ensureLocked(array $site, string $mount, string $user): void
+    {
+        $point = self::point($user);
+        $this->tidy($mount, $user);
         if ($this->bound($site, $mount)) {
             return;
         }
-        $point = self::point($user);
-        if (self::isMounted($point)) {
-            $this->unmount($point); // something else is mounted there
+        while (self::isMounted($point)) {
+            if (!$this->unmount($point)) { // something else is mounted there
+                break;
+            }
         }
         if (is_link($point) || (file_exists($point) && !is_dir($point))) {
             throw new ProvisioningException("{$point} is not a directory");
@@ -194,11 +214,38 @@ final class NetworkBind
         if ($code !== 0) {
             throw new ProvisioningException('Could not mount the site\'s network storage folder: ' . trim($out));
         }
+        // Private: nothing mounted here later is copied back onto the storage's own mount.
+        $this->system->run(self::hostCommand(['mount', '--make-private', $point]), false);
         if (!$this->bound($site, $mount)) {
             $this->unmount($point);
             throw new ProvisioningException("Refused the network storage mount for {$user}: what got mounted isn't the site's own folder on the storage");
         }
         $this->system->log("network storage mounted at {$point}");
+    }
+
+    /**
+     * Undo duplicates: extra binds stacked at <home>/network (only the bottom
+     * one is kept), and any copy mounted over the storage's own folder
+     * <mount>/<user> (which propagation of a stacked bind can create).
+     */
+    private function tidy(string $mount, string $user): void
+    {
+        $point = self::point($user);
+        $layers = count(array_filter(self::mounts(), static fn ($e) => $e['point'] === $point));
+        for ($i = 1; $i < $layers; $i++) {
+            if (!$this->unmount($point)) {
+                break;
+            }
+        }
+        $stray = "{$mount}/{$user}";
+        for ($i = 0; $i < 10 && self::isMounted($stray); $i++) {
+            if (!$this->unmount($stray)) {
+                break;
+            }
+        }
+        if ($layers > 1) {
+            $this->system->log("removed " . ($layers - 1) . " duplicate network storage mount(s) for {$user}");
+        }
     }
 
     /** Unmount the site's network folder (removing a site). */
@@ -254,7 +301,8 @@ final class NetworkBind
             }
             try {
                 $changed = false;
-                if (!$bind->bound($site, $mount)) {
+                $dupes = count(array_filter(self::mounts(), static fn ($e) => $e['point'] === self::point($user))) > 1 || self::isMounted("{$mount}/{$user}");
+                if ($dupes || !$bind->bound($site, $mount)) {
                     $bind->ensure($site, $mount);
                     $changed = true;
                 }
