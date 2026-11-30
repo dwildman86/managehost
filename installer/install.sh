@@ -202,9 +202,13 @@ install_waf_packages
 step "Installing PHP ${PHP_VERSIONS}"
 for v in "${PHP_LIST[@]}"; do
     pkgs=()
-    for ext in fpm cli common mysql curl mbstring xml zip gd intl bcmath opcache readline soap; do
+    for ext in fpm cli common mysql curl mbstring xml zip gd intl bcmath readline soap; do
         pkgs+=("php${v}-${ext}")
     done
+    # OPcache is built into PHP 8.5 and later: there's no separate package to install.
+    if apt-cache show "php${v}-opcache" > /dev/null 2>&1; then
+        pkgs+=("php${v}-opcache")
+    fi
     apt-get install -y -qq "${pkgs[@]}" > /dev/null
     # Optional extensions that may lag behind a brand-new PHP release.
     for opt in redis imagick; do
