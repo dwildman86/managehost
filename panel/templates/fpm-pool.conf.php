@@ -29,7 +29,10 @@ pm.max_children = <?= (int) $maxChildren ?>
 pm.process_idle_timeout = 30s
 pm.max_requests = 1000
 
-chdir = <?= $home ?>/public
+; The home folder always exists: if public/ were missing (network storage not mounted yet),
+; chdir to it would stop PHP-FPM starting at all, every site and the panel with it. PHP
+; still changes to each script's own folder per request.
+chdir = <?= $home ?>
 catch_workers_output = yes
 slowlog = <?= $home ?>/logs/php-slow.log
 request_slowlog_timeout = 10s

@@ -162,7 +162,9 @@ final class NodeProvisioner
         $this->system->ensureDir($siteDir, 0711, $user, $user);
         (new NetworkBind($this->system))->ensure($site, $mount);
 
-        $net = "{$home}/network/public";
+        // Work on the storage path itself: the bind at <home>/network is checked above
+        // in the server's view, which a sandboxed worker's own view may not share.
+        $net = "{$siteDir}/public";
         if (is_link($net) || (file_exists($net) && !is_dir($net))) {
             throw new ProvisioningException("{$net} is not a folder");
         }
@@ -183,6 +185,9 @@ final class NodeProvisioner
         }
         $backup = "{$home}/.public-local-" . gmdate('YmdHis');
         $this->system->run(['mv', '--', $pub, $backup]);
+        if (!is_dir("{$home}/network/public") && !NetworkBind::privateNamespace()) {
+            throw new ProvisioningException('The storage folder is not visible at network/ on this server; nothing was switched');
+        }
         if (!@symlink('network/public', $pub)) {
             $this->system->run(['mv', '--', $backup, $pub]);
             throw new ProvisioningException('Could not point public/ at the network storage; the local folder is back in place');
@@ -228,6 +233,12 @@ final class NodeProvisioner
             $this->writeHtpasswd($site, $htpasswd);
         }
         $this->writeVhost($site, $site['status'] === 'suspended');
+        // Pool template changes (run by every update) reach existing sites too.
+        $version = (string) $site['php_version'];
+        $pool = Paths::fpmPool($version, (string) $site['system_user']);
+        if (Validator::phpVersion($version) !== null && is_file($pool) && (string) file_get_contents($pool) !== $this->poolConfig($site, $version)) {
+            $this->writePool($site, $version);
+        }
     }
 
     /**
@@ -480,10 +491,10 @@ final class NodeProvisioner
     }
 
     /** @param array<string, mixed> $site */
-    private function writePool(array $site, string $version): void
+    private function poolConfig(array $site, string $version): string
     {
         $user = $site['system_user'];
-        $config = Templates::render('fpm-pool.conf', [
+        return Templates::render('fpm-pool.conf', [
             'domain' => $site['domain'],
             'user' => $user,
             'home' => Paths::siteHome($user),
@@ -491,6 +502,12 @@ final class NodeProvisioner
             'phpVersion' => $version,
             'maxChildren' => (int) Config::get('php.max_children', 10),
         ]);
+    }
+
+    private function writePool(array $site, string $version): void
+    {
+        $user = $site['system_user'];
+        $config = $this->poolConfig($site, $version);
         $path = Paths::fpmPool($version, $user);
         $this->system->writeFile($path, $config, 0644, 'root', 'root');
         [$code, $out] = $this->system->run(["php-fpm{$version}", '-t'], false);

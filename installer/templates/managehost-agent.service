@@ -11,12 +11,11 @@ Restart=always
 RestartSec=5
 # Let a running job (e.g. a backup) finish before the worker stops for an update.
 TimeoutStopSec=30min
-# The worker needs root for useradd, nginx and php-fpm; keep the rest locked down.
+# The worker needs root for useradd, nginx and php-fpm, and it mounts sites' network
+# storage folders: those mounts must be in the server's own mount namespace, where nginx
+# and PHP-FPM see them. So no PrivateTmp/Protect* options here (each would give the
+# worker a private mount namespace).
 NoNewPrivileges=true
-PrivateTmp=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
 
 [Install]
 WantedBy=multi-user.target
