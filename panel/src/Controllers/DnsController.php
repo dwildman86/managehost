@@ -139,6 +139,26 @@ final class DnsController extends Controller
             : $this->redirect("/dns/{$zone['id']}", $done);
     }
 
+    /**
+     * Stop managing a zone no site uses: remove ManageHost's Cloudflare rules
+     * from it and drop it from the panel. The zone stays in the Cloudflare
+     * account, with its other records and rules.
+     */
+    public function release(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        if ($this->db()->scalar('SELECT 1 FROM sites WHERE zone_id = ? LIMIT 1', [$zone['id']])) {
+            return $this->redirect("/dns/{$zone['id']}", 'Sites still use this zone: delete them first.', 'error');
+        }
+        $warnings = (new \ManageHost\Security\SecurityManager($this->db(), Client::fromConfig()))->removeFromZone($zone);
+        $this->db()->query('DELETE FROM zones WHERE id = ?', [$zone['id']]);
+        Auth::audit('zone.release', $zone['name']);
+        $done = "{$zone['name']} was removed from the panel. It stays in your Cloudflare account; ManageHost's rules were taken out of it.";
+        return $warnings
+            ? $this->redirect('/dns', $done . ' Some rules couldn\'t be removed: ' . implode(' | ', $warnings), 'warning')
+            : $this->redirect('/dns', $done);
+    }
+
     private function recordId(Request $request): string
     {
         $id = $request->param('record');

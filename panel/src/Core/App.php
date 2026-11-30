@@ -63,6 +63,7 @@ final class App
         $r->post('/dns/{id}/purge', [Controllers\DnsController::class, 'purge']);
         $r->post('/dns/{id}/security', [Controllers\DnsController::class, 'security']);
         $r->post('/dns/{id}/manage', [Controllers\DnsController::class, 'manage'], $admin);
+        $r->post('/dns/{id}/release', [Controllers\DnsController::class, 'release'], $admin);
 
         $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);
         $r->post('/firewall/ban', [Controllers\FirewallController::class, 'ban'], $admin);
