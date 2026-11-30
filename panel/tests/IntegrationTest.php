@@ -2574,3 +2574,42 @@ test('integration: billing through Stripe: catalogue, checkout, add-ons prorated
         $db->query("UPDATE users SET billing_plan = NULL, stripe_customer_id = NULL, stripe_subscription_id = NULL, billing_status = NULL, billing_period_end = NULL, billing_term_ends_at = NULL, billing_cancel_at = NULL, billing_past_due_since = NULL, billing_paused_at = NULL WHERE id = ?", [$bobId]);
     }
 });
+
+test('integration: DNS records ManageHost did not create stop provisioning until an admin chooses to replace them', function () {
+    $db = Itest::$db;
+    $zoneId = Itest::$cf->addZone('takeover.test');
+    Itest::$cf->records[$zoneId] = [
+        'old1' => ['id' => 'old1', 'type' => 'CNAME', 'name' => 'takeover.test', 'content' => 'old-host.example.net', 'proxied' => true, 'proxiable' => true],
+        'old2' => ['id' => 'old2', 'type' => 'A', 'name' => 'www.takeover.test', 'content' => '203.0.113.9', 'proxied' => false, 'proxiable' => true],
+        'mx' => ['id' => 'mx', 'type' => 'MX', 'name' => 'takeover.test', 'content' => 'mail.example.net', 'proxiable' => false],
+    ];
+    $id = Itest::sites()->create(Itest::$bob, 'takeover.test', Itest::$php, true, (int) Itest::$admin['id']);
+    $job = Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same('error', $site['status'], $job['log']);
+    assert_true(str_contains((string) $site['status_message'], 'CNAME takeover.test → old-host.example.net (proxied)'), (string) $site['status_message']);
+    assert_true(str_contains((string) $site['status_message'], 'Replace existing DNS records'), (string) $site['status_message']);
+    assert_true(isset(Itest::$cf->records[$zoneId]['old1'], Itest::$cf->records[$zoneId]['old2']), 'nothing changed without the choice');
+
+    // The admin chooses to replace them and retries.
+    $db->update('sites', ['dns_replace' => 1], 'id = ?', [$id]);
+    Itest::sites()->queue($db->first('SELECT * FROM sites WHERE id = ?', [$id]), 'site.create', (int) Itest::$admin['id']);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same('active', $site['status'], (string) $site['status_message']);
+    $records = Itest::$cf->records[$zoneId];
+    assert_true(!isset($records['old1']) && !isset($records['old2']), 'old records replaced');
+    assert_true(isset($records['mx']), 'other record types are left alone');
+    $byName = [];
+    foreach ($records as $r) {
+        $byName[$r['type'] . ' ' . $r['name']] = $r['content'];
+    }
+    assert_same('192.0.2.10', $byName['A takeover.test'] ?? null);
+    assert_same('takeover.test', $byName['CNAME www.takeover.test'] ?? null);
+    $log = (string) $db->scalar("SELECT GROUP_CONCAT(log SEPARATOR '\n') FROM jobs WHERE site_id = ?", [$id]);
+    assert_true(str_contains($log, 'replaced existing DNS records at takeover.test (as chosen): CNAME takeover.test → old-host.example.net'), $log);
+
+    // Re-syncing later never touches the site's own records again.
+    (new \ManageHost\Provisioning\ControlProvisioner($db, Itest::$cf->client(), new TestSystem(), Itest::$queue, new \ManageHost\Provisioning\OriginCertificates(Itest::$cf->client(), new TestSystem())))->syncDns($id);
+    assert_same(count($records), count(Itest::$cf->records[$zoneId]));
+});

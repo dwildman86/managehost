@@ -97,6 +97,12 @@ final class FakeCloudflare
                     $list = array_values(array_filter($this->records[$zone], fn ($r) => (!isset($query['name']) || $r['name'] === $query['name']) && (!isset($query['type']) || $r['type'] === $query['type'])));
                     return $ok($list);
                 case 'POST':
+                    // Like Cloudflare: a CNAME can't share its name with any other A/AAAA/CNAME record.
+                    foreach ($this->records[$zone] as $r) {
+                        if ($r['name'] === $body['name'] && in_array($r['type'], ['A', 'AAAA', 'CNAME'], true) && in_array($body['type'], ['A', 'AAAA', 'CNAME'], true) && ($r['type'] === 'CNAME' || $body['type'] === 'CNAME')) {
+                            return $err(400, 81054, 'A CNAME record with that host already exists.');
+                        }
+                    }
                     $id = bin2hex(random_bytes(16));
                     $this->records[$zone][$id] = ['id' => $id, 'proxiable' => in_array($body['type'], ['A', 'AAAA', 'CNAME'], true)] + $body;
                     return $ok($this->records[$zone][$id]);
