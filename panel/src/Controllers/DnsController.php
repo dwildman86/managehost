@@ -117,6 +117,28 @@ final class DnsController extends Controller
             : $this->redirect("/dns/{$zone['id']}#security", 'Security rules applied at Cloudflare.');
     }
 
+    /**
+     * Apply ManageHost's zone-wide settings and security rules to a zone an
+     * admin chose to leave as it was when it was first linked.
+     */
+    public function manage(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        if ((int) ($zone['managed_settings'] ?? 1) === 1) {
+            return $this->redirect("/dns/{$zone['id']}", 'ManageHost already manages this zone\'s settings.');
+        }
+        $cf = Client::fromConfig();
+        $cf->hardenZone((string) $zone['cf_zone_id']);
+        $this->db()->update('zones', ['managed_settings' => 1], 'id = ?', [$zone['id']]);
+        $zone['managed_settings'] = 1;
+        $warnings = (new \ManageHost\Security\SecurityManager($this->db(), $cf))->sync($zone, \ManageHost\Security\SecurityManager::settingsFor($zone));
+        Auth::audit('zone.managed_settings', $zone['name']);
+        $done = 'ManageHost\'s settings now apply to the whole zone: SSL Full (strict), Always Use HTTPS, TLS 1.2+, HTTP/3 and the security rules below.';
+        return $warnings
+            ? $this->redirect("/dns/{$zone['id']}", $done . ' Cloudflare rejected part of the rules: ' . implode(' | ', $warnings), 'warning')
+            : $this->redirect("/dns/{$zone['id']}", $done);
+    }
+
     private function recordId(Request $request): string
     {
         $id = $request->param('record');

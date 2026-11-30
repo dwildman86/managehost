@@ -16,6 +16,26 @@ $short = static function (string $name) use ($zone): string {
 
 <?php if ($error): ?><div class="alert alert-error"><?= e($error) ?></div><?php endif; ?>
 
+<?php if (!(int) ($zone['managed_settings'] ?? 1)):
+    $others = [];
+    foreach ($records as $r) {
+        if (!empty($r['proxied']) && in_array($r['type'], ['A', 'AAAA', 'CNAME'], true) && !in_array((string) $r['id'], $managedIds, true)) {
+            $others[(string) $r['name']] = true;
+        }
+    }
+    $others = array_keys($others); ?>
+<section class="card" id="zone-settings">
+  <header class="card-head"><h3><?= icon('cloud') ?> Zone settings</h3><span class="badge badge-neutral">left as they were</span></header>
+  <p class="muted">When this zone was linked, its settings were left as they were, because it also serves other names. ManageHost's sites here work with its current SSL mode. When you're ready, apply ManageHost's settings to the whole zone: SSL <strong>Full (strict)</strong>, Always Use HTTPS, TLS 1.2+, HTTP/3, and the security rules below.</p>
+  <?php if ($others): ?>
+    <p class="small">These other proxied names would get the same settings. Check each one's server has a valid certificate (a Cloudflare Origin CA certificate is fine) first, or it shows error 526: <?= implode(', ', array_map(static fn ($n) => '<code>' . e($n) . '</code>', $others)) ?></p>
+  <?php endif; ?>
+  <?php if (($user['role'] ?? '') === 'admin'): ?>
+    <form method="post" action="/dns/<?= (int) $zone['id'] ?>/manage" data-confirm="Apply ManageHost's settings to all of <?= e($zone['name']) ?><?= $others ? ', including ' . e(implode(', ', array_slice($others, 0, 5))) . (count($others) > 5 ? '…' : '') : '' ?>?"><?= csrf_field() ?><button class="btn btn-primary btn-sm"><?= icon('shield') ?> Apply ManageHost's zone settings</button></form>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
+
 <section class="card" id="security">
   <header class="card-head"><h3><?= icon('shield') ?> Security at Cloudflare's edge</h3>
     <?= $zone['security_message'] ? '<span class="badge badge-warning">applied with warnings</span>' : ($zone['security_synced_at'] ? '<span class="badge badge-success">applied ' . e(time_ago($zone['security_synced_at'])) . '</span>' : '<span class="badge badge-neutral">not applied</span>') ?>
