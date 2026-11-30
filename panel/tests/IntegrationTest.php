@@ -2583,6 +2583,8 @@ test('integration: DNS records ManageHost did not create stop provisioning until
         'old2' => ['id' => 'old2', 'type' => 'A', 'name' => 'www.takeover.test', 'content' => '203.0.113.9', 'proxied' => false, 'proxiable' => true],
         'mx' => ['id' => 'mx', 'type' => 'MX', 'name' => 'takeover.test', 'content' => 'mail.example.net', 'proxiable' => false],
     ];
+    // An existing zone the panel already tracks for this customer (as when a domain already used elsewhere is moved over).
+    $db->insert('zones', ['user_id' => (int) Itest::$bob['id'], 'name' => 'takeover.test', 'cf_zone_id' => $zoneId, 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
     $id = Itest::sites()->create(Itest::$bob, 'takeover.test', Itest::$php, true, (int) Itest::$admin['id']);
     $job = Itest::work();
     $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
