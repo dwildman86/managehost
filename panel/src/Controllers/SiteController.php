@@ -37,6 +37,7 @@ final class SiteController extends Controller
             'phpVersions' => Validator::phpVersions(),
             'customers' => Auth::isAdmin() ? $this->db()->all("SELECT id, name, company, email FROM users WHERE role = 'customer' AND is_active = 1 ORDER BY COALESCE(company, name)") : [],
             'preselect' => $request->int('customer'),
+            'networkStorage' => (bool) $this->db()->scalar("SELECT 1 FROM servers WHERE shared_storage_path IS NOT NULL AND shared_storage_ok = 1 AND status = 'active' LIMIT 1"),
         ]);
     }
 
@@ -46,7 +47,8 @@ final class SiteController extends Controller
         if (Auth::isAdmin() && $request->int('user_id') > 0) {
             $owner = $this->db()->first('SELECT * FROM users WHERE id = ? AND is_active = 1', [$request->int('user_id')]) ?? throw new HttpException(422, 'Unknown owner');
         }
-        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id(), $request->string('app_type', 'website'));
+        $extra = Auth::isAdmin() && $request->bool('network_files') ? ['network_requested' => 1] : [];
+        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id(), $request->string('app_type', 'website'), [], $extra);
         Auth::audit('site.create', $request->string('domain'));
         return $this->redirect("/sites/{$id}", 'Site queued. Provisioning usually takes under a minute.');
     }

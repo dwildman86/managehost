@@ -48,33 +48,69 @@ final class NetworkBind
     {
         $user = (string) $site['system_user'];
         $point = self::point($user);
-        $entries = self::mounts();
+        if (!self::matches(self::mounts(), $point, "{$mount}/{$user}")) {
+            return false;
+        }
+        clearstatcache();
+        $st = @stat($point);
+        return $st !== false && $st['uid'] === NodeProvisioner::siteUid($site);
+    }
+
+    /**
+     * Is exactly the folder $source (on the filesystem that contains it)
+     * what's mounted at $point? Pure, so it can be tested with real
+     * mountinfo lines.
+     *
+     * Local filesystems record a bind mount's subfolder in the root column
+     * ("/mh_site3"). NFS doesn't: every NFS mount shows root "/" and carries
+     * the folder in its source instead ("server:/export/x/mh_site3"), so for
+     * NFS the source is compared.
+     * @param list<array{dev: string, root: string, point: string, fstype?: string, source?: string}> $entries
+     */
+    public static function matches(array $entries, string $point, string $source): bool
+    {
         $at = null;
         foreach ($entries as $e) {
             if ($e['point'] === $point) {
                 $at = $e; // the last one is on top
             }
         }
-        $fs = self::containing($entries, "{$mount}/{$user}");
-        if ($at === null || $fs === null) {
+        $fs = self::containing(array_values(array_filter($entries, static fn ($e) => $e['point'] !== $point)), $source);
+        if ($at === null || $fs === null || $at['dev'] !== $fs['dev']) {
             return false;
         }
-        $expected = rtrim($fs['root'], '/') . substr("{$mount}/{$user}", strlen(rtrim($fs['point'], '/')));
-        clearstatcache();
-        $st = @stat($point);
-        return $at['dev'] === $fs['dev'] && $at['root'] === $expected
-            && $st !== false && $st['uid'] === NodeProvisioner::siteUid($site);
+        $sub = substr($source, strlen(rtrim($fs['point'], '/')));   // "/mh_site3"
+        if ($at['root'] === rtrim($fs['root'], '/') . $sub) {
+            return true;
+        }
+        $nfs = str_starts_with((string) ($fs['fstype'] ?? ''), 'nfs');
+        return $nfs && ($at['fstype'] ?? '') === ($fs['fstype'] ?? '') && $at['root'] === $fs['root']
+            && isset($at['source'], $fs['source']) && $at['source'] === rtrim((string) $fs['source'], '/') . $sub;
     }
 
-    /** @return list<array{dev: string, root: string, point: string}> from /proc/self/mountinfo */
+    /** @return list<array{dev: string, root: string, point: string, fstype: string, source: string}> from /proc/self/mountinfo */
     public static function mounts(): array
+    {
+        return self::parseMountinfo(@file('/proc/self/mountinfo', FILE_IGNORE_NEW_LINES) ?: []);
+    }
+
+    /**
+     * @param list<string> $lines
+     * @return list<array{dev: string, root: string, point: string, fstype: string, source: string}>
+     */
+    public static function parseMountinfo(array $lines): array
     {
         $unescape = static fn (string $v) => (string) preg_replace_callback('/\\\\([0-7]{3})/', static fn ($m) => chr((int) octdec($m[1])), $v);
         $out = [];
-        foreach (@file('/proc/self/mountinfo', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
-            $f = explode(' ', $line);
+        foreach ($lines as $line) {
+            $f = explode(' ', trim($line));
+            $dash = array_search('-', $f, true); // optional fields end at " - ", then fstype and source
             if (count($f) >= 5) {
-                $out[] = ['dev' => $f[2], 'root' => $unescape($f[3]), 'point' => $unescape($f[4])];
+                $out[] = [
+                    'dev' => $f[2], 'root' => $unescape($f[3]), 'point' => $unescape($f[4]),
+                    'fstype' => $dash !== false ? (string) ($f[$dash + 1] ?? '') : '',
+                    'source' => $dash !== false ? $unescape((string) ($f[$dash + 2] ?? '')) : '',
+                ];
             }
         }
         return $out;

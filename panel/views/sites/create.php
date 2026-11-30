@@ -25,6 +25,12 @@ $selected = (int) ($old['user_id'] ?? $preselect);
       <input type="checkbox" name="include_www" value="1" <?= ($old === [] || !empty($old['include_www'])) ? 'checked' : '' ?>>
       <span>Also serve <code>www.</code> (adds a proxied CNAME and includes it on the certificate)</span>
     </label>
+    <?php if (($user['role'] ?? '') === 'admin' && !empty($networkStorage)): ?>
+    <label class="check">
+      <input type="checkbox" name="network_files" value="1" <?= ($old === [] || !empty($old['network_files'])) ? 'checked' : '' ?>>
+      <span>Keep the site's files on <strong>network storage</strong>: the whole <code>public/</code> folder, so files uploaded over SFTP are on the storage from the start. (Sites deployed from git keep code locally and put their shared paths there instead.)</span>
+    </label>
+    <?php endif; ?>
     <label class="field">
       <span>PHP version</span>
       <div class="segmented">
