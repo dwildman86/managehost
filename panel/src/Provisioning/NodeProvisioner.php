@@ -91,7 +91,7 @@ final class NodeProvisioner
                 chmod($archive, 0600);
                 $this->system->log("archived site files to {$archive}");
             }
-            if ($purgeStorage && ($site['shared_storage'] ?? 'local') === 'network') {
+            if ($purgeStorage) { // also cleans up after a move to the storage that didn't finish
                 $this->purgeNetworkStorage($site); // needs the user: the share refuses root
             }
             $this->system->run(['pkill', '-u', $user], false);
@@ -122,6 +122,9 @@ final class NodeProvisioner
         }
         $user = (string) $site['system_user'];
         $home = Paths::siteHome($user);
+        if (!$this->system->userExists($user) || !is_dir($home)) {
+            throw new ProvisioningException("The site isn't installed on this server yet (no user {$user}): finish provisioning it first");
+        }
         $mount = rtrim((string) $this->db->scalar('SELECT shared_storage_path FROM servers WHERE id = ?', [$this->serverId]), '/');
         if ($mount === '' || !preg_match('#^/[A-Za-z0-9._/-]+$#', $mount) || str_contains($mount, '..')) {
             throw new ProvisioningException('This server has no network storage mount point set (Servers → this server)');

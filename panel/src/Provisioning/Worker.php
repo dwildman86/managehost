@@ -150,6 +150,14 @@ final class Worker
                 break;
             case 'site.activated':
                 $this->controlPlane()->activateSite($site);
+                $row = $this->db->first('SELECT id, deploy_repo, shared_storage, network_requested FROM sites WHERE id = ?', [$site]);
+                if ($row !== null && (int) $row['network_requested'] === 1 && empty($row['deploy_repo']) && $row['shared_storage'] !== 'network') {
+                    // Asked for at creation: the files go onto network storage now, while there is only the placeholder.
+                    (new \ManageHost\Services\Placements($this->db))->fanOut($this->queue, $site, 'site.public_to_network', [], $actor, [
+                        ['type' => 'site.public_network_done', 'site_id' => $site, 'payload' => ['site_id' => $site]],
+                    ]);
+                    $this->system->log('moving the new site\'s files onto network storage');
+                }
                 break;
             case 'site.delete':
                 $this->controlPlane()->deleteSite($site, $actor);
@@ -211,7 +219,7 @@ final class Worker
                 $this->node()->publicToNetwork($site);
                 break;
             case 'site.public_network_done':
-                $this->db->update('sites', ['shared_storage' => 'network'], 'id = ?', [$site]);
+                $this->db->update('sites', ['shared_storage' => 'network', 'network_requested' => 0], 'id = ?', [$site]);
                 $this->system->log('the site now keeps its public folder on network storage');
                 break;
             case 'site.uninstall':

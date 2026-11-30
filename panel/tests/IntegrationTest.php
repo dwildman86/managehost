@@ -2667,3 +2667,16 @@ test('integration: a site without git moves its whole public folder to network s
         assert_same('hello', file_get_contents("{$nfs}/{$user}/public/hello.html"));
     }
 });
+
+test('integration: a new site asked to keep its files on network storage is created there', function () {
+    $db = Itest::$db;
+    $nfs = '/srv/mh-test/nfs-public';
+    $db->update('servers', ['shared_storage_path' => $nfs, 'shared_storage_ok' => 1], 'id = 1');
+    $id = Itest::sites()->create(Itest::$alice, 'born-on-nfs.test', Itest::$php, false, (int) Itest::$admin['id'], 'website', [], ['network_requested' => 1]);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same(['active', 'network', 0], [$site['status'], $site['shared_storage'], (int) $site['network_requested']], (string) $site['status_message']);
+    $home = "/srv/mh-test/sites/{$site['system_user']}";
+    assert_same('network/public', readlink("{$home}/public"));
+    assert_true(is_file("{$nfs}/{$site['system_user']}/public/index.php"), 'the placeholder page is on the storage');
+});
