@@ -32,6 +32,7 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=installer/lib.sh
 . "${SCRIPT_DIR}/lib.sh"
 
+ORIG_ARGS=("$@")
 REF=""; FETCH=yes; FORCE=no
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -66,11 +67,28 @@ fi
 [[ -f "${INSTALL_DIR}/bin/mh" ]] || die "could not find the installed panel (looked in ${INSTALL_DIR})"
 
 if [[ "${FETCH}" == "yes" ]] && git_ rev-parse --git-dir > /dev/null 2>&1; then
+    BEFORE="$(git_ rev-parse HEAD)"
     git_ fetch --tags --quiet origin || die "git fetch failed (network or credentials?) — use --no-fetch to update from the checkout as it is"
     if [[ -n "${REF}" ]]; then
         git_ checkout --quiet "${REF}" || die "cannot check out ${REF}"
     elif git_ symbolic-ref -q HEAD > /dev/null; then
         git_ pull --ff-only --quiet || die "cannot fast-forward the current branch"
+    fi
+    if [[ "$(git_ rev-parse HEAD)" != "${BEFORE}" && -z "${MH_UPDATE_REEXEC:-}" ]]; then
+        # This script and lib.sh were loaded from the old code: start again with the new ones,
+        # so the helpers and the templates they render always come from the same version.
+        echo "  ✓ fetched $(git_ describe --tags --always 2>/dev/null); continuing with its updater"
+        ARGS=(); skip=no
+        for a in "${ORIG_ARGS[@]}"; do
+            if [[ "${skip}" == yes ]]; then skip=no; continue; fi
+            case "${a}" in
+                --ref) skip=yes ;;              # its value follows
+                --ref=*|--no-fetch) ;;
+                *) ARGS+=("${a}") ;;
+            esac
+        done
+        export MH_UPDATE_REEXEC=1
+        exec bash "${SCRIPT_DIR}/update.sh" --no-fetch "${ARGS[@]}"
     fi
 fi
 if git_ rev-parse --git-dir > /dev/null 2>&1 && [[ -n "$(git_ status --porcelain -- panel installer)" && "${FORCE}" != "yes" ]]; then
