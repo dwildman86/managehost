@@ -26,14 +26,7 @@ $isAdmin = $user['role'] === 'admin';
 <?= \ManageHost\Core\View::capture('partials/site-tabs', ['site' => $site, 'active' => 'overview']) ?>
 
 <?php if ($secret): ?>
-<section class="card secret-card">
-  <header class="card-head"><h3><?= icon('key') ?> <?= e($secret['title']) ?></h3></header>
-  <p class="muted">Copy it now — it is not stored and won't be shown again. It takes effect within a few seconds.</p>
-  <dl class="kv kv-wide">
-    <dt>Username</dt><dd><code class="copyable" data-copy="<?= e($secret['user']) ?>"><?= e($secret['user']) ?></code></dd>
-    <dt>Password</dt><dd><code class="copyable secret" data-copy="<?= e($secret['password']) ?>"><?= e($secret['password']) ?></code></dd>
-  </dl>
-</section>
+<?= \ManageHost\Core\View::capture('partials/secret-card', ['secret' => $secret, 'note' => 'Copy it now. It takes effect within a few seconds.']) ?>
 <?php endif; ?>
 
 <?php if ($site['status'] === 'error' && $site['status_message']): ?>

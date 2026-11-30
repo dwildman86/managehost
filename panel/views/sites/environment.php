@@ -8,14 +8,7 @@ $subtitle = $isStaging && $parent ? 'Staging for <a class="link" href="/sites/' 
 <?= \ManageHost\Core\View::capture('partials/site-tabs', ['site' => $site, 'active' => 'environment']) ?>
 
 <?php if ($secret): ?>
-<section class="card secret-card">
-  <header class="card-head"><h3><?= icon('key') ?> <?= e($secret['title']) ?></h3></header>
-  <p class="muted">Copy it now – it is not stored and won't be shown again.</p>
-  <dl class="kv kv-wide">
-    <dt>Username</dt><dd><code class="copyable" data-copy="<?= e($secret['user']) ?>"><?= e($secret['user']) ?></code></dd>
-    <dt>Password</dt><dd><code class="copyable secret" data-copy="<?= e($secret['password']) ?>"><?= e($secret['password']) ?></code></dd>
-  </dl>
-</section>
+<?= \ManageHost\Core\View::capture('partials/secret-card', ['secret' => $secret, 'note' => 'Copy it now.']) ?>
 <?php endif; ?>
 <?php if ($pending): ?><div class="alert alert-info" data-autorefresh="4000">Publishing to the servers…</div><?php endif; ?>
 
