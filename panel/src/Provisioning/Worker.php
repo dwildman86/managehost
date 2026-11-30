@@ -444,22 +444,25 @@ final class Worker
             return;
         }
         $this->lastMaintenance = time();
-        try {
-            (new Metrics($this->db, $this->system))->collect($this->serverId);
-        } catch (\Throwable $e) {
-            fwrite(STDERR, "metrics: {$e->getMessage()}\n");
+        // On the control server two workers run (control and node scope): each chore runs in one of them only.
+        if ($this->scope !== 'control') {
+            try {
+                (new Metrics($this->db, $this->system))->collect($this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "metrics: {$e->getMessage()}\n");
+            }
+            try {
+                NetworkBind::maintain($this->db, $this->system, $this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "network storage: {$e->getMessage()}\n");
+            }
+            try {
+                (new WafEvents($this->db))->collect($this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "waf events: {$e->getMessage()}\n");
+            }
         }
-        try {
-            NetworkBind::maintain($this->db, $this->system, $this->serverId);
-        } catch (\Throwable $e) {
-            fwrite(STDERR, "network storage: {$e->getMessage()}\n");
-        }
-        try {
-            (new WafEvents($this->db))->collect($this->serverId);
-        } catch (\Throwable $e) {
-            fwrite(STDERR, "waf events: {$e->getMessage()}\n");
-        }
-        if (!$this->control) {
+        if (!$this->control || $this->scope === 'node') {
             return;
         }
         try {
