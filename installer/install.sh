@@ -231,7 +231,12 @@ esac
 echo "percona-server-server percona-server-server/root-pass password" | debconf-set-selections
 echo "percona-server-server percona-server-server/re-root-pass password" | debconf-set-selections
 apt-get install -y -qq "${PS_PKG}" percona-toolkit > /dev/null
-[[ -n "${XB_PKG}" ]] && { apt-get install -y -qq "${XB_PKG}" > /dev/null 2>&1 || echo "  note: ${XB_PKG} not installed"; }
+if [[ -n "${XB_PKG}" ]]; then
+    # XtraBackup has its own Percona repository (pxb-84-lts / pxb-80).
+    XB_REPO="pxb-${XB_PKG##*-}"; [[ "${XB_REPO}" == "pxb-84" ]] && XB_REPO="pxb-84-lts"
+    { percona-release enable "${XB_REPO}" release > /dev/null 2>&1 && apt-get update -qq > /dev/null 2>&1 \
+        && apt-get install -y -qq "${XB_PKG}" > /dev/null 2>&1; } || echo "  note: ${XB_PKG} not installed (optional: manual hot database backups)"
+fi
 
 MEM_MB="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
 BUFFER_POOL_MB=$(( MEM_MB * 35 / 100 ))
@@ -276,7 +281,9 @@ PHP_ARRAY="$(printf "'%s', " "${PHP_LIST[@]}")"
 ALLOW_ARRAY=""
 for a in ${ALLOWLIST}; do ALLOW_ARRAY+="'${a}', "; done
 ALLOW_ARRAY="${ALLOW_ARRAY%, }"
-SSH_PORT="$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')"
+# On Ubuntu 24.04 sshd is socket-activated, so /run/sshd may not exist yet and `sshd -T` refuses to run.
+install -d -m 0755 /run/sshd
+SSH_PORT="$( (sshd -T 2>/dev/null || true) | awk '/^port /{print $2}' | head -n1 )" || SSH_PORT=""
 SSH_PORT="${SSH_PORT:-22}"
 AOP_BOOL=$([[ "${ORIGIN_PULLS}" == "yes" ]] && echo true || echo false)
 umask 027
@@ -430,7 +437,7 @@ ${c_ok}ManageHost is installed.${c_off}
 
   Panel:     https://${PANEL_DOMAIN}
   Admin:     ${ADMIN_EMAIL}
-$(echo "${ADMIN_OUTPUT}" | grep '^password:' | sed 's/^/  /')
+$(echo "${ADMIN_OUTPUT}" | { grep '^password:' || echo 'password: (unchanged: the administrator already existed)'; } | sed 's/^/  /')
 
   SFTP/SSH:  ${SSH_HOST}:${SSH_PORT} (enable per site in the panel)
   Config:    /etc/managehost/config.php   (secrets: /etc/managehost/secrets.php, root only)
