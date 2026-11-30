@@ -102,6 +102,8 @@ function job_label(string $type): string
         'site.app_sync' => 'Plan workers, scheduler and Redis',
         'site.activated' => 'Mark site live',
         'site.uninstall' => 'Remove from server',
+        'site.public_to_network' => 'Move files to network storage',
+        'site.public_network_done' => 'Network storage switched on',
         'site.finalize_delete' => 'Finish deleting site',
         'site.install_certificate' => 'Install certificate',
         'certificate.revoke' => 'Revoke old certificate',

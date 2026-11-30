@@ -2615,3 +2615,55 @@ test('integration: DNS records ManageHost did not create stop provisioning until
     (new \ManageHost\Provisioning\ControlProvisioner($db, Itest::$cf->client(), new TestSystem(), Itest::$queue, new \ManageHost\Provisioning\OriginCertificates(Itest::$cf->client(), new TestSystem())))->syncDns($id);
     assert_same(count($records), count(Itest::$cf->records[$zoneId]));
 });
+
+test('integration: a site without git moves its whole public folder to network storage, privately, and backs up and restores there', function () {
+    $db = Itest::$db;
+    $nfs = '/srv/mh-test/nfs-public';
+    exec("rm -rf {$nfs} && install -d -m 1777 {$nfs}"); // an export without root_squash
+    $db->update('servers', ['shared_storage_path' => $nfs, 'shared_storage_ok' => 1], 'id = 1');
+    $id = Itest::sites()->create(Itest::$alice, 'plain-files.test', Itest::$php, false, (int) Itest::$admin['id']);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same('active', $site['status'], (string) $site['status_message']);
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+    file_put_contents("{$home}/public/hello.html", 'hello');
+    file_put_contents("{$home}/public/config.php", '<?php $secret = 1;');
+    chown("{$home}/public/config.php", $user);
+    chgrp("{$home}/public/config.php", 'www-data');
+    chmod("{$home}/public/config.php", 0640);
+
+    Itest::sites()->publicToNetwork($site, (int) Itest::$admin['id']);
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same('network', $site['shared_storage'], 'recorded once the move succeeded');
+    assert_same('network/public', readlink("{$home}/public"), 'relative link: works inside the SFTP chroot too');
+    assert_same('hello', file_get_contents("{$nfs}/{$user}/public/hello.html"), 'the files are on the storage');
+    assert_same('hello', file_get_contents("{$home}/public/hello.html"), 'and served through the link');
+    assert_true((bool) glob("{$home}/.public-local-*"), 'local copy kept');
+    $uid = 100000 + (int) $id;
+    assert_same([$uid, 'www-data', '2750'], [fileowner("{$nfs}/{$user}/public"), posix_getgrgid(filegroup("{$nfs}/{$user}/public"))['name'], substr(sprintf('%o', fileperms("{$nfs}/{$user}/public")), -4)]);
+    assert_same('0640', substr(sprintf('%o', fileperms("{$nfs}/{$user}/public/config.php")), -4), 'private files stay private');
+    exec('runuser -u www-data -- cat ' . escapeshellarg("{$home}/public/config.php") . ' 2>&1', $o, $code);
+    assert_same(0, $code, 'nginx/PHP group can read: ' . implode(' ', $o));
+    $other = (string) $db->scalar("SELECT system_user FROM sites WHERE domain = 'bob-app.test'");
+    exec('runuser -u ' . escapeshellarg($other) . ' -- cat ' . escapeshellarg("{$nfs}/{$user}/public/config.php") . ' 2>&1', $o2, $code2);
+    assert_true($code2 !== 0, 'another site\'s user cannot read it on the storage');
+
+    // Running it again changes nothing; git can't be connected to it now.
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => Itest::sites()->publicToNetwork($site, (int) Itest::$admin['id']));
+    $deploys = new \ManageHost\Services\DeployService($db, Itest::$queue);
+    $e = assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/repo.git', 'deploy_branch' => 'main', 'docroot' => 'public', 'shared_paths' => '', 'keep_releases' => '2']));
+    assert_true(str_contains($e->getMessage(), 'whole public folder'), $e->getMessage());
+
+    // Backups archive the network copy; a restore swaps it on the storage and keeps the link.
+    if (getenv('MH_TEST_S3')) {
+        $manager = \ManageHost\Backup\BackupManager::fromConfig($db, new TestSystem());
+        $backupId = $manager->backupSite($id, 'manual');
+        file_put_contents("{$home}/public/hello.html", 'defaced');
+        $manager->restoreSite($backupId);
+        assert_same('network/public', readlink("{$home}/public"), 'still on network storage after a restore');
+        assert_same('hello', file_get_contents("{$nfs}/{$user}/public/hello.html"));
+    }
+});

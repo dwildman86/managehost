@@ -105,6 +105,89 @@ final class NodeProvisioner
         $this->system->log("site {$domain} removed from this node");
     }
 
+    /**
+     * A site without git deployments: move its whole public/ folder onto the
+     * network storage. The site's folder on the storage is mounted at
+     * <home>/network (checked, as for shared paths) and public becomes the
+     * relative link network/public, which resolves the same for nginx, PHP and
+     * SFTP inside the chroot. Files keep their owner, group www-data and 2750
+     * folders, so root must keep its identity on the share (no root_squash).
+     * The local copy is kept as <home>/.public-local-<time>. Safe to run again.
+     */
+    public function publicToNetwork(int $siteId): void
+    {
+        $site = $this->load($siteId);
+        if (!empty($site['deploy_repo'])) {
+            throw new ProvisioningException('This site deploys from git: its shared paths go on network storage instead (Deployments → settings)');
+        }
+        $user = (string) $site['system_user'];
+        $home = Paths::siteHome($user);
+        $mount = rtrim((string) $this->db->scalar('SELECT shared_storage_path FROM servers WHERE id = ?', [$this->serverId]), '/');
+        if ($mount === '' || !preg_match('#^/[A-Za-z0-9._/-]+$#', $mount) || str_contains($mount, '..')) {
+            throw new ProvisioningException('This server has no network storage mount point set (Servers → this server)');
+        }
+        if (!is_dir($mount) || (Config::get('storage.require_mount', true) && !Releases::isMountPoint($mount))) {
+            throw new ProvisioningException("Network storage is not mounted at {$mount} on this server");
+        }
+        $pub = "{$home}/public";
+        if (is_link($pub)) {
+            if (readlink($pub) === 'network/public') {
+                (new NetworkBind($this->system))->ensure($site, $mount);
+                $this->system->log('public/ is already on network storage');
+                return;
+            }
+            throw new ProvisioningException("{$pub} is a link to somewhere unexpected; refusing to move it");
+        }
+        if (!is_dir($pub)) {
+            throw new ProvisioningException("{$pub} is missing");
+        }
+        // Root has to keep its identity on the share to give files the www-data group.
+        $probe = "{$mount}/.mh-root-" . bin2hex(random_bytes(4));
+        if (!@touch($probe)) {
+            throw new ProvisioningException('Root cannot write to the network storage (root_squash). Moving a whole public folder needs an export without root_squash: ask the storage provider, or use git deployments, whose shared paths work either way.');
+        }
+        clearstatcache(true, $probe);
+        $owner = (int) @fileowner($probe);
+        @unlink($probe);
+        if ($owner !== 0) {
+            throw new ProvisioningException('The network storage maps root to another user (root_squash), so files there could not keep the www-data group. Ask the storage provider to turn off root_squash for this export, or use git deployments.');
+        }
+        $siteDir = "{$mount}/{$user}";
+        if (is_link($siteDir) || (file_exists($siteDir) && !is_dir($siteDir))) {
+            throw new ProvisioningException("{$siteDir} is not a folder");
+        }
+        $this->system->ensureDir($siteDir, 0711, $user, $user);
+        (new NetworkBind($this->system))->ensure($site, $mount);
+
+        $net = "{$home}/network/public";
+        if (is_link($net) || (file_exists($net) && !is_dir($net))) {
+            throw new ProvisioningException("{$net} is not a folder");
+        }
+        $this->system->ensureDir($net, 02750, $user, 'www-data');
+        $this->system->run(['cp', '-a', '--', "{$pub}/.", "{$net}/"]);
+        $count = static function (string $dir): int {
+            $n = 0;
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::SELF_FIRST);
+            foreach ($it as $_) {
+                $n++;
+            }
+            return $n;
+        };
+        $local = $count($pub);
+        $copied = $count($net);
+        if ($copied < $local) {
+            throw new ProvisioningException("Only {$copied} of {$local} files reached the network storage; nothing was switched. Run it again.");
+        }
+        $backup = "{$home}/.public-local-" . gmdate('YmdHis');
+        $this->system->run(['mv', '--', $pub, $backup]);
+        if (!@symlink('network/public', $pub)) {
+            $this->system->run(['mv', '--', $backup, $pub]);
+            throw new ProvisioningException('Could not point public/ at the network storage; the local folder is back in place');
+        }
+        $this->system->reloadService("php{$site['php_version']}-fpm"); // fresh realpath cache
+        $this->system->log("public/ is now on network storage ({$copied} files); the local copy is kept at {$backup}");
+    }
+
     public function changePhpVersion(int $siteId, string $to): void
     {
         $site = $this->load($siteId);

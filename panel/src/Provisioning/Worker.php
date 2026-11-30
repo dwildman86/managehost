@@ -27,7 +27,7 @@ final class Worker
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
-        'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test',
+        'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done',
     ];
 
     private bool $stop = false;
@@ -206,6 +206,13 @@ final class Worker
                 break;
             case 'site.install_certificate':
                 $this->node()->installCertificate($site, (string) $payload['certificate']);
+                break;
+            case 'site.public_to_network':
+                $this->node()->publicToNetwork($site);
+                break;
+            case 'site.public_network_done':
+                $this->db->update('sites', ['shared_storage' => 'network'], 'id = ?', [$site]);
+                $this->system->log('the site now keeps its public folder on network storage');
                 break;
             case 'site.uninstall':
                 $this->node()->uninstall($site, (bool) ($payload['purge_storage'] ?? false), (bool) ($payload['archive'] ?? true));

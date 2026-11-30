@@ -57,6 +57,9 @@ final class DeployService
                 $errors[$f] = 'Keep commands under 4,000 characters; put longer logic in a script in the repository.';
             }
         }
+        if ($repo !== '' && empty($site['deploy_repo']) && ($site['shared_storage'] ?? 'local') === 'network') {
+            $errors['deploy_repo'] = 'This site keeps its whole public folder on network storage, which git deployments don\'t use. Connecting a repository to it isn\'t supported: create a new site for the git version.';
+        }
         $storage = ($in['shared_storage'] ?? $site['shared_storage'] ?? 'local') === 'network' ? 'network' : 'local';
         if ($storage === 'network' && ($site['shared_storage'] ?? 'local') !== 'network') {
             $missing = $this->db->all(
@@ -68,7 +71,7 @@ final class DeployService
                 $errors['shared_storage'] = 'Network storage is not mounted on ' . implode(', ', array_column($missing, 'name')) . '. Mount it and set its path on the server page first.';
             }
             if ($repo === '') {
-                $errors['shared_storage'] = 'Network storage holds the shared paths of git deployments: connect a repository first.';
+                $errors['shared_storage'] = 'Without git deployments, use "Move files to network storage" on the site\'s Overview instead: it moves the whole public folder.';
             }
         } elseif ($storage === 'local' && ($site['shared_storage'] ?? 'local') === 'network') {
             $errors['shared_storage'] = 'Moving shared paths back from network storage to local disk is not automatic: copy the data back first, then ask an administrator.';
