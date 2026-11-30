@@ -14,7 +14,11 @@ $isAdmin = $user['role'] === 'admin';
       <a class="btn" href="https://<?= e($site['domain']) ?>" target="_blank" rel="noopener"><?= icon('external') ?> Visit</a>
     <?php endif; ?>
     <?php if ($site['status'] === 'error'): ?>
-      <form method="post" action="/sites/<?= (int) $site['id'] ?>/action"><?= csrf_field() ?><input type="hidden" name="action" value="retry"><button class="btn btn-primary"><?= icon('refresh') ?> Retry provisioning</button></form>
+      <form method="post" action="/sites/<?= (int) $site['id'] ?>/action" class="inline-form"><?= csrf_field() ?><input type="hidden" name="action" value="retry">
+        <?php if (str_contains((string) $site['status_message'], 'DNS records') || str_contains((string) $site['status_message'], 'record with that host already exists') || (int) ($site['dns_replace'] ?? 0)): ?>
+          <label class="check small" title="Delete A, AAAA and CNAME records ManageHost didn't create for <?= e($site['domain']) ?><?= (int) $site['include_www'] ? ' and www' : '' ?>, so the site can take over the name. The job log lists what was removed."><input type="checkbox" name="replace_dns" value="1" <?= (int) ($site['dns_replace'] ?? 0) ? 'checked' : '' ?>> <span>Replace existing DNS records</span></label>
+        <?php endif; ?>
+        <button class="btn btn-primary"><?= icon('refresh') ?> Retry provisioning</button></form>
     <?php endif; ?>
   </div>
 </section>

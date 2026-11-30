@@ -112,6 +112,14 @@ final class SiteController extends Controller
             throw new HttpException(403);
         }
         [$type, $message] = $map[$action];
+        if ($action === 'retry') {
+            $replace = $request->bool('replace_dns');
+            $this->db()->update('sites', ['dns_replace' => $replace ? 1 : 0], 'id = ?', [$site['id']]);
+            if ($replace) {
+                Auth::audit('site.dns_replace', $site['domain']);
+                $message = 'Provisioning restarted. Existing DNS records for the domain will be replaced; the job log lists what was there.';
+            }
+        }
         $this->service()->queue($site, $type, Auth::id());
         Auth::audit($type, $site['domain']);
         return $this->redirect("/sites/{$site['id']}", $message);

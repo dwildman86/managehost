@@ -151,6 +151,8 @@ final class ControlProvisioner
             if (!array_filter($want, static fn ($r) => $r['type'] === 'A')) {
                 throw new ProvisioningException('No public IPv4 address is known for the node(s) serving this site');
             }
+            // Records in the way that we didn't create: a CNAME, or A/AAAA records for another host.
+            $this->clearForeign($site, $zone, $site['domain'], ['CNAME' => null, 'A' => array_column(array_filter($want, static fn ($r) => $r['type'] === 'A'), 'content'), 'AAAA' => array_column(array_filter($want, static fn ($r) => $r['type'] === 'AAAA'), 'content')]);
             // Replace this hostname's A/AAAA records with exactly the wanted set.
             foreach (['A', 'AAAA'] as $type) {
                 $existing = $this->cf->listDnsRecords($zone['cf_zone_id'], ['name' => $site['domain'], 'type' => $type]);
@@ -169,6 +171,7 @@ final class ControlProvisioner
             }
         }
         if ((int) $site['include_www']) {
+            $this->clearForeign($site, $zone, 'www.' . $site['domain'], ['A' => [], 'AAAA' => [], 'CNAME' => [$site['domain']]]);
             $ids[] = $this->cf->upsertDnsRecord($zone['cf_zone_id'], ['type' => 'CNAME', 'name' => 'www.' . $site['domain'], 'content' => $site['domain'], 'proxied' => true, 'ttl' => 1, 'comment' => $comment]);
         }
         $this->db->update('sites', ['dns_record_ids' => json_encode(array_values(array_unique($ids)))], 'id = ?', [$siteId]);
@@ -176,6 +179,42 @@ final class ControlProvisioner
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * DNS records at $name that ManageHost didn't create and that would clash
+     * with ours. Records we created (dns_record_ids) or that already have the
+     * wanted content are left for the caller. Others are removed only when an
+     * admin chose to replace them (sites.dns_replace); otherwise provisioning
+     * stops and says what is there. Removed records are logged so they can be
+     * put back.
+     * @param array<string, mixed> $site
+     * @param array<string, mixed> $zone
+     * @param array<string, list<string>|null> $types type => contents we want (null: none of this type may stay)
+     */
+    private function clearForeign(array $site, array $zone, string $name, array $types): void
+    {
+        $ours = array_map('strval', json_decode((string) ($site['dns_record_ids'] ?? ''), true) ?: []);
+        $foreign = [];
+        foreach ($types as $type => $wanted) {
+            foreach ($this->cf->listDnsRecords($zone['cf_zone_id'], ['name' => $name, 'type' => $type]) as $rec) {
+                if (in_array((string) $rec['id'], $ours, true) || ($wanted !== null && in_array((string) $rec['content'], $wanted, true))) {
+                    continue;
+                }
+                $foreign[] = $rec;
+            }
+        }
+        if ($foreign === []) {
+            return;
+        }
+        $describe = implode(', ', array_map(static fn ($r) => "{$r['type']} {$r['name']} → {$r['content']}" . (!empty($r['proxied']) ? ' (proxied)' : ''), $foreign));
+        if (!(int) ($site['dns_replace'] ?? 0)) {
+            throw new ProvisioningException("{$name} already has DNS records ManageHost didn't create: {$describe}. If this site should take over the name, choose \"Replace existing DNS records\" and retry. Nothing has been changed.");
+        }
+        foreach ($foreign as $rec) {
+            $this->cf->deleteDnsRecord($zone['cf_zone_id'], (string) $rec['id']);
+        }
+        $this->system->log("replaced existing DNS records at {$name} (as chosen): {$describe}");
+    }
 
     /** @return array{id: string, expires_on: string, certificate: string, private_key: string} */
     private function issueCertificate(array $site): array
