@@ -196,6 +196,35 @@ final class Client
         $this->request('PUT', "/zones/{$zoneId}/bot_management", ['fight_mode' => $enabled]);
     }
 
+    /**
+     * AI crawlers (Free plan and up): block AI bots at the edge (training,
+     * search and assistant fetchers), feed rule-breakers into AI Labyrinth,
+     * and serve a managed robots.txt that tells AI crawlers no. Sent on its own,
+     * so a field this account doesn't support can't affect Bot Fight Mode.
+     * If the per-purpose fields are refused, the all-in-one switch is used.
+     * @return string|null a note when only the basic settings could be applied
+     */
+    public function setAiCrawlers(string $zoneId, bool $block, bool $labyrinth, bool $robots): ?string
+    {
+        $basic = [
+            'ai_bots_protection' => $block ? 'block' : 'disabled',
+            'crawler_protection' => $labyrinth ? 'enabled' : 'disabled',
+            'is_robots_txt_managed' => $robots,
+        ];
+        $detailed = $basic + [
+            'ai_training' => $block ? 'block' : 'disabled',
+            'ai_search' => $block ? 'block' : 'disabled',
+            'ai_user' => $block ? 'block' : 'disabled',
+        ];
+        try {
+            $this->request('PUT', "/zones/{$zoneId}/bot_management", $detailed);
+            return null;
+        } catch (CloudflareException $e) {
+            $this->request('PUT', "/zones/{$zoneId}/bot_management", $basic);
+            return 'per-purpose AI settings (training/search/assistants) not accepted here, so the all-in-one "Block AI bots" switch was used';
+        }
+    }
+
     // ---------------------------------------------------------------- rulesets (WAF)
 
     /** @return list<array<string, mixed>>|null rules of a zone phase entrypoint, or null if none exists yet */

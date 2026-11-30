@@ -76,6 +76,38 @@ test('security: sync applies rules via Cloudflare and reports plan-limit failure
     $row = $db->first('SELECT * FROM zones WHERE id = 1');
     assert_true(str_contains((string) $row['security_message'], 'exceeded maximum'));
     assert_same(true, json_decode($row['security'], true)['block_probes']);
+    // AI crawlers: training, search and assistants blocked; Labyrinth and the managed robots.txt on.
+    assert_same(['ai_bots_protection' => 'block', 'crawler_protection' => 'enabled', 'is_robots_txt_managed' => true, 'ai_training' => 'block', 'ai_search' => 'block', 'ai_user' => 'block'], $fake->botManagement[$zoneId]);
+    $probes = $fake->rulesets[$zoneId]['http_request_firewall_custom'][1]['expression'];
+    assert_true(str_contains($probes, '(lower(http.user_agent) contains "gptbot")') && str_contains($probes, '(lower(http.user_agent) contains "claudebot")') && str_contains($probes, '(lower(http.user_agent) contains "perplexity-user")'), 'AI user agents blocked in the same rule');
+    assert_true(str_contains($probes, '(lower(http.user_agent) contains "googlebot")') && str_contains($probes, ') and not cf.client.bot)'), 'claimed search-engine bots blocked unless verified');
+});
+
+test('security: AI and fake-bot blocking fall back cleanly where the plan refuses them', function () {
+    $fake = new FakeCloudflare();
+    $zoneId = $fake->addZone('example.org');
+    $fake->aiPerPurposeUnsupported = true;
+    $fake->verifiedBotUnsupported = true;
+    $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+    $pdo->exec('CREATE TABLE zones (id INTEGER PRIMARY KEY, security TEXT, security_synced_at TEXT, security_message TEXT)');
+    $pdo->exec('INSERT INTO zones (id) VALUES (1)');
+    $warnings = (new SecurityManager(new \ManageHost\Core\Database($pdo), $fake->client()))->sync(['id' => 1, 'cf_zone_id' => $zoneId, 'security' => null]);
+    assert_same(2, count($warnings), implode("\n", $warnings));
+    $probes = $fake->rulesets[$zoneId]['http_request_firewall_custom'][1]['expression'];
+    assert_true(!str_contains($probes, 'cf.client.bot') && str_contains($probes, '"gptbot"') && str_contains($probes, '/.env'), 'everything else still applied');
+    assert_same('block', $fake->botManagement[$zoneId]['ai_bots_protection'], 'the all-in-one switch is used instead');
+    assert_true(!isset($fake->botManagement[$zoneId]['ai_training']));
+    // The API profile leaves AI Labyrinth off (no HTML pages), and settings can be switched off.
+    $api = SecurityManager::normalize(['profile' => 'api', 'block_ai_bots' => '1', 'ai_robots_txt' => '1']);
+    assert_same([true, false, true, false], [$api['block_ai_bots'], $api['ai_labyrinth'], $api['ai_robots_txt'], $api['block_fake_bots']]);
+    $off = SecurityManager::customRules(SecurityManager::normalize(['profile' => 'website', 'block_probes' => '1']));
+    assert_true(!str_contains($off[1]['expression'], 'gptbot'), 'unticked: AI user agents not blocked');
+    // Cloudflare refuses an expression over 4,096 characters, which would drop the whole rule set.
+    foreach (['website', 'api'] as $profile) {
+        foreach (SecurityManager::customRules(SecurityManager::defaults($profile)) as $rule) {
+            assert_true(strlen($rule['expression']) <= 4000, "{$rule['ref']} is " . strlen($rule['expression']) . ' characters; keep it under 4,000');
+        }
+    }
 });
 
 test('firewall: address normalisation and protected ranges', function () {

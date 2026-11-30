@@ -32,6 +32,11 @@ final class FakeCloudflare
     public array $botFight = [];
     /** Load balancing objects by kind (monitors, pools, lbs) => id => body. @var array<string, array<string, array<string, mixed>>> */
     public array $lb = ['monitors' => [], 'pools' => [], 'lbs' => []];
+    /** bot_management fields other than fight_mode, by zone. @var array<string, array<string, mixed>> */
+    public array $botManagement = [];
+    public bool $aiPerPurposeUnsupported = false;
+    /** Reject rules that use cf.client.bot (a plan without verified-bot detection). */
+    public bool $verifiedBotUnsupported = false;
     public bool $lbEntitled = true;
     /** Phases that reject writes, to simulate plan limits. @var list<string> */
     public array $failPhases = [];
@@ -142,8 +147,14 @@ final class FakeCloudflare
             }
         }
         if (preg_match('#^/zones/(\w+)/bot_management$#', $path, $m)) {
-            $this->botFight[$m[1]] = (bool) $body['fight_mode'];
-            return $ok(['fight_mode' => $body['fight_mode']]);
+            if (array_key_exists('fight_mode', $body)) {
+                $this->botFight[$m[1]] = (bool) $body['fight_mode'];
+            }
+            if ($this->aiPerPurposeUnsupported && isset($body['ai_training'])) {
+                return $err(400, 1004, 'Unknown field ai_training');
+            }
+            $this->botManagement[$m[1]] = array_merge($this->botManagement[$m[1]] ?? [], array_diff_key($body, ['fight_mode' => 1]));
+            return $ok($body);
         }
         if (preg_match('#^/zones/(\w+)/rulesets/phases/(\w+)/entrypoint$#', $path, $m)) {
             [, $zone, $phase] = $m;
@@ -152,6 +163,9 @@ final class FakeCloudflare
             }
             if (in_array($phase, $this->failPhases, true)) {
                 return $err(400, 20120, 'exceeded maximum number of rules in phase');
+            }
+            if ($this->verifiedBotUnsupported && str_contains(json_encode($body['rules']), 'cf.client.bot')) {
+                return $err(400, 20124, 'not entitled to use field cf.client.bot');
             }
             foreach ($body['rules'] as &$rule) {
                 $rule['id'] ??= bin2hex(random_bytes(16));

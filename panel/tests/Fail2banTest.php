@@ -37,4 +37,7 @@ test('fail2ban: filters catch attacks and ignore legitimate traffic', function (
     [$text] = f2b_matches('panel-auth.log', 'managehost-panel');
     assert_true(str_contains($text, '5 matched, 0 missed'), $text);
     assert_true(!str_contains($text, 'ip=1.1.1.1 kind'), 'log injection was neutralised by the logger');
+    // Scanning: any 404, except what browsers request on their own (and successful pages).
+    [$text] = f2b_matches('nginx-scan.log', 'managehost-scan');
+    assert_true(str_contains($text, '3 matched, 1 missed') && str_contains($text, '4 ignored'), $text);
 });
