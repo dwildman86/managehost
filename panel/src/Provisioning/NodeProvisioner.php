@@ -196,6 +196,34 @@ final class NodeProvisioner
         $this->system->log("public/ is now on network storage ({$copied} files); the local copy is kept at {$backup}");
     }
 
+    /**
+     * Staging for a site without git: copy production's public/ files into the
+     * staging site's public/ (replacing what is there), owned by the staging
+     * site's user. Both live on this server (staging is placed on production's
+     * primary server).
+     */
+    public function copyFromParent(int $siteId): void
+    {
+        $site = $this->load($siteId);
+        if (($site['environment'] ?? 'production') !== 'staging' || empty($site['parent_site_id']) || !empty($site['deploy_repo'])) {
+            throw new ProvisioningException('Only a staging copy of a site without git takes files from production');
+        }
+        $parent = $this->load((int) $site['parent_site_id']);
+        $from = Paths::siteHome((string) $parent['system_user']) . '/public';
+        $to = Paths::siteHome((string) $site['system_user']) . '/public';
+        if (!is_dir($from)) {
+            throw new ProvisioningException("Production's files aren't on this server ({$from})");
+        }
+        if (!is_dir($to)) {
+            throw new ProvisioningException("The staging site's public/ is missing ({$to})");
+        }
+        // Trailing slashes: copy the contents, following public/ itself if it is the link onto network storage.
+        $this->system->run(['rsync', '-a', '--delete', '--', "{$from}/", "{$to}/"]);
+        $this->system->run(['chown', '-R', '-h', "{$site['system_user']}:www-data", "{$to}/"]);
+        $this->system->run(['chmod', '2750', "{$to}/"]);
+        $this->system->log("copied {$parent['domain']}'s files into {$site['domain']}");
+    }
+
     public function changePhpVersion(int $siteId, string $to): void
     {
         $site = $this->load($siteId);

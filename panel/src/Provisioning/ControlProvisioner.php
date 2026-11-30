@@ -304,12 +304,14 @@ final class ControlProvisioner
             $zone = $tracked;
         } else {
             $cfZone = $this->cf->findZoneForHost($domain);
+            $managed = true;
             if ($cfZone !== null) {
                 // In the platform's Cloudflare account but not tracked by the panel: admins only.
                 if (!$this->isAdmin((int) $site['user_id'])) {
                     throw new ProvisioningException("The zone {$cfZone['name']} already exists in the Cloudflare account; ask an administrator to assign it");
                 }
-                $this->system->log("using existing Cloudflare zone {$cfZone['name']}");
+                $managed = $this->zoneChoice($site, $cfZone);
+                $this->system->log("using existing Cloudflare zone {$cfZone['name']}" . ($managed ? '' : ', leaving its settings as they are (as chosen)'));
             } else {
                 $this->system->log("creating Cloudflare zone {$domain}");
                 $cfZone = $this->cf->createZone($domain);
@@ -320,11 +322,14 @@ final class ControlProvisioner
                 'cf_zone_id' => $cfZone['id'],
                 'status' => $cfZone['status'] ?? 'pending',
                 'name_servers' => json_encode($cfZone['name_servers'] ?? []),
+                'managed_settings' => $managed ? 1 : 0,
                 'created_at' => gmdate('Y-m-d H:i:s'),
             ]);
             $zone = $this->db->first('SELECT * FROM zones WHERE id = ?', [$id]);
-            $this->cf->hardenZone($cfZone['id']);
-            $this->system->log('zone set to Full (strict) SSL, Always Use HTTPS, TLS 1.2+, HTTP/3');
+            if ($managed) {
+                $this->cf->hardenZone($cfZone['id']);
+                $this->system->log('zone set to Full (strict) SSL, Always Use HTTPS, TLS 1.2+, HTTP/3');
+            }
         }
 
         if ((int) $site['zone_id'] !== (int) $zone['id']) {
@@ -339,10 +344,44 @@ final class ControlProvisioner
         return $zone;
     }
 
+    /**
+     * An existing zone that already proxies other names: ManageHost's zone-wide
+     * settings (SSL Full (strict) …) and security rules would apply to those
+     * names too, so an admin chooses. Returns whether ManageHost manages the
+     * zone's settings. Nothing is changed before the choice is made.
+     * @param array<string, mixed> $site
+     * @param array<string, mixed> $cfZone
+     */
+    private function zoneChoice(array $site, array $cfZone): bool
+    {
+        $choice = (string) ($site['zone_settings'] ?? 'ask');
+        $mine = [strtolower((string) $site['domain']), 'www.' . strtolower((string) $site['domain'])];
+        $others = [];
+        foreach ($this->cf->listDnsRecords((string) $cfZone['id']) as $r) {
+            $name = strtolower((string) $r['name']);
+            if (!empty($r['proxied']) && in_array($r['type'], ['A', 'AAAA', 'CNAME'], true) && !in_array($name, $mine, true)) {
+                $others[$name] = true;
+            }
+        }
+        if ($choice === 'keep') {
+            $ssl = (string) $this->cf->zoneSetting((string) $cfZone['id'], 'ssl');
+            if (!in_array($ssl, ['full', 'strict'], true)) {
+                throw new ProvisioningException("The zone {$cfZone['name']} uses SSL mode \"{$ssl}\", which this site can't work with (it needs Full or Full (strict)). Choose \"Apply ManageHost's settings\", or change the zone's SSL mode in Cloudflare, then retry.");
+            }
+            return false;
+        }
+        if ($others === [] || $choice === 'apply') {
+            return true;
+        }
+        $list = array_keys($others);
+        $names = implode(', ', array_slice($list, 0, 8)) . (count($list) > 8 ? ' and ' . (count($list) - 8) . ' more' : '');
+        throw new ProvisioningException("The zone {$cfZone['name']} already serves other proxied names through Cloudflare: {$names}. ManageHost's zone settings would apply to them too: SSL Full (strict) (a server without a valid certificate shows error 526), Always Use HTTPS, TLS 1.2+, HTTP/3 and ManageHost's Cloudflare security rules. Choose how to handle the zone settings and retry. Nothing has been changed.");
+    }
+
     /** Apply Cloudflare WAF rules the first time a zone is linked; plan limits only warn. */
     private function ensureSecurity(array $zone, string $appType = 'website'): void
     {
-        if ($zone['security_synced_at'] ?? null) {
+        if (($zone['security_synced_at'] ?? null) || !(int) ($zone['managed_settings'] ?? 1)) {
             return;
         }
         $profile = $appType === 'api' ? 'api' : 'website';

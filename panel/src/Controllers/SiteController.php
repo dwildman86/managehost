@@ -116,7 +116,11 @@ final class SiteController extends Controller
         [$type, $message] = $map[$action];
         if ($action === 'retry') {
             $replace = $request->bool('replace_dns');
-            $this->db()->update('sites', ['dns_replace' => $replace ? 1 : 0], 'id = ?', [$site['id']]);
+            $zoneChoice = in_array($request->string('zone_settings'), ['apply', 'keep'], true) ? $request->string('zone_settings') : ($site['zone_settings'] ?? 'ask');
+            $this->db()->update('sites', ['dns_replace' => $replace ? 1 : 0, 'zone_settings' => $zoneChoice], 'id = ?', [$site['id']]);
+            if ($zoneChoice !== ($site['zone_settings'] ?? 'ask')) {
+                Auth::audit('site.zone_settings', "{$site['domain']} {$zoneChoice}");
+            }
             if ($replace) {
                 Auth::audit('site.dns_replace', $site['domain']);
                 $message = 'Provisioning restarted. Existing DNS records for the domain will be replaced; the job log lists what was there.';

@@ -108,6 +108,18 @@ final class AppController extends Controller
         return $this->redirect("/sites/{$site['id']}/environment", 'Variable removed.');
     }
 
+    public function copyFromParent(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        try {
+            (new \ManageHost\Services\SiteService($this->db(), $this->jobs()))->copyFromParent($site, (int) Auth::id());
+        } catch (\ManageHost\Core\ValidationException $e) {
+            return $this->redirect("/sites/{$site['id']}/environment", implode(' ', $e->errors), 'error');
+        }
+        Auth::audit('site.staging_copy', $site['domain']);
+        return $this->redirect("/sites/{$site['id']}/environment", 'Copying production\'s files into staging. Staging\'s current files are replaced.');
+    }
+
     public function staging(Request $request): Response
     {
         $site = Access::site((int) $request->param('id'));
