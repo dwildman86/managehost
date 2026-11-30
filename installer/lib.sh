@@ -62,7 +62,7 @@ managed_paths() {
         /etc/systemd/system/managehost-update-check.timer \
         /etc/logrotate.d/managehost
     for v in "${PHP_LIST[@]}"; do
-        printf '%s\n' "/etc/php/${v}/fpm/pool.d/managehost-panel.conf"
+        printf '%s\n' "/etc/php/${v}/fpm/pool.d/managehost-panel.conf" "/etc/php/${v}/fpm/pool.d/managehost-idle.conf"
     done
 }
 
@@ -188,6 +188,19 @@ apply_system_config() {
         [[ "${v}" == "${PANEL_PHP}" ]] || rm -f "/etc/php/${v}/fpm/pool.d/managehost-panel.conf"
     done
     render php-fpm-panel.conf "/etc/php/${PANEL_PHP}/fpm/pool.d/managehost-panel.conf" "PANEL_DIR=${INSTALL_DIR}" "STATE_DIR=${MH_STATE}"
+    # PHP-FPM won't start without at least one pool, and the other versions have none
+    # until a site uses them: give each an idle placeholder that runs no processes.
+    for v in "${PHP_LIST[@]}"; do
+        local idle="/etc/php/${v}/fpm/pool.d/managehost-idle.conf"
+        if [[ "${v}" == "${PANEL_PHP}" ]]; then
+            rm -f "${idle}"
+        elif [[ -d "/etc/php/${v}/fpm/pool.d" ]]; then
+            printf '%s\n' "; Placeholder so PHP-FPM ${v} starts before any site uses it (managed by ManageHost)." \
+                "[managehost-idle]" "user = www-data" "group = www-data" \
+                "listen = /run/php/php${v}-fpm-managehost-idle.sock" "listen.owner = root" "listen.group = root" "listen.mode = 0600" \
+                "pm = ondemand" "pm.max_children = 1" "pm.process_idle_timeout = 10s" > "${idle}"
+        fi
+    done
 
     # SFTP / SSH
     render sshd-managehost.conf /etc/ssh/sshd_config.d/10-managehost.conf
@@ -224,6 +237,11 @@ apply_system_config() {
     # Validate everything before anything is reloaded.
     nginx -t -q || die "nginx rejected the configuration"
     "php-fpm${PANEL_PHP}" -t > /dev/null 2>&1 || die "PHP-FPM ${PANEL_PHP} rejected the panel pool: $("php-fpm${PANEL_PHP}" -t 2>&1 | tail -3)"
+    for v in "${PHP_LIST[@]}"; do
+        if command -v "php-fpm${v}" > /dev/null && ! "php-fpm${v}" -t > /dev/null 2>&1; then
+            die "PHP-FPM ${v} rejected its configuration: $("php-fpm${v}" -t 2>&1 | tail -3)"
+        fi
+    done
     sshd -t || die "sshd rejected the ManageHost SSH configuration"
     if command -v fail2ban-client > /dev/null; then
         fail2ban-client -t > /dev/null || die "fail2ban rejected the ManageHost jails"
