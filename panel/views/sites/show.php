@@ -61,7 +61,7 @@ $isAdmin = $user['role'] === 'admin';
       <dt>Application</dt><dd><?= ($site['app_type'] ?? 'website') === 'api' ? 'API / app backend' : 'Website' ?></dd>
       <dt>Web server</dt><dd>Nginx → PHP-FPM (ondemand)</dd>
       <?php if (empty($site['deploy_repo'])): ?>
-        <dt>Files</dt><dd><?= ($site['shared_storage'] ?? 'local') === 'network' ? '<span class="chip chip-ok">network storage</span>' : 'this server\'s disk' ?></dd>
+        <dt>Files</dt><dd><?php if (($site['shared_storage'] ?? 'local') === 'network'): ?><span class="chip chip-ok">network storage</span><?php elseif ((int) ($site['network_requested'] ?? 0)): ?><span class="chip">network storage</span> <small class="muted">moved there once the site is provisioned</small><?php else: ?>this server's disk<?php endif; ?></dd>
       <?php endif; ?>
       <dt>Created</dt><dd><?= e(date('M j, Y', strtotime($site['created_at']))) ?></dd>
     </dl>
