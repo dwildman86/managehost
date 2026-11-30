@@ -35,6 +35,12 @@
       try {
         await navigator.clipboard.writeText(el.dataset.copy);
         el.classList.add('copied');
+        if (el.hasAttribute('data-copy-label')) {
+          const label = el.dataset.label || el.textContent;
+          el.dataset.label = label;
+          el.textContent = 'Copied';
+          setTimeout(() => { el.textContent = label; }, 1500);
+        }
         setTimeout(() => el.classList.remove('copied'), 1200);
       } catch (e) { /* clipboard unavailable */ }
     }));
@@ -311,8 +317,18 @@
       if (imp.dataset.watch) watch(imp.dataset.watch);
     }
 
-    // Auto-refresh pages with in-progress work.
+    // Auto-refresh pages with in-progress work, except while a one-time password is
+    // on screen: it would be gone after the reload. Bring it into view instead.
     const auto = $('[data-autorefresh]');
-    if (auto) setTimeout(() => location.reload(), Number(auto.dataset.autorefresh) || 5000);
+    const secret = $('.secret-card');
+    const refresh = () => { if (auto) setTimeout(() => location.reload(), Number(auto.dataset.autorefresh) || 5000); };
+    if (secret) {
+      secret.scrollIntoView({ block: 'center' });
+      secret.focus({ preventScroll: true });
+      const done = $('[data-secret-done]', secret);
+      if (done) done.addEventListener('click', () => { secret.remove(); if (auto) location.reload(); });
+    } else {
+      refresh();
+    }
   });
 })();
