@@ -18,6 +18,8 @@
 #   --ipv6 ADDR               Public IPv6 (optional; adds AAAA records)
 #   --php-versions "8.5 8.4"  PHP versions to install; the first is the default (default: "8.5 8.4 8.3")
 #   --percona-series SERIES   percona-release series (default: ps-84-lts)
+#   --nginx-ppa               Use nginx from the ondrej/nginx PPA instead of Ubuntu's (the WAF
+#                             needs a ModSecurity module built for that nginx; Ubuntu's always matches)
 #   --cf-origin-ca-key KEY    Legacy Origin CA key, only if the token lacks "SSL and Certificates: Edit"
 #   --no-firewall             Don't configure UFW (by default 80/443 accept Cloudflare IPs only)
 #   --no-origin-pulls         Don't require Cloudflare Authenticated Origin Pulls
@@ -54,6 +56,7 @@ PUBLIC_IPV4="${PUBLIC_IPV4:-}"
 PUBLIC_IPV6="${PUBLIC_IPV6:-}"
 PHP_VERSIONS="${PHP_VERSIONS:-8.5 8.4 8.3}"
 PERCONA_SERIES="${PERCONA_SERIES:-ps-84-lts}"
+NGINX_PPA="${NGINX_PPA:-no}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/managehost}"
 FIREWALL="${FIREWALL:-yes}"
 ORIGIN_PULLS="${ORIGIN_PULLS:-yes}"
@@ -81,6 +84,7 @@ while [[ $# -gt 0 ]]; do
         --ipv6) PUBLIC_IPV6="$2"; shift 2 ;;
         --php-versions) PHP_VERSIONS="$2"; shift 2 ;;
         --percona-series) PERCONA_SERIES="$2"; shift 2 ;;
+        --nginx-ppa) NGINX_PPA="yes"; shift ;;
         --install-dir) INSTALL_DIR="$2"; shift 2 ;;
         --no-firewall) FIREWALL="no"; shift ;;
         --no-origin-pulls) ORIGIN_PULLS="no"; shift ;;
@@ -166,9 +170,19 @@ apt-get install -y -qq ca-certificates curl gnupg lsb-release software-propertie
     supervisor redis-server > /dev/null
 ok "base packages"
 
-step "Adding package repositories (PHP, Nginx, Percona)"
-add-apt-repository -y ppa:ondrej/php > /dev/null
-add-apt-repository -y ppa:ondrej/nginx > /dev/null
+step "Adding package repositories (PHP, Percona)"
+# Show why a repository couldn't be added instead of failing silently.
+add_ppa() {
+    local out
+    if ! out="$(add-apt-repository -y "$1" 2>&1)"; then
+        printf '%s\n' "${out}" | tail -n 15 >&2
+        return 1
+    fi
+}
+add_ppa ppa:ondrej/php || die "couldn't add the ondrej/php repository (needed for PHP ${PHP_VERSIONS}); see the lines above. Check the server can reach launchpad.net and ppa.launchpadcontent.net, then run the installer again."
+if [[ "${NGINX_PPA}" == "yes" ]]; then
+    add_ppa ppa:ondrej/nginx || warn "couldn't add the ondrej/nginx repository; using Ubuntu's nginx instead"
+fi
 if ! command -v percona-release > /dev/null; then
     curl -fsSL -o /tmp/percona-release.deb https://repo.percona.com/apt/percona-release_latest.generic_all.deb
     apt-get install -y -qq /tmp/percona-release.deb > /dev/null

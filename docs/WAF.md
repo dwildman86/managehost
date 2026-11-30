@@ -95,7 +95,7 @@ The installer and `update.sh` install `libnginx-mod-http-modsecurity` and `modse
 
 Either way the server keeps serving sites, uninspected. Its heartbeat reports the WAF as unavailable, and each affected site's Firewall tab says so. The update re-renders every site's config (`mh sites refresh-vhosts`), so existing sites start in detect mode.
 
-**Check after installing:** the installer prints `web application firewall ready (ModSecurity + OWASP CRS <version>)`. The nginx module is built for a specific nginx. Ubuntu's package matches Ubuntu's nginx; with the ondrej/nginx PPA, the PPA has to carry a matching module. If it doesn't, the WAF stays off on that server until one is available, and nothing else breaks.
+**Check after installing:** the installer prints `web application firewall ready (ModSecurity + OWASP CRS <version>)`. The nginx module is built for a specific nginx. Ubuntu's package matches Ubuntu's nginx, which the installer uses by default; with `--nginx-ppa` (the ondrej/nginx PPA), the PPA has to carry a matching module. If it doesn't, the WAF stays off on that server until one is available, and nothing else breaks.
 
 Set `MH_WAF=no` in the environment when running the installer to leave it out deliberately.
 
