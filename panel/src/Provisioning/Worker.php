@@ -76,6 +76,9 @@ final class Worker
             fwrite(STDOUT, "recovered {$recovered} stale job(s)\n");
         }
         while (!$this->stop) {
+            if (Config::reloadIfChanged()) {
+                fwrite(STDOUT, sprintf("[%s] configuration changed: reloaded\n", gmdate('c')));
+            }
             $this->heartbeat();
             $this->maintenance();
             $job = $this->claim();
