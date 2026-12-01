@@ -218,6 +218,8 @@ for v in "${PHP_LIST[@]}"; do
     sed -i 's/^;\?expose_php.*/expose_php = Off/' "/etc/php/${v}/fpm/php.ini"
     ok "PHP ${v}"
 done
+ensure_composer
+[[ -x /usr/local/bin/composer ]] && ok "$(/usr/local/bin/composer --version 2>/dev/null | head -1)"
 
 # ------------------------------------------------------------------- Percona
 step "Installing Percona Server (${PERCONA_SERIES})"
