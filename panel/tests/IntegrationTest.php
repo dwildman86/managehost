@@ -2632,7 +2632,7 @@ test('integration: a site whose DNS is in use elsewhere is made ready, and only 
     }
     assert_same('192.0.2.10', $byName['A takeover.test'] ?? null);
     assert_same('takeover.test', $byName['CNAME www.takeover.test'] ?? null);
-    $log = (string) $db->scalar("SELECT GROUP_CONCAT(log SEPARATOR '\n') FROM jobs WHERE site_id = ?", [$id]);
+    $log = implode("\n", array_column($db->all('SELECT log FROM jobs WHERE site_id = ? ORDER BY id', [$id]), 'log')); // not GROUP_CONCAT: it stops at 1,024 characters
     assert_true(str_contains($log, 'replaced existing DNS records at takeover.test (as chosen): CNAME takeover.test → old-host.example.net'), $log);
 
     // Re-syncing later never touches the site's own records again.
