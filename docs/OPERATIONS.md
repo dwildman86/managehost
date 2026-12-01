@@ -97,6 +97,8 @@ The server backup (all databases + config) runs once a day, at the daily hour.
 
 Settings: `backups.*` in `/etc/managehost/config.php` (enabled, schedule, `daily_hour`, retention_days, prefix). The daily hour is `daily_hour` (UTC) if set, otherwise the hour in `schedule` (03:30 by default). The timer itself runs at 20 past every hour and doesn't need changing. The S3 credentials and `encryption_key` are in `/etc/managehost/secrets.php` (root only).
 
+**S3 settings** (`backups.s3` in `/etc/managehost/secrets.php`): `endpoint` is the service's base address with `https://` and no bucket name (for example `https://uk-lon-1.katapultobjects.com` for Krystal Cloud Object Storage, or `https://<account>.r2.cloudflarestorage.com` for R2); `region` is the service's region (Krystal: try `uk-lon-1`, then `us-east-1`; R2: `auto`); `bucket` is the bucket name on its own; `path_style` should be `true` for anything but AWS. Keep the bucket private: no public read or list, no static site hosting, and give the access key read plus create-and-delete on that bucket only. `mh backup test` checks it.
+
 Frequent backups and extended retention use more storage: roughly 4× the full backups for a site with frequent backups, and about 24 extra copies with extended retention. These are the paid add-ons in the customer pricing.
 
 **Keep the encryption key offline.** If the server is lost, the key is the only way to read the backups.

@@ -24,7 +24,16 @@ final class S3Client
         ?bool $pathStyle = null,
         private readonly int $partSize = self::PART_SIZE,
     ) {
-        $this->endpoint = rtrim($endpoint, '/');
+        $endpoint = rtrim(trim($endpoint), '/');
+        // "host:443" without a scheme is a common paste: treat it as https://host.
+        if (!preg_match('#^[a-z][a-z0-9+.-]*://#i', $endpoint)) {
+            $endpoint = 'https://' . $endpoint;
+        }
+        // Default ports are dropped: the Host header sent leaves them out, so a signature over
+        // "host:443" never matches what the service checks (botocore strips them too).
+        $endpoint = (string) preg_replace('#^(https://[^/:]+):443(?=/|$)#i', '$1', $endpoint);
+        $endpoint = (string) preg_replace('#^(http://[^/:]+):80(?=/|$)#i', '$1', $endpoint);
+        $this->endpoint = $endpoint;
         // AWS prefers virtual-hosted URLs; R2, MinIO and most others use path style.
         $this->pathStyle = $pathStyle ?? !str_contains($this->endpoint, 'amazonaws.com');
         if (!preg_match('/^[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]$/', $bucket)) {
