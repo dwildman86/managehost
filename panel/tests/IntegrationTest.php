@@ -2593,7 +2593,7 @@ test('integration: billing through Stripe: catalogue, checkout, add-ons prorated
     }
 });
 
-test('integration: DNS records ManageHost did not create stop provisioning until an admin chooses to replace them', function () {
+test('integration: a site whose DNS is in use elsewhere is made ready, and only takes over the name when an admin goes live', function () {
     $db = Itest::$db;
     $zoneId = Itest::$cf->addZone('takeover.test');
     Itest::$cf->records[$zoneId] = [
@@ -2606,17 +2606,23 @@ test('integration: DNS records ManageHost did not create stop provisioning until
     $id = Itest::sites()->create(Itest::$bob, 'takeover.test', Itest::$php, true, (int) Itest::$admin['id']);
     $job = Itest::work();
     $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
-    assert_same('error', $site['status'], $job['log']);
-    assert_true(str_contains((string) $site['status_message'], 'CNAME takeover.test → old-host.example.net (proxied)'), (string) $site['status_message']);
-    assert_true(str_contains((string) $site['status_message'], 'Replace existing DNS records'), (string) $site['status_message']);
-    assert_true(isset(Itest::$cf->records[$zoneId]['old1'], Itest::$cf->records[$zoneId]['old2']), 'nothing changed without the choice');
+    assert_same(['active', 'pending'], [$site['status'], $site['dns_state']], $job['log'] . ' ' . (string) $site['status_message']);
+    assert_true(str_contains((string) $site['dns_message'], 'CNAME takeover.test → old-host.example.net (proxied)'), (string) $site['dns_message']);
+    assert_true(posix_getpwnam($site['system_user']) !== false && is_file('/etc/nginx/managehost/sites/takeover.test.conf'), 'installed and ready for SFTP and files');
+    assert_true(isset(Itest::$cf->records[$zoneId]['old1'], Itest::$cf->records[$zoneId]['old2']), 'DNS untouched until it goes live');
 
-    // The admin chooses to replace them and retries.
-    $db->update('sites', ['dns_replace' => 1], 'id = ?', [$id]);
-    Itest::sites()->queue($db->first('SELECT * FROM sites WHERE id = ?', [$id]), 'site.create', (int) Itest::$admin['id']);
+    // Going live without the choice is refused and changes nothing.
+    Itest::sites()->goLive($site, (int) Itest::$admin['id'], false, '');
     Itest::work();
     $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
-    assert_same('active', $site['status'], (string) $site['status_message']);
+    assert_same(['active', 'pending'], [$site['status'], $site['dns_state']]);
+    assert_true(isset(Itest::$cf->records[$zoneId]['old1']));
+
+    // The admin chooses to replace them and goes live.
+    Itest::sites()->goLive($site, (int) Itest::$admin['id'], true, '');
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same(['active', 'live', null], [$site['status'], $site['dns_state'], $site['dns_message']]);
     $records = Itest::$cf->records[$zoneId];
     assert_true(!isset($records['old1']) && !isset($records['old2']), 'old records replaced');
     assert_true(isset($records['mx']), 'other record types are left alone');
@@ -2701,9 +2707,8 @@ test('integration: a new site asked to keep its files on network storage is crea
 
 test('integration: an existing zone serving other names is only changed zone-wide when an admin chooses', function () {
     $db = Itest::$db;
-    $retry = function (int $id, string $choice) use ($db): array {
-        $db->update('sites', ['zone_settings' => $choice], 'id = ?', [$id]);
-        Itest::sites()->queue($db->first('SELECT * FROM sites WHERE id = ?', [$id]), 'site.create', (int) Itest::$admin['id']);
+    $live = function (int $id, string $choice) use ($db): array {
+        Itest::sites()->goLive($db->first('SELECT * FROM sites WHERE id = ?', [$id]), (int) Itest::$admin['id'], false, $choice);
         Itest::work();
         return $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
     };
@@ -2714,18 +2719,19 @@ test('integration: an existing zone serving other names is only changed zone-wid
     $id = Itest::sites()->create(Itest::$admin, 'zone-keep.test', Itest::$php, false, (int) Itest::$admin['id']);
     Itest::work();
     $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
-    assert_same('error', $site['status']);
-    assert_true(str_contains((string) $site['status_message'], 'shop.zone-keep.test') && str_contains((string) $site['status_message'], 'Choose how to handle the zone settings'), (string) $site['status_message']);
+    assert_same(['active', 'pending'], [$site['status'], $site['dns_state']], (string) $site['status_message']);
+    assert_true(str_contains((string) $site['dns_message'], 'shop.zone-keep.test') && str_contains((string) $site['dns_message'], 'Choose how to handle the zone settings'), (string) $site['dns_message']);
     assert_same('flexible', Itest::$cf->settings[$z]['ssl'], 'nothing changed before the choice');
     assert_same(null, $db->scalar("SELECT id FROM zones WHERE name = 'zone-keep.test'"));
 
     // "Leave as it is" is refused while the zone's SSL mode would break the site...
-    $site = $retry($id, 'keep');
-    assert_true(str_contains((string) $site['status_message'], 'SSL mode "flexible"'), (string) $site['status_message']);
+    $site = $live($id, 'keep');
+    assert_same('pending', $site['dns_state']);
+    assert_true(str_contains((string) $site['dns_message'], 'SSL mode "flexible"'), (string) $site['dns_message']);
     // ...and works once it is Full: settings and security rules left alone, and kept out of sync --all.
     Itest::$cf->settings[$z]['ssl'] = 'full';
-    $site = $retry($id, 'keep');
-    assert_same('active', $site['status'], (string) $site['status_message']);
+    $site = $live($id, 'keep');
+    assert_same('live', $site['dns_state'], (string) $site['dns_message']);
     $zone = $db->first("SELECT * FROM zones WHERE name = 'zone-keep.test'");
     assert_same([0, null], [(int) $zone['managed_settings'], $zone['security_synced_at']]);
     assert_same('full', Itest::$cf->settings[$z]['ssl']);
@@ -2736,10 +2742,23 @@ test('integration: an existing zone serving other names is only changed zone-wid
     Itest::$cf->records[$z2] = ['o' => ['id' => 'o', 'type' => 'CNAME', 'name' => 'blog.zone-apply.test', 'content' => 'elsewhere.example.net', 'proxied' => true, 'proxiable' => true]];
     $id2 = Itest::sites()->create(Itest::$admin, 'zone-apply.test', Itest::$php, false, (int) Itest::$admin['id']);
     Itest::work();
-    $site2 = $retry($id2, 'apply');
-    assert_same('active', $site2['status'], (string) $site2['status_message']);
+    $site2 = $live($id2, 'apply');
+    assert_same('live', $site2['dns_state'], (string) $site2['dns_message']);
     assert_same(['strict', 'on'], [Itest::$cf->settings[$z2]['ssl'], Itest::$cf->settings[$z2]['always_use_https']]);
     assert_same(1, (int) $db->scalar("SELECT managed_settings FROM zones WHERE name = 'zone-apply.test'"));
+
+    // "Prepare first": a new domain is set up completely, with no DNS records until it goes live.
+    $id3 = Itest::sites()->create(Itest::$admin, 'prepare-first.test', Itest::$php, false, (int) Itest::$admin['id'], 'website', [], ['dns_state' => 'pending', 'dns_message' => 'Held back on purpose']);
+    Itest::work();
+    $site3 = $db->first('SELECT * FROM sites WHERE id = ?', [$id3]);
+    assert_same(['active', 'pending'], [$site3['status'], $site3['dns_state']], (string) $site3['status_message']);
+    $z3 = (string) $db->scalar("SELECT cf_zone_id FROM zones WHERE name = 'prepare-first.test'");
+    assert_true($z3 !== '', 'the zone is linked (Cloudflare issues the certificate for zones in the account)');
+    assert_true(!in_array('prepare-first.test', array_column(Itest::$cf->records[$z3] ?? [], 'name'), true), 'no DNS record yet');
+    $site3 = $live($id3, '');
+    assert_same('live', $site3['dns_state'], (string) $site3['dns_message']);
+    $z3 = (string) $db->scalar("SELECT cf_zone_id FROM zones WHERE name = 'prepare-first.test'");
+    assert_true(in_array('prepare-first.test', array_column(Itest::$cf->records[$z3] ?? [], 'name'), true), 'DNS points here once live');
 });
 
 test('integration: staging for a site without git starts with a copy of production\'s files and can copy them again', function () {

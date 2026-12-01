@@ -27,7 +27,7 @@ final class Worker
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
-        'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done',
+        'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live',
     ];
 
     private bool $stop = false;
@@ -220,6 +220,10 @@ final class Worker
                 break;
             case 'site.install_certificate':
                 $this->node()->installCertificate($site, (string) $payload['certificate']);
+                break;
+            case 'site.go_live':
+                $this->controlPlane()->goLive($site, true);
+                $this->system->log('the site is live: its DNS points at its servers');
                 break;
             case 'site.copy_from_parent':
                 $this->node()->copyFromParent($site);

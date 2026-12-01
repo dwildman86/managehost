@@ -38,9 +38,9 @@ final class ControlProvisioner
             if ($this->placements->serverIds($siteId) === []) {
                 $this->placements->add($siteId, $this->placements->defaultServerFor((int) $site['user_id']));
             }
-            $zone = $this->ensureZone($site);
-            $this->ensureSecurity($zone, (string) ($site['app_type'] ?? 'website'));
-            $this->syncDns($siteId);
+            // The site is made ready whatever happens to DNS: if it can't take over its name yet
+            // (records in the way, a zone choice to make, or held back on purpose), it waits for "Go live".
+            $this->goLive($siteId, false);
             $material = $this->issueCertificate($site);
             $this->system->log('installing on ' . count($this->placements->serverIds($siteId)) . ' node(s)');
             $then = [['type' => 'site.activated', 'payload' => ['site_id' => $siteId], 'site_id' => $siteId]];
@@ -144,9 +144,50 @@ final class ControlProvisioner
      * Point DNS at the nodes serving the site: a Cloudflare load balancer when
      * the site has several placements, otherwise proxied A/AAAA records.
      */
-    public function syncDns(int $siteId): void
+    /**
+     * Link the zone and point the site's DNS at its servers. With $now = false
+     * (creation), a site held back or blocked is left waiting ("pending") and
+     * provisioning carries on; with $now = true ("Go live"), a block is an error.
+     * Returns whether the site is live.
+     */
+    public function goLive(int $siteId, bool $now): bool
     {
         $site = $this->load($siteId);
+        if (!$now && ($site['dns_state'] ?? 'live') === 'pending') {
+            // Held back: the zone is still linked (or created), which changes no records and lets
+            // Cloudflare issue the site's certificate; only the DNS switch waits.
+            try {
+                $zone = $this->ensureZone($site);
+                $this->ensureSecurity($zone, (string) ($site['app_type'] ?? 'website'));
+            } catch (GoLiveBlocked $e) {
+                $this->db->update('sites', ['dns_message' => mb_substr($e->getMessage(), 0, 500)], 'id = ?', [$siteId]);
+            }
+            $this->system->log('DNS left as it is until the site goes live');
+            return false;
+        }
+        try {
+            $zone = $this->ensureZone($site);
+            $this->ensureSecurity($zone, (string) ($site['app_type'] ?? 'website'));
+            $this->syncDns($siteId, true);
+        } catch (GoLiveBlocked $e) {
+            $this->db->update('sites', ['dns_state' => 'pending', 'dns_message' => mb_substr($e->getMessage(), 0, 500)], 'id = ?', [$siteId]);
+            if ($now) {
+                throw $e;
+            }
+            $this->system->log('not live yet: ' . $e->getMessage() . ' The site is being made ready anyway.');
+            return false;
+        }
+        $this->db->update('sites', ['dns_state' => 'live', 'dns_message' => null], 'id = ?', [$siteId]);
+        return true;
+    }
+
+    public function syncDns(int $siteId, bool $goingLive = false): void
+    {
+        $site = $this->load($siteId);
+        if (!$goingLive && ($site['dns_state'] ?? 'live') === 'pending') {
+            $this->system->log('DNS not changed: the site isn\'t live yet');
+            return;
+        }
         $zone = $this->zoneFor($site) ?? throw new ProvisioningException('The site has no DNS zone yet');
         $placements = array_values(array_filter($this->placements->forSite($siteId), static fn ($p) => (int) $p['in_rotation'] === 1));
         if ($placements === []) {
@@ -235,7 +276,7 @@ final class ControlProvisioner
         }
         $describe = implode(', ', array_map(static fn ($r) => "{$r['type']} {$r['name']} → {$r['content']}" . (!empty($r['proxied']) ? ' (proxied)' : ''), $foreign));
         if (!(int) ($site['dns_replace'] ?? 0)) {
-            throw new ProvisioningException("{$name} already has DNS records ManageHost didn't create: {$describe}. If this site should take over the name, choose \"Replace existing DNS records\" and retry. Nothing has been changed.");
+            throw new GoLiveBlocked("{$name} already has DNS records ManageHost didn't create: {$describe}. If this site should take over the name, tick \"Replace existing DNS records\" and go live. Nothing has been changed.");
         }
         foreach ($foreign as $rec) {
             $this->cf->deleteDnsRecord($zone['cf_zone_id'], (string) $rec['id']);
@@ -406,7 +447,7 @@ final class ControlProvisioner
         if ($choice === 'keep') {
             $ssl = (string) $this->cf->zoneSetting((string) $cfZone['id'], 'ssl');
             if (!in_array($ssl, ['full', 'strict'], true)) {
-                throw new ProvisioningException("The zone {$cfZone['name']} uses SSL mode \"{$ssl}\", which this site can't work with (it needs Full or Full (strict)). Choose \"Apply ManageHost's settings\", or change the zone's SSL mode in Cloudflare, then retry.");
+                throw new GoLiveBlocked("The zone {$cfZone['name']} uses SSL mode \"{$ssl}\", which this site can't work with (it needs Full or Full (strict)). Choose \"Apply ManageHost's settings\", or change the zone's SSL mode in Cloudflare, then go live.");
             }
             return false;
         }
@@ -415,7 +456,7 @@ final class ControlProvisioner
         }
         $list = array_keys($others);
         $names = implode(', ', array_slice($list, 0, 8)) . (count($list) > 8 ? ' and ' . (count($list) - 8) . ' more' : '');
-        throw new ProvisioningException("The zone {$cfZone['name']} already serves other proxied names through Cloudflare: {$names}. ManageHost's zone settings would apply to them too: SSL Full (strict) (a server without a valid certificate shows error 526), Always Use HTTPS, TLS 1.2+, HTTP/3 and ManageHost's Cloudflare security rules. Choose how to handle the zone settings and retry. Nothing has been changed.");
+        throw new GoLiveBlocked("The zone {$cfZone['name']} already serves other proxied names through Cloudflare: {$names}. ManageHost's zone settings would apply to them too: SSL Full (strict) (a server without a valid certificate shows error 526), Always Use HTTPS, TLS 1.2+, HTTP/3 and ManageHost's Cloudflare security rules. Choose how to handle the zone settings, then go live. Nothing has been changed.");
     }
 
     /** Apply Cloudflare WAF rules the first time a zone is linked; plan limits only warn. */

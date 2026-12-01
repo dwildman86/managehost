@@ -48,6 +48,9 @@ final class SiteController extends Controller
             $owner = $this->db()->first('SELECT * FROM users WHERE id = ? AND is_active = 1', [$request->int('user_id')]) ?? throw new HttpException(422, 'Unknown owner');
         }
         $extra = Auth::isAdmin() && $request->bool('network_files') ? ['network_requested' => 1] : [];
+        if (Auth::isAdmin() && $request->bool('prepare_first')) {
+            $extra += ['dns_state' => 'pending', 'dns_message' => 'Held back on purpose: the site is made ready first.'];
+        }
         $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id(), $request->string('app_type', 'website'), [], $extra);
         Auth::audit('site.create', $request->string('domain'));
         return $this->redirect("/sites/{$id}", 'Site queued. Provisioning usually takes under a minute.');
@@ -129,6 +132,18 @@ final class SiteController extends Controller
         $this->service()->queue($site, $type, Auth::id());
         Auth::audit($type, $site['domain']);
         return $this->redirect("/sites/{$site['id']}", $message);
+    }
+
+    public function goLive(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        try {
+            $this->service()->goLive($site, Auth::id(), $request->bool('replace_dns'), $request->string('zone_settings'));
+        } catch (\ManageHost\Core\ValidationException $e) {
+            return $this->redirect("/sites/{$site['id']}", implode(' ', $e->errors), 'error');
+        }
+        Auth::audit('site.go_live', $site['domain'] . ($request->bool('replace_dns') ? ' (replacing existing records)' : ''));
+        return $this->redirect("/sites/{$site['id']}", 'Going live: pointing the domain\'s DNS at this site. Cloudflare usually takes a few seconds.');
     }
 
     public function moveToNetwork(Request $request): Response

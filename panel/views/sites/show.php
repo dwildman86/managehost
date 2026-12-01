@@ -36,6 +36,31 @@ $isAdmin = $user['role'] === 'admin';
 <?= \ManageHost\Core\View::capture('partials/secret-card', ['secret' => $secret, 'note' => 'Copy it now. It takes effect within a few seconds.']) ?>
 <?php endif; ?>
 
+<?php if (($site['dns_state'] ?? 'live') === 'pending' && in_array($site['status'], ['active', 'pending', 'provisioning'], true)):
+    $msg = (string) ($site['dns_message'] ?? '');
+    $records = str_contains($msg, 'DNS records');
+    $zoneChoice = str_contains($msg, 'zone settings') || str_contains($msg, 'SSL mode'); ?>
+<section class="card" id="go-live">
+  <header class="card-head"><h3><?= icon('globe') ?> Not live yet</h3><span class="badge badge-warning">DNS unchanged</span></header>
+  <p>The site is being made ready, but <strong><?= e($site['domain']) ?></strong> still points wherever it did before. Set up SFTP, upload files and import databases now; visitors only reach this server once it goes live.</p>
+  <?php if ($msg !== ''): ?><p class="small muted"><?= e($msg) ?></p><?php endif; ?>
+  <?php if ($user['role'] === 'admin' && $site['status'] === 'active'): ?>
+    <form method="post" action="/sites/<?= (int) $site['id'] ?>/go-live" class="stack mt" data-confirm="Point <?= e($site['domain']) ?>'s DNS at this site now? Visitors will reach this server within a few seconds.">
+      <?= csrf_field() ?>
+      <label class="check"><input type="checkbox" name="replace_dns" value="1" <?= $records ? '' : 'disabled' ?>> <span>Replace existing DNS records for <?= e($site['domain']) ?><?= (int) $site['include_www'] ? ' and www' : '' ?> <small class="muted">(the job log lists what was removed)</small></span></label>
+      <?php if ($zoneChoice): ?>
+        <label class="field"><span>Zone settings</span>
+          <select name="zone_settings">
+            <option value="apply">Apply ManageHost's settings to the whole zone</option>
+            <option value="keep">Leave the zone's settings as they are</option>
+          </select></label>
+      <?php endif; ?>
+      <div><button class="btn btn-primary btn-sm" <?= $busy ? 'disabled' : '' ?>><?= icon('globe') ?> Go live</button></div>
+    </form>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
+
 <?php if ($site['status'] === 'error' && $site['status_message']): ?>
   <div class="alert alert-error"><strong>Provisioning failed:</strong> <?= e($site['status_message']) ?></div>
 <?php endif; ?>

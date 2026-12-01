@@ -31,6 +31,7 @@ final class App
         $r->post('/sites/{id}/action', [Controllers\SiteController::class, 'action']);
         $r->post('/sites/{id}/delete', [Controllers\SiteController::class, 'destroy']);
         $r->post('/sites/{id}/storage/network', [Controllers\SiteController::class, 'moveToNetwork'], $admin);
+        $r->post('/sites/{id}/go-live', [Controllers\SiteController::class, 'goLive'], $admin);
         $r->post('/sites/{id}/access', [Controllers\AccessController::class, 'mode']);
         $r->post('/sites/{id}/keys', [Controllers\AccessController::class, 'addKey']);
         $r->post('/sites/{id}/keys/{key}/delete', [Controllers\AccessController::class, 'removeKey']);

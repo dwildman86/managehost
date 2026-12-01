@@ -147,6 +147,27 @@ final class SiteService
         (new Placements($this->db))->fanOut($this->jobs, (int) $staging['id'], 'site.copy_from_parent', [], $actorId);
     }
 
+    /**
+     * Point a ready site's DNS at its servers ("Go live"), with the admin's
+     * choices for records in the way and for the zone's settings.
+     * @param array<string, mixed> $site
+     */
+    public function goLive(array $site, int $actorId, bool $replaceDns, string $zoneSettings): void
+    {
+        $this->assertIdle($site);
+        if ($site['status'] !== 'active') {
+            throw new ValidationException(['site' => 'Finish provisioning the site first.']);
+        }
+        if (($site['dns_state'] ?? 'live') === 'live') {
+            throw new ValidationException(['site' => 'The site is already live.']);
+        }
+        $this->db->update('sites', [
+            'dns_replace' => $replaceDns ? 1 : 0,
+            'zone_settings' => in_array($zoneSettings, ['apply', 'keep'], true) ? $zoneSettings : ($site['zone_settings'] ?? 'ask'),
+        ], 'id = ?', [$site['id']]);
+        $this->jobs->dispatch('site.go_live', ['site_id' => (int) $site['id']], $actorId, (int) $site['id']);
+    }
+
     /** @param array<string, mixed> $site */
     public function queue(array $site, string $type, int $actorId): void
     {
