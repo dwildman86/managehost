@@ -99,6 +99,26 @@ install_waf_packages() {
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${pkgs[@]}" > /dev/null || warn "ModSecurity packages failed to install; WAF skipped"
 }
 
+# Composer for site builds (composer install in a site's build commands). The official
+# build, checked against its published SHA-256, in /usr/local/bin, which builds have on
+# their PATH; it runs on the site's own PHP version. Kept current on every update.
+ensure_composer() {
+    local bin=/usr/local/bin/composer tmp sum
+    if [[ -x "${bin}" ]]; then
+        "${bin}" self-update --stable --no-interaction > /dev/null 2>&1 || true
+        return 0
+    fi
+    tmp="$(mktemp)"
+    if curl -fsSL --retry 2 -o "${tmp}" https://getcomposer.org/download/latest-stable/composer.phar \
+        && sum="$(curl -fsSL --retry 2 https://getcomposer.org/download/latest-stable/composer.phar.sha256 | awk '{print $1}')" \
+        && [[ -n "${sum}" && "$(sha256sum "${tmp}" | awk '{print $1}')" == "${sum}" ]]; then
+        install -m 0755 -o root -g root "${tmp}" "${bin}"
+    else
+        warn "couldn't download Composer (getcomposer.org); site builds that run composer will fail until it's installed"
+    fi
+    rm -f "${tmp}"
+}
+
 # Directories, groups and log files the panel and worker expect. Idempotent.
 ensure_runtime_dirs() {
     id managehost > /dev/null 2>&1 || useradd --system --home-dir /var/lib/managehost --shell /usr/sbin/nologin managehost
