@@ -74,3 +74,12 @@ test('s3: put (single + multipart), list, get, delete against a live S3 endpoint
     assert_throws(\ManageHost\Backup\S3Exception::class, fn () => $s3->getFile('backups/missing', "{$dir}/m"));
     exec('rm -rf ' . escapeshellarg($dir));
 });
+
+test('s3: endpoints pasted as host:443 or with a default port sign the host the service sees', function () {
+    $sign = fn (string $endpoint) => (new S3Client($endpoint, 'uk-lon-1', 'uk-backups', 'AK', 'SK'))->target('managehost/x')[0];
+    assert_same('uk-lon-1.katapultobjects.com', $sign('uk-lon-1.katapultobjects.com:443'), 'no scheme, :443 → https, port dropped');
+    assert_same('uk-lon-1.katapultobjects.com', $sign('https://uk-lon-1.katapultobjects.com:443/'));
+    assert_same('uk-lon-1.katapultobjects.com', $sign('https://uk-lon-1.katapultobjects.com'));
+    assert_same('minio.local:9000', $sign('http://minio.local:9000'), 'other ports are kept');
+    assert_same('127.0.0.1', $sign('http://127.0.0.1:80'));
+});
