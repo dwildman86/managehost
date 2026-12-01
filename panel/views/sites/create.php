@@ -25,6 +25,12 @@ $selected = (int) ($old['user_id'] ?? $preselect);
       <input type="checkbox" name="include_www" value="1" <?= ($old === [] || !empty($old['include_www'])) ? 'checked' : '' ?>>
       <span>Also serve <code>www.</code> (adds a proxied CNAME and includes it on the certificate)</span>
     </label>
+    <?php if (($user['role'] ?? '') === 'admin'): ?>
+    <label class="check">
+      <input type="checkbox" name="prepare_first" value="1" <?= !empty($old['prepare_first']) ? 'checked' : '' ?>>
+      <span><strong>Prepare first</strong>: set the site up (SFTP, files, databases) without touching the domain's DNS. Press <em>Go live</em> on the site when it's ready. (Even without this, existing DNS records are never replaced without asking.)</span>
+    </label>
+    <?php endif; ?>
     <?php if (($user['role'] ?? '') === 'admin' && !empty($networkStorage)): ?>
     <label class="check">
       <input type="checkbox" name="network_files" value="1" <?= ($old === [] || !empty($old['network_files'])) ? 'checked' : '' ?>>
