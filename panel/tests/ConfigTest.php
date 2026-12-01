@@ -28,3 +28,25 @@ test('config: a first-release config file gains new settings from defaults.php',
     Config::set([]);
     exec('rm -rf ' . escapeshellarg($dir));
 });
+
+test('config: an edited config.php or secrets.php is picked up without a restart; a broken one is ignored', function () {
+    $saved = Config::all();
+    $dir = sys_get_temp_dir() . '/mh-cfg-' . bin2hex(random_bytes(3));
+    mkdir($dir);
+    file_put_contents("{$dir}/config.php", "<?php return ['backups' => ['enabled' => false]];");
+    Config::load("{$dir}/config.php");
+    assert_same(false, Config::reloadIfChanged(), 'nothing changed');
+    file_put_contents("{$dir}/config.php", "<?php return ['backups' => ['enabled' => true]];");
+    touch("{$dir}/config.php", time() + 5);
+    assert_same(true, Config::reloadIfChanged());
+    assert_same(true, Config::get('backups.enabled'));
+    file_put_contents("{$dir}/secrets.php", "<?php return ['backups' => ['s3' => ['bucket' => 'b']]];");
+    assert_same(true, Config::reloadIfChanged(), 'a new secrets.php counts');
+    assert_same('b', Config::get('backups.s3.bucket'));
+    file_put_contents("{$dir}/config.php", "<?php return ['backups' => ");
+    touch("{$dir}/config.php", time() + 10);
+    assert_same(false, Config::reloadIfChanged(), 'half-saved file');
+    assert_same(true, Config::get('backups.enabled'), 'old settings kept');
+    Config::set($saved);
+    exec('rm -rf ' . escapeshellarg($dir));
+});

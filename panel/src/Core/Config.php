@@ -8,8 +8,14 @@ final class Config
     /** @var array<string, mixed> */
     private static array $items = [];
 
+    private static ?string $path = null;
+
+    private static string $stamp = '';
+
     public static function load(string $path): void
     {
+        self::$path = $path;
+        self::$stamp = self::stamp($path);
         if (!is_file($path)) {
             // Allow the CLI "setup" commands and tests to run before a config exists.
             self::$items = [];
@@ -30,6 +36,41 @@ final class Config
                 self::$items = self::merge(self::$items, $extra);
             }
         }
+    }
+
+    /**
+     * Load the configuration again if config.php or secrets.php changed since
+     * it was loaded. Long-running processes (the worker) call this, so an
+     * edited setting applies without restarting them. A file that fails to
+     * load (e.g. half-saved) keeps the settings already in memory.
+     */
+    public static function reloadIfChanged(): bool
+    {
+        if (self::$path === null || self::stamp(self::$path) === self::$stamp) {
+            return false;
+        }
+        $before = self::$items;
+        try {
+            self::load(self::$path);
+        } catch (\Throwable) {
+            self::$items = $before;
+            return false;
+        }
+        if (self::$items === [] && $before !== []) {
+            self::$items = $before;
+            return false;
+        }
+        return true;
+    }
+
+    private static function stamp(string $path): string
+    {
+        clearstatcache();
+        $parts = [];
+        foreach ([$path, dirname($path) . '/secrets.php'] as $file) {
+            $parts[] = @is_file($file) ? (@filemtime($file) . ':' . @filesize($file)) : '-';
+        }
+        return implode('|', $parts);
     }
 
     /**
@@ -55,6 +96,7 @@ final class Config
     public static function set(array $items): void
     {
         self::$items = $items;
+        self::$path = null;
     }
 
     /** @return array<string, mixed> */
