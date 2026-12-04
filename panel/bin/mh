@@ -18,6 +18,7 @@ declare(strict_types=1);
  *                                      Platform-wide IP bans enforced at Cloudflare's edge
  *   mh security sync [--all | <zone>]  Re-apply Cloudflare WAF rules to zones
  *   mh origin-pulls --all              Make Cloudflare present its certificate to our origins on every zone (repair)
+ *   mh tls status | sync --all         TLS 1.3 (post-quantum to visitors) on every zone; show or apply it
  *   mh self-update [--ref=v1.2.3] [--force]   Update the panel (runs installer/update.sh)
  *   mh update-check                    Look for a newer release tag (daily timer)
  *   mh health                          Post-update health check (exit 1 on failure)
@@ -697,6 +698,42 @@ try {
                     $cf->ensureAuthenticatedOriginPulls($z['id']);
                     $db->query('UPDATE zones SET aop_enabled = 1 WHERE cf_zone_id = ?', [$z['id']]);
                     out("{$z['name']}: ok");
+                } catch (\Throwable $e) {
+                    $failed++;
+                    out("{$z['name']}: {$e->getMessage()}");
+                }
+            }
+            exit($failed > 0 ? 2 : 0);
+
+        case 'tls':
+            requireConfig();
+            $sub = (string) ($args[0] ?? 'status');
+            in_array($sub, ['status', 'sync'], true) || fail('usage: mh tls status | mh tls sync [--all | <zone>]');
+            $cf = Client::fromConfig();
+            $db = Database::connection();
+            $rows = ($sub === 'sync' && !isset($opts['all']) && isset($args[1]))
+                ? $db->all('SELECT * FROM zones WHERE name = ?', [(string) $args[1]])
+                : $db->all('SELECT * FROM zones ORDER BY name');
+            $zones = array_map(static fn ($z) => ['id' => (string) $z['cf_zone_id'], 'name' => (string) $z['name'], 'row' => (int) $z['id']], $rows);
+            $panel = (string) Config::get('app.panel_domain', '');
+            if (($sub === 'status' || isset($opts['all'])) && $panel !== '' && ($pz = $cf->findZoneForHost($panel)) !== null && !in_array((string) $pz['id'], array_column($zones, 'id'), true)) {
+                $zones[] = ['id' => (string) $pz['id'], 'name' => (string) $pz['name'], 'row' => 0];
+            }
+            $zones || fail('no matching zones');
+            $pq = Client::originPostQuantumMode((string) Config::get('cloudflare.origin_post_quantum', 'auto'));
+            out(sprintf('origin: %s (post-quantum to the origin %s); Cloudflare origin setting: %s', OPENSSL_VERSION_TEXT, OPENSSL_VERSION_NUMBER >= 0x30500000 ? 'available' : 'needs OpenSSL 3.5+', $pq));
+            $failed = 0;
+            foreach ($zones as $z) {
+                try {
+                    if ($sub === 'status') {
+                        out(sprintf('%s: TLS 1.3 %s, minimum TLS %s', $z['name'], (string) ($cf->zoneSetting($z['id'], 'tls_1_3') ?? '?'), (string) ($cf->zoneSetting($z['id'], 'min_tls_version') ?? '?')));
+                        continue;
+                    }
+                    $warnings = $cf->ensureModernTls($z['id'], $pq);
+                    if ($z['row'] > 0) {
+                        $db->update('zones', ['tls13_at' => gmdate('Y-m-d H:i:s'), 'tls13_message' => $warnings ? mb_substr(implode(' | ', $warnings), 0, 500) : null], 'id = ?', [$z['row']]);
+                    }
+                    out("{$z['name']}: TLS 1.3 on" . ($warnings ? ' — ' . implode(' | ', $warnings) : ''));
                 } catch (\Throwable $e) {
                     $failed++;
                     out("{$z['name']}: {$e->getMessage()}");

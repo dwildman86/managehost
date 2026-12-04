@@ -33,6 +33,7 @@ final class WafController extends Controller
             'exclusions' => $this->db()->all('SELECT x.*, u.name AS user_name FROM waf_exclusions x LEFT JOIN users u ON u.id = x.created_by WHERE x.site_id = ? ORDER BY x.id', [$site['id']]),
             'prefill' => ['rule_ids' => mb_substr($request->string('ex_rule'), 0, 32), 'path_prefix' => mb_substr($request->string('ex_path'), 0, 255)],
             'pending' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type = 'site.vhost' AND status IN ('queued','running') LIMIT 1", [$site['id']]),
+            'probe' => \ManageHost\Provisioning\ProbeMonitor::overview($this->db(), (int) $site['id']),
         ]);
     }
 
@@ -48,6 +49,24 @@ final class WafController extends Controller
             default => 'Firewall turned off for this site.',
         };
         return $this->redirect("/sites/{$site['id']}/waf", $message);
+    }
+
+    /** The behavioural probe monitor's mode for the site: off, observe or enforce. */
+    public function probe(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $mode = $request->string('probe_mode');
+        if (!in_array($mode, ['off', 'observe', 'enforce'], true)) {
+            return $this->redirect("/sites/{$site['id']}/waf#probe", 'Choose off, observe or enforce.', 'error');
+        }
+        $this->db()->update('sites', ['probe_mode' => $mode], 'id = ?', [$site['id']]);
+        Auth::audit('site.probe_mode', "{$site['domain']} {$mode}");
+        $message = match ($mode) {
+            'enforce' => 'Probe monitor set to enforce: probing addresses are throttled on this site, and the worst banned at the edge. Takes effect within a minute.',
+            'observe' => 'Probe monitor set to observe: alerts are recorded, nothing is blocked.',
+            default => 'Probe monitor turned off for this site.',
+        };
+        return $this->redirect("/sites/{$site['id']}/waf#probe", $message);
     }
 
     public function addExclusion(Request $request): Response

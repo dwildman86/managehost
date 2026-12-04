@@ -22,7 +22,7 @@ final class FirewallController extends Controller
         return $this->view('firewall', [
             'title' => 'Firewall',
             'bans' => $this->db()->all('SELECT b.*, u.email FROM blocked_ips b LEFT JOIN users u ON u.id = b.created_by ORDER BY b.id DESC LIMIT 500'),
-            'counts' => $this->db()->first("SELECT COUNT(*) AS total, SUM(source IN ('fail2ban','waf')) AS f2b, SUM(source = 'manual') AS manual, SUM(created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) AS today FROM blocked_ips"),
+            'counts' => $this->db()->first("SELECT COUNT(*) AS total, SUM(source IN ('fail2ban','waf','probe')) AS f2b, SUM(source = 'manual') AS manual, SUM(created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) AS today FROM blocked_ips"),
             'zones' => $this->db()->all('SELECT id, name, security_synced_at, security_message FROM zones ORDER BY name'),
             'probePaths' => SecurityManager::PROBE_PATHS,
             'loginPaths' => SecurityManager::LOGIN_PATHS,

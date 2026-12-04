@@ -118,6 +118,9 @@ final class Itest
         copy("{$tpl}/nginx-managehost.conf", '/etc/nginx/conf.d/managehost.conf');
         copy("{$tpl}/nginx-default.conf", '/etc/nginx/managehost/default.conf');
         copy("{$tpl}/security-headers.conf", '/etc/nginx/managehost/snippets/security-headers.conf');
+        file_put_contents('/etc/nginx/managehost/tls.conf', "ssl_ecdh_curve X25519:prime256v1:secp384r1;\n");
+        file_put_contents('/etc/nginx/managehost/probe-throttle.map', "# none\n");
+        @mkdir('/var/log/managehost-probe', 0750, true);
         file_put_contents('/etc/nginx/managehost/cloudflare-realip.conf', "set_real_ip_from 173.245.48.0/20;\nreal_ip_header CF-Connecting-IP;\n");
         array_map('unlink', glob('/etc/nginx/managehost/sites/*.conf') ?: []);
         // The WAF wired in as the installer does, when ModSecurity is installed here.
@@ -946,6 +949,51 @@ test('integration: environment variables and secrets reach shared/.env as the si
     assert_same('false', $db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'APP_DEBUG'", [$site['id']]));
     Itest::work();
     assert_true(str_contains((string) file_get_contents("{$home}/shared/.env"), 'MAIL_PASSWORD="p@ss word"'));
+});
+
+test('integration: variables are edited in place; secrets keep their value unless retyped; one invalid row saves nothing', function () {
+    $db = Itest::$db;
+    $env = new \ManageHost\Services\EnvironmentService($db, Itest::$queue);
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    $id = static fn (string $n) => (int) $db->scalar('SELECT id FROM site_env WHERE site_id = ? AND name = ?', [$site['id'], $n]);
+    $sealedBefore = (string) $db->scalar('SELECT sealed FROM site_env WHERE id = ?', [$id('APP_KEY')]);
+
+    // Invalid row: nothing changes.
+    $e = assert_throws(\ManageHost\Core\ValidationException::class, fn () => $env->update($site, [
+        $id('LOG_LEVEL') => ['name' => 'LOG_LEVEL', 'value' => 'debug'],
+        $id('PRICE') => ['name' => 'APP_DEBUG', 'value' => 'x'],
+    ], null));
+    assert_true(str_contains(implode(' ', $e->errors), 'APP_DEBUG already exists'), implode(' ', $e->errors));
+    assert_same('info', $db->scalar('SELECT value FROM site_env WHERE id = ?', [$id('LOG_LEVEL')]));
+    // A secret can't become plain without its value.
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $env->update($site, [$id('APP_KEY') => ['name' => 'APP_KEY', 'value' => '']], null));
+
+    $count = $env->update($site, [
+        $id('LOG_LEVEL') => ['name' => 'LOG_LEVEL', 'value' => 'debug'],                  // value edited
+        $id('PRICE') => ['name' => 'item_price', 'value' => 'costs $5'],                   // renamed
+        $id('APP_KEY') => ['name' => 'APP_KEY', 'value' => '', 'secret' => '1'],            // secret kept
+        $id('APP_DEBUG') => ['name' => 'APP_DEBUG', 'value' => 'false', 'secret' => '1'],   // made secret
+        $id('QUOTED') => ['name' => 'QUOTED', 'remove' => '1'],                             // removed
+        $id('APP_NAME') => ['name' => 'APP_NAME', 'value' => 'Bob\'s "App"'],              // unchanged
+    ], null);
+    assert_same(4, $count, 'the kept secret and the unchanged row are not writes');
+    assert_same('debug', $db->scalar('SELECT value FROM site_env WHERE id = ?', [$id('LOG_LEVEL')]));
+    assert_true($id('ITEM_PRICE') > 0 && $id('PRICE') === 0, 'renamed, in capitals');
+    assert_same($sealedBefore, (string) $db->scalar('SELECT sealed FROM site_env WHERE id = ?', [$id('APP_KEY')]), 'empty box keeps the secret');
+    $debug = $db->first('SELECT value, is_secret, sealed FROM site_env WHERE id = ?', [$id('APP_DEBUG')]);
+    assert_same(1, (int) $debug['is_secret']);
+    assert_same(null, $debug['value']);
+    assert_same(0, $id('QUOTED'));
+    assert_same(0, $env->update($site, [$id('APP_NAME') => ['name' => 'APP_NAME', 'value' => 'Bob\'s "App"']], null), 'nothing changed');
+
+    $job = Itest::work();
+    assert_same('done', $job['status'], $job['log']);
+    $file = (string) file_get_contents("{$home}/shared/.env");
+    foreach (['LOG_LEVEL="debug"', 'ITEM_PRICE="costs \\$5"', 'APP_KEY="base64:c2VjcmV0LWtleS0xMjM="', 'APP_DEBUG="false"'] as $line) {
+        assert_true(str_contains($file, $line), "{$line} in {$file}");
+    }
+    assert_true(!preg_match('/^PRICE=/m', $file) && !str_contains($file, 'QUOTED='), $file);
 });
 
 test('integration: Supervisor workers, a private Redis and the scheduler', function () {
@@ -1958,6 +2006,115 @@ test('integration: the WAF inspects requests per site (detect, block, exclusions
     } finally {
         exec('nginx -s stop 2>/dev/null');
         $db->update('zones', ['aop_enabled' => 1], 'id = ?', [$site['zone_id']]);
+    }
+});
+
+test('integration: the probe monitor gets a JSON line per request, records alerts, throttles in enforce mode and bans at the edge', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $id = (int) $site['id'];
+    assert_same('observe', $site['probe_mode'], 'sites start observing');
+    $saved = \ManageHost\Core\Config::all();
+    $tmp = sys_get_temp_dir() . '/mh-probe-it-' . bin2hex(random_bytes(3));
+    mkdir($tmp);
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, ['paths' => ['probe_settings' => "{$tmp}/probe.json"], 'firewall' => ['allowlist' => ['81.2.69.250']]]));
+    $db->update('zones', ['aop_enabled' => 0], 'id = ?', [$site['zone_id']]);
+    $log = '/var/log/managehost-probe/requests.jsonl';
+    $alerts = '/var/log/managehost-probe/alerts.jsonl';
+    @unlink($log);
+    file_put_contents($alerts, '');
+    $state = "{$tmp}/state.json";
+    $monitor = new \ManageHost\Provisioning\ProbeMonitor($db, new TestSystem());
+    $get = static function (string $path): int {
+        $ch = curl_init('https://bob-app.test' . $path);
+        curl_setopt_array($ch, [CURLOPT_RESOLVE => ['bob-app.test:443:127.0.0.1'], CURLOPT_NOPROXY => '*', CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_USERAGENT => 'itest "probe" agent', CURLOPT_TIMEOUT => 10]);
+        curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        return $code;
+    };
+    try {
+        (new \ManageHost\Services\Placements($db))->fanOut(Itest::$queue, $id, 'site.vhost', [], null);
+        $job = Itest::work();
+        assert_same('done', $job['status'], (string) $job['log']);
+        $vhost = (string) file_get_contents('/etc/nginx/managehost/sites/bob-app.test.conf');
+        assert_true(str_contains($vhost, "access_log {$log} managehost_probe;"), $vhost);
+        exec('(pgrep -x nginx >/dev/null && nginx -s reload || nginx) 2>&1', $o);
+        usleep(600000);
+
+        // nginx writes one valid JSON line per request, escaped.
+        $get('/hello?q=%22x%22');   // robots.txt and assets have access logging off
+        $get('/nope/.env');
+        usleep(300000);
+        $lines = array_map(static fn ($l) => json_decode($l, true), file($log, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
+        assert_same(2, count($lines), (string) @file_get_contents($log));
+        assert_same('bob-app.test', $lines[0]['site']);
+        assert_same('127.0.0.1', $lines[0]['ip']);
+        assert_same('/hello?q=%22x%22', $lines[0]['uri']);
+        assert_same('itest "probe" agent', $lines[0]['ua']);
+        assert_true(is_int($lines[1]['status']) && $lines[1]['status'] >= 400, json_encode($lines[1]));
+        assert_true(is_float($lines[1]['ts']) || is_int($lines[1]['ts']), json_encode($lines[1]));
+
+        // Observe: alerts recorded, nothing throttled. The settings file lists the site.
+        $alert = static fn (string $ip, string $tier, float $score, string $siteName = 'bob-app.test') => json_encode(['ts' => gmdate('c'), 'site' => $siteName, 'ip' => $ip, 'score' => $score,
+            'recommended_tier' => $tier, 'events' => 24, 'unique_paths' => 18, 'unique_signatures' => 20, 'waf_rule_ids' => ['942100'], 'reasons' => ['endpoint_enumeration(18/24)', 'ua_rotation(count=5)']]) . "\n";
+        file_put_contents($alerts, $alert('81.2.69.7', 'challenge_or_throttle', 5.5) . $alert('81.2.69.8', 'ban', 9, 'www.bob-app.test') . $alert('81.2.69.9', 'ban', 9, 'not-here.test') . '{"half', FILE_APPEND);
+        $r = $monitor->collect(1, null, $state);
+        assert_same(['alerts' => 2, 'throttled' => 0], $r);
+        $rows = $db->all('SELECT * FROM probe_alerts WHERE site_id = ? ORDER BY id', [$id]);
+        assert_same(['observed', 'observed'], array_column($rows, 'action'));
+        assert_same(['observe', 'observe'], array_column($rows, 'mode'));
+        assert_same('942100', $rows[0]['waf_rule_ids']);
+        $settings = json_decode((string) file_get_contents("{$tmp}/probe.json"), true);
+        assert_same('observe', $settings['sites']['bob-app.test']);
+        assert_true(in_array('81.2.69.250', $settings['allowlist'], true));
+        assert_same(['alerts' => 0, 'throttled' => 0], $monitor->collect(1, null, $state), 'each alert collected once');
+        $fw = new \ManageHost\Security\Firewall($db, Itest::$cf->client());
+        assert_same([], $monitor->enforce($fw), 'observe mode never bans');
+
+        // Enforce: throttled on this server; the ban tier is banned at the edge; protected addresses are left alone.
+        $db->update('sites', ['probe_mode' => 'enforce'], 'id = ?', [$id]);
+        file_put_contents($alerts, '"}' . "\n" . $alert('81.2.69.10', 'challenge_or_throttle', 5.0) . $alert('81.2.69.11', 'ban', 8.5) . $alert('81.2.69.250', 'ban', 8.5), FILE_APPEND);
+        $r = $monitor->collect(1, null, $state);
+        assert_same(['alerts' => 3, 'throttled' => 2], $r);
+        $map = (string) file_get_contents('/etc/nginx/managehost/probe-throttle.map');
+        assert_true(str_contains($map, '"bob-app.test|81.2.69.10" "bob-app.test|81.2.69.10";') && str_contains($map, 'bob-app.test|81.2.69.11'), $map);
+        assert_same('protected', $db->scalar("SELECT action FROM probe_alerts WHERE client_ip = '81.2.69.250'"));
+        assert_same(['81.2.69.11'], $monitor->enforce($fw));
+        $ban = $db->first("SELECT * FROM blocked_ips WHERE ip = '81.2.69.11'");
+        assert_same('probe', $ban['source']);
+        assert_true($ban['expires_at'] !== null && str_contains((string) $ban['reason'], 'bob-app.test'), (string) $ban['reason']);
+        assert_same('banned', $db->scalar("SELECT action FROM probe_alerts WHERE client_ip = '81.2.69.11'"));
+        assert_same([], $monitor->enforce($fw), 'banned once');
+        $fw->unban('81.2.69.11');
+
+        // The throttle really limits that address on that site (127.0.0.1 stands in: protected addresses are never added for real).
+        file_put_contents('/etc/nginx/managehost/probe-throttle.map', "\"bob-app.test|127.0.0.1\" \"bob-app.test|127.0.0.1\";\n");
+        exec('nginx -t -q 2>&1 && nginx -s reload', $o, $code);
+        assert_same(0, $code, implode("\n", $o));
+        usleep(600000);
+        $codes = [];
+        for ($i = 0; $i < 16; $i++) {
+            $codes[] = $get('/robots.txt');
+        }
+        assert_true(in_array(429, $codes, true) && $codes[0] !== 429, implode(',', $codes));
+
+        // Throttles end when the site stops enforcing; the map is rewritten and nginx reloaded.
+        $db->update('sites', ['probe_mode' => 'observe'], 'id = ?', [$id]);
+        $monitor->collect(1, null, $state);
+        assert_true(!str_contains((string) file_get_contents('/etc/nginx/managehost/probe-throttle.map'), '81.2.69'), 'throttles dropped');
+
+        $o = \ManageHost\Provisioning\ProbeMonitor::overview($db, $id);
+        assert_same(5, $o['totals']['alerts']);
+        assert_same(1, $o['totals']['banned']);
+    } finally {
+        exec('nginx -s stop 2>/dev/null');
+        file_put_contents('/etc/nginx/managehost/probe-throttle.map', "# none\n");
+        $db->update('sites', ['probe_mode' => 'observe'], 'id = ?', [$id]);
+        $db->update('zones', ['aop_enabled' => 1], 'id = ?', [$site['zone_id']]);
+        \ManageHost\Core\Config::set($saved);
+        exec('rm -rf ' . escapeshellarg($tmp));
     }
 });
 

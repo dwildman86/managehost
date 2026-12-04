@@ -39,6 +39,14 @@ $short = static function (string $name) use ($zone): string {
 </section>
 <?php endif; ?>
 
+<section class="card" id="tls">
+  <header class="card-head"><h3><?= icon('lock') ?> Encryption</h3>
+    <?= !empty($zone['tls13_at']) ? ($zone['tls13_message'] ? '<span class="badge badge-warning">TLS 1.3 on, with warnings</span>' : '<span class="badge badge-success">TLS 1.3 on</span>') : '<span class="badge badge-neutral">not checked yet</span>' ?>
+  </header>
+  <p class="small muted">TLS 1.3 is required on every zone that serves a site. Over TLS 1.3, Cloudflare agrees keys with visitors using the hybrid post-quantum X25519MLKEM768, which current browsers support.<?= !empty($zone['tls13_at']) ? ' Checked ' . e(time_ago($zone['tls13_at'])) . '.' : ' It is turned on when a site in this zone is provisioned, or by <code>mh tls sync --all</code>.' ?></p>
+  <?php if (!empty($zone['tls13_message'])): ?><p class="small"><?= e($zone['tls13_message']) ?></p><?php endif; ?>
+</section>
+
 <section class="card" id="security">
   <header class="card-head"><h3><?= icon('shield') ?> Security at Cloudflare's edge</h3>
     <?= $zone['security_message'] ? '<span class="badge badge-warning">applied with warnings</span>' : ($zone['security_synced_at'] ? '<span class="badge badge-success">applied ' . e(time_ago($zone['security_synced_at'])) . '</span>' : '<span class="badge badge-neutral">not applied</span>') ?>

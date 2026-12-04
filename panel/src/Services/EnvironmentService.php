@@ -66,6 +66,104 @@ final class EnvironmentService
     }
 
     /**
+     * Save edits to existing variables in one go: names, values, the secret
+     * flag, and removals. A secret's value can't be shown, so its box starts
+     * empty and an empty box keeps it. Turning a secret into a plain variable
+     * needs its value typed again. Only changed rows are written, and the
+     * site is published once. Nothing is saved if any row is invalid.
+     * @param array<string, mixed> $site
+     * @param array<int|string, array{name?: string, value?: string, secret?: mixed, remove?: mixed}> $rows keyed by variable id
+     * @return int rows changed
+     */
+    public function update(array $site, array $rows, ?int $actor): int
+    {
+        $current = [];
+        foreach ($this->db->all('SELECT * FROM site_env WHERE site_id = ?', [$site['id']]) as $v) {
+            $current[(int) $v['id']] = $v;
+        }
+        $errors = [];
+        $plan = [];
+        $names = [];
+        foreach ($current as $v) {
+            $names[(string) $v['name']] = (int) $v['id'];
+        }
+        foreach ($rows as $id => $row) {
+            $id = (int) $id;
+            $v = $current[$id] ?? null;
+            if ($v === null || (int) $v['managed'] === 1 || !is_array($row)) {
+                continue;
+            }
+            $label = (string) $v['name'];
+            if (!empty($row['remove'])) {
+                $plan[$id] = ['remove' => true];
+                unset($names[$label]);
+                continue;
+            }
+            $name = strtoupper(trim((string) ($row['name'] ?? $label)));
+            $secret = !empty($row['secret']);
+            $value = isset($row['value']) ? str_replace("\r\n", "\n", (string) $row['value']) : null;
+            $wasSecret = (int) $v['is_secret'] === 1;
+            if (!preg_match('/^[A-Z_][A-Z0-9_]{0,63}$/', $name)) {
+                $errors[] = "{$label}: names use capitals, digits and underscores";
+                continue;
+            }
+            if (in_array($name, self::RESERVED, true)) {
+                $errors[] = "{$name} is managed by the platform";
+                continue;
+            }
+            if ($value !== null && strlen($value) > 16384) {
+                $errors[] = "{$name}: values are limited to 16 KB";
+                continue;
+            }
+            $change = [];
+            if ($name !== $label) {
+                if (isset($names[$name]) && $names[$name] !== $id) {
+                    $errors[] = "{$name} already exists";
+                    continue;
+                }
+                unset($names[$label]);
+                $names[$name] = $id;
+                $change['name'] = $name;
+            }
+            if ($wasSecret) {
+                $typed = $value !== null && $value !== '';
+                if (!$secret && !$typed) {
+                    $errors[] = "{$name}: type its value to make it a plain variable (a secret can't be shown)";
+                    continue;
+                }
+                if ($typed) {
+                    $change += $secret ? ['sealed' => Sealer::toVault($value)] : ['value' => $value, 'sealed' => null, 'is_secret' => 0];
+                }
+            } else {
+                $value ??= (string) $v['value'];
+                if ($secret) {
+                    $change += ['value' => null, 'sealed' => Sealer::toVault($value), 'is_secret' => 1];
+                } elseif ($value !== (string) $v['value']) {
+                    $change['value'] = $value;
+                }
+            }
+            if ($change) {
+                $plan[$id] = $change;
+            }
+        }
+        if ($errors) {
+            throw new ValidationException(['env_edit' => implode('; ', array_slice($errors, 0, 6)) . '. Nothing was saved.']);
+        }
+        $now = gmdate('Y-m-d H:i:s');
+        foreach ($plan as $id => $change) {
+            if (!empty($change['remove'])) {
+                $this->db->query('DELETE FROM site_env WHERE id = ? AND site_id = ? AND managed = 0', [$id, $site['id']]);
+            } else {
+                $this->db->update('site_env', $change + ['updated_at' => $now], 'id = ? AND site_id = ?', [$id, $site['id']]);
+            }
+        }
+        if ($plan) {
+            $this->publish($site, $actor);
+        }
+        return count($plan);
+    }
+
+    /**
      * Paste a .env file. Names that look sensitive are stored as secrets.
      * @param array<string, mixed> $site
      */

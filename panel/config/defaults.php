@@ -47,8 +47,22 @@ return [
         'db_port' => 3306,
         'db_require_tls' => true,
     ],
+    // Behavioural probe monitor (bin/mh-probe on every server). Sites start in
+    // observe mode; "enforce" throttles on the server and bans at the edge.
+    'probe' => [
+        'enabled' => true,
+        'throttle_minutes' => 15,   // nginx limit of 30 requests a minute for the address on that site
+        'ban_minutes' => 60,        // Cloudflare edge ban for "ban"-tier alerts
+        'retention_days' => 30,
+    ],
     'cloudflare' => [
         'authenticated_origin_pulls' => true,
+        // TLS 1.3 on every zone with a site: Cloudflare's post-quantum key
+        // agreement (X25519MLKEM768) to visitors needs it.
+        'tls_1_3' => true,
+        // Post-quantum between Cloudflare and the origin: 'auto' (preferred when
+        // this server's OpenSSL is 3.5+, else supported), 'preferred', 'supported', 'off'.
+        'origin_post_quantum' => 'auto',
         // High availability: Cloudflare Load Balancing (paid add-on) health-checks
         // every node and stops sending traffic to failed ones. Without it, sites
         // on several nodes get one proxied DNS record per node.

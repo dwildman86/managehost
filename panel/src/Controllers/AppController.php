@@ -92,6 +92,22 @@ final class AppController extends Controller
         return $this->redirect("/sites/{$site['id']}/environment", 'Saved and published to every server.');
     }
 
+    public function updateVars(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $rows = $request->post['vars'] ?? [];
+        try {
+            $count = $this->env()->update($site, is_array($rows) ? $rows : [], Auth::id());
+        } catch (\ManageHost\Core\ValidationException $e) {
+            return $this->redirect("/sites/{$site['id']}/environment", implode(' ', $e->errors), 'error');
+        }
+        if ($count === 0) {
+            return $this->redirect("/sites/{$site['id']}/environment", 'Nothing changed.');
+        }
+        Auth::audit('site.env_update', "{$site['domain']} {$count}");
+        return $this->redirect("/sites/{$site['id']}/environment", "{$count} variable(s) saved and published to every server.");
+    }
+
     public function importVars(Request $request): Response
     {
         $site = Access::site((int) $request->param('id'));

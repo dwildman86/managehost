@@ -1,4 +1,4 @@
-<?php /** @var array $site @var array $servers @var array $overview @var array $events @var array $exclusions @var string $filterIp @var string $filterRule @var array $prefill @var bool $pending @var array $user @var array $errors @var array $old */
+<?php /** @var array $probe @var array $site @var array $servers @var array $overview @var array $events @var array $exclusions @var string $filterIp @var string $filterRule @var array $prefill @var bool $pending @var array $user @var array $errors @var array $old */
 use ManageHost\Core\Chart;
 $isAdmin = $user['role'] === 'admin';
 $id = (int) $site['id'];
@@ -82,6 +82,45 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
     <?php endif; ?>
   </section>
 </div>
+
+<section class="card flush" id="probe">
+  <?php $pm = (string) ($site['probe_mode'] ?? 'observe'); $pt = $probe['totals']; ?>
+  <header class="card-head pad"><h3><?= icon('activity') ?> AI probe monitor</h3><?= status_badge($pm === 'enforce' ? 'active' : ($pm === 'observe' ? 'pending' : 'off'), ['enforce' => 'Enforcing', 'observe' => 'Observing', 'off' => 'Off'][$pm] ?? $pm) ?></header>
+  <p class="pad-x small muted">Watches this site's live traffic, address by address, for the patterns of automated and AI-driven probing: many different endpoints in a short time, the same endpoint tried with mutating parameters, error-heavy sweeps that turn into hits, rotating user agents, machine-regular pacing, and firewall matches. <strong>Observe</strong> only records alerts, so you can see what it would act on for your traffic. <strong>Enforce</strong> throttles a flagged address on this site to 30 requests a minute for <?= (int) config('probe.throttle_minutes', 15) ?> minutes, and bans the highest-scoring ones at Cloudflare's edge, on every site, for <?= (int) config('probe.ban_minutes', 60) ?> minutes. Allowlisted, private and Cloudflare addresses are never touched.</p>
+  <?php if (!config('probe.enabled', true)): ?><div class="alert alert-warning">The probe monitor is switched off on this server (<code>probe.enabled</code>).</div><?php endif; ?>
+  <div class="pad-x small">Last 7 days: <strong><?= (int) $pt['alerts'] ?></strong> alert<?= (int) $pt['alerts'] === 1 ? '' : 's' ?> from <strong><?= (int) $pt['addresses'] ?></strong> address<?= (int) $pt['addresses'] === 1 ? '' : 'es' ?><?= $pt['throttled'] || $pt['banned'] ? ', ' . (int) $pt['throttled'] . ' throttled, ' . (int) $pt['banned'] . ' banned' : '' ?>.</div>
+  <?php if ($isAdmin): ?>
+    <form method="post" action="/sites/<?= $id ?>/waf/probe" class="inline-form pad-x mt">
+      <?= csrf_field() ?>
+      <label class="field"><span class="sr-only">Mode</span>
+        <select name="probe_mode">
+          <option value="observe" <?= $pm === 'observe' ? 'selected' : '' ?>>Observe – record alerts only</option>
+          <option value="enforce" <?= $pm === 'enforce' ? 'selected' : '' ?>>Enforce – throttle and ban</option>
+          <option value="off" <?= $pm === 'off' ? 'selected' : '' ?>>Off</option>
+        </select>
+      </label>
+      <button class="btn btn-sm">Save</button>
+    </form>
+  <?php endif; ?>
+  <?php if ($probe['alerts']): ?>
+    <div class="table-wrap mt"><table class="table">
+      <thead><tr><th>When</th><th>Address</th><th>Score</th><th>Why</th><th>Action</th></tr></thead>
+      <tbody>
+      <?php foreach ($probe['alerts'] as $a): ?>
+        <tr>
+          <td class="small"><?= e(time_ago($a['occurred_at'])) ?><small class="muted" style="display:block"><?= e((string) ($a['server_name'] ?? '')) ?></small></td>
+          <td class="mono small"><a class="link" href="/sites/<?= $id ?>/waf?ip=<?= e(urlencode((string) $a['client_ip'])) ?>#events"><?= e($a['client_ip']) ?></a></td>
+          <td><strong><?= e((string) (float) $a['score']) ?></strong><small class="muted" style="display:block"><?= $a['tier'] === 'ban' ? 'ban tier' : 'throttle tier' ?> · <?= (int) $a['events'] ?> requests</small></td>
+          <td class="small"><?= e(implode(', ', array_map('strval', $a['reasons']))) ?><?= $a['waf_rule_ids'] !== '' ? '<small class="muted" style="display:block">WAF rules ' . e($a['waf_rule_ids']) . '</small>' : '' ?></td>
+          <td><span class="chip<?= in_array($a['action'], ['throttled', 'banned'], true) ? ' chip-cf' : ($a['action'] === 'protected' ? ' chip-ok' : '') ?>"><?= e($a['action'] === 'observed' ? 'observed only' : $a['action']) ?></span></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table></div>
+  <?php else: ?>
+    <div class="empty small"><p>No probing seen yet.</p></div>
+  <?php endif; ?>
+</section>
 
 <section class="card" id="exclusions">
   <header class="card-head"><h3><?= icon('settings') ?> Exclusions</h3><span class="muted small">rules switched off for this site</span></header>

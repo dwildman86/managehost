@@ -185,7 +185,7 @@ fail_point() { [[ "${MH_UPDATE_SIMULATE_FAILURE:-}" == "$1" ]] && rollback "simu
 
 # ------------------------------------------------------------------ update
 step "Updating v${OLD_VERSION} → v${NEW_VERSION}"
-ensure_packages supervisor redis-server acl
+ensure_packages supervisor redis-server acl python3
 install_waf_packages
 ensure_composer
 ensure_runtime_dirs
@@ -211,6 +211,7 @@ if [[ "$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null)" != "node" ]]; t
     "${INSTALLED_MH[@]}" panel-ssl --vhost-only | sed 's/^/  /'
     # New or changed Cloudflare rules reach every zone now (a failure here never fails the update).
     { "${INSTALLED_MH[@]}" security sync --all 2>&1 || echo "could not re-apply Cloudflare rules now: run 'mh security sync --all' later"; } | sed 's/^/  /'
+    { "${INSTALLED_MH[@]}" tls sync --all 2>&1 || echo "could not check TLS 1.3 on every zone now: run 'mh tls sync --all' later"; } | sed 's/^/  /'
     { "${INSTALLED_MH[@]}" origin-pulls --all 2>&1 || echo "could not check Authenticated Origin Pulls now: run 'mh origin-pulls --all' later"; } | sed 's/^/  /'
 fi
 reload_services

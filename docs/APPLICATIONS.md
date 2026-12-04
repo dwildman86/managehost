@@ -71,6 +71,8 @@ Publishing renders `.env`, seals it to each server's own key, and writes it to `
 - The file is mode 0600.
 - It is linked into every release, and workers restart.
 
+**Editing in place.** Every variable on the Environment tab is an editable row: change names and values, tick or untick *Secret*, or tick *Remove*, then **Save changes**. Everything is checked before anything is saved, and the site is published once. A secret's value can't be shown, so its box starts empty: leave it empty to keep the secret, or type a new value to replace it. To turn a secret back into a plain variable, untick *Secret* and type its value. Platform variables (`REDIS_*`) can't be edited.
+
 You can paste a whole `.env` file: names containing KEY, SECRET, TOKEN, PASSWORD and similar become secrets automatically.
 
 If your framework caches configuration during the build (`config:cache`), deploy again after changing variables.

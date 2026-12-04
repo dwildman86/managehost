@@ -477,6 +477,13 @@ final class Worker
             } catch (\Throwable $e) {
                 fwrite(STDERR, "waf events: {$e->getMessage()}\n");
             }
+            if (ProbeMonitor::enabled()) {
+                try {
+                    (new ProbeMonitor($this->db, $this->system))->collect($this->serverId);
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "probe monitor: {$e->getMessage()}\n");
+                }
+            }
         }
         if (!$this->control || $this->scope === 'node') {
             return;
@@ -490,6 +497,11 @@ final class Worker
                 }
                 foreach ((new \ManageHost\Services\WafService($this->db, $this->queue))->autoban($firewall) as $ip) {
                     fwrite(STDOUT, "WAF: banned {$ip} at Cloudflare\n");
+                }
+                if (ProbeMonitor::enabled()) {
+                    foreach ((new ProbeMonitor($this->db))->enforce($firewall) as $ip) {
+                        fwrite(STDOUT, "probe monitor: banned {$ip} at Cloudflare\n");
+                    }
                 }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
@@ -513,6 +525,7 @@ final class Worker
             if ((int) gmdate('i') === 7) {
                 Metrics::prune($this->db);
                 WafEvents::prune($this->db);
+                ProbeMonitor::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);
                 $this->db->query("UPDATE db_imports SET token_hash = NULL WHERE token_hash IS NOT NULL AND status IN ('done','failed','cancelled')");
             }

@@ -1,0 +1,78 @@
+# AI probe monitor
+
+Automated scanners, increasingly driven by AI agents, don't send one obvious attack. They map a site: dozens of endpoints in a few minutes, the same endpoint tried again and again with mutated parameters, a run of 404s and 403s that turns into hits once something is found, rotating user agents, and machine-regular timing. No single request looks bad, so per-request rules (the WAF, Cloudflare's rules) miss it. The probe monitor looks at the **sequence** of requests from each address to each site.
+
+## How it works
+
+```
+nginx (every site) ─▶ /var/log/managehost-probe/requests.jsonl   one JSON line per request
+                                     │
+            mh-probe (managehost-probe.service, python3) ◀── ModSecurity audit log (WAF matches)
+              scores each (site, address) over a 5-minute window
+                                     │
+                     alerts.jsonl ─▶ agent, every minute ─▶ probe_alerts ─▶ Firewall tab
+                                     │
+          enforce mode only:  throttle on this server (nginx, 30 requests/minute, 15 minutes)
+                              ban tier ─▶ control plane ─▶ Cloudflare IP list (every site, 60 minutes)
+```
+
+`bin/mh-probe` runs on every server. Each signal adds to an address's score on a site:
+
+| Signal | What it looks for | Score |
+| --- | --- | --- |
+| Endpoint enumeration | 12+ distinct endpoints, most requests to a new one | 2.5 |
+| Iterative mutation | One endpoint with 4+ different parameter shapes (IDs, quoting, lengths) | up to 3.5 |
+| Error-heavy probing | Half or more of 10+ requests answered 4xx | 2.5 |
+| Probe → discovery | Mostly errors early in the window, then mostly hits | 2.0 |
+| User-agent rotation | 4+ different user agents from one address | 1.5 |
+| WAF matches | 2+ WAF rule matches, together with another signal | 2.0 |
+| Automated pacing | Very regular gaps between requests, 12+ a minute | 1.5 |
+
+At **4.5** an alert is raised with the tier *throttle*; at **7** the tier is *ban*. An address gets at most one alert per site every two minutes.
+
+What it ignores:
+
+- **Page assets that loaded fine** (CSS, JS, images, fonts). Most are never logged (nginx serves them with logging off), and the rest are skipped, so an ordinary page view never looks like enumeration.
+- **Protected addresses:** private and reserved ranges, the firewall allowlist, this server's own addresses and Cloudflare's ranges. These are never scored, throttled or banned.
+- **Sites set to Off.**
+
+## Modes (per site, on the Firewall tab)
+
+| Mode | What happens |
+| --- | --- |
+| **Observe** (the default for every site) | Alerts are recorded and shown, nothing is blocked. |
+| **Enforce** | Every alert throttles that address on that site to 30 requests a minute (burst 10, then HTTP 429) for 15 minutes, on the server that saw it. *Ban*-tier alerts also ban the address at Cloudflare's edge for an hour, on every site (source `probe` on the admin Firewall page). |
+| **Off** | The site isn't watched. |
+
+**Rolling out:** leave a site observing for a week or two. Look at the alerts on its Firewall tab: the address, the score, the reasons and the WAF rules involved. Anything legitimate that shows up (an uptime checker, a partner's integration, your own load tests) belongs on the firewall allowlist (`firewall.allowlist`). Then switch the site to Enforce. Throttles end on their own, or straight away when the site goes back to Observe.
+
+## Settings
+
+```php
+'probe' => [
+    'enabled' => true,          // false: no monitor on this server, and no request log
+    'throttle_minutes' => 15,
+    'ban_minutes' => 60,
+    'retention_days' => 30,     // alerts in the panel
+],
+```
+
+The scoring thresholds and the 5-minute window are in `bin/mh-probe` (`--window` changes the window).
+
+## Privacy
+
+The request log holds each request's time, site, address, method, URI, status, size and user agent: the same as a site's own access log, without the referrer. It is readable by root and `adm` only and rotated daily, with one previous day kept (500 MB at most). The panel stores only alerts: the address, the score, the reasons and the WAF rule numbers.
+
+## Cost
+
+One extra log line per request in nginx, and a Python process on each server (capped at half a CPU and 512 MB, normally far below either). Assets that are served with logging off cost nothing.
+
+## Files
+
+| Path | What |
+| --- | --- |
+| `/var/log/managehost-probe/requests.jsonl` | One JSON line per request (nginx `log_format managehost_probe`) |
+| `/var/log/managehost-probe/alerts.jsonl` | Alerts from `mh-probe`, collected by the agent |
+| `/etc/managehost/probe.json` | Each site's mode and the protected addresses (agent, every minute) |
+| `/etc/nginx/managehost/probe-throttle.map` | Addresses being throttled, per site (agent) |
+| `managehost-probe.service` | The monitor (`journalctl -u managehost-probe` shows its alerts too) |

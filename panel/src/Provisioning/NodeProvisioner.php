@@ -592,6 +592,13 @@ final class NodeProvisioner
         $wafPrevious = is_file($wafPath) ? file_get_contents($wafPath) : null;
         $wafFile = $suspended ? '' : $this->writeWafRules($site);
 
+        $probeLog = '';
+        // The http-level log format ships with the throttle map (installer); without it nginx would refuse the vhost.
+        if (ProbeMonitor::enabled() && !$suspended && is_file(ProbeMonitor::throttleMap())) {
+            $this->system->ensureDir(ProbeMonitor::logDir(), 0750, 'root', 'adm');
+            $probeLog = ProbeMonitor::requestsLog();
+        }
+
         $config = Templates::render('nginx-site.conf', [
             'domain' => $site['domain'],
             'serverNames' => $names,
@@ -608,6 +615,7 @@ final class NodeProvisioner
             'basicAuthFile' => $site['basic_auth_user'] && is_file($htpasswd) ? $htpasswd : '',
             'noindex' => ($site['environment'] ?? 'production') === 'staging',
             'wafRules' => $wafFile,
+            'probeLog' => $probeLog,
         ]);
 
         $path = Paths::nginxSite($site['domain']);
