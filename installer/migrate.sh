@@ -173,6 +173,7 @@ save_state() { # save_state KEY=VALUE…
     for kv in "$@"; do
         sed -i "/^${kv%%=*}=/d" "${STATE_FILE}" 2>/dev/null || true
         printf '%s=%q\n' "${kv%%=*}" "${kv#*=}" >> "${STATE_FILE}"
+        printf -v "${kv%%=*}" '%s' "${kv#*=}"   # and for the steps still to come in this run
     done
     chmod 0600 "${STATE_FILE}"
 }
@@ -417,9 +418,11 @@ sync_files() {
     rcopy -aHAX --numeric-ids --delete --one-file-system --exclude='/*/network/*' "${SITES_ROOT}/" "${TARGET}:${SITES_ROOT}/"
     for d in /var/lib/managehost-agent /var/lib/managehost "${MH_ETC}" /etc/ssh/managehost_keys /etc/managehost-redis /etc/managehost-waf /etc/nginx/managehost; do
         [[ -d "${d}" ]] || continue
-        rcopy -aHAX --numeric-ids --delete --exclude=/install.env --exclude=/migration-target "${d}/" "${TARGET}:${d}/"
+        # By name, not number: system users and groups (managehost, redis…) get different IDs on a
+        # new release, and a numeric copy left /etc/managehost unreadable by the panel.
+        rcopy -aHAX --delete --exclude=/install.env --exclude=/migration-target "${d}/" "${TARGET}:${d}/"
     done
-    rcopy -aHAX --numeric-ids --exclude='/staging/' --exclude='/.lock' /var/backups/managehost/ "${TARGET}:/var/backups/managehost/"
+    rcopy -aHAX --exclude='/staging/' --exclude='/.lock' /var/backups/managehost/ "${TARGET}:/var/backups/managehost/"
     if [[ "${final}" == "yes" ]]; then
         # Generated per-site service files: PHP-FPM pools, Supervisor programs, cron (parked while frozen).
         local files=()
