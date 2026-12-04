@@ -129,8 +129,59 @@ final class Client
         $this->setZoneSetting($zoneId, 'ssl', 'strict');            // Full (strict): validates our Origin CA cert
         $this->setZoneSetting($zoneId, 'always_use_https', 'on');
         $this->setZoneSetting($zoneId, 'min_tls_version', '1.2');
+        $this->setZoneSetting($zoneId, 'tls_1_3', 'on');              // TLS 1.3: post-quantum key agreement to visitors
         $this->setZoneSetting($zoneId, 'automatic_https_rewrites', 'on');
         $this->setZoneSetting($zoneId, 'http3', 'on');                // HTTP/3 (QUIC) to visitors
+    }
+
+    /**
+     * TLS 1.3 at the edge, required on every zone that serves a site.
+     * Cloudflare offers the hybrid post-quantum key agreement X25519MLKEM768
+     * to visitors only over TLS 1.3. 'on', not 'zrt': 0-RTT early data can be
+     * replayed. Read back, because a zone can refuse silently. The origin
+     * post-quantum setting is applied too; Cloudflare refusing it (older
+     * plans or API versions) is returned as a warning, not an error.
+     * Only TLS 1.3 is switched on here: the minimum version is left alone, so
+     * a zone whose settings an admin kept as they were isn't narrowed.
+     * @return list<string> warnings
+     */
+    public function ensureModernTls(string $zoneId, string $originPostQuantum = 'supported'): array
+    {
+        if ($this->zoneSetting($zoneId, 'tls_1_3') !== 'on') {
+            $this->setZoneSetting($zoneId, 'tls_1_3', 'on');
+            if ($this->zoneSetting($zoneId, 'tls_1_3') !== 'on') {
+                throw new CloudflareException('Cloudflare did not turn on TLS 1.3 for this zone. Turn it on in the dashboard under SSL/TLS → Edge Certificates → TLS 1.3, then try again.');
+            }
+        }
+        $warnings = [];
+        $min = (string) $this->zoneSetting($zoneId, 'min_tls_version');
+        if (in_array($min, ['1.0', '1.1'], true)) {
+            $warnings[] = "the zone still accepts TLS {$min}; ManageHost's settings raise it to 1.2";
+        }
+        if (in_array($originPostQuantum, ['preferred', 'supported', 'off'], true)) {
+            try {
+                $this->request('PUT', "/zones/{$zoneId}/cache/origin_post_quantum_encryption", ['value' => $originPostQuantum]);
+            } catch (CloudflareException $e) {
+                $warnings[] = 'origin post-quantum setting not applied: ' . $e->getMessage();
+            }
+        }
+        return $warnings;
+    }
+
+    /**
+     * Which origin post-quantum setting to ask Cloudflare for. 'preferred'
+     * makes Cloudflare offer ML-KEM to the origin first; that only helps when
+     * the origin's OpenSSL has it (3.5 or later), otherwise it costs an extra
+     * round trip on each new connection, so 'auto' chooses by this server's
+     * OpenSSL. 'supported' still lets a capable origin choose it.
+     */
+    public static function originPostQuantumMode(string $setting, ?int $opensslVersion = null): string
+    {
+        if ($setting !== 'auto') {
+            return $setting;
+        }
+        $opensslVersion ??= defined('OPENSSL_VERSION_NUMBER') ? (int) OPENSSL_VERSION_NUMBER : 0;
+        return $opensslVersion >= 0x30500000 ? 'preferred' : 'supported';
     }
 
     /**

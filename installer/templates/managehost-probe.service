@@ -1,0 +1,26 @@
+[Unit]
+Description=ManageHost behavioural probe monitor (scores each site's traffic for automated probing)
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 -I {{PANEL_DIR}}/bin/mh-probe --log=/var/log/managehost-probe/requests.jsonl --waf-log=/var/log/managehost-waf/audit.log --config=/etc/managehost/probe.json --alerts=/var/log/managehost-probe/alerts.jsonl
+Restart=always
+RestartSec=5
+Nice=5
+MemoryMax=512M
+CPUQuota=50%
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/managehost-probe
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

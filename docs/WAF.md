@@ -2,6 +2,8 @@
 
 Every site gets its own web application firewall on the origin: **ModSecurity v3** in nginx, running the **OWASP Core Rule Set (CRS) 3.3**. It inspects each request to PHP for SQL injection, XSS, remote code execution, local/remote file inclusion, PHP injection, protocol abuse and scanners. It sits behind the Cloudflare rules on each zone (blocklist, probes, rate limiting), not in place of them. Cloudflare stops a lot at the edge; the origin WAF sees the full request, request bodies included, and is configured per site.
 
+The WAF judges each request on its own. Probing spread over many harmless-looking requests is caught by the [AI probe monitor](PROBE-MONITOR.md), which also takes the WAF's matches into account.
+
 ## How it works
 
 ```

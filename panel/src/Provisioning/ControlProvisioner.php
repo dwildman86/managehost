@@ -422,6 +422,12 @@ final class ControlProvisioner
             $zone['aop_enabled'] = 1;
             $this->system->log('enabled Authenticated Origin Pulls on the zone');
         }
+        if (Config::get('cloudflare.tls_1_3', true) && empty($zone['tls13_at'])) {
+            $warnings = $this->cf->ensureModernTls((string) $zone['cf_zone_id'], Client::originPostQuantumMode((string) Config::get('cloudflare.origin_post_quantum', 'auto')));
+            $this->db->update('zones', ['tls13_at' => gmdate('Y-m-d H:i:s'), 'tls13_message' => $warnings ? mb_substr(implode(' | ', $warnings), 0, 500) : null], 'id = ?', [$zone['id']]);
+            $zone['tls13_at'] = gmdate('Y-m-d H:i:s');
+            $this->system->log('TLS 1.3 on at Cloudflare (post-quantum key agreement to visitors)' . ($warnings ? ': ' . implode(' | ', $warnings) : ''));
+        }
         return $zone;
     }
 

@@ -14,12 +14,14 @@
  * @var bool $ipv6
  * @var string $basicAuthFile
  * @var string $wafRules
+ * @var string $probeLog
  */
 $http2Directive ??= true;
 $ipv6 ??= true;
 $basicAuthFile ??= '';
 $noindex ??= false;
 $wafRules ??= '';
+$probeLog ??= '';
 $names = implode(' ', $serverNames);
 ?>
 # Managed by ManageHost — changes will be overwritten.
@@ -63,6 +65,9 @@ server {
     index index.php index.html;
 
     access_log <?= $logDir ?>/access.log managehost;
+<?php if ($probeLog !== ''): ?>
+    access_log <?= $probeLog ?> managehost_probe;   # behavioural probe monitor
+<?php endif; ?>
     error_log  <?= $logDir ?>/nginx-error.log warn;
 
     client_max_body_size 64m;

@@ -14,25 +14,51 @@ $subtitle = $isStaging && $parent ? 'Staging for <a class="link" href="/sites/' 
 
 <section class="card">
   <header class="card-head"><h3><?= icon('key') ?> Variables</h3><span class="muted small">written to <code>shared/.env</code></span></header>
-  <?php if ($vars): ?>
-    <div class="table-wrap"><table class="table">
-      <thead><tr><th>Name</th><th>Value</th><th>Updated</th><th></th></tr></thead>
-      <tbody>
-      <?php foreach ($vars as $v): ?>
-        <tr<?= (int) $v['managed'] ? ' class="dimmed"' : '' ?>>
-          <td class="mono"><?= e($v['name']) ?><?= (int) $v['managed'] ? ' <span class="chip">platform</span>' : '' ?></td>
-          <td><?php if ((int) $v['is_secret']): ?><span class="chip"><?= icon('lock', 12) ?> secret</span><?php else: ?><code class="small"><?= e(mb_strimwidth((string) $v['value'], 0, 80, '…')) ?></code><?php endif; ?></td>
-          <td class="muted small"><?= e(time_ago($v['updated_at'])) ?></td>
-          <td class="right"><?php if (!(int) $v['managed']): ?>
-            <form method="post" action="/sites/<?= $id ?>/env/<?= (int) $v['id'] ?>/delete" data-confirm="Remove <?= e($v['name']) ?>?"><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove variable"><?= icon('trash', 16) ?></button></form>
-          <?php endif; ?></td>
-        </tr>
-      <?php endforeach; ?>
-      </tbody>
-    </table></div>
+  <?php if ($vars): $editable = array_filter($vars, static fn ($v) => !(int) $v['managed']); ?>
+    <form method="post" action="/sites/<?= $id ?>/env/edit" class="env-edit">
+      <?= csrf_field() ?>
+      <?= field_error($errors, 'env_edit') ?>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Name</th><th>Value</th><th>Secret</th><th>Updated</th><th>Remove</th></tr></thead>
+        <tbody>
+        <?php foreach ($vars as $v): $vid = (int) $v['id']; $val = (string) $v['value']; ?>
+          <?php if ((int) $v['managed']): ?>
+            <tr class="dimmed">
+              <td class="mono"><?= e($v['name']) ?> <span class="chip">platform</span></td>
+              <td><?php if ((int) $v['is_secret']): ?><span class="chip"><?= icon('lock', 12) ?> secret</span><?php else: ?><code class="small"><?= e(mb_strimwidth($val, 0, 80, '…')) ?></code><?php endif; ?></td>
+              <td class="muted small">set by the platform</td>
+              <td class="muted small"><?= e(time_ago($v['updated_at'])) ?></td>
+              <td></td>
+            </tr>
+          <?php else: ?>
+            <tr>
+              <td><input name="vars[<?= $vid ?>][name]" value="<?= e($v['name']) ?>" aria-label="Name" spellcheck="false" autocomplete="off" class="textarea-code" style="min-width:12rem"></td>
+              <td style="width:50%">
+                <?php if ((int) $v['is_secret']): ?>
+                  <input name="vars[<?= $vid ?>][value]" value="" placeholder="•••••• unchanged – type to replace" aria-label="New value for <?= e($v['name']) ?>" spellcheck="false" autocomplete="new-password" class="textarea-code" style="width:100%">
+                <?php elseif (str_contains($val, "\n")): ?>
+                  <textarea name="vars[<?= $vid ?>][value]" rows="3" aria-label="Value of <?= e($v['name']) ?>" spellcheck="false" class="textarea-code" style="width:100%"><?= e($val) ?></textarea>
+                <?php else: ?>
+                  <input name="vars[<?= $vid ?>][value]" value="<?= e($val) ?>" aria-label="Value of <?= e($v['name']) ?>" spellcheck="false" autocomplete="off" class="textarea-code" style="width:100%">
+                <?php endif; ?>
+              </td>
+              <td><label class="check"><input type="checkbox" name="vars[<?= $vid ?>][secret]" value="1"<?= (int) $v['is_secret'] ? ' checked' : '' ?>> <span class="sr-only">Secret</span></label></td>
+              <td class="muted small"><?= e(time_ago($v['updated_at'])) ?></td>
+              <td><label class="check"><input type="checkbox" name="vars[<?= $vid ?>][remove]" value="1"> <span class="sr-only">Remove <?= e($v['name']) ?></span></label></td>
+            </tr>
+          <?php endif; ?>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+      <?php if ($editable): ?>
+        <p class="hint">Edit names and values in place, then save. Secret values can't be shown: leave the box empty to keep one, or type a new value to replace it. Untick <em>Secret</em> and type the value to make it a plain variable.</p>
+        <div class="mt"><button class="btn btn-primary btn-sm">Save changes</button></div>
+      <?php endif; ?>
+    </form>
   <?php else: ?>
     <p class="muted">No variables yet.</p>
   <?php endif; ?>
+  <h4 class="mt">Add a variable</h4>
   <form method="post" action="/sites/<?= $id ?>/env" class="stack mt">
     <?= csrf_field() ?>
     <div class="grid-2 tight">

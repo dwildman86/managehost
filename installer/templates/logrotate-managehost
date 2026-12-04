@@ -19,3 +19,20 @@
     copytruncate
     su root root
 }
+
+# Behavioural probe monitor: every request (for scoring) and its alerts.
+/var/log/managehost-probe/*.jsonl {
+    daily
+    rotate 1
+    maxsize 500M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0640 root adm
+    sharedscripts
+    postrotate
+        [ -s /run/nginx.pid ] && kill -USR1 "$(cat /run/nginx.pid)" || true
+    endscript
+    su root root
+}

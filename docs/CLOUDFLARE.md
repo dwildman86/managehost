@@ -44,10 +44,24 @@ The panel's own hostname (for example `panel.example.com`) must sit in a zone th
 When a site's zone is first linked, the worker:
 
 1. **Finds or creates the zone** in the platform account. A newly created zone starts as `pending`, and the panel shows the customer the two Cloudflare nameservers to set at their registrar. *Check status* on the DNS page refreshes this.
-2. **Hardens the zone.** It sets SSL mode to *Full (strict)*, turns on Always Use HTTPS and Automatic HTTPS Rewrites, and sets the minimum TLS version to 1.2.
+2. **Hardens the zone.** It sets SSL mode to *Full (strict)*, turns on Always Use HTTPS and Automatic HTTPS Rewrites, sets the minimum TLS version to 1.2, and turns on TLS 1.3.
 3. **Enables Authenticated Origin Pulls** with Cloudflare's own certificate (the *global* setting, `tls_client_auth`), and makes sure the *zone-level* setting is off, since zone-level presents an uploaded certificate and would override it. Nginx then rejects any TLS connection that doesn't present it.
 4. **Creates proxied DNS records:** `A` (and `AAAA`) for the site, plus a `CNAME` for `www` when selected. Their IDs are stored so that deleting the site removes exactly those records.
 5. **Issues an Origin CA certificate.** An ECDSA P-256 key is generated on the server and only the CSR is sent to Cloudflare. The certificate covers the site's hostnames and is valid for 15 years. It's stored in `/etc/managehost/ssl/` (key mode 0600).
+
+### TLS 1.3 and post-quantum encryption
+
+**TLS 1.3 is on for every zone that serves a site**, including zones whose other settings an admin chose to leave as they were. Only TLS 1.3 is switched on for those: their minimum TLS version isn't changed, and the zone's DNS page warns if it still accepts TLS 1.0 or 1.1. The DNS page shows it under **Encryption**.
+
+- **Visitors ↔ Cloudflare:** over TLS 1.3, Cloudflare agrees keys using the hybrid post-quantum **X25519MLKEM768** with any browser that offers it (current Chrome, Edge, Firefox and Safari). This needs nothing from the origin, so it applies straight away on every server.
+- **Cloudflare ↔ origin:** the origin speaks TLS 1.3. Post-quantum key agreement here needs **OpenSSL 3.5 or later** in nginx. Ubuntu 24.04's nginx uses OpenSSL 3.0.13, which doesn't have ML-KEM, so this leg uses X25519 until the server moves to an OpenSSL 3.5+ build (for example Ubuntu 26.04). The installer offers X25519MLKEM768 first as soon as nginx's OpenSSL accepts it, and otherwise writes the classical groups (`/etc/nginx/managehost/tls.conf`).
+- `cloudflare.origin_post_quantum` (default `auto`) sets Cloudflare's *origin post-quantum* setting: `preferred` when this server's OpenSSL is 3.5+, otherwise `supported` (Cloudflare still uses it with any origin that can).
+- 0-RTT is not turned on: early data can be replayed.
+
+```bash
+mh tls status          # TLS 1.3 and minimum version for every zone, and this server's OpenSSL
+mh tls sync --all      # turn TLS 1.3 on everywhere (every update runs this)
+```
 
 ### Ownership rules
 

@@ -96,6 +96,13 @@ final class FakeCloudflare
             $this->settings[$m[1]][$m[2]] = $body['value'];
             return $ok(['id' => $m[2], 'value' => $body['value']]);
         }
+        if (preg_match('#^/zones/(\w+)/cache/origin_post_quantum_encryption$#', $path, $m)) {
+            if ($method === 'GET') {
+                return $ok(['id' => 'origin_pqe', 'value' => $this->settings[$m[1]]['origin_pqe'] ?? 'supported']);
+            }
+            $this->settings[$m[1]]['origin_pqe'] = $body['value'];
+            return $ok(['id' => 'origin_pqe', 'value' => $body['value']]);
+        }
         if (preg_match('#^/zones/(\w+)/origin_tls_client_auth/settings$#', $path, $m)) {
             if ($method === 'GET') {
                 return $ok(['enabled' => $this->zoneLevelPulls[$m[1]] ?? false]);

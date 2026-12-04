@@ -71,3 +71,30 @@ test('cloudflare: Origin Pulls uses Cloudflare\'s certificate (global), turns zo
     assert_true(str_contains($e->getMessage(), 'turn on the global setting'), $e->getMessage());
     assert_same(false, $cf->authenticatedOriginPulls($other));
 });
+
+test('cloudflare: TLS 1.3 is turned on and read back; origin post-quantum follows the setting; minimum TLS is only reported', function () {
+    $fake = new FakeCloudflare();
+    $zone = $fake->addZone('pq.test');
+    $cf = $fake->client();
+    $fake->settings[$zone]['tls_1_3'] = 'off';
+    $fake->settings[$zone]['min_tls_version'] = '1.0';
+    $warnings = $cf->ensureModernTls($zone, 'preferred');
+    assert_same('on', $fake->settings[$zone]['tls_1_3']);
+    assert_same('preferred', $fake->settings[$zone]['origin_pqe']);
+    assert_same('1.0', $fake->settings[$zone]['min_tls_version'], 'a kept zone\'s minimum is not narrowed');
+    assert_true(str_contains(implode(' ', $warnings), 'TLS 1.0'), implode(' ', $warnings));
+
+    // Already on: no write.
+    $fake->calls = [];
+    $cf->ensureModernTls($zone, 'supported');
+    assert_true(!in_array("PATCH /zones/{$zone}/settings/tls_1_3", $fake->calls, true));
+
+    // hardenZone includes it.
+    $other = $fake->addZone('new.test');
+    $cf->hardenZone($other);
+    assert_same('on', $fake->settings[$other]['tls_1_3']);
+
+    assert_same('preferred', Client::originPostQuantumMode('auto', 0x30500000));
+    assert_same('supported', Client::originPostQuantumMode('auto', 0x300000d0));
+    assert_same('off', Client::originPostQuantumMode('off', 0x30500000));
+});

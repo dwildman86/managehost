@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""
+ManageHost behavioural probe monitor (one per server).
+
+Watches each site's live traffic for the patterns of automated, often
+AI-driven, probing: endpoint enumeration, iterative mutation of the same
+endpoint's parameters, error-heavy sweeps that turn into hits, rotating user
+agents, machine-regular pacing and WAF matches. It scores each
+(site, client address) over a sliding window and writes an alert line when
+the score crosses the thresholds. It never blocks anything itself: the
+ManageHost agent reads the alerts, records them for the panel and, only for
+sites set to "enforce", throttles (on this server) or bans (at Cloudflare's
+edge, on every site).
+
+Inputs:
+  --log      nginx JSONL, one line per request (log_format managehost_probe)
+  --waf-log  ModSecurity audit log (JSON, one transaction per line; the native
+             format with [id "..."] is understood too)
+  --config   JSON written by the agent: {"sites": {"example.com": "observe"},
+             "allowlist": ["203.0.113.0/24"]}; re-read when it changes
+Output:
+  --alerts   JSONL, one alert per line (also printed to stdout)
+"""
+
+import argparse
+import collections
+import datetime
+import ipaddress
+import json
+import math
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import urllib.parse
+from dataclasses import dataclass, field
+
+
+MODSEC_ID_RE = re.compile(r'\[id\s+"(\d+)"\]')
+IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}\b")
+STATIC_SUFFIXES = (".css", ".js", ".mjs", ".jpg", ".jpeg", ".gif", ".png", ".webp", ".avif",
+                   ".svg", ".ico", ".woff", ".woff2", ".ttf", ".map")
+
+
+def is_protected_ip(ip_str: str, allow_nets: list) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return True
+    if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved or addr.is_multicast:
+        return True
+    return any(addr.version == net.version and addr in net for net in allow_nets)
+
+
+def parse_allowlist(raw) -> list:
+    items = raw if isinstance(raw, list) else str(raw).split(",")
+    nets = []
+    for item in items:
+        item = str(item).strip()
+        if not item:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            pass
+    return nets
+
+
+def canonicalize_uri(raw_uri: str) -> tuple:
+    decoded = urllib.parse.unquote_plus(raw_uri)
+    parsed = urllib.parse.urlsplit(decoded)
+
+    norm_path = re.sub(r"/+", "/", parsed.path).lower() or "/"
+    # Collapse numeric IDs, UUIDs, and long hex tokens into {id}
+    skel_path = re.sub(
+        r"/(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,})(?=/|$)",
+        "/{id}",
+        norm_path,
+    )
+
+    q_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    param_shapes = []
+    for k, v in sorted(q_pairs, key=lambda item: item[0].lower()):
+        k_clean = k.lower()
+        if not v:
+            shape = "empty"
+        elif v.isdigit():
+            shape = "int"
+        elif len(v) > 40:
+            shape = "long"
+        else:
+            shape = f"str:{min(len(v) // 8, 5)}"
+        param_shapes.append(f"{k_clean}={shape}")
+
+    sig = f"{skel_path}?{'&'.join(param_shapes)}"
+    return skel_path, sig
+
+
+def to_int(value, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+@dataclass
+class RequestEvent:
+    ts: float
+    site: str
+    ip: str
+    method: str
+    skel_path: str
+    signature: str
+    status: int
+    body_bytes: int
+    ua: str
+    waf_rules: list = field(default_factory=list)
+
+
+class SiteProbeScorer:
+    def __init__(self, window_sec: int, allow_nets: list):
+        self.window_sec = window_sec
+        self.allow_nets = allow_nets
+        # Keyed by (site, ip) so per-site baselines and isolation stay clean
+        self.windows = collections.defaultdict(collections.deque)
+
+    def ingest(self, ev: RequestEvent):
+        if is_protected_ip(ev.ip, self.allow_nets):
+            return None
+
+        key = (ev.site, ev.ip)
+        dq = self.windows[key]
+        dq.append(ev)
+
+        cutoff = ev.ts - self.window_sec
+        while dq and dq[0].ts < cutoff:
+            dq.popleft()
+        # Bound memory for a single noisy client.
+        while len(dq) > 2000:
+            dq.popleft()
+
+        return self._evaluate(ev.site, ev.ip, list(dq), ev.ts)
+
+    def evict(self, now_ts: float) -> None:
+        """Forget clients that have been quiet for a whole window."""
+        cutoff = now_ts - self.window_sec
+        for key in [k for k, dq in self.windows.items() if not dq or dq[-1].ts < cutoff]:
+            del self.windows[key]
+
+    def _evaluate(self, site: str, ip: str, events: list, now_ts: float):
+        n = len(events)
+        if n < 8:
+            return None
+
+        elapsed = max(now_ts - events[0].ts, 1.0)
+        rpm = (n / elapsed) * 60.0
+
+        unique_paths = len({e.skel_path for e in events})
+        unique_sigs = len({e.signature for e in events})
+        unique_uas = len({e.ua[:48] for e in events if e.ua})
+        path_novelty = unique_paths / n
+
+        # Detect iterative payload mutations on the same endpoint
+        variants_per_path = collections.defaultdict(set)
+        for e in events:
+            variants_per_path[e.skel_path].add(e.signature)
+        max_variants = max((len(v) for v in variants_per_path.values()), default=1)
+
+        # Detect enumeration shifts: early 404/403 probes followed by 200 hits
+        probe_codes = [e.status in (400, 401, 403, 404, 405, 422, 429) for e in events]
+        probe_ratio = sum(probe_codes) / n
+        mid = n // 2
+        early_probe_ratio = sum(probe_codes[:mid]) / max(mid, 1)
+        late_ok_ratio = sum(1 for e in events[mid:] if 200 <= e.status < 300) / max(n - mid, 1)
+
+        waf_hits = sum(1 for e in events if e.waf_rules)
+        waf_ids = sorted({rid for e in events for rid in e.waf_rules})
+
+        # Inter-arrival regularity (low coefficient of variation = automated pacing)
+        dts = [
+            events[i].ts - events[i - 1].ts
+            for i in range(1, n)
+            if events[i].ts >= events[i - 1].ts
+        ]
+        steady_cadence = False
+        if len(dts) >= 6:
+            mean_dt = sum(dts) / len(dts)
+            if 0.05 < mean_dt < 12.0:
+                std_dt = math.sqrt(sum((d - mean_dt) ** 2 for d in dts) / len(dts))
+                steady_cadence = (std_dt / mean_dt) < 0.25
+
+        score = 0.0
+        reasons = []
+
+        if unique_paths >= 12 and path_novelty >= 0.65:
+            score += 2.5
+            reasons.append(f"endpoint_enumeration({unique_paths}/{n})")
+
+        if max_variants >= 4:
+            score += min(3.5, 0.8 * max_variants)
+            reasons.append(f"iterative_mutation(variants={max_variants})")
+
+        if n >= 10 and probe_ratio >= 0.50:
+            score += 2.5
+            reasons.append(f"high_error_probe_ratio({probe_ratio:.0%})")
+
+        if early_probe_ratio >= 0.60 and late_ok_ratio >= 0.40:
+            score += 2.0
+            reasons.append("probe_to_discovery_shift")
+
+        if unique_uas >= 4:
+            score += 1.5
+            reasons.append(f"ua_rotation(count={unique_uas})")
+
+        if waf_hits >= 2 and score >= 2.0:
+            score += 2.0
+            reasons.append(f"waf_rule_hits(count={waf_hits})")
+
+        if steady_cadence and rpm >= 12:
+            score += 1.5
+            reasons.append(f"automated_pacing({rpm:.1f}_rpm)")
+
+        if score < 4.5:
+            return None
+
+        tier = "ban" if score >= 7.0 else "challenge_or_throttle"
+        return {
+            "ts": datetime.datetime.fromtimestamp(now_ts, tz=datetime.timezone.utc).isoformat(),
+            "site": site,
+            "ip": ip,
+            "score": round(score, 2),
+            "recommended_tier": tier,
+            "events": n,
+            "unique_paths": unique_paths,
+            "unique_signatures": unique_sigs,
+            "waf_rule_ids": waf_ids[:20],
+            "reasons": reasons,
+        }
+
+
+class WafIndex:
+    """Recent WAF matches per client address, read incrementally from the audit log."""
+
+    def __init__(self, path, window_sec: int):
+        self.path = path
+        self.window_sec = window_sec
+        self.hits = collections.defaultdict(collections.deque)  # ip -> deque[(ts, [rule ids])]
+        self.inode = None
+        self.offset = 0
+
+    def refresh(self, now: float) -> None:
+        if not self.path:
+            return
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return
+        if self.inode != st.st_ino or st.st_size < self.offset:
+            self.inode = st.st_ino
+            # First read of a file: only its recent tail matters.
+            self.offset = max(0, st.st_size - 2_000_000) if self.offset == 0 else 0
+        try:
+            with open(self.path, "r", encoding="utf-8", errors="replace") as f:
+                f.seek(self.offset)
+                for line in f:
+                    self._add(line, now)
+                self.offset = f.tell()
+        except OSError:
+            return
+        cutoff = now - self.window_sec
+        for ip in list(self.hits):
+            dq = self.hits[ip]
+            while dq and dq[0][0] < cutoff:
+                dq.popleft()
+            if not dq:
+                del self.hits[ip]
+
+    def _add(self, line: str, now: float) -> None:
+        line = line.strip()
+        if not line:
+            return
+        ip, rules = None, []
+        if line.startswith("{"):
+            try:
+                tx = json.loads(line).get("transaction", {})
+            except (json.JSONDecodeError, AttributeError):
+                return
+            ip = str(tx.get("client_ip", ""))
+            for m in tx.get("messages", []) or []:
+                rid = str((m.get("details") or {}).get("ruleId", ""))
+                if rid.isdigit():
+                    rules.append(rid)
+        else:
+            rules = MODSEC_ID_RE.findall(line)
+            m = IP_RE.search(line)
+            ip = m.group(0) if m else None
+        if ip and rules:
+            self.hits[ip].append((now, rules))
+
+    def rules_for(self, ip: str) -> list:
+        return [r for _, rules in self.hits.get(ip, ()) for r in rules]
+
+
+def tail_lines(path: str, from_end: bool = True, idle=None):
+    """Follow a file across rotation (a new inode, or truncation)."""
+    f, inode = None, None
+    first = True
+    while True:
+        if f is None:
+            try:
+                f = open(path, "r", encoding="utf-8", errors="replace")
+                inode = os.fstat(f.fileno()).st_ino
+                if first and from_end:
+                    f.seek(0, 2)
+                first = False
+            except FileNotFoundError:
+                if idle:
+                    idle()
+                time.sleep(1.0)
+                continue
+        line = f.readline()
+        if line:
+            yield line
+            continue
+        if idle:
+            idle()
+        time.sleep(0.2)
+        try:
+            st = os.stat(path)
+            if st.st_ino != inode or st.st_size < f.tell():
+                f.close()
+                f = None
+        except FileNotFoundError:
+            pass
+
+
+def run_hook(cmd_template: str, alert: dict) -> None:
+    # Format safely via shlex.split (never shell=True)
+    rendered = cmd_template.format(
+        ip=shlex.quote(alert["ip"]),
+        site=shlex.quote(alert["site"]),
+        tier=alert["recommended_tier"],
+        score=alert["score"],
+    )
+    args = shlex.split(rendered)
+    subprocess.run(args, check=False, timeout=10)
+
+
+class Settings:
+    """The agent's settings file: per-site mode and the allowlist."""
+
+    def __init__(self, path, cli_allowlist: str):
+        self.path = path
+        self.cli_allow = parse_allowlist(cli_allowlist)
+        self.mtime = None
+        self.sites = None          # None: watch every site
+        self.allow_nets = list(self.cli_allow)
+
+    def reload(self) -> bool:
+        if not self.path:
+            return False
+        try:
+            mtime = os.stat(self.path).st_mtime
+        except OSError:
+            return False
+        if mtime == self.mtime:
+            return False
+        try:
+            with open(self.path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return False
+        self.mtime = mtime
+        sites = data.get("sites")
+        self.sites = {str(k).lower(): str(v) for k, v in sites.items()} if isinstance(sites, dict) else None
+        self.allow_nets = self.cli_allow + parse_allowlist(data.get("allowlist", []))
+        return True
+
+    def watched(self, site: str) -> bool:
+        if self.sites is None:
+            return True
+        mode = self.sites.get(site) or self.sites.get(site[4:] if site.startswith("www.") else "")
+        return mode in ("observe", "enforce")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="ManageHost behavioural probe monitor")
+    ap.add_argument("--log", default="/var/log/managehost-probe/requests.jsonl")
+    ap.add_argument("--waf-log", default="/var/log/managehost-waf/audit.log")
+    ap.add_argument("--config", default="/etc/managehost/probe.json")
+    ap.add_argument("--alerts", default="/var/log/managehost-probe/alerts.jsonl")
+    ap.add_argument("--window", type=int, default=300)
+    ap.add_argument("--cooldown", type=int, default=120, help="Seconds between alerts for one (site, address)")
+    ap.add_argument("--allowlist", default="", help="Extra comma-separated CIDRs/IPs never scored")
+    ap.add_argument("--from-start", action="store_true")
+    ap.add_argument(
+        "--enforce-hook",
+        default="",
+        help='Optional command template run on "ban" alerts, e.g. "/usr/local/bin/notify {ip} {site} {tier}"',
+    )
+    args = ap.parse_args()
+
+    settings = Settings(args.config, args.allowlist)
+    settings.reload()
+    scorer = SiteProbeScorer(window_sec=args.window, allow_nets=settings.allow_nets)
+    waf = WafIndex(args.waf_log, args.window)
+    cooldowns = {}
+    last = {"waf": 0.0, "evict": time.time(), "config": 0.0}
+
+    def housekeeping() -> None:
+        now = time.time()
+        if now - last["config"] > 10.0:
+            last["config"] = now
+            if settings.reload():
+                scorer.allow_nets = settings.allow_nets
+        if now - last["waf"] > 10.0:
+            last["waf"] = now
+            waf.refresh(now)
+        if now - last["evict"] > 60.0:
+            last["evict"] = now
+            scorer.evict(now)
+            for k in [k for k, t in cooldowns.items() if now - t > args.cooldown]:
+                del cooldowns[k]
+
+    out = open(args.alerts, "a", encoding="utf-8") if args.alerts else None
+
+    for raw in tail_lines(args.log, from_end=not args.from_start, idle=housekeeping):
+        housekeeping()
+        try:
+            rec = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+
+        now = time.time()
+        ip = str(rec.get("ip", "")).strip()
+        site = str(rec.get("site", "default")).strip().lower()
+        uri = str(rec.get("uri", "/"))
+        status = to_int(rec.get("status"))
+        if not ip or not settings.watched(site):
+            continue
+        # Pages' own assets that loaded fine say nothing about probing.
+        if (200 <= status < 400) and urllib.parse.urlsplit(uri).path.lower().endswith(STATIC_SUFFIXES):
+            continue
+
+        skel_path, sig = canonicalize_uri(uri)
+        try:
+            ts = float(rec.get("ts", now))
+        except (TypeError, ValueError):
+            ts = now
+        ev = RequestEvent(
+            ts=ts,
+            site=site,
+            ip=ip,
+            method=str(rec.get("method", "GET"))[:16],
+            skel_path=skel_path,
+            signature=sig,
+            status=status,
+            body_bytes=to_int(rec.get("bytes")),
+            ua=str(rec.get("ua", ""))[:255],
+            waf_rules=waf.rules_for(ip),
+        )
+
+        alert = scorer.ingest(ev)
+        if not alert:
+            continue
+
+        cd_key = (site, ip)
+        if now - cooldowns.get(cd_key, 0.0) < args.cooldown:
+            continue
+        cooldowns[cd_key] = now
+
+        line = json.dumps(alert)
+        print(line, flush=True)
+        if out is not None:
+            # Reopen if the alerts file was rotated away.
+            try:
+                if os.fstat(out.fileno()).st_ino != os.stat(args.alerts).st_ino:
+                    out.close()
+                    out = open(args.alerts, "a", encoding="utf-8")
+            except OSError:
+                out = open(args.alerts, "a", encoding="utf-8")
+            out.write(line + "\n")
+            out.flush()
+        if args.enforce_hook and alert["recommended_tier"] == "ban":
+            run_hook(args.enforce_hook, alert)
+
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(0)

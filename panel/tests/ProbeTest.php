@@ -1,0 +1,114 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * The behavioural probe monitor (bin/mh-probe): run for real, fed nginx JSONL
+ * lines, its alerts read back.
+ */
+
+/**
+ * Run mh-probe over a prepared request log from the start, stop it after a
+ * few seconds and return the alerts it wrote.
+ * @param list<array<string, mixed>> $requests
+ * @param array<string, mixed>|null $settings
+ * @return list<array<string, mixed>>
+ */
+function probe_run(array $requests, ?array $settings = null, string $waf = '', string $extra = ''): array
+{
+    $dir = sys_get_temp_dir() . '/mh-probe-' . bin2hex(random_bytes(3));
+    mkdir($dir);
+    file_put_contents("{$dir}/requests.jsonl", implode('', array_map(static fn ($r) => json_encode($r) . "\n", $requests)));
+    file_put_contents("{$dir}/audit.log", $waf);
+    if ($settings !== null) {
+        file_put_contents("{$dir}/probe.json", json_encode($settings));
+    }
+    $cmd = sprintf(
+        'timeout 4 python3 -I %s --from-start --log=%s --waf-log=%s --config=%s --alerts=%s %s > /dev/null 2>%s',
+        escapeshellarg(MH_ROOT . '/bin/mh-probe'),
+        escapeshellarg("{$dir}/requests.jsonl"),
+        escapeshellarg("{$dir}/audit.log"),
+        escapeshellarg("{$dir}/probe.json"),
+        escapeshellarg("{$dir}/alerts.jsonl"),
+        $extra,
+        escapeshellarg("{$dir}/stderr"),
+    );
+    exec($cmd);
+    $stderr = (string) @file_get_contents("{$dir}/stderr");
+    $alerts = array_values(array_filter(array_map(static fn ($l) => json_decode($l, true), file("{$dir}/alerts.jsonl", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [])));
+    exec('rm -rf ' . escapeshellarg($dir));
+    if (trim($stderr) !== '') {
+        throw new TestFailure("mh-probe wrote to stderr: {$stderr}");
+    }
+    return $alerts;
+}
+
+/** A scanner: one request every 1.5 s, sweeping paths, mostly 404s, then some hits. */
+function probe_scanner(string $ip, string $site = 'shop.test', float $start = 1_700_000_000.0): array
+{
+    $paths = ['/.env', '/.git/config', '/wp-login.php', '/admin', '/phpmyadmin/', '/backup.zip', '/config.php.bak', '/server-status',
+        '/api/v1/users', '/api/v1/users?id=1', '/api/v1/users?id=1%27', '/api/v1/users?id=1%20or%201=1', '/api/v1/users?id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        '/api/v1/users?id=', '/debug', '/actuator/health', '/.aws/credentials', '/graphql', '/api/v2/orders', '/console'];
+    $out = [];
+    foreach ($paths as $i => $p) {
+        $status = $i < 10 ? 404 : ($i % 3 === 0 ? 403 : 200);
+        $out[] = ['ts' => $start + $i * 1.5, 'site' => $site, 'ip' => $ip, 'method' => 'GET', 'uri' => $p, 'status' => $status, 'bytes' => 120, 'ua' => 'Mozilla/5.0 (agent ' . ($i % 5) . ')'];
+    }
+    return $out;
+}
+
+test('probe monitor: a probing sweep is flagged early and escalates to the ban tier, with its reasons', function () {
+    $alerts = probe_run(probe_scanner('81.2.69.7'), null, '', '--cooldown=0');
+    assert_true(count($alerts) >= 2, 'alerts as the score grows');
+    assert_same('shop.test', $alerts[0]['site']);
+    assert_same('81.2.69.7', $alerts[0]['ip']);
+    assert_same('challenge_or_throttle', $alerts[0]['recommended_tier'], 'flagged first');
+    $last = $alerts[count($alerts) - 1];
+    assert_same('ban', $last['recommended_tier'], json_encode($last));
+    $reasons = implode(' ', $last['reasons']);
+    foreach (['endpoint_enumeration', 'iterative_mutation', 'high_error_probe_ratio', 'probe_to_discovery_shift', 'ua_rotation', 'automated_pacing'] as $r) {
+        assert_true(str_contains($reasons, $r), "{$r} in {$reasons}");
+    }
+    assert_same(1, count(probe_run(probe_scanner('81.2.69.7'))), 'one alert per address per cooldown');
+});
+
+test('probe monitor: ordinary browsing, page assets, allowlisted and private addresses raise nothing', function () {
+    $t = 1_700_000_000.0;
+    $visitor = [];
+    // A reader: 12 pages over 10 minutes, irregular gaps, each with its assets.
+    $pages = ['/', '/about', '/blog', '/blog/1', '/blog/2', '/contact', '/blog/3', '/pricing', '/', '/blog?page=2', '/blog?page=3', '/faq'];
+    foreach ($pages as $i => $p) {
+        $t += [20, 45, 31, 70, 12, 55, 90, 23, 40, 66, 18, 37][$i];
+        $visitor[] = ['ts' => $t, 'site' => 'shop.test', 'ip' => '81.2.69.200', 'method' => 'GET', 'uri' => $p, 'status' => 200, 'bytes' => 9000, 'ua' => 'Mozilla/5.0 Firefox'];
+        foreach (['/app.css', '/app.js', '/logo.png', '/font.woff2', '/hero.jpg'] as $asset) {
+            $visitor[] = ['ts' => $t + 0.1, 'site' => 'shop.test', 'ip' => '81.2.69.200', 'method' => 'GET', 'uri' => $asset . '?v=' . $i, 'status' => 200, 'bytes' => 500, 'ua' => 'Mozilla/5.0 Firefox'];
+        }
+    }
+    assert_same([], probe_run($visitor), 'a reader');
+    assert_same([], probe_run(probe_scanner('10.1.2.3')), 'private address');
+    assert_same([], probe_run(probe_scanner('81.2.69.7'), ['sites' => ['shop.test' => 'observe'], 'allowlist' => ['81.2.69.0/24']]), 'allowlisted');
+    assert_same([], probe_run(probe_scanner('2001:db8::5')), 'documentation IPv6 range is not public');
+});
+
+test('probe monitor: the agent\'s settings choose which sites are watched; www. counts as the site', function () {
+    $settings = ['sites' => ['shop.test' => 'off', 'api.test' => 'enforce'], 'allowlist' => []];
+    assert_same([], probe_run(probe_scanner('81.2.69.7'), $settings), 'site off');
+    assert_same([], probe_run(probe_scanner('81.2.69.7', 'unknown.test'), $settings), 'not a site on this server');
+    assert_true(count(probe_run(probe_scanner('81.2.69.8', 'api.test'), $settings)) === 1, 'enforcing site');
+    assert_true(count(probe_run(probe_scanner('81.2.69.9', 'www.api.test'), $settings)) === 1, 'www. of a watched site');
+});
+
+test('probe monitor: WAF matches from the JSON audit log add to the score, IPv6 included', function () {
+    $ip = '2a00:1450:4009:81f::200e';
+    // A slower sweep without rotating agents scores below the bar on its own...
+    $base = [];
+    $paths = ['/a', '/b', '/c', '/d', '/e', '/f', '/g', '/h', '/i', '/j', '/k', '/l', '/m'];
+    foreach ($paths as $i => $p) {
+        $base[] = ['ts' => 1_700_000_000 + $i * [3, 9, 4, 14, 2, 7, 11, 5, 8, 3, 13, 6, 9][$i], 'site' => 'shop.test', 'ip' => $ip, 'method' => 'GET', 'uri' => $p, 'status' => 200, 'bytes' => 1, 'ua' => 'curl/8'];
+    }
+    assert_same([], probe_run($base), 'enumeration alone');
+    // ...with WAF matches for that address, it crosses it.
+    $tx = static fn (string $rule) => json_encode(['transaction' => ['client_ip' => $ip, 'host_ip' => '192.0.2.1', 'messages' => [['message' => 'x', 'details' => ['ruleId' => $rule]]]]]) . "\n";
+    $alerts = probe_run($base, null, $tx('942100') . $tx('941100') . "garbage line\n");
+    assert_same(1, count($alerts), 'enumeration plus WAF hits');
+    assert_same(['941100', '942100'], $alerts[0]['waf_rule_ids']);
+});

@@ -55,6 +55,7 @@ managed_paths() {
         /etc/systemd/system/managehost-worker.service \
         /etc/systemd/system/managehost-agent.service \
         /etc/systemd/system/managehost-heartbeat.service \
+        /etc/systemd/system/managehost-probe.service \
         /etc/systemd/system/managehost-cloudflare-ips.service \
         /etc/systemd/system/managehost-cloudflare-ips.timer \
         /etc/systemd/system/managehost-backup.service \
@@ -141,6 +142,9 @@ ensure_runtime_dirs() {
     [[ -e /var/log/managehost/panel-access.log ]] || touch /var/log/managehost/panel-access.log
     [[ -e /etc/nginx/managehost/cloudflare-realip.conf ]] || : > /etc/nginx/managehost/cloudflare-realip.conf
     [[ -e /etc/nginx/managehost/waf-http.conf ]] || : > /etc/nginx/managehost/waf-http.conf
+    [[ -e /etc/nginx/managehost/tls.conf ]] || : > /etc/nginx/managehost/tls.conf
+    [[ -e /etc/nginx/managehost/probe-throttle.map ]] || : > /etc/nginx/managehost/probe-throttle.map
+    install -d -m 0750 -o root -g adm /var/log/managehost-probe
     install -d -m 0755 -o root -g root /etc/managehost-waf /etc/managehost-waf/sites
     install -d -m 0750 -o www-data -g adm /var/log/managehost-waf
 }
@@ -182,6 +186,26 @@ configure_waf() {
     ok "web application firewall ready (ModSecurity + OWASP CRS $(dpkg-query -W -f='${Version}' modsecurity-crs 2>/dev/null))"
 }
 
+# TLS key agreement at the origin. With OpenSSL 3.5+ nginx offers the hybrid
+# post-quantum group X25519MLKEM768 (what Cloudflare uses) first; older OpenSSL
+# (Ubuntu 24.04 ships 3.0) doesn't know it and nginx would refuse to start, so
+# the classical groups are used and the panel's `mh tls status` says so.
+# Call after the rest of the nginx config is written, before `nginx -t`.
+configure_tls() {
+    local conf=/etc/nginx/managehost/tls.conf
+    local out
+    printf '# Managed by ManageHost installer: post-quantum key agreement (OpenSSL 3.5+).\nssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;\n' > "${conf}"
+    if out="$(nginx -t 2>&1)"; then
+        ok "origin TLS: post-quantum key agreement (X25519MLKEM768) enabled"
+        return 0
+    fi
+    if grep -qiE "ssl_ecdh_curve|curves|MLKEM" <<< "${out}"; then
+        printf '# Managed by ManageHost installer: this OpenSSL has no ML-KEM; post-quantum\n# applies between visitors and Cloudflare only. Upgrade to OpenSSL 3.5+ for the origin.\nssl_ecdh_curve X25519:prime256v1:secp384r1;\n' > "${conf}"
+        warn "origin TLS: $(openssl version 2>/dev/null || echo 'this OpenSSL') has no ML-KEM; post-quantum key agreement applies at Cloudflare's edge only"
+    fi
+    return 0
+}
+
 # Without the module, `modsecurity` lines in site vhosts would stop nginx from loading.
 waf_strip_sites() {
     local f
@@ -203,6 +227,7 @@ apply_system_config() {
     fi
     render security-headers.conf /etc/nginx/managehost/snippets/security-headers.conf
     configure_waf
+    configure_tls
 
     # PHP-FPM pool for the panel (only on the panel's PHP version)
     for v in "${PHP_LIST[@]}"; do
@@ -247,6 +272,7 @@ apply_system_config() {
         render managehost-agent.service /etc/systemd/system/managehost-agent.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     fi
     render managehost-heartbeat.service /etc/systemd/system/managehost-heartbeat.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+    render managehost-probe.service /etc/systemd/system/managehost-probe.service "PANEL_DIR=${INSTALL_DIR}"
     render managehost-cloudflare-ips.service /etc/systemd/system/managehost-cloudflare-ips.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}" "FIREWALL_FLAG=${fw}"
     render managehost-cloudflare-ips.timer /etc/systemd/system/managehost-cloudflare-ips.timer
     render managehost-backup.service /etc/systemd/system/managehost-backup.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
@@ -287,6 +313,13 @@ reload_services() {
     svc enable --now managehost-cloudflare-ips.timer managehost-update-check.timer > /dev/null 2>&1 || true
     svc enable managehost-heartbeat.service > /dev/null 2>&1 || true
     svc restart managehost-heartbeat.service > /dev/null 2>&1 || true
+    # Behavioural probe monitor (python3); `probe.enabled => false` in the config turns it off.
+    if command -v python3 > /dev/null && [[ "$("/usr/bin/php${PANEL_PHP}" "${INSTALL_DIR}/bin/mh" config-get probe.enabled 2>/dev/null || echo true)" != "false" ]]; then
+        svc enable managehost-probe.service > /dev/null 2>&1 || true
+        svc restart managehost-probe.service > /dev/null 2>&1 || true
+    else
+        svc disable --now managehost-probe.service > /dev/null 2>&1 || true
+    fi
     if [[ -f /etc/systemd/system/managehost-agent.service ]]; then
         svc enable managehost-agent.service > /dev/null 2>&1 || true
     fi

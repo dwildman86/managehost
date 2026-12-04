@@ -100,7 +100,7 @@ final class Firewall
             // A manual (permanent) ban always wins over a temporary fail2ban one.
             if ($source === 'manual') {
                 $row += ['source' => 'manual', 'expires_at' => $expires];
-            } elseif (in_array($existing['source'], ['fail2ban', 'waf'], true)) {
+            } elseif (in_array($existing['source'], ['fail2ban', 'waf', 'probe'], true)) {
                 $row['expires_at'] = $expires;
             }
             $this->db->update('blocked_ips', $row, 'id = ?', [$existing['id']]);

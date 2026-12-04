@@ -84,6 +84,7 @@ final class App
         $r->get('/sites/{id}/waf', [Controllers\WafController::class, 'show']);
         $r->post('/sites/{id}/waf', [Controllers\WafController::class, 'settings'], $admin);
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);
+        $r->post('/sites/{id}/waf/probe', [Controllers\WafController::class, 'probe'], $admin);
         $r->post('/sites/{id}/waf/exclusions/{exclusion}/delete', [Controllers\WafController::class, 'deleteExclusion'], $admin);
         $r->get('/sites/{id}/app', [Controllers\AppController::class, 'show']);
         $r->post('/sites/{id}/workers', [Controllers\AppController::class, 'saveWorker'], $admin);
@@ -92,6 +93,7 @@ final class App
         $r->post('/sites/{id}/redis', [Controllers\AppController::class, 'redis'], $admin);
         $r->get('/sites/{id}/environment', [Controllers\AppController::class, 'environment']);
         $r->post('/sites/{id}/env', [Controllers\AppController::class, 'setVar']);
+        $r->post('/sites/{id}/env/edit', [Controllers\AppController::class, 'updateVars']);
         $r->post('/sites/{id}/env/import', [Controllers\AppController::class, 'importVars']);
         $r->post('/sites/{id}/env/{var}/delete', [Controllers\AppController::class, 'deleteVar']);
         $r->post('/sites/{id}/staging', [Controllers\AppController::class, 'staging'], $admin);
