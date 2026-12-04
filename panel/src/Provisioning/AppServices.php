@@ -118,6 +118,9 @@ final class AppServices
         }
         $directory = is_link("{$home}/current") ? "{$home}/current" : "{$home}/public";
         $env = sprintf('HOME="%s/tmp",PATH="%s:/usr/local/bin:/usr/bin:/bin",LANG="C.UTF-8"', $home, $phpDir);
+        foreach (AppPresets::phpEnv($site, $home) as $k => $v) {
+            $env .= sprintf(',%s="%s"', $k, $v);
+        }
 
         $conf = "; Managed by ManageHost for {$site['domain']} – changes are overwritten.\n";
         if ($redis) {
@@ -246,11 +249,16 @@ final class AppServices
             return;
         }
         $home = Paths::siteHome($user);
-        $dir = is_link("{$home}/current") ? "{$home}/current" : "{$home}/public";
+        // Git sites run in the live release, even when the scheduler was set before the first deploy.
+        $dir = is_link("{$home}/current") || !empty($site['deploy_repo']) ? "{$home}/current" : "{$home}/public";
         $phpDir = Paths::phpBinDir((string) $site['php_version']);
         $script = 'cd ' . escapeshellarg($dir) . ' && exec ' . self::validCommand($command);
         // cron treats % as a newline: escape it.
-        $line = "* * * * * {$user} PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin HOME={$home}/tmp /bin/bash -c "
+        $presetEnv = '';
+        foreach (AppPresets::phpEnv($site, $home) as $k => $v) {
+            $presetEnv .= " {$k}={$v}";
+        }
+        $line = "* * * * * {$user} PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin HOME={$home}/tmp{$presetEnv} /bin/bash -c "
             . str_replace('%', '\%', escapeshellarg($script)) . " >> {$home}/logs/scheduler.log 2>&1\n";
         $this->system->writeFile($path, "# Managed by ManageHost for {$site['domain']}\nSHELL=/bin/sh\n{$line}", 0644, 'root', 'root');
     }

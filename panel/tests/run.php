@@ -54,8 +54,13 @@ foreach (glob(__DIR__ . '/*Test.php') as $file) {
     require $file;
 }
 
+// MH_TEST_FILTER=regex runs only matching tests (integration setup always runs).
+$filter = getenv('MH_TEST_FILTER') ?: '';
 $passed = $failed = 0;
 foreach ($tests as [$name, $fn]) {
+    if ($filter !== '' && !preg_match('~' . str_replace('~', '\~', $filter) . '~i', $name) && $name !== 'integration: setup') {
+        continue;
+    }
     try {
         $fn();
         $passed++;

@@ -93,6 +93,15 @@ $v = static fn (string $k, mixed $default = '') => $old[$k] ?? ($site[$k] ?? $de
         <input name="deploy_branch" value="<?= e($v('deploy_branch', 'main') ?: 'main') ?>" spellcheck="false">
         <?= field_error($errors, 'deploy_branch') ?></label>
     </div>
+    <label class="field"><span>Application</span>
+      <select name="app_preset">
+        <option value="">Any application (settings below)</option>
+        <?php foreach (\ManageHost\Provisioning\AppPresets::LABELS as $key => $label): ?>
+          <option value="<?= e($key) ?>" <?= (string) $v('app_preset') === $key ? 'selected' : '' ?>><?= e($label) ?></option>
+        <?php endforeach; ?>
+      </select>
+      <small class="hint"><strong>GhostParse Desk</strong>: serves the repository's top folder with Desk's private files blocked, keeps <code>storage/</code> and the settings file with the encryption key (<code>shared/desk/</code>) outside the releases and in backups, runs <code>due.php</code> every minute, and leaves updates to deploys. The web root below is then ignored.</small>
+      <?= field_error($errors, 'app_preset') ?></label>
     <div class="grid-2 tight">
       <label class="field"><span>Web root inside the repository</span>
         <input name="docroot" value="<?= e($v('docroot', 'public')) ?>" spellcheck="false">

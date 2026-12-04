@@ -22,6 +22,8 @@ declare(strict_types=1);
  *   mh self-update [--ref=v1.2.3] [--force]   Update the panel (runs installer/update.sh)
  *   mh update-check                    Look for a newer release tag (daily timer)
  *   mh health                          Post-update health check (exit 1 on failure)
+ *   mh desk import <site> --config= [--dump=] [--storage=] [--force]
+ *                                      Bring a live GhostParse Desk (database, settings, files) into a Desk site (root)
  *   mh site-run <site> [--dir=] [--timeout=] -- <php|composer|artisan …>
  *                                      Run a command as a site's user, on its server, and show the output
  *   mh version | mh config-get <key>   Version / read one config value
@@ -777,6 +779,30 @@ try {
             }
             break;
 
+        case 'desk':
+            // mh desk import <site> --config=FILE [--dump=FILE.sql[.gz]] [--storage=DIR] [--database=NAME] [--base-url=https://…] [--force]
+            requireRoot();
+            requireConfig();
+            if (($args[0] ?? '') !== 'import' || !isset($args[1]) || str_starts_with($args[1], '--') || empty($opts['config'])) {
+                fail('usage: mh desk import <site id|domain> --config=<old settings file> [--dump=<db.sql|db.sql.gz>] [--storage=<old storage folder>] [--database=<name>] [--base-url=https://…] [--force]');
+            }
+            $db = Database::connection();
+            $target = $args[1];
+            $site = ctype_digit($target) ? $db->first('SELECT * FROM sites WHERE id = ?', [(int) $target]) : $db->first('SELECT * FROM sites WHERE domain = ?', [strtolower($target)]);
+            $site ?? fail("no site {$target}");
+            $done = (new \ManageHost\Provisioning\DeskImport($db, adminPdo(), new System(static fn (string $l) => null), static fn (string $l) => out($l)))->run($site, [
+                'config' => (string) $opts['config'],
+                'dump' => is_string($opts['dump'] ?? null) ? $opts['dump'] : '',
+                'storage' => is_string($opts['storage'] ?? null) ? $opts['storage'] : '',
+                'database' => is_string($opts['database'] ?? null) ? $opts['database'] : '',
+                'base_url' => is_string($opts['base-url'] ?? null) ? $opts['base-url'] : '',
+                'force' => !empty($opts['force']),
+            ]);
+            foreach ($done as $line) {
+                out("✓ {$line}");
+            }
+            out("Open https://{$site['domain']}/ and sign in with your usual account; check Settings → Status.");
+            break;
         case 'site-run':
             // mh site-run <site id|domain> [--dir=] [--timeout=] [--server=] -- <php|composer|artisan …>
             requireConfig();
@@ -994,7 +1020,7 @@ try {
 
         default:
             out("ManageHost " . MH_VERSION);
-            out('usage: mh <migrate|create-admin|worker|panel-ssl|cloudflare-ips|backup|firewall|security|tls|move|site-run|self-update|update-check|health|check|version> [options]');
+            out('usage: mh <migrate|create-admin|worker|panel-ssl|cloudflare-ips|backup|firewall|security|tls|move|site-run|desk|self-update|update-check|health|check|version> [options]');
             exit($command === 'help' ? 0 : 1);
     }
 } catch (\Throwable $e) {

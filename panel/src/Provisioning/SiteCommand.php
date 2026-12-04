@@ -205,6 +205,7 @@ final class SiteCommand
             'COMPOSER_NO_INTERACTION=1',
             'LANG=C.UTF-8',
             'TERM=dumb',
+            ...array_map(static fn ($k, $v) => "{$k}={$v}", array_keys(AppPresets::phpEnv($site, $home)), AppPresets::phpEnv($site, $home)),
             ...$argv,
         ];
         $header = '$ ' . $line . "\n" . sprintf('# as %s, PHP %s, in %s (time limit %ds)', $user, $version, $cwd, $timeout) . "\n\n";
