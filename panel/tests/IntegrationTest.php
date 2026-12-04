@@ -1177,6 +1177,90 @@ test('integration: per-minute metrics from the access log, CPU and memory, and t
     assert_same(0, $code, 'can append to its own scheduler log');
 });
 
+test('integration: the site console runs php, composer and artisan as the site user, without a shell, with live output', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+    $console = new \ManageHost\Services\ConsoleService($db, Itest::$queue);
+    $run = static function (string $command, string $dir = '', int $timeout = 0) use ($console, $site): array {
+        $console->run($site, $command, $dir, $timeout, (int) Itest::$admin['id'], 1);
+        return Itest::work();
+    };
+
+    // As the site user, with the site's PHP, in the live release, with a clean environment.
+    $job = $run('php -r \'echo getcwd(), "|", posix_getpwuid(posix_geteuid())["name"], "|", PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION, "|", getenv("HOME"), "|", getenv("MH_CONFIG") ?: "-", "\n";\'');
+    assert_same('done', $job['status'], (string) $job['log']);
+    assert_true(str_contains((string) $job['log'], realpath("{$home}/current") . "|{$user}|" . $site['php_version'] . "|{$home}/tmp|-"), (string) $job['log']);
+    assert_true(str_contains((string) $job['log'], '# exit code 0'), (string) $job['log']);
+    assert_true(!str_contains((string) $job['log'], 'runuser'), 'the output replaces the command trace');
+
+    // Composer, with the site's PHP, its own cache, never interactive.
+    $job = $run('composer config --global home');
+    assert_same('done', $job['status'], (string) $job['log']);
+    assert_true(str_contains((string) $job['log'], "{$home}/tmp/.cache/composer"), (string) $job['log']);
+
+    // artisan is php artisan, in the release.
+    file_put_contents("{$home}/current/artisan", "<?php echo 'artisan:', implode(',', array_slice(\$argv, 1)), \"\\n\";");
+    $job = $run('artisan migrate --force "--path=a b"');
+    assert_same('done', $job['status'], (string) $job['log']);
+    assert_true(str_contains((string) $job['log'], 'artisan:migrate,--force,--path=a b'), (string) $job['log']);
+    unlink("{$home}/current/artisan");
+
+    // A folder inside the site; never one outside it, even through a link the site made.
+    $job = $run('php -r "echo getcwd();"', 'logs');
+    assert_true(str_contains((string) $job['log'], "{$home}/logs"), (string) $job['log']);
+    exec('runuser -u ' . $user . ' -- ln -sfn /etc ' . escapeshellarg("{$home}/tmp/escape"));
+    $job = $run('php -v', 'tmp/escape');
+    assert_same('failed', $job['status']);
+    assert_true(str_contains((string) $job['log'], 'outside the site'), (string) $job['log']);
+    unlink("{$home}/tmp/escape");
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $console->run($site, 'php -v', '../..', 0, null, 1));
+
+    // Failures: the exit code is reported and the job fails; time limits stop it.
+    $job = $run('php -r "echo \"bad\n\"; exit(3);"');
+    assert_same('failed', $job['status']);
+    assert_true(str_contains((string) $job['log'], "bad\n") && str_contains((string) $job['log'], '# exit code 3'), (string) $job['log']);
+    $t = microtime(true);
+    $job = $run('php -r "sleep(60);"', '', 2);
+    assert_same('failed', $job['status']);
+    assert_true(microtime(true) - $t < 30, 'stopped at the time limit');
+    assert_true(str_contains((string) $job['log'], 'ran out of time'), (string) $job['log']);
+
+    // No shell: other programs, pipes, chaining and substitution are refused before anything is queued.
+    $before = (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'site.command'");
+    foreach (['bash -c id', 'id', 'php -v | cat', 'php -v; id', 'php -v && id', 'php -r "$(id)"', 'php -v > /tmp/x', 'composer `id`', ''] as $bad) {
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $console->run($site, $bad, '', 0, null, 1), $bad);
+    }
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $console->run(['status' => 'suspended'] + $site, 'php -v', '', 0, null, 1));
+    assert_same($before, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'site.command'"));
+    // Shell characters inside quotes are plain arguments, so nothing runs but PHP.
+    $job = $run("php -r 'echo \"a;b|c\$(id)\";'");
+    assert_true(str_contains((string) $job['log'], 'a;b|c$(id)') && !str_contains((string) $job['log'], 'uid='), (string) $job['log']);
+
+    // Output arrives while it runs.
+    $seen = [];
+    [$code] = (new \ManageHost\Provisioning\SiteCommand(new TestSystem()))
+        ->onOutput(function (string $out) use (&$seen) { $seen[] = $out; })
+        ->run($site, 'php -r "for ($i = 1; $i <= 3; $i++) { echo \"line $i\n\"; sleep(1); }"');
+    assert_same(0, $code);
+    assert_true(count($seen) >= 3, 'updated while running: ' . count($seen));
+    assert_true(str_contains($seen[0], 'line 1') && !str_contains($seen[0], 'line 3'), $seen[0]);
+
+    // A command left behind by a stopped worker is not run again.
+    $id = $console->run($site, 'php -r "touch(\'ran-twice\');"', 'tmp', 0, null, 1);
+    $db->update('jobs', ['attempts' => 1], 'id = ?', [$id]);
+    $job = Itest::work();
+    assert_same('failed', $job['status']);
+    assert_true(!file_exists("{$home}/tmp/ran-twice"));
+
+    // History and the audit log.
+    $history = $console->history((int) $site['id']);
+    assert_same('php -r "touch(\'ran-twice\');"', $history[0]['command']);
+    assert_same('tmp', $history[0]['dir']);
+    assert_true((int) $db->scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'site.command' AND details LIKE 'bob-app.test: composer config%'") === 1);
+});
+
 /** Server 2's agent (same machine, its own restricted database account). */
 function itest_agent(): array
 {

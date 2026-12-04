@@ -9,6 +9,9 @@ $tabs = [
     'metrics' => ["{$base}/metrics", 'chart', 'Metrics'],
     'logs' => ["{$base}/logs", 'file', 'Logs'],
 ];
+if (\ManageHost\Core\Auth::isAdmin()) {
+    $tabs['console'] = ["{$base}/console", 'terminal', 'Console'];
+}
 ?>
 <nav class="site-tabs" aria-label="Site sections">
   <?php foreach ($tabs as $key => [$href, $ic, $label]): ?>

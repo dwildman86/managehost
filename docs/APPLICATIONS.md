@@ -100,6 +100,25 @@ Lines can be filtered. Logs are read by the server that wrote them, as the site 
 
 `logs/` is owned by root (nginx and Supervisor open files there as root), with a default ACL so the site can read everything in it. The files the site writes itself, `php-error.log` and `scheduler.log`, are owned by the site.
 
+## Console (PHP, Composer, Artisan)
+
+Administrators can run a command for a site from the **Console** tab, or from the control server's shell:
+
+```bash
+sudo mh site-run shop.example -- composer install --no-dev --optimize-autoloader
+sudo mh site-run shop.example -- artisan migrate --force
+sudo mh site-run 12 --dir=public --timeout=120 -- php -r 'echo PHP_VERSION;'
+```
+
+- **What runs:** commands start with `php`, `composer` or `artisan`, which is short for `php artisan`. `php` is the site's own PHP version, and Composer runs with it too.
+- **Where:** it runs on the server that hosts the site, as the site's user, with a clean environment: `HOME` is `tmp/`, Composer keeps its cache there, and it never asks questions.
+- **Folder:** a git site runs in the live release (`current`), any other site in `public`. `--dir` (or the Folder field) picks another folder inside the site; folders outside it, links included, are refused.
+- **No shell:** the line is split into arguments like a shell would, with quotes, but pipes, redirects, `;`, `&&` and `$(…)` are refused, not run. Nothing can be typed in while it runs, so pass `--force` where Artisan would ask.
+- **Time limit:** 10 minutes by default (`console.timeout` in the config), up to 30 minutes. A command that runs longer is stopped. The server's other jobs wait while a command runs, so keep long tasks in queue workers.
+- **Output** appears live, on the page and in `mh site-run`, which exits with the command's exit code. The last 256 KB are kept with the job. Each command is in the site's recent commands, the job list and the audit log.
+- **Several servers:** it runs on one server, which you choose on the page or with `--server=ID`, so files on the others aren't changed. Deploy builds (git) are the way to change every server.
+- **Stopped worker:** a command left running when the worker stopped is not run again.
+
 ## Metrics
 
 Every server records per-minute numbers for each of its sites:
