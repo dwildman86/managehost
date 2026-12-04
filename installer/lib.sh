@@ -125,6 +125,36 @@ ensure_packages() {
 # ModSecurity for nginx and the OWASP Core Rule Set. Skipped (with a warning)
 # rather than let apt replace or downgrade the installed nginx to satisfy the
 # module's build dependency.
+# Where PHP comes from. Ondřej Surý's packages carry every supported PHP version
+# (8.0-8.6) for each Ubuntu release: the Launchpad PPA (ppa:ondrej/php) up to 24.04,
+# and packages.sury.org for 26.04, which the PPA doesn't build for.
+# PHP_REPO: auto (default), sury or ppa.
+add_php_repo() {
+    local mode="${PHP_REPO:-auto}" codename out
+    codename="$(. /etc/os-release && echo "${VERSION_CODENAME}")"
+    if [[ "${mode}" == "auto" ]]; then
+        case "${codename}" in jammy|noble) mode=ppa ;; *) mode=sury ;; esac
+    fi
+    if [[ "${mode}" == "ppa" ]]; then
+        if ! out="$(add-apt-repository -y ppa:ondrej/php 2>&1)"; then
+            printf '%s\n' "${out}" | tail -n 15 >&2
+            return 1
+        fi
+        return 0
+    fi
+    # packages.sury.org, set up as its own README.txt does: signing key package, then a deb822 source.
+    curl -fsSL -o /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb || return 1
+    dpkg -i /tmp/debsuryorg-archive-keyring.deb > /dev/null || return 1
+    rm -f /tmp/debsuryorg-archive-keyring.deb /etc/apt/sources.list.d/php.list
+    cat > /etc/apt/sources.list.d/php.sources <<SOURCES
+Types: deb
+URIs: https://packages.sury.org/php/
+Suites: ${codename}
+Components: main
+Signed-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg
+SOURCES
+}
+
 install_waf_packages() {
     local pkgs=(libnginx-mod-http-modsecurity modsecurity-crs) sim
     [[ "${MH_WAF:-yes}" == "yes" ]] || return 0

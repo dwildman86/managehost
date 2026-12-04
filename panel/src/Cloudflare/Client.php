@@ -439,6 +439,13 @@ final class Client
 
     // ---------------------------------------------------------------- transport
 
+    /** The API's address. `cloudflare.api_base` is a test hook (a stand-in API); never set in production. */
+    private static function base(): string
+    {
+        $base = rtrim((string) \ManageHost\Core\Config::get('cloudflare.api_base', ''), '/');
+        return preg_match('#^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9/._-]*)?$#', $base) ? $base : self::BASE;
+    }
+
     /**
      * @param array<string, mixed>|null $body
      * @param array<string, scalar> $query
@@ -465,7 +472,7 @@ final class Client
     /** @return array<string, mixed> */
     private function send(string $method, string $path, ?array $body, array $query, bool $originCa = false): array
     {
-        $url = self::BASE . $path . ($query ? '?' . http_build_query($query) : '');
+        $url = self::base() . $path . ($query ? '?' . http_build_query($query) : '');
         $headers = ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: ManageHost/' . (defined('MH_VERSION') ? MH_VERSION : 'dev')];
         if ($originCa && $this->originCaKey !== null) {
             // Legacy Origin CA Key, only needed for tokens that lack "SSL and Certificates: Edit".
@@ -515,7 +522,7 @@ final class Client
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => 30,
             CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_PROTOCOLS => self::base() === self::BASE ? CURLPROTO_HTTPS : CURLPROTO_HTTPS | CURLPROTO_HTTP,
         ]);
         if ($payload !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);

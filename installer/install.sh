@@ -18,6 +18,8 @@
 #   --ipv4 ADDR               Public IPv4 that sites point at (default: auto-detect)
 #   --ipv6 ADDR               Public IPv6 (optional; adds AAAA records)
 #   --php-versions "8.5 8.4"  PHP versions to install; the first is the default (default: "8.5 8.4 8.3")
+#   --php-repo auto|sury|ppa  Where PHP comes from (default auto: packages.sury.org on 26.04,
+#                             ppa:ondrej/php on 24.04/22.04)
 #   --percona-series SERIES   percona-release series (default: ps-84-lts)
 #   --nginx-ppa               Use nginx from the ondrej/nginx PPA instead of Ubuntu's (the WAF
 #                             needs a ModSecurity module built for that nginx; Ubuntu's always matches)
@@ -42,6 +44,11 @@
 #   The bundle comes from `mh node add` on the control server. A node runs sites only:
 #   no panel, no Cloudflare credentials; it prints a key to approve on the control server.
 #
+# Receiving a platform migration (see docs/MIGRATION.md; run for you by installer/migrate.sh):
+#   sudo ./installer/install.sh --migration-target --php-versions "8.6 8.4"
+#   Installs the packages (nginx, PHP, Percona, NFS client) and the panel code only. The
+#   configuration, secrets, databases and sites then arrive from the old control server.
+#
 # Every variable can also be passed through the environment (e.g. CF_API_TOKEN).
 #
 set -Eeuo pipefail
@@ -57,6 +64,7 @@ PUBLIC_IPV4="${PUBLIC_IPV4:-}"
 PUBLIC_IPV6="${PUBLIC_IPV6:-}"
 PHP_VERSIONS="${PHP_VERSIONS:-8.5 8.4 8.3}"
 PERCONA_SERIES="${PERCONA_SERIES:-ps-84-lts}"
+PHP_REPO="${PHP_REPO:-auto}"
 NGINX_PPA="${NGINX_PPA:-no}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/managehost}"
 FIREWALL="${FIREWALL:-yes}"
@@ -72,6 +80,7 @@ S3_PREFIX="${S3_PREFIX:-managehost}"
 BACKUP_SCHEDULE="${BACKUP_SCHEDULE:-*-*-* 03:30:00}"
 BACKUP_RETENTION="${BACKUP_RETENTION:-14}"
 JOIN="${JOIN:-}"
+MIGRATION_TARGET="${MIGRATION_TARGET:-no}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -84,6 +93,7 @@ while [[ $# -gt 0 ]]; do
         --ipv4) PUBLIC_IPV4="$2"; shift 2 ;;
         --ipv6) PUBLIC_IPV6="$2"; shift 2 ;;
         --php-versions) PHP_VERSIONS="$2"; shift 2 ;;
+        --php-repo) PHP_REPO="$2"; shift 2 ;;
         --percona-series) PERCONA_SERIES="$2"; shift 2 ;;
         --nginx-ppa) NGINX_PPA="yes"; shift ;;
         --install-dir) INSTALL_DIR="$2"; shift 2 ;;
@@ -101,6 +111,7 @@ while [[ $# -gt 0 ]]; do
         --backup-retention) BACKUP_RETENTION="$2"; shift 2 ;;
         --join) JOIN="$2"; shift 2 ;;
         --join=*) JOIN="${1#--join=}"; shift ;;
+        --migration-target) MIGRATION_TARGET="yes"; shift ;;
         -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
@@ -130,6 +141,8 @@ if [[ -n "${JOIN}" ]]; then
     PUBLIC_IPV6="${PUBLIC_IPV6:-$(bundle_field ipv6)}"
     PANEL_DOMAIN="$(bundle_field panel_domain)"
     NODE_NAME="$(bundle_field name)"
+elif [[ "${MIGRATION_TARGET}" == "yes" ]]; then
+    :   # everything else comes from the old control server
 else
 [[ -n "${PANEL_DOMAIN}" ]] || die "--panel-domain is required"
 [[ -n "${ADMIN_EMAIL}" ]] || die "--admin-email is required"
@@ -157,10 +170,11 @@ if [[ -n "${S3_BUCKET}" ]]; then
 fi
 for a in ${ALLOWLIST}; do [[ "${a}" =~ ^[0-9a-fA-F:.]+(/[0-9]{1,3})?$ ]] || die "invalid allowlist entry: ${a}"; done
 
-if [[ -z "${JOIN}" ]]; then
+if [[ -z "${JOIN}" && "${MIGRATION_TARGET}" != "yes" ]]; then
 step "Verifying the Cloudflare API token"
-verify="$(curl -fsS -H "Authorization: Bearer ${CF_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/tokens/verify" 2>/dev/null \
-    || curl -fsS -H "Authorization: Bearer ${CF_API_TOKEN}" "https://api.cloudflare.com/client/v4/user/tokens/verify" 2>/dev/null || true)"
+CF_API="${MH_CF_API_BASE:-https://api.cloudflare.com/client/v4}"   # MH_CF_API_BASE: test hook (a stand-in API)
+verify="$(curl -fsS -H "Authorization: Bearer ${CF_API_TOKEN}" "${CF_API}/accounts/${CF_ACCOUNT_ID}/tokens/verify" 2>/dev/null \
+    || curl -fsS -H "Authorization: Bearer ${CF_API_TOKEN}" "${CF_API}/user/tokens/verify" 2>/dev/null || true)"
 grep -q '"status":"active"' <<< "${verify}" || die "the Cloudflare API token is not valid or not active"
 ok "token is active"
 fi
@@ -170,7 +184,7 @@ step "Installing base packages"
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl gnupg lsb-release software-properties-common \
     unzip acl ufw fail2ban python3-systemd logrotate cron tar gzip rsync git openssh-server \
-    supervisor redis-server > /dev/null
+    supervisor redis-server nfs-common > /dev/null
 ok "base packages"
 
 step "Adding package repositories (PHP, Percona)"
@@ -182,7 +196,7 @@ add_ppa() {
         return 1
     fi
 }
-add_ppa ppa:ondrej/php || die "couldn't add the ondrej/php repository (needed for PHP ${PHP_VERSIONS}); see the lines above. Check the server can reach launchpad.net and ppa.launchpadcontent.net, then run the installer again."
+add_php_repo || die "couldn't add the PHP package repository (needed for PHP ${PHP_VERSIONS}); see the lines above. Check the server can reach packages.sury.org (Ubuntu 26.04) or launchpad.net and ppa.launchpadcontent.net (24.04/22.04), then run the installer again."
 if [[ "${NGINX_PPA}" == "yes" ]]; then
     add_ppa ppa:ondrej/nginx || warn "couldn't add the ondrej/nginx repository; using Ubuntu's nginx instead"
 fi
@@ -202,9 +216,8 @@ ok "$(nginx -v 2>&1)"
 install_waf_packages
 
 # ----------------------------------------------------------------------- PHP
-# Not every PHP version is packaged for every Ubuntu release: Ubuntu 26.04 ships PHP 8.5,
-# and older versions come only from ondrej/php once it builds for that release. Install
-# what exists, say what was skipped, and record only the installed versions.
+# A version missing from the PHP repository for this release (say, a brand-new one) is
+# skipped with a warning, and only the installed versions are recorded.
 available=()
 for v in "${PHP_LIST[@]}"; do
     # (captured first: with pipefail, grep -q closing the pipe early would read as a failure)
@@ -212,7 +225,7 @@ for v in "${PHP_LIST[@]}"; do
     if grep -qE 'Candidate: [0-9]' <<< "${candidate}"; then
         available+=("${v}")
     else
-        warn "PHP ${v} isn't available for Ubuntu ${VERSION_ID} (neither Ubuntu nor ondrej/php packages it yet): skipped"
+        warn "PHP ${v} isn't packaged for Ubuntu ${VERSION_ID}: skipped"
     fi
 done
 (( ${#available[@]} > 0 )) || die "none of PHP ${PHP_VERSIONS} is available for Ubuntu ${VERSION_ID}; pass --php-versions with one that is (e.g. 8.5)"
@@ -271,6 +284,21 @@ systemctl restart mysql
 mysql -e "SELECT 1" > /dev/null || die "cannot connect to Percona Server as root over the socket"
 ok "$(mysql -Nse 'SELECT CONCAT(VERSION(), " · ", @@version_comment)'), buffer pool ${BUFFER_POOL_MB}M"
 
+
+if [[ "${MIGRATION_TARGET}" == "yes" ]]; then
+step "Installing the panel code"
+ensure_runtime_dirs
+deploy_code "${REPO_DIR}/panel" "${INSTALL_DIR}"
+printf 'PHP_VERSIONS="%s"\nPERCONA_SERIES="%s"\nINSTALL_DIR="%s"\n' "${PHP_VERSIONS}" "${PERCONA_SERIES}" "${INSTALL_DIR}" > "${MH_STATE}/migration-target"
+trap - ERR
+cat <<READY
+
+${c_ok}This server is ready to receive a ManageHost migration.${c_off}
+  PHP ${PHP_VERSIONS} · $(mysql -Nse 'SELECT VERSION()') · $(nginx -v 2>&1 | sed 's#.*/##') · $(openssl version | awk '{print "OpenSSL "$2}')
+  Nothing is running yet: installer/migrate.sh on the old control server does the rest.
+READY
+exit 0
+fi
 
 if [[ -n "${JOIN}" ]]; then
 step "Joining the cluster as ${NODE_NAME}"
@@ -337,7 +365,8 @@ return [
         'account_id' => $(php_quote "${CF_ACCOUNT_ID}"),
         'api_token' => $(php_quote "${CF_API_TOKEN}"),
         'origin_ca_key' => $(php_quote "${CF_ORIGIN_CA_KEY}"),
-        'authenticated_origin_pulls' => ${AOP_BOOL},
+        'authenticated_origin_pulls' => ${AOP_BOOL},${MH_CF_API_BASE:+
+        'api_base' => $(php_quote "${MH_CF_API_BASE}"),}
     ],
     'server' => [
         'ipv4' => $(php_quote "${PUBLIC_IPV4}"),

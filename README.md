@@ -2,7 +2,7 @@
 
 A fully managed PHP web hosting platform: a modern control panel, built in plain PHP (no framework), that your admin team uses to set up and run customer websites.
 
-- **Web:** Nginx + PHP-FPM, one Linux user and FPM pool per site, PHP 8.5 / 8.4 / 8.3 side by side
+- **Web:** Nginx + PHP-FPM, one Linux user and FPM pool per site, PHP 8.6 / 8.5 / 8.4 / 8.3 side by side
 - **Database:** Percona Server 8.4 LTS (per-customer databases and users, Percona Toolkit and XtraBackup installed)
 - **Edge and DNS:** your own Cloudflare account. Zones are created there automatically, records are proxied, and SSL mode is set to *Full (strict)*
 - **Origin TLS:** a Cloudflare **Origin CA** certificate for every site (15-year validity, private key generated on the server), plus **Authenticated Origin Pulls**, so only Cloudflare can reach the origin
@@ -28,6 +28,7 @@ A fully managed PHP web hosting platform: a modern control panel, built in plain
 | Backups | Encrypted backups (XChaCha20-Poly1305, key never leaves the server) of site files, databases and server config to any S3-compatible storage (AWS S3, Cloudflare R2, B2, Wasabi): daily by default, or per site every 6 hours with hourly database backups, standard (14-day) or extended (12 weeks + 12 months) retention, and one-click restore |
 | Web application firewall | ModSecurity v3 with the OWASP Core Rule Set on every server, per site: detect or block, paranoia level, threshold, and rule exclusions by path or field. A Firewall tab shows what was blocked and why; repeat offenders are banned at Cloudflare on every site. See [docs/WAF.md](docs/WAF.md) |
 | AI probe monitor | Scores every site's traffic, address by address, for automated and AI-driven probing (endpoint enumeration, parameter mutation, error sweeps, rotating agents, machine pacing, WAF matches). Observe by default; enforce throttles on the server and bans the worst at Cloudflare's edge. See [docs/PROBE-MONITOR.md](docs/PROBE-MONITOR.md) |
+| Server moves | `installer/migrate.sh` moves the control server and its sites to a new server: backups first, a few minutes read-only, every site checked on the new server before DNS switches. See [docs/MIGRATION.md](docs/MIGRATION.md) |
 | Security | Per-zone Cloudflare rules (IP blocklist, exploit-probe blocking, login rate limiting, country block/challenge, empty-UA challenge, security level, Bot Fight Mode). An admin Firewall page manages edge bans. fail2ban bans brute force and scanners at Cloudflare and SSH attackers locally |
 | Customers & team | Built for a fully managed service: admins (the **Team**) run the panel and provision everything for **Customers**. Customer records hold company, contact details and internal notes, and own their sites, zones and databases. They can't sign in unless you switch on portal access, which is kept for a future self-service option (with optional plan limits that never block admins). Login throttling and an audit log |
 | Sign-in security | **Passkeys** (Face ID, Touch ID, Windows Hello, phone or security key) for passwordless sign-in or as a second factor, and TOTP authenticator apps with QR setup. **Admins must have a second factor** before they can use the panel. Lockout recovery: `mh reset-2fa <email>` |
@@ -46,7 +47,7 @@ A fully managed PHP web hosting platform: a modern control panel, built in plain
 
 ## Install
 
-On a fresh **Ubuntu 26.04 LTS** server (recommended; 24.04 and 22.04 also work) with a public IPv4 address. Use 26.04 for post-quantum TLS: its OpenSSL 3.5 lets nginx offer X25519MLKEM768 to Cloudflare. On 26.04 only PHP 8.5 is available until the ondrej/php repository builds for it (see [docs/OPERATIONS.md](docs/OPERATIONS.md#ubuntu-2604)).
+On a fresh **Ubuntu 26.04 LTS** server (recommended; 24.04 and 22.04 also work) with a public IPv4 address. Use 26.04 for post-quantum TLS: its OpenSSL 3.5 lets nginx offer X25519MLKEM768 to Cloudflare. PHP comes from Ondřej Surý's packages: packages.sury.org on 26.04 (PHP 8.0–8.6), the ondrej/php PPA on 24.04 and 22.04. To move an existing platform to a new server, see [docs/MIGRATION.md](docs/MIGRATION.md).
 
 1. In Cloudflare, add the zone for the panel's domain (for example `example.com` for `panel.example.com`) to your account.
 2. Create an API token with the permissions listed in [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md).
