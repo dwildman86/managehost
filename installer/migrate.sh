@@ -173,6 +173,7 @@ save_state() { # save_state KEY=VALUE…
     for kv in "$@"; do
         sed -i "/^${kv%%=*}=/d" "${STATE_FILE}" 2>/dev/null || true
         printf '%s=%q\n' "${kv%%=*}" "${kv#*=}" >> "${STATE_FILE}"
+        printf -v "${kv%%=*}" '%s' "${kv#*=}"   # and for the steps still to come in this run
     done
     chmod 0600 "${STATE_FILE}"
 }
