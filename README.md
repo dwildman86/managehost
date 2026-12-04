@@ -46,7 +46,7 @@ A fully managed PHP web hosting platform: a modern control panel, built in plain
 
 ## Install
 
-On a fresh **Ubuntu 24.04** server with a public IPv4 address:
+On a fresh **Ubuntu 26.04 LTS** server (recommended; 24.04 and 22.04 also work) with a public IPv4 address. Use 26.04 for post-quantum TLS: its OpenSSL 3.5 lets nginx offer X25519MLKEM768 to Cloudflare. On 26.04 only PHP 8.5 is available until the ondrej/php repository builds for it (see [docs/OPERATIONS.md](docs/OPERATIONS.md#ubuntu-2604)).
 
 1. In Cloudflare, add the zone for the panel's domain (for example `example.com` for `panel.example.com`) to your account.
 2. Create an API token with the permissions listed in [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md).

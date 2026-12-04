@@ -679,20 +679,28 @@ SH;
         return ['id' => (string) $pick['id']];
     }
 
-    /** The configured disk template, or Ubuntu 24.04. @return array{id?: string, permalink?: string} */
+    /**
+     * The configured disk template, or the newest supported Ubuntu LTS:
+     * 26.04 (OpenSSL 3.5, post-quantum TLS at the origin) when Katapult
+     * offers it, otherwise 24.04.
+     * @return array{id?: string, permalink?: string}
+     */
     private function diskTemplate(KatapultClient $api, string $org): array
     {
         $configured = (string) Config::get('katapult.disk_template', '');
         if ($configured !== '') {
             return ['permalink' => $configured];
         }
-        foreach ($api->diskTemplates($org) as $t) {
-            $label = ($t['name'] ?? '') . ' ' . ($t['operating_system']['name'] ?? '') . ' ' . ($t['permalink'] ?? '');
-            if (preg_match('/ubuntu/i', $label) && preg_match('/24\.04|24-04|noble/i', $label) && empty($t['end_of_life'])) {
-                return ['id' => (string) $t['id']];
+        $templates = $api->diskTemplates($org);
+        foreach (['/26\.04|26-04|resolute/i', '/24\.04|24-04|noble/i'] as $release) {
+            foreach ($templates as $t) {
+                $label = ($t['name'] ?? '') . ' ' . ($t['operating_system']['name'] ?? '') . ' ' . ($t['permalink'] ?? '');
+                if (preg_match('/ubuntu/i', $label) && preg_match($release, $label) && empty($t['end_of_life'])) {
+                    return ['id' => (string) $t['id']];
+                }
             }
         }
-        throw new ProvisioningException('No Ubuntu 24.04 disk template found: set katapult.disk_template');
+        throw new ProvisioningException('No Ubuntu 26.04 or 24.04 disk template found: set katapult.disk_template');
     }
 
     private function firewall(string $action, string $from, int $serverId): void

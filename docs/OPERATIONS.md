@@ -155,9 +155,18 @@ fail2ban-client set managehost-panel unbanip 203.0.113.7
 
 Put admin and office addresses in `firewall.allowlist` (config) and `ignoreip` (`/etc/fail2ban/jail.d/managehost.conf`), or pass `--allowlist` to the installer.
 
+## Ubuntu 26.04
+
+Ubuntu 26.04 LTS is the recommended release. It ships OpenSSL 3.5, so nginx offers hybrid post-quantum key agreement (X25519MLKEM768) to Cloudflare. Ubuntu 24.04's OpenSSL 3.0 can't, and replacing the system OpenSSL there isn't supported.
+
+- **PHP:** 26.04 packages PHP 8.5 only, and ondrej/php doesn't build for 26.04 yet. The installer installs the versions that exist and warns about the rest. Sites on PHP 8.4 or 8.3 must move to 8.5 before they can run on a 26.04 server. Once ondrej/php publishes for 26.04, add older versions as in [Adding a PHP version](#adding-a-php-version).
+- **Percona Server 8.4** and XtraBackup 8.4 are published for 26.04.
+- **Moving an existing server:** build a fresh 26.04 server and move to it, rather than running `do-release-upgrade` in place. For a node, add the new server (see [CLUSTER.md](CLUSTER.md)), move sites onto it, then retire the old one. For the control server, install on the new server, restore the panel database and `/etc/managehost` from a backup, then switch the panel's DNS record.
+- **Check it worked:** `openssl version` shows 3.5, `/etc/nginx/managehost/tls.conf` lists `X25519MLKEM768`, and `mh tls sync --all` sets origin post-quantum to `preferred` on every zone.
+
 ## Percona tuning
 
-`/etc/mysql/mysql.conf.d/zz-managehost.cnf` sizes the InnoDB buffer pool at about 35% of RAM, because web and database share one server. Raise it if you move Percona to its own node. Useful Percona Toolkit commands:
+`/etc/mysql/mysql.conf.d/zz-managehost.cnf` sizes the InnoDB buffer pool at about 35% of RAM, because web and database share one server. Raise it if you move Percona to its own node. Servers installed before v0.21.1 only had `bind-address` in this file (an installer bug), so the update to v0.21.1 writes the tuned file once and restarts MySQL. A file you have tuned yourself is left alone. Useful Percona Toolkit commands:
 
 ```bash
 pt-query-digest /var/log/mysql/slow.log | less     # worst queries

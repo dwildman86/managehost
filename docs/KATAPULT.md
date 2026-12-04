@@ -8,7 +8,7 @@ The control server can create pool servers at **Katapult** (Krystal Cloud) when 
 busy site, no room in the pool
         │
         ▼
-control: cloud.provision ─▶ Katapult API: build VM (4 GB package, Ubuntu 24.04, cloud-init script)
+control: cloud.provision ─▶ Katapult API: build VM (4 GB package, Ubuntu 26.04 or 24.04, cloud-init script)
         │                                       │
         │  every 30 s: build complete? ◀────────┘
         ▼
@@ -92,7 +92,7 @@ A server stopped for `stopped_days` (30) is deleted for good. With `idle_action 
 | `enabled` | `false` | Master switch |
 | `organization`, `data_center` | — | Required |
 | `package` / `memory_gb` | — / `4` | A package permalink, or the smallest shared-CPU package with this much memory |
-| `disk_template` | Ubuntu 24.04 | A disk template permalink, if the lookup by name picks the wrong one |
+| `disk_template` | Ubuntu 26.04, else 24.04 | A disk template permalink, if the lookup by name picks the wrong one |
 | `min_nodes` / `max_nodes` | `0` / `4` | Cloud servers always kept / never exceeded |
 | `auto_provision` | `true` | Whether autoscaling may create servers (`false`: only the button does) |
 | `idle_minutes` | `60` | How long an empty cloud server keeps running |
@@ -122,7 +122,7 @@ The client follows Katapult's published Core API v1 documentation. These points 
 
 - **Path form.** The client uses the documented placeholder form: `/organizations/_/virtual_machines/build`, with the object in the body or query (`organization[sub_domain]`, `virtual_machine[id]`). The client keeps this in one place, so it can be changed easily if needed.
 - **The meaning of `associations`** on file storage volumes. The client assumes they hold VM IDs. If not, leave `file_storage_volume` empty and allow new servers on the volume in Katapult's console instead.
-- **The Ubuntu 24.04 template name** is found by name. If the lookup picks the wrong one, set `disk_template` to its permalink.
+- **The Ubuntu template** is found by name: 26.04 when Katapult offers it, otherwise 24.04 (end-of-life templates are skipped). If the lookup picks the wrong one, set `disk_template` to its permalink.
 - **The VM's outbound address.** The VM must reach the panel from the IPv4 address Katapult lists for it. The bootstrap forces IPv4 for this.
 
 Run the first build with `destroy_failed = false`, so any problem can be inspected on the VM.

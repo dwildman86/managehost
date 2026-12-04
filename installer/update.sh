@@ -202,6 +202,7 @@ NEW_BACKUP_KEY=""
 ensure_secrets "${PHP_BIN}"
 apply_system_config
 ok "system configuration re-applied and validated"
+repair_percona_tuning
 fail_point after-config
 "${INSTALLED_MH[@]}" migrate | sed 's/^/  /'
 fail_point after-migrate
