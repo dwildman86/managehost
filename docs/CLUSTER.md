@@ -26,7 +26,7 @@ A node is trusted only with the sites placed on it:
 
 ## Adding a node
 
-1. Create an Ubuntu 24.04 server, ideally on the same private network.
+1. Create an Ubuntu 26.04 (or 24.04) server, ideally on the same private network.
 2. On the control server, set `cluster.db_host` in `/etc/managehost/config.php` to the control server's private address.
 3. Still on the control server, register the node:
 

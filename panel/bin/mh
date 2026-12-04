@@ -579,7 +579,12 @@ try {
                 foreach ($numbers as $n) {
                     $system->run(['ufw', '--force', 'delete', (string) $n], false);
                 }
+                // A server without IPv6 can't take IPv6 rules (ufw: "IPv6 support not enabled").
+                $ipv6 = $system->ipv6Available();
                 foreach ($ranges as $r) {
+                    if (!$ipv6 && str_contains($r, ':')) {
+                        continue;
+                    }
                     $system->run(['ufw', 'allow', 'proto', 'tcp', 'from', $r, 'to', 'any', 'port', '80,443', 'comment', 'managehost-cf']);
                 }
                 out('firewall: ports 80/443 accept Cloudflare only');

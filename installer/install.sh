@@ -3,7 +3,8 @@
 # ManageHost installer: managed PHP hosting on Nginx + PHP-FPM, Percona Server
 # and Cloudflare (DNS, proxy and Origin CA certificates).
 #
-# Target: a fresh Ubuntu 24.04 LTS (or 22.04) server with a public IPv4 address.
+# Target: a fresh Ubuntu 26.04 LTS (recommended: OpenSSL 3.5, post-quantum TLS at the
+# origin), 24.04 LTS or 22.04 LTS server with a public IPv4 address.
 #
 # Usage:
 #   sudo ./installer/install.sh \
@@ -118,9 +119,11 @@ trap 'die "installation failed at line ${LINENO}: ${BASH_COMMAND}"' ERR
 step "Checking the server"
 [[ ${EUID} -eq 0 ]] || die "run this installer as root (sudo)"
 . /etc/os-release
-[[ "${ID}" == "ubuntu" && ( "${VERSION_ID}" == "24.04" || "${VERSION_ID}" == "22.04" ) ]] \
-    || die "Ubuntu 24.04 or 22.04 is required (found ${PRETTY_NAME})"
+[[ "${ID}" == "ubuntu" && " 26.04 24.04 22.04 " == *" ${VERSION_ID} "* ]] \
+    || die "Ubuntu 26.04, 24.04 or 22.04 LTS is required (found ${PRETTY_NAME})"
 if [[ -n "${JOIN}" ]]; then
+    # The bundle is read with python3, which minimal images may not have yet.
+    command -v python3 > /dev/null || { apt-get update -qq && apt-get install -y -qq python3-minimal > /dev/null; } || die "python3 is needed to read the join bundle"
     bundle_field() { python3 -c 'import base64,json,sys; print(json.loads(base64.b64decode(sys.argv[1]))[sys.argv[2]])' "${JOIN}" "$1" 2>/dev/null; }
     [[ "$(bundle_field v)" == "1" ]] || die "that join bundle is not valid (run mh node add on the control server)"
     PUBLIC_IPV4="${PUBLIC_IPV4:-$(bundle_field ipv4)}"
@@ -199,6 +202,23 @@ ok "$(nginx -v 2>&1)"
 install_waf_packages
 
 # ----------------------------------------------------------------------- PHP
+# Not every PHP version is packaged for every Ubuntu release: Ubuntu 26.04 ships PHP 8.5,
+# and older versions come only from ondrej/php once it builds for that release. Install
+# what exists, say what was skipped, and record only the installed versions.
+available=()
+for v in "${PHP_LIST[@]}"; do
+    # (captured first: with pipefail, grep -q closing the pipe early would read as a failure)
+    candidate="$(apt-cache policy "php${v}-fpm" 2>/dev/null || true)"
+    if grep -qE 'Candidate: [0-9]' <<< "${candidate}"; then
+        available+=("${v}")
+    else
+        warn "PHP ${v} isn't available for Ubuntu ${VERSION_ID} (neither Ubuntu nor ondrej/php packages it yet): skipped"
+    fi
+done
+(( ${#available[@]} > 0 )) || die "none of PHP ${PHP_VERSIONS} is available for Ubuntu ${VERSION_ID}; pass --php-versions with one that is (e.g. 8.5)"
+PHP_LIST=("${available[@]}")
+PHP_VERSIONS="${PHP_LIST[*]}"
+PANEL_PHP="${PHP_LIST[0]}"
 step "Installing PHP ${PHP_VERSIONS}"
 for v in "${PHP_LIST[@]}"; do
     pkgs=()
@@ -243,16 +263,14 @@ fi
 MEM_MB="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
 BUFFER_POOL_MB=$(( MEM_MB * 35 / 100 ))
 (( BUFFER_POOL_MB < 128 )) && BUFFER_POOL_MB=128
+# MySQL listens on every interface; the firewall (default deny) decides who may connect:
+# nodes to the control database, app servers to a multi-server site's databases.
 render percona-managehost.cnf /etc/mysql/mysql.conf.d/zz-managehost.cnf "BUFFER_POOL=${BUFFER_POOL_MB}M"
+sed -i -E 's/^bind-address[[:space:]].*/bind-address                   = */' /etc/mysql/mysql.conf.d/zz-managehost.cnf
 systemctl restart mysql
 mysql -e "SELECT 1" > /dev/null || die "cannot connect to Percona Server as root over the socket"
 ok "$(mysql -Nse 'SELECT CONCAT(VERSION(), " · ", @@version_comment)'), buffer pool ${BUFFER_POOL_MB}M"
 
-# MySQL listens on every interface; the firewall (default deny) decides who may connect:
-# nodes to the control database, app servers to a multi-server site's databases.
-printf '[mysqld]\nbind-address = *\nmysqlx = OFF\n' > /etc/mysql/mysql.conf.d/zz-managehost.cnf 2>/dev/null \
-    || printf '[mysqld]\nbind-address = *\n' > /etc/mysql/conf.d/zz-managehost.cnf
-svc restart mysql > /dev/null 2>&1 || true
 
 if [[ -n "${JOIN}" ]]; then
 step "Joining the cluster as ${NODE_NAME}"
@@ -283,7 +301,7 @@ PHP_ARRAY="$(printf "'%s', " "${PHP_LIST[@]}")"
 ALLOW_ARRAY=""
 for a in ${ALLOWLIST}; do ALLOW_ARRAY+="'${a}', "; done
 ALLOW_ARRAY="${ALLOW_ARRAY%, }"
-# On Ubuntu 24.04 sshd is socket-activated, so /run/sshd may not exist yet and `sshd -T` refuses to run.
+# On Ubuntu 24.04 and later sshd is socket-activated, so /run/sshd may not exist yet and `sshd -T` refuses to run.
 install -d -m 0755 /run/sshd
 SSH_PORT="$( (sshd -T 2>/dev/null || true) | awk '/^port /{print $2}' | head -n1 )" || SSH_PORT=""
 SSH_PORT="${SSH_PORT:-22}"

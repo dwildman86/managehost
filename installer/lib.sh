@@ -14,6 +14,9 @@ TEMPLATES="${LIB_DIR}/templates"
 MH_ETC="${MH_ETC:-/etc/managehost}"
 MH_STATE="${MH_STATE:-/var/lib/managehost-state}"   # root-owned; the panel can read it, not write it
 SYSTEMCTL="${MH_SYSTEMCTL:-systemctl}"
+# Files we write must never be world-writable, whatever umask we were started with
+# (MySQL, for one, ignores a world-writable config file).
+umask 022
 
 c_info=$'\e[1;34m'; c_ok=$'\e[1;32m'; c_warn=$'\e[1;33m'; c_err=$'\e[1;31m'; c_off=$'\e[0m'
 step() { echo; echo "${c_info}==>${c_off} $*"; }
@@ -30,6 +33,45 @@ render() { # render <template> <dest> KEY=VALUE...
         content="${content//\{\{${key}\}\}/${value}}"
     done
     printf '%s\n' "${content}" > "${dest}"
+    chmod go-w "${dest}"
+}
+
+# Before v0.21.1 the installer overwrote the tuned Percona settings with just
+# bind-address, so the buffer pool, slow log and utf8mb4 defaults never applied.
+# Write the tuned file where it's still that bare stub (a file someone has tuned
+# is left alone); if MySQL won't start with it, put the old file back.
+repair_percona_tuning() {
+    local cnf=/etc/mysql/mysql.conf.d/zz-managehost.cnf
+    [[ -f "${cnf}" ]] || return 0
+    grep -q '^innodb_buffer_pool_size' "${cnf}" && return 0
+    local mem_mb pool_mb backup
+    mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+    pool_mb=$(( mem_mb * 35 / 100 )); (( pool_mb < 128 )) && pool_mb=128
+    backup="$(mktemp)"; cp -p "${cnf}" "${backup}"
+    render percona-managehost.cnf "${cnf}" "BUFFER_POOL=${pool_mb}M"
+    sed -i -E 's/^bind-address[[:space:]].*/bind-address                   = */' "${cnf}"
+    if svc restart mysql > /dev/null 2>&1 && mysql -e "SELECT 1" > /dev/null 2>&1; then
+        echo "  Percona tuning applied (buffer pool ${pool_mb}M, slow log, utf8mb4)"
+    else
+        cp -p "${backup}" "${cnf}"; svc restart mysql > /dev/null 2>&1 || true
+        echo "  could not apply the Percona tuning (MySQL refused it): kept the previous settings"
+    fi
+    rm -f "${backup}"
+}
+
+# Settings that belong in the stock nginx.conf's http block, where some Ubuntu
+# releases already set them (26.04 sets `server_tokens build`): declared again
+# in conf.d they would be duplicates and nginx would refuse to start.
+pin_nginx_conf() {
+    local conf="${1:-/etc/nginx/nginx.conf}"
+    [[ -f "${conf}" ]] || return 0
+    if grep -qE '^\s*server_tokens\s' "${conf}"; then
+        sed -i -E 's/^(\s*)server_tokens\s+[^;]*;.*/\1server_tokens off;/' "${conf}"
+    elif grep -qE '^\s*#\s*server_tokens\s' "${conf}"; then
+        sed -i -E '0,/^(\s*)#\s*server_tokens\s+[^;]*;/s//\1server_tokens off;/' "${conf}"
+    else
+        sed -i -E '0,/^(\s*)http\s*\{/s//&\n\tserver_tokens off;/' "${conf}"
+    fi
 }
 
 php_quote() { # Escape a value for a single-quoted PHP string.
@@ -220,6 +262,7 @@ waf_strip_sites() {
 apply_system_config() {
     local v
     # nginx
+    pin_nginx_conf
     render nginx-managehost.conf /etc/nginx/conf.d/managehost.conf
     render nginx-default.conf /etc/nginx/managehost/default.conf
     if [[ ! -s /proc/net/if_inet6 ]]; then

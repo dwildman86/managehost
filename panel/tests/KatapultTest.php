@@ -150,3 +150,17 @@ test('katapult: the refresh script for a restarted server is valid bash and does
     assert_same(['8.5', '8.4'], $cfg['php']['versions']);
     assert_same('node', $cfg['node']['role'], 'the rest of the config is kept');
 });
+
+test('katapult: new pool servers use Ubuntu 26.04 when offered (OpenSSL 3.5), else 24.04; end-of-life templates are skipped', function () {
+    $pick = static function (array $templates): array {
+        $api = new KatapultClient('t', 'https://api.katapult.test/core/v1', fn () => [200, json_encode(['pagination' => ['total_pages' => 1], 'disk_templates' => $templates])]);
+        $nodes = (new ReflectionClass(\ManageHost\Cloud\CloudNodes::class))->newInstanceWithoutConstructor();
+        $m = new ReflectionMethod($nodes, 'diskTemplate');
+        return $m->invoke($nodes, $api, 'org');
+    };
+    $t2404 = ['id' => 'dtpl_2404', 'name' => 'Ubuntu 24.04', 'permalink' => 'templates/ubuntu-24-04', 'operating_system' => ['name' => 'Ubuntu']];
+    $t2604 = ['id' => 'dtpl_2604', 'name' => 'Ubuntu 26.04', 'permalink' => 'templates/ubuntu-26-04', 'operating_system' => ['name' => 'Ubuntu']];
+    assert_same(['id' => 'dtpl_2604'], $pick([$t2404, $t2604]));
+    assert_same(['id' => 'dtpl_2404'], $pick([$t2404]));
+    assert_same(['id' => 'dtpl_2404'], $pick([$t2404, $t2604 + ['end_of_life' => true]]));
+});
