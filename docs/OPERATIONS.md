@@ -59,11 +59,11 @@ Configuration lives in `/etc/managehost/config.php` (owner `root:managehost`, mo
 ## Adding a PHP version
 
 ```bash
-apt-get install php8.6-{fpm,cli,mysql,curl,mbstring,xml,zip,gd,intl,bcmath,opcache}
-rm /etc/php/8.6/fpm/pool.d/www.conf && systemctl restart php8.6-fpm
+apt-get install php8.6-{fpm,cli,common,mysql,curl,mbstring,xml,zip,gd,intl,bcmath,readline,soap,redis,imagick}
+rm /etc/php/8.6/fpm/pool.d/www.conf && sed -i 's/^;\?expose_php.*/expose_php = Off/' /etc/php/8.6/fpm/php.ini && systemctl restart php8.6-fpm
 ```
 
-Then add `'8.6'` to `php.versions` in the config. The first entry is the default for new sites. Restart the worker.
+OPCache is built into PHP 8.5 and later; for 8.4 and older add `opcache` to the list. Then add `'8.6'` to `php.versions` in the config. The first entry is the default for new sites. Restart the worker.
 
 ## Backups
 
@@ -159,9 +159,9 @@ Put admin and office addresses in `firewall.allowlist` (config) and `ignoreip` (
 
 Ubuntu 26.04 LTS is the recommended release. It ships OpenSSL 3.5, so nginx offers hybrid post-quantum key agreement (X25519MLKEM768) to Cloudflare. Ubuntu 24.04's OpenSSL 3.0 can't, and replacing the system OpenSSL there isn't supported.
 
-- **PHP:** 26.04 packages PHP 8.5 only, and ondrej/php doesn't build for 26.04 yet. The installer installs the versions that exist and warns about the rest. Sites on PHP 8.4 or 8.3 must move to 8.5 before they can run on a 26.04 server. Once ondrej/php publishes for 26.04, add older versions as in [Adding a PHP version](#adding-a-php-version).
+- **PHP:** on 26.04 the installer takes PHP from packages.sury.org, which has PHP 8.0 to 8.6 for 26.04 (the ondrej/php PPA builds only up to 24.04). Sites keep their PHP version when they move. `--php-repo sury|ppa` overrides the choice.
 - **Percona Server 8.4** and XtraBackup 8.4 are published for 26.04.
-- **Moving an existing server:** build a fresh 26.04 server and move to it, rather than running `do-release-upgrade` in place. For a node, add the new server (see [CLUSTER.md](CLUSTER.md)), move sites onto it, then retire the old one. For the control server, install on the new server, restore the panel database and `/etc/managehost` from a backup, then switch the panel's DNS record.
+- **Moving an existing server:** build a fresh 26.04 server and move to it, rather than running `do-release-upgrade` in place. `installer/migrate.sh` moves the control server and its sites in one go: see [MIGRATION.md](MIGRATION.md).
 - **Check it worked:** `openssl version` shows 3.5, `/etc/nginx/managehost/tls.conf` lists `X25519MLKEM768`, and `mh tls sync --all` sets origin post-quantum to `preferred` on every zone.
 
 ## Percona tuning

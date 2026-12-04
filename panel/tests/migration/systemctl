@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# systemctl for a container without systemd (migration test): ManageHost's own units
+# run their ExecStart in the background, distribution services use /etc/init.d,
+# MySQL is driven directly. Timers do nothing.
+echo "$*" >> /var/log/systemctl-shim.log
+args=(); for a in "$@"; do [[ "$a" == -* ]] || args+=("$a"); done
+verb="${args[0]:-}"; units=("${args[@]:1}")
+now=no; for a in "$@"; do [[ "$a" == "--now" ]] && now=yes; done
+mkdir -p /run/shim
+alive() { [[ -f "/run/shim/$1.pid" ]] && kill -0 "$(cat "/run/shim/$1.pid")" 2>/dev/null; }
+run() { # run <unit> <start|stop|restart|status>
+    local u="${1%.service}" act="$2" unit
+    [[ "$u" == *.timer || "$u" == *.socket || "$u" == *.mount ]] && return 0
+    if [[ "$u" == mysql ]]; then
+        case "$act" in
+            status) mysqladmin ping >/dev/null 2>&1; return ;;
+            stop) mysqladmin shutdown 2>/dev/null; sleep 2 ;;
+            *) mysqladmin shutdown 2>/dev/null; for i in $(seq 1 20); do pgrep -x mysqld >/dev/null || break; sleep 1; done
+               install -d -o mysql -g mysql /var/run/mysqld; (mysqld --daemonize --user=mysql >>/var/log/mysqld-shim.log 2>&1)
+               for i in $(seq 1 30); do mysqladmin ping >/dev/null 2>&1 && break; sleep 1; done ;;
+        esac
+        return 0
+    fi
+    unit="/etc/systemd/system/${u}.service"
+    if [[ -f "${unit}" ]]; then
+        case "$act" in
+            status) alive "$u"; return ;;
+            stop|restart)
+                if alive "$u"; then kill -- -"$(cat "/run/shim/$u.pid")" 2>/dev/null || kill "$(cat "/run/shim/$u.pid")"; sleep 1; fi
+                rm -f "/run/shim/$u.pid"
+                [[ "$act" == stop ]] && return 0 ;;
+        esac
+        alive "$u" && return 0
+        grep -q '^Type=oneshot' "${unit}" && return 0
+        local cmd; cmd="$(sed -n 's/^ExecStart=//p' "${unit}" | head -n1)"
+        setsid nohup bash -c "exec ${cmd}" >> "/var/log/shim-${u}.log" 2>&1 < /dev/null &
+        echo $! > "/run/shim/$u.pid"
+        return 0
+    fi
+    [[ "$u" == ssh || "$u" == sshd ]] && u=ssh && install -d -m 0755 /run/sshd
+    [[ -x "/etc/init.d/$u" ]] || return 0
+    case "$act" in
+        status) "/etc/init.d/$u" status >/dev/null 2>&1 ;;
+        *) "/etc/init.d/$u" "$act" >/dev/null 2>&1 || { sleep 1; "/etc/init.d/$u" start >/dev/null 2>&1; } ;;
+    esac
+}
+case "$verb" in
+    start|stop|restart) for u in "${units[@]}"; do run "$u" "$verb" || exit 1; done ;;
+    reload|reload-or-restart|try-reload-or-restart|try-restart) for u in "${units[@]}"; do run "$u" restart || exit 1; done ;;
+    enable|disable) [[ $now == yes ]] && for u in "${units[@]}"; do run "$u" "$([[ $verb == enable ]] && echo start || echo stop)"; done; exit 0 ;;
+    is-active) for u in "${units[@]}"; do run "$u" status || exit 3; done ;;
+    *) exit 0 ;;
+esac

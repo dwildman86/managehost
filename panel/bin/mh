@@ -775,6 +775,60 @@ try {
             }
             break;
 
+        case 'move':
+            // Moving the platform to a new server (installer/migrate.sh drives these).
+            requireRoot();
+            requireConfig();
+            requireControl();
+            $move = new \ManageHost\Provisioning\Migration(Database::connection());
+            $sub = $args[0] ?? '';
+            switch ($sub) {
+                case 'report':
+                    out(json_encode($move->report(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                    break;
+                case 'probe':
+                    out(json_encode($move->probe(), JSON_UNESCAPED_SLASHES));
+                    break;
+                case 'compare':
+                    $read = static function (string $path): array {
+                        $data = json_decode((string) @file_get_contents($path), true);
+                        is_array($data) || fail("cannot read probe results from {$path}");
+                        return $data;
+                    };
+                    $rows = \ManageHost\Provisioning\Migration::compare($read((string) ($args[1] ?? fail('usage: mh move compare <old.json> <new.json>'))), $read((string) ($args[2] ?? fail('missing new.json'))));
+                    $bad = 0;
+                    foreach ($rows as $r) {
+                        out(sprintf('  %s %-40s old: %-10s new: %s', $r['ok'] ? '✓' : '✗', $r['domain'], $r['old'], $r['new']));
+                        $bad += $r['ok'] ? 0 : 1;
+                    }
+                    exit($bad > 0 ? 2 : 0);
+                case 'adopt':
+                case 'dns':
+                    $old4 = (string) ($opts['old-ipv4'] ?? fail("usage: mh move {$sub} --old-ipv4=… --new-ipv4=… [--old-ipv6=… --new-ipv6=…]"));
+                    $new4 = (string) ($opts['new-ipv4'] ?? fail('--new-ipv4 is required'));
+                    $old6 = is_string($opts['old-ipv6'] ?? null) ? $opts['old-ipv6'] : '';
+                    $new6 = is_string($opts['new-ipv6'] ?? null) ? $opts['new-ipv6'] : '';
+                    if ($sub === 'adopt') {
+                        $php = is_string($opts['php-versions'] ?? null) ? preg_split('/[\s,]+/', trim($opts['php-versions']), -1, PREG_SPLIT_NO_EMPTY) : [];
+                        foreach ($move->adopt(getenv('MH_CONFIG') ?: '/etc/managehost/config.php', $old4, $new4, $old6, $new6, $php) as $line) {
+                            out("  {$line}");
+                        }
+                        break;
+                    }
+                    foreach ([$old4, $new4] as $ip) {
+                        filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false || fail("not an IPv4 address: {$ip}");
+                    }
+                    $changes = $move->switchDns(Client::fromConfig(), $old4, $new4, $old6, $new6, isset($opts['dry-run']));
+                    foreach ($changes as $line) {
+                        out("  {$line}");
+                    }
+                    out(count($changes) . ' record(s) ' . (isset($opts['dry-run']) ? 'would change' : 'changed'));
+                    break;
+                default:
+                    fail('usage: mh move report|probe|compare <old.json> <new.json>|adopt|dns [--dry-run]');
+            }
+            break;
+
         case 'version':
             out(MH_VERSION);
             break;
@@ -886,7 +940,7 @@ try {
 
         default:
             out("ManageHost " . MH_VERSION);
-            out('usage: mh <migrate|create-admin|worker|panel-ssl|cloudflare-ips|backup|firewall|security|self-update|update-check|health|check|version> [options]');
+            out('usage: mh <migrate|create-admin|worker|panel-ssl|cloudflare-ips|backup|firewall|security|tls|move|self-update|update-check|health|check|version> [options]');
             exit($command === 'help' ? 0 : 1);
     }
 } catch (\Throwable $e) {
