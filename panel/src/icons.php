@@ -80,6 +80,7 @@ function job_label(string $type): string
         'zone.security' => 'Sync Cloudflare security',
         'site.install' => 'Install on server',
         'site.log_tail' => 'Read logs',
+        'site.command' => 'Run command',
         'autoscale.evaluate' => 'Autoscaling check',
         'cloud.provision' => 'Create cloud server',
         'alerts.test' => 'Send a test alert',

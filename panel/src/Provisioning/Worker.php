@@ -370,6 +370,20 @@ final class Worker
             case 'site.log_tail':
                 $this->queue->setOutput((int) $job['id'], (new LogReader($this->system))->tail($site, (string) $payload['file'], (int) ($payload['lines'] ?? 200), (string) ($payload['filter'] ?? ''), $this->node()));
                 break;
+            case 'site.command':
+                // Never run twice: a command left behind by a stopped worker is not repeated.
+                if ((int) $job['attempts'] > 1) {
+                    throw new ProvisioningException('Not run again: the worker stopped while it was running. Check the site, then run it again if needed.');
+                }
+                $siteRow = $this->db->first('SELECT * FROM sites WHERE id = ?', [$site]) ?? throw new ProvisioningException('Site not found');
+                $jobId = (int) $job['id'];
+                [$code] = (new SiteCommand($this->system))
+                    ->onOutput(fn (string $out) => $this->queue->setOutput($jobId, $out))
+                    ->run($siteRow, (string) $payload['command'], (string) ($payload['dir'] ?? ''), (int) ($payload['timeout'] ?? 0));
+                if ($code !== 0) {
+                    throw new ProvisioningException($code === 124 || $code === 137 ? 'The command ran out of time' : "The command exited with code {$code}");
+                }
+                break;
             case 'site.backup':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite($site, 'manual');
                 break;

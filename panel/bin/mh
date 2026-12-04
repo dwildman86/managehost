@@ -22,6 +22,8 @@ declare(strict_types=1);
  *   mh self-update [--ref=v1.2.3] [--force]   Update the panel (runs installer/update.sh)
  *   mh update-check                    Look for a newer release tag (daily timer)
  *   mh health                          Post-update health check (exit 1 on failure)
+ *   mh site-run <site> [--dir=] [--timeout=] -- <php|composer|artisan …>
+ *                                      Run a command as a site's user, on its server, and show the output
  *   mh version | mh config-get <key>   Version / read one config value
  *   mh reset-2fa <email>               Lockout recovery: remove a user's authenticator app and passkeys
  *   mh vault --ensure                  Create the control vault and node keys (root)
@@ -775,6 +777,58 @@ try {
             }
             break;
 
+        case 'site-run':
+            // mh site-run <site id|domain> [--dir=] [--timeout=] [--server=] -- <php|composer|artisan …>
+            requireConfig();
+            requireControl();
+            $raw = array_slice($argv, 2);
+            $sep = array_search('--', $raw, true);
+            $before = $sep === false ? array_slice($raw, 0, 1) : array_slice($raw, 0, $sep);
+            $words = $sep === false ? array_slice($raw, 1) : array_slice($raw, $sep + 1);
+            $o = [];
+            $target = '';
+            foreach ($before as $a) {
+                if (preg_match('/^--([\w-]+)=(.*)$/', $a, $m)) {
+                    $o[$m[1]] = $m[2];
+                } elseif ($target === '') {
+                    $target = $a;
+                }
+            }
+            if ($target === '' || $words === []) {
+                fail('usage: mh site-run <site id|domain> [--dir=folder] [--timeout=seconds] [--server=id] -- <php|composer|artisan> [arguments…]');
+            }
+            $db = Database::connection();
+            $site = ctype_digit($target) ? $db->first('SELECT * FROM sites WHERE id = ?', [(int) $target]) : $db->first('SELECT * FROM sites WHERE domain = ?', [strtolower($target)]);
+            $site ?? fail("no site {$target}");
+            $line = implode(' ', array_map(static fn (string $w) => preg_match('/^[\w.\/:=@,+%^-]+$/', $w) ? $w : "'" . str_replace("'", "'\\''", $w) . "'", $words));
+            try {
+                $jobId = (new \ManageHost\Services\ConsoleService($db, new JobQueue($db)))->run($site, $line, (string) ($o['dir'] ?? ''), (int) ($o['timeout'] ?? 0), null, isset($o['server']) ? (int) $o['server'] : null);
+            } catch (\ManageHost\Core\ValidationException $e) {
+                fail(implode(' ', $e->errors));
+            }
+            fwrite(STDERR, "job #{$jobId} queued for {$site['domain']}\n");
+            $limit = (int) json_decode((string) $db->scalar('SELECT payload FROM jobs WHERE id = ?', [$jobId]), true)['timeout'] + 900;
+            $shown = '';
+            $start = time();
+            while (true) {
+                $job = $db->first('SELECT status, log FROM jobs WHERE id = ?', [$jobId]);
+                $log = (string) ($job['log'] ?? '');
+                if ($log !== $shown) {
+                    fwrite(STDOUT, str_starts_with($log, $shown) ? substr($log, strlen($shown)) : "\n" . $log);
+                    $shown = $log;
+                }
+                if (!in_array($job['status'] ?? 'failed', ['queued', 'running'], true)) {
+                    break;
+                }
+                if (time() - $start > $limit) {
+                    fail("still {$job['status']} after " . (time() - $start) . "s; follow it at /jobs/{$jobId}");
+                }
+                usleep(500_000);
+            }
+            if ($job['status'] === 'done') {
+                exit(0);
+            }
+            exit(preg_match('/# exit code (\d+)/', $log, $m) && (int) $m[1] > 0 ? min(255, (int) $m[1]) : (str_contains($log, '# stopped:') ? 124 : 1));
         case 'move':
             // Moving the platform to a new server (installer/migrate.sh drives these).
             requireRoot();
@@ -940,7 +994,7 @@ try {
 
         default:
             out("ManageHost " . MH_VERSION);
-            out('usage: mh <migrate|create-admin|worker|panel-ssl|cloudflare-ips|backup|firewall|security|tls|move|self-update|update-check|health|check|version> [options]');
+            out('usage: mh <migrate|create-admin|worker|panel-ssl|cloudflare-ips|backup|firewall|security|tls|move|site-run|self-update|update-check|health|check|version> [options]');
             exit($command === 'help' ? 0 : 1);
     }
 } catch (\Throwable $e) {

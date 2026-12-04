@@ -30,7 +30,7 @@ use ManageHost\Mail\MailException;
 final class Alerts
 {
     /** Job types that fail routinely or are retried by design: not worth an email. */
-    private const QUIET_JOBS = ['site.log_tail', 'autoscale.evaluate'];
+    private const QUIET_JOBS = ['site.log_tail', 'autoscale.evaluate', 'site.command'];
 
     /** @var callable|null */
     private $transport;
