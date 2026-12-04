@@ -35,6 +35,7 @@ A fully managed PHP web hosting platform: a modern control panel, built in plain
 | Git deployments | Deploy keys, atomic releases built on every server and switched together, build and release (migration) commands, shared paths, instant rollback, deploy on push (GitHub/GitLab). See [docs/APPLICATIONS.md](docs/APPLICATIONS.md) |
 | Application services | Queue workers kept running by Supervisor, a scheduler that never runs twice, a private password-protected Redis per site, replicated with automatic failover across a site's servers |
 | Environments | Per-site variables, with secrets sealed so the panel can't read them back; staging copies on their own password-protected hostname |
+| GhostParse Desk | Deploy [GhostParse Desk](docs/DESK.md) from git with one preset (private files blocked, settings and Files kept outside releases, scheduler, WAF exclusions), and move a live Desk from another server with `mh desk import` |
 | Console | Administrators run `php`, `composer` and `artisan` commands for a site, as the site user with its PHP version, from the panel or `mh site-run`, with live output |
 | Logs & metrics | Customers see their own logs (web, PHP, workers, scheduler) and per-minute metrics: traffic, errors, response times, CPU, memory, disk |
 | Servers & HA | Dedicated servers per customer and sites served from several servers behind Cloudflare Load Balancing or DNS. Nodes hold no Cloudflare credentials and reach the database through row-filtered views over TLS. See [docs/CLUSTER.md](docs/CLUSTER.md) |

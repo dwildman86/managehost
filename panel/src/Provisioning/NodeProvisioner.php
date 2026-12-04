@@ -531,6 +531,7 @@ final class NodeProvisioner
             'socket' => Paths::fpmSocket($user),
             'phpVersion' => $version,
             'maxChildren' => (int) Config::get('php.max_children', 10),
+            'env' => AppPresets::phpEnv($site, Paths::siteHome($user)),
         ]);
     }
 
@@ -553,7 +554,9 @@ final class NodeProvisioner
     {
         $home = Paths::siteHome($site['system_user']);
         if ($site['deploy_repo'] && is_link("{$home}/current")) {
-            return "{$home}/current/" . $site['docroot'];
+            $docroot = trim((string) $site['docroot'], '/');
+            // "." is the repository's top folder (application presets only, which list what nginx must not serve).
+            return $docroot === '.' || $docroot === '' ? "{$home}/current" : "{$home}/current/{$docroot}";
         }
         return "{$home}/public";
     }
@@ -616,6 +619,7 @@ final class NodeProvisioner
             'noindex' => ($site['environment'] ?? 'production') === 'staging',
             'wafRules' => $wafFile,
             'probeLog' => $probeLog,
+            'preset' => AppPresets::nginx($site),
         ]);
 
         $path = Paths::nginxSite($site['domain']);

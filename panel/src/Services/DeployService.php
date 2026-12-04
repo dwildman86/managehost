@@ -7,6 +7,7 @@ use ManageHost\Core\Database;
 use ManageHost\Core\SshKey;
 use ManageHost\Core\ValidationException;
 use ManageHost\Nodes\Sealer;
+use ManageHost\Provisioning\AppPresets;
 use ManageHost\Provisioning\Git;
 use ManageHost\Provisioning\ProvisioningException;
 use ManageHost\Provisioning\Releases;
@@ -32,14 +33,24 @@ final class DeployService
         $repo = trim($in['deploy_repo'] ?? '');
         $branch = trim($in['deploy_branch'] ?? '') ?: 'main';
         $docroot = trim($in['docroot'] ?? '', " /") ?: 'public';
+        $preset = trim($in['app_preset'] ?? (string) ($site['app_preset'] ?? ''));
         $errors = [];
+        if (!AppPresets::valid($preset)) {
+            $errors['app_preset'] = 'Choose an application from the list.';
+            $preset = '';
+        }
+        if ($preset !== '') {
+            // The preset decides where the web root is; its shared paths are added to the site's own.
+            $docroot = AppPresets::deploy($preset)['docroot'];
+            $in['shared_paths'] = implode("\n", array_unique([...AppPresets::deploy($preset)['shared_paths'], ...preg_split('/[\s,]+/', trim($in['shared_paths'] ?? '')) ?: []]));
+        }
         if ($repo !== '' && !Git::validRepo($repo)) {
             $errors['deploy_repo'] = 'Use an SSH (git@host:org/repo.git) or HTTPS repository URL.';
         }
         if (!Git::validBranch($branch)) {
             $errors['deploy_branch'] = 'That is not a valid branch name.';
         }
-        if (!preg_match('#^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,3}$#', $docroot) || preg_match('#(^|/)\.\.?(/|$)#', $docroot)) {
+        if ($preset === '' && (!preg_match('#^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,3}$#', $docroot) || preg_match('#(^|/)\.\.?(/|$)#', $docroot))) {
             $errors['docroot'] = 'A relative folder such as public or web.';
         }
         try {
@@ -84,6 +95,7 @@ final class DeployService
             'deploy_repo' => $repo ?: null,
             'deploy_branch' => $branch,
             'docroot' => $docroot,
+            'app_preset' => $preset ?: null,
             'build_commands' => trim(str_replace("\r", '', $in['build_commands'] ?? '')) ?: null,
             'release_commands' => trim(str_replace("\r", '', $in['release_commands'] ?? '')) ?: null,
             'shared_paths' => $shared ? implode("\n", $shared) : null,
@@ -103,8 +115,36 @@ final class DeployService
                 ['type' => 'site.redeploy', 'site_id' => (int) $site['id'], 'payload' => ['site_id' => (int) $site['id']]],
             ]);
         }
-        if ($docroot !== $site['docroot'] && $site['current_release']) {
+        $presetChanged = ($preset ?: null) !== ($site['app_preset'] ?? null);
+        if ($presetChanged && $preset !== '') {
+            $this->applyPreset($site, $preset);
+        }
+        if (($docroot !== $site['docroot'] || $presetChanged) && $site['current_release']) {
+            // nginx and PHP-FPM (the preset's environment) on every server.
             (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.vhost', [], null);
+        }
+    }
+
+    /**
+     * What a preset sets besides the deployment settings: its scheduler (unless
+     * the site has one) and its WAF exclusions (once). Workers and cron pick up
+     * the preset's environment when they are written.
+     * @param array<string, mixed> $site
+     */
+    private function applyPreset(array $site, string $preset): void
+    {
+        $scheduler = AppPresets::deploy($preset)['scheduler'];
+        $fresh = $this->db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]) ?? $site;
+        if ($scheduler !== '' && trim((string) ($fresh['scheduler_command'] ?? '')) === '') {
+            (new AppConfigService($this->db, $this->jobs))->setScheduler($fresh, $scheduler, null);
+        } elseif ($fresh['current_release']) {
+            (new AppConfigService($this->db, $this->jobs))->apply($fresh, null);
+        }
+        foreach (AppPresets::wafExclusions($preset) as [$path, $ids, $note]) {
+            $exists = $this->db->scalar('SELECT 1 FROM waf_exclusions WHERE site_id = ? AND rule_ids = ? AND path_prefix = ?', [$site['id'], $ids, $path]);
+            if (!$exists) {
+                $this->db->insert('waf_exclusions', ['site_id' => $site['id'], 'rule_ids' => $ids, 'path_prefix' => $path, 'target' => null, 'note' => $note, 'created_by' => null, 'created_at' => gmdate('Y-m-d H:i:s')]);
+            }
         }
     }
 

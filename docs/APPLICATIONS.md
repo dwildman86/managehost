@@ -36,6 +36,11 @@ Only pushes to the configured branch deploy, and the pushed commit must exist on
 
 > If the panel's zone uses the *website* security profile, Cloudflare may challenge webhook deliveries. Use the *API* profile for the panel's zone, or put the panel on a hostname without challenges.
 
+### Application presets
+
+The **Application** choice on the Deployments tab applies settings for an application ManageHost knows. Today that's
+[GhostParse Desk](DESK.md): web root, private paths, shared paths, scheduler, PHP environment and WAF exclusions in one go.
+
 ## Queue workers, scheduler and Redis
 
 These live on the **Application** tab.

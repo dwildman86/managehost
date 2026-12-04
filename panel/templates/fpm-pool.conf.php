@@ -6,7 +6,9 @@
  * @var string $socket
  * @var string $phpVersion
  * @var int $maxChildren
+ * @var array<string, string> $env
  */
+$env ??= [];
 ?>
 ; Managed by ManageHost — changes will be overwritten.
 ; Site: <?= $domain ?>
@@ -41,6 +43,12 @@ request_terminate_timeout = 300s
 env[TMPDIR] = <?= $home ?>/tmp
 env[TMP] = <?= $home ?>/tmp
 env[TEMP] = <?= $home ?>/tmp
+<?php foreach ($env as $name => $value): ?>
+<?php if (preg_match('/^[A-Z][A-Z0-9_]{0,63}$/', $name) && preg_match('#^[A-Za-z0-9/._:@+=-]{0,500}$#', $value)): ?>
+env[<?= $name ?>] = <?= $value ?>
+
+<?php endif; ?>
+<?php endforeach; ?>
 
 ; Isolation: each site can only see its own files.
 php_admin_value[open_basedir] = <?= $home ?>/:/usr/share/php/:/dev/urandom

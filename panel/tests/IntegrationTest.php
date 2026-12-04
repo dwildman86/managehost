@@ -130,6 +130,9 @@ final class Itest
             copy("{$tpl}/modsecurity-managehost.conf", '/etc/managehost-waf/main.conf');
             copy("{$tpl}/modsecurity-crs-setup.conf", '/etc/managehost-waf/crs-setup.conf');
             exec('install -d -m 0750 -o www-data -g adm /var/log/managehost-waf && install -m 0640 -o www-data -g adm /dev/null /var/log/managehost-waf/audit.log');
+            // An nginx left running by an earlier run keeps writing to the old (deleted) audit log: a reload
+            // doesn't reopen it. Stop it; the tests start it again with this run's config.
+            exec('pgrep -x nginx >/dev/null && nginx -s stop; sleep 1');
             file_put_contents('/etc/nginx/managehost/waf-http.conf', "modsecurity_rules_file /etc/managehost-waf/main.conf;\n");
         } else {
             file_put_contents('/etc/nginx/managehost/waf-http.conf', "# WAF unavailable\n");
@@ -142,7 +145,7 @@ final class Itest
         self::$root = Database::connect('', 0, null, 'root', '', '/var/run/mysqld/mysqld.sock')->pdo();
         self::$root->exec('DROP DATABASE IF EXISTS managehost_itest');
         self::$root->exec('CREATE DATABASE managehost_itest');
-        foreach (['u2_shop', 'u2_store', 'u3_blog'] as $leftover) {
+        foreach (['u2_shop', 'u2_store', 'u3_blog', 'u3_desk'] as $leftover) {
             self::$root->exec("DROP DATABASE IF EXISTS `{$leftover}`");
             self::$root->exec("DROP USER IF EXISTS '{$leftover}'@'localhost', '{$leftover}'@'127.0.0.1'");
         }
@@ -3023,4 +3026,142 @@ test('integration: staging for a site without git starts with a copy of producti
     assert_same('hello', file_get_contents("{$home}/public/hello.html"));
     assert_true(!is_file("{$home}/public/new.html"), 'staging matches production again');
     assert_throws(\ManageHost\Core\ValidationException::class, fn () => Itest::sites()->copyFromParent($parent, (int) Itest::$admin['id']), 'only staging copies take files from production');
+});
+
+test('integration: the GhostParse Desk preset serves the repository with its private files blocked, and imports a live Desk', function () {
+    $db = Itest::$db;
+    $work = '/srv/mh-test/desk-work';
+    exec('rm -rf /srv/mh-test/desk.git ' . $work . ' && git init -q --bare -b main /srv/mh-test/desk.git && git init -q -b main ' . $work);
+    $files = [
+        // Desk reads its settings from WEBMAIL_CONFIG; it sets its own Referrer-Policy.
+        'index.php' => "<?php header('Referrer-Policy: no-referrer'); \$c = (string) getenv('WEBMAIL_CONFIG'); echo json_encode(['config' => \$c, 'updates' => getenv('DESK_UPDATES'), 'key' => is_file(\$c) ? (require \$c)['key'] : null]);",
+        'app/App.php' => "<?php echo 'app source';",
+        'README.md' => 'readme', 'composer.json' => '{}', 'install-cli.php' => "<?php echo 'cli';", 'storage/index.html' => 'guard', 'tests/x.php' => '<?php echo 1;',
+        'sw.js' => 'const VERSION = 1;', 'manifest.php' => "<?php header('Content-Type: application/json'); echo '{}';", 'assets/app.js' => 'js',
+        'due.php' => "<?php echo 'due';",
+    ];
+    foreach ($files as $path => $content) {
+        @mkdir(dirname("{$work}/{$path}"), 0755, true);
+        file_put_contents("{$work}/{$path}", $content);
+    }
+    exec("cd {$work} && git -c user.email=d@example.test -c user.name=D add -A && git -c user.email=d@example.test -c user.name=D commit -q -m desk && git push -q /srv/mh-test/desk.git main 2>&1", $o, $code);
+    assert_same(0, $code, implode("\n", $o));
+
+    $id = Itest::sites()->create(Itest::$bob, 'bob-desk.test', Itest::$php, false, (int) Itest::$admin['id']);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    $db->update('zones', ['aop_enabled' => 0], 'id = ?', [$site['zone_id']]);
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    $deploys = new \ManageHost\Services\DeployService($db, Itest::$queue);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/desk.git', 'docroot' => '.']), 'the top folder only with a preset');
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/desk.git', 'app_preset' => 'wordpress']));
+    $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/desk.git', 'deploy_branch' => 'main', 'app_preset' => 'ghostparse-desk', 'shared_paths' => 'exports', 'keep_releases' => '3']);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same(['ghostparse-desk', '.', "storage\nexports", 'php due.php'], [$site['app_preset'], $site['docroot'], $site['shared_paths'], $site['scheduler_command']]);
+    assert_same(2, (int) $db->scalar("SELECT COUNT(*) FROM waf_exclusions WHERE site_id = ? AND note LIKE 'GhostParse Desk:%'", [$id]));
+    Itest::work();
+    $deploys->deploy($site, null);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_true($site['current_release'] !== null, (string) $db->scalar('SELECT log FROM deployment_nodes ORDER BY deployment_id DESC LIMIT 1'));
+    Itest::$queue->dispatch('site.vhost', ['site_id' => $id], null, $id, null, 1);
+    Itest::work();
+    exec('nginx -t -q 2>&1', $o, $code);
+    assert_same(0, $code, implode("\n", $o));
+    exec('(pgrep -x nginx >/dev/null && nginx -s reload || nginx) 2>&1');
+    usleep(800000);
+
+    $vhost = (string) file_get_contents('/etc/nginx/managehost/sites/bob-desk.test.conf');
+    assert_true(str_contains($vhost, "root  {$home}/current;"), 'the repository\'s top folder is served');
+    $pool = (string) file_get_contents(\ManageHost\Provisioning\Paths::fpmPool(Itest::$php, $site['system_user']));
+    assert_true(str_contains($pool, "env[WEBMAIL_CONFIG] = {$home}/shared/desk/config.php"), $pool);
+    assert_same(['dir', 0750, $site['system_user']], [filetype("{$home}/shared/desk"), fileperms("{$home}/shared/desk") & 0777, posix_getpwuid(fileowner("{$home}/shared/desk"))['name']]);
+    assert_same('../../shared/storage', readlink("{$home}/current/storage"));
+    $cron = (string) file_get_contents(\ManageHost\Provisioning\Paths::cronFile($site['system_user']));
+    assert_true(str_contains($cron, "WEBMAIL_CONFIG={$home}/shared/desk/config.php") && str_contains($cron, "{$home}/current") && str_contains($cron, "exec php due.php"), $cron);
+
+    // PHP-FPM with just this site's pool (the test machine doesn't run the sites' pools).
+    $fpmDir = '/srv/mh-test/desk-fpm';
+    @mkdir($fpmDir, 0755, true);
+    file_put_contents("{$fpmDir}/fpm.conf", "[global]\npid = {$fpmDir}/fpm.pid\nerror_log = {$fpmDir}/fpm.log\ndaemonize = yes\ninclude = " . \ManageHost\Provisioning\Paths::fpmPool(Itest::$php, $site['system_user']) . "\n");
+    exec('php-fpm' . Itest::$php . " -y {$fpmDir}/fpm.conf 2>&1", $o, $code);
+    assert_same(0, $code, implode("\n", $o));
+    for ($i = 0; $i < 40 && !file_exists(\ManageHost\Provisioning\Paths::fpmSocket($site['system_user'])); $i++) {
+        usleep(100000);
+    }
+    register_shutdown_function(static fn () => is_file("{$fpmDir}/fpm.pid") && posix_kill((int) file_get_contents("{$fpmDir}/fpm.pid"), SIGTERM));
+    $req = static function (string $path): array {
+        $ch = curl_init('https://bob-desk.test' . $path);
+        curl_setopt_array($ch, [CURLOPT_RESOLVE => ['bob-desk.test:443:127.0.0.1'], CURLOPT_NOPROXY => '*', CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 10]);
+        $raw = (string) curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $size = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+        curl_close($ch);
+        return [$code, strtolower(substr($raw, 0, $size)), substr($raw, $size)];
+    };
+    foreach (['/app/App.php', '/storage/index.html', '/tests/x.php', '/README.md', '/composer.json', '/install-cli.php', '/config.php'] as $private) {
+        assert_same(403, $req($private)[0], $private);
+    }
+    [$code, $headers, $body] = $req('/');
+    assert_same(200, $code, $body);
+    $state = json_decode($body, true);
+    assert_same(["{$home}/shared/desk/config.php", 'git', null], [$state['config'], $state['updates'], $state['key']], $body);
+    assert_same(1, substr_count($headers, 'referrer-policy:'), 'the app\'s own header only: ' . $headers);
+    assert_true(str_contains($headers, 'referrer-policy: no-referrer') && str_contains($headers, 'x-frame-options: sameorigin') && str_contains($headers, 'x-content-type-options: nosniff'), $headers);
+    [$code, $headers] = $req('/sw.js');
+    assert_true($code === 200 && str_contains($headers, 'cache-control: no-cache') && !str_contains($headers, 'max-age=2592000') && str_contains($headers, 'referrer-policy: strict-origin-when-cross-origin'), $headers);
+    [$code, $headers, $body] = $req('/manifest.php');
+    assert_true($code === 200 && $body === '{}' && str_contains($headers, 'cache-control: no-cache'), $headers . $body);
+    assert_true(str_contains($req('/assets/app.js')[1], 'max-age=2592000'), 'other assets keep their long cache');
+
+    // A live Desk from another server: dump, settings (with its key) and stored files.
+    $dbs = new \ManageHost\Services\DatabaseService($db, Itest::$queue);
+    [$dbId, $dbName] = $dbs->create(Itest::$bob, 'desk', $id, (int) Itest::$admin['id']);
+    Itest::work();
+    Itest::$root->exec('DROP DATABASE IF EXISTS desk_old; CREATE DATABASE desk_old; CREATE TABLE desk_old.wm_messages (id INT PRIMARY KEY, subject VARBINARY(64)); INSERT INTO desk_old.wm_messages VALUES (1, 0x01), (2, 0x02)');
+    $in = '/srv/mh-test/desk-import';
+    exec("rm -rf {$in} && mkdir -p {$in}/storage/files/ab {$in}/storage/updates/backup-1 && mysqldump --single-transaction desk_old 2>/dev/null > {$in}/dump.sql", $o, $code);
+    assert_same(0, $code, implode("\n", $o));
+    file_put_contents("{$in}/storage/files/ab/cdef", 'ciphertext');
+    file_put_contents("{$in}/storage/updates/backup-1/index.php", 'old');
+    $key = base64_encode(random_bytes(32));
+    file_put_contents("{$in}/desk.php", '<?php return ' . var_export(['key' => $key, 'db' => ['host' => 'localhost', 'port' => 3306, 'name' => 'acme_mail', 'user' => 'acme_mail', 'pass' => 'old', 'prefix' => 'wm_'],
+        'ghostparse' => ['api_key' => 'ek_live_x', 'webhook_secret' => 'whsec_x'], 'base_url' => 'https://mail.acme.example'], true) . ';');
+    file_put_contents("{$in}/pointer.php", "<?php\nreturn require '/home/acme/.ghostparse-desk/desk-1.php';\n");
+    chmod("{$in}/desk.php", 0600);
+    $import = fn (array $opt) => (new \ManageHost\Provisioning\DeskImport($db, Itest::$root, new TestSystem()))->run($db->first('SELECT * FROM sites WHERE id = ?', [$id]), $opt);
+
+    $e = assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $import(['config' => "{$in}/pointer.php"]));
+    assert_true(str_contains($e->getMessage(), 'only points at'), $e->getMessage());
+    file_put_contents("{$in}/use.sql", "USE `desk_old`;\nCREATE TABLE x (id INT);\n");
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $import(['config' => "{$in}/desk.php", 'dump' => "{$in}/use.sql"]));
+    assert_true(!is_file("{$home}/shared/desk/config.php"), 'nothing written when refused');
+
+    $done = $import(['config' => "{$in}/desk.php", 'dump' => "{$in}/dump.sql", 'storage' => "{$in}/storage", 'base_url' => 'https://bob-desk.test']);
+    assert_same(3, count($done), implode("\n", $done));
+    $cfgFile = "{$home}/shared/desk/config.php";
+    assert_same([$site['system_user'], 0640], [posix_getpwuid(fileowner($cfgFile))['name'], fileperms($cfgFile) & 0777]);
+    $cfg = require $cfgFile;
+    assert_same([$key, 'whsec_x', 'https://bob-desk.test', $dbName, 'wm_'], [$cfg['key'], $cfg['ghostparse']['webhook_secret'], $cfg['base_url'], $cfg['db']['name'], $cfg['db']['prefix']]);
+    $pdo = new PDO("mysql:host={$cfg['db']['host']};port={$cfg['db']['port']};dbname={$cfg['db']['name']}", $cfg['db']['user'], $cfg['db']['pass']);
+    assert_same(2, (int) $pdo->query('SELECT COUNT(*) FROM wm_messages')->fetchColumn(), 'the dump is in the site\'s database, reachable with the new password');
+    assert_same('ciphertext', file_get_contents("{$home}/shared/storage/files/ab/cdef"));
+    assert_same($site['system_user'], posix_getpwuid(fileowner("{$home}/shared/storage/files/ab/cdef"))['name'], 'written by the site user');
+    assert_true(!is_dir("{$home}/shared/storage/updates"), 'old update backups left behind');
+    assert_same($key, json_decode($req('/')[2], true)['key'], 'PHP reads the imported settings');
+
+    // A final catch-up needs --force; it replaces the tables and copies files again.
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $import(['config' => "{$in}/desk.php", 'dump' => "{$in}/dump.sql"]));
+    Itest::$root->exec('INSERT INTO desk_old.wm_messages VALUES (3, 0x03)');
+    exec("mysqldump --single-transaction desk_old 2>/dev/null | gzip > {$in}/dump.sql.gz");
+    $import(['config' => "{$in}/desk.php", 'dump' => "{$in}/dump.sql.gz", 'force' => true]);
+    $cfg = require $cfgFile;
+    $pdo = new PDO("mysql:host={$cfg['db']['host']};port={$cfg['db']['port']};dbname={$cfg['db']['name']}", $cfg['db']['user'], $cfg['db']['pass']);
+    assert_same(3, (int) $pdo->query('SELECT COUNT(*) FROM wm_messages')->fetchColumn());
+    assert_same('https://mail.acme.example', $cfg['base_url'], 'without --base-url the old address is kept');
+
+    Itest::$root->exec('DROP DATABASE desk_old');
+    exec("rm -rf {$in}");
+    posix_kill((int) file_get_contents("{$fpmDir}/fpm.pid"), SIGTERM);
 });

@@ -179,6 +179,10 @@ final class Releases
         }
         $rel = 'releases/' . basename($dir);
         $script = "set -e\ncd " . escapeshellarg($home) . "\numask 027\n";
+        foreach (AppPresets::privateDirs($site) as $private) {
+            // The preset's private folder (e.g. Desk's settings and key): the site's own, outside every release.
+            $script .= 'mkdir -p ' . escapeshellarg($private) . ' && chmod 750 ' . escapeshellarg($private) . "\n";
+        }
         if (($site['shared_storage'] ?? 'local') === 'network') {
             $script .= $this->networkScript($site, array_values(array_filter($paths, static fn ($p) => $p !== '.env')), $rel);
         }
@@ -307,6 +311,7 @@ final class Releases
             'LANG=C.UTF-8',
             "MH_RELEASE={$releaseId}",
             "MH_RELEASE_PATH={$dir}",
+            ...array_map(static fn ($k, $v) => "{$k}={$v}", array_keys(AppPresets::phpEnv($site, $home)), AppPresets::phpEnv($site, $home)),
             '/bin/bash', '-eo', 'pipefail', '-c', $script,
         ], false);
         $tail = mb_substr($out, -8000);

@@ -15,7 +15,11 @@
  * @var string $basicAuthFile
  * @var string $wafRules
  * @var string $probeLog
+ * @var array{deny_dirs: list<string>, deny_files: list<string>, nocache_static: list<string>, nocache_php: list<string>} $preset
  */
+$preset ??= ['deny_dirs' => [], 'deny_files' => [], 'nocache_static' => [], 'nocache_php' => []];
+$lit = static fn (string $name): string => preg_match('/^[A-Za-z0-9._-]+$/', $name) ? $name : throw new \InvalidArgumentException('bad preset path');
+$q = static fn (string $name): string => str_replace('.', '\\.', $lit($name)); // for regex locations
 $http2Directive ??= true;
 $ipv6 ??= true;
 $basicAuthFile ??= '';
@@ -102,6 +106,39 @@ server {
 
     # Never serve dotfiles (.env, .git, .htaccess) except ACME/well-known.
     location ~ /\.(?!well-known/) { deny all; }
+<?php if ($preset['deny_dirs'] !== [] || $preset['deny_files'] !== []): ?>
+
+    # The application's private files (it serves its repository's top folder).
+<?php if ($preset['deny_dirs'] !== []): ?>
+    location ~ ^/(?:<?= implode('|', array_map($q, $preset['deny_dirs'])) ?>)(?:/|$) { deny all; }
+<?php endif; ?>
+<?php if ($preset['deny_files'] !== []): ?>
+    location ~ ^/(?:<?= implode('|', array_map($q, $preset['deny_files'])) ?>)$ { deny all; }
+<?php endif; ?>
+<?php endif; ?>
+<?php foreach ($preset['nocache_static'] as $f): ?>
+
+    # Checked for updates on every visit (installed apps follow each deploy).
+    location = /<?= $lit($f) ?> {
+        include /etc/nginx/managehost/snippets/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files $uri =404;
+    }
+<?php endforeach; ?>
+<?php foreach ($preset['nocache_php'] as $f): ?>
+
+    location = /<?= $lit($f) ?> {
+        include /etc/nginx/managehost/snippets/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files $uri =404;
+        fastcgi_pass unix:<?= $socket ?>;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        fastcgi_param DOCUMENT_ROOT $realpath_root;
+        fastcgi_param HTTPS on;
+        fastcgi_read_timeout 300;
+    }
+<?php endforeach; ?>
 
     location / {
         try_files $uri $uri/ /index.php?$query_string;
