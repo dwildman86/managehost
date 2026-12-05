@@ -117,6 +117,15 @@ final class DnsController extends Controller
             : $this->redirect("/dns/{$zone['id']}#security", 'Security rules applied at Cloudflare.');
     }
 
+    public function endAttackMode(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        $user = Auth::user();
+        $line = (new \ManageHost\Security\AttackMode($this->db(), Client::fromConfig()))->end($zone, (string) ($user['email'] ?? 'an administrator'));
+        Auth::audit('zone.attack_mode_end', $zone['name']);
+        return $this->redirect("/dns/{$zone['id']}#security", $line . '.');
+    }
+
     /**
      * Apply ManageHost's zone-wide settings and security rules to a zone an
      * admin chose to leave as it was when it was first linked.

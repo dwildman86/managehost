@@ -216,6 +216,23 @@ final class Alerts
         foreach ($this->db->all("SELECT id, domain, redis_failover_at FROM sites WHERE redis_failover_at >= ?", [$since]) as $r) {
             $add("redis.failover:{$r['id']}:" . strtotime((string) $r['redis_failover_at'] . ' UTC'), 'redis', 'warning', "Redis for {$r['domain']} failed over", "A replica was promoted at {$r['redis_failover_at']} UTC.", "/sites/{$r['id']}/app");
         }
+        foreach ($this->db->all(
+            "SELECT e.id, e.zone_id, e.action, e.message, z.name FROM attack_mode_events e JOIN zones z ON z.id = e.zone_id
+              WHERE e.created_at >= ? ORDER BY e.id",
+            [$since],
+        ) as $e) {
+            [$severity, $subject] = match ($e['action']) {
+                'on' => ['critical', "Under Attack mode switched ON for {$e['name']}"],
+                'off' => ['warning', "Under Attack mode switched off for {$e['name']}"],
+                'detected' => ['critical', "{$e['name']} looks under attack"],
+                default => ['critical', "Could not switch on Under Attack mode for {$e['name']}"],
+            };
+            $detail = (string) $e['message'];
+            if ($e['action'] === 'on') {
+                $detail .= ' Every visitor now passes Cloudflare\'s browser check first. Webhook senders (payments, email) are challenged too and retry later.';
+            }
+            $add("attack.{$e['action']}:{$e['id']}", 'attack', $severity, $subject, $detail, "/dns/{$e['zone_id']}#security");
+        }
         foreach ($this->db->all("SELECT id, name, provider_message FROM servers WHERE provider = 'katapult' AND provider_state = 'failed' AND provider_created_at >= ?", [gmdate('Y-m-d H:i:s', $now - 86400)]) as $c) {
             $add("cloud.failed:{$c['id']}", 'cloud', 'warning', "Cloud server {$c['name']} failed to set up", (string) $c['provider_message'], '/servers');
         }

@@ -110,6 +110,7 @@ final class SecurityManager
         'block_cms_probes' => true,  // WordPress/Joomla paths: off for zones that run them
         'block_asns' => [],          // networks (AS numbers) to block
         'challenge_asns' => [132203], // networks to challenge (website profile): Tencent Cloud, a steady source of disguised bots
+        'auto_under_attack' => true, // switch to "I'm Under Attack" automatically when the zone's sites look attacked (AttackMode)
     ];
 
     /** What the API profile changes from the website defaults. */
@@ -124,6 +125,7 @@ final class SecurityManager
         'bot_fight_mode' => false,
         'ai_labyrinth' => false,     // API responses aren't HTML pages
         'challenge_asns' => [],
+        'auto_under_attack' => false, // a challenge page would break API clients
     ];
 
     public function __construct(private readonly Database $db, private readonly Client $cf)
@@ -237,6 +239,7 @@ final class SecurityManager
                 'block_cms_probes' => $bool('block_cms_probes'),
                 'block_asns' => $asns('block_asns'),
                 'challenge_asns' => [],
+                'auto_under_attack' => false,
             ];
         }
 
@@ -264,6 +267,7 @@ final class SecurityManager
             'block_cms_probes' => $bool('block_cms_probes'),
             'block_asns' => $asns('block_asns'),
             'challenge_asns' => $asns('challenge_asns'),
+            'auto_under_attack' => $bool('auto_under_attack'),
         ];
     }
 
@@ -456,7 +460,10 @@ final class SecurityManager
             }
             $this->cf->putPhaseRules($zoneId, 'http_ratelimit', self::merge($existing, self::rateLimitRules($s)));
         });
-        $attempt('Security level', fn () => $this->cf->setZoneSetting($zoneId, 'security_level', $s['security_level']));
+        // While AttackMode holds the zone in "I'm Under Attack", saving settings keeps it there;
+        // the saved level comes back when the attack is over.
+        $level = !empty($zone['attack_mode_since']) ? 'under_attack' : $s['security_level'];
+        $attempt('Security level', fn () => $this->cf->setZoneSetting($zoneId, 'security_level', $level));
         $attempt('Browser Integrity Check', fn () => $this->cf->setZoneSetting($zoneId, 'browser_check', $s['browser_check'] ? 'on' : 'off'));
         $attempt('Bot Fight Mode', fn () => $this->cf->setBotFightMode($zoneId, (bool) $s['bot_fight_mode']));
         $attempt('AI crawlers', function () use ($zoneId, $s, &$warnings): void {

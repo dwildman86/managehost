@@ -27,6 +27,8 @@ declare(strict_types=1);
  *   mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rule id|range|family> [--path=] [--fields=] [--note=]
  *           | unexclude <site> <exclusion id>
  *                                      A site's web application firewall: mode and rule exclusions
+ *   mh attack status | check | end <zone or site domain>
+ *                                      Automatic "I'm Under Attack" mode: zones in it, what each zone looks like now, end it
  *   mh site-run <site> [--dir=] [--timeout=] -- <php|composer|artisan …>
  *                                      Run a command as a site's user, on its server, and show the output
  *   mh version | mh config-get <key>   Version / read one config value
@@ -853,6 +855,45 @@ try {
             } catch (\ManageHost\Core\ValidationException $e) {
                 fail(implode(' ', $e->errors));
             }
+            break;
+        case 'attack':
+            // mh attack status | check | end <zone or site domain>
+            requireConfig();
+            requireControl();
+            $db = Database::connection();
+            $sub = $args[0] ?? 'status';
+            if ($sub === 'status') {
+                $on = $db->all('SELECT name, attack_mode_since, attack_mode_hold_minutes, attack_mode_reason FROM zones WHERE attack_mode_since IS NOT NULL ORDER BY name');
+                if ($on === []) {
+                    out('No zone is in Under Attack mode.');
+                }
+                foreach ($on as $z) {
+                    out("{$z['name']}: on since {$z['attack_mode_since']} UTC (hold {$z['attack_mode_hold_minutes']} min): {$z['attack_mode_reason']}");
+                }
+                foreach ($db->all('SELECT e.created_at, e.action, e.message, z.name FROM attack_mode_events e JOIN zones z ON z.id = e.zone_id ORDER BY e.id DESC LIMIT 10') as $e) {
+                    out("  {$e['created_at']}  {$e['name']}  {$e['action']}: {$e['message']}");
+                }
+                break;
+            }
+            if ($sub === 'check') {
+                $mode = new \ManageHost\Security\AttackMode($db);
+                foreach ($db->all("SELECT z.* FROM zones z WHERE z.status = 'active' AND EXISTS (SELECT 1 FROM sites s WHERE s.zone_id = z.id AND s.status IN ('active','suspended')) ORDER BY z.name") as $z) {
+                    $ids = array_map('intval', array_column($db->all("SELECT id FROM sites WHERE zone_id = ? AND status IN ('active','suspended')", [$z['id']]), 'id'));
+                    $sig = $mode->signals($ids, time());
+                    $verdict = \ManageHost\Security\AttackMode::judge($sig) ?? 'calm';
+                    out(sprintf('%-32s %7.1f req/min (normal %.1f)  5xx %3d%%  p95 %5d ms  attackers %3d  -> %s', $z['name'], $sig['recent_rpm'], $sig['baseline_rpm'], (int) round($sig['s5xx_share'] * 100), $sig['p95_ms'], $sig['attackers'], $verdict));
+                }
+                break;
+            }
+            if ($sub !== 'end' || !isset($args[1])) {
+                fail('usage: mh attack status | check | end <zone or site domain>');
+            }
+            $name = strtolower($args[1]);
+            $zone = $db->first('SELECT * FROM zones WHERE name = ?', [$name])
+                ?? $db->first('SELECT z.* FROM zones z JOIN sites s ON s.zone_id = z.id WHERE s.domain = ?', [$name]);
+            $zone ?? fail("no zone or site {$name}");
+            out((new \ManageHost\Security\AttackMode($db, Client::fromConfig()))->end($zone, 'mh attack end'));
+            Auth::audit('zone.attack_mode_end', "{$zone['name']} (mh)");
             break;
         case 'site-run':
             // mh site-run <site id|domain> [--dir=] [--timeout=] [--server=] -- <php|composer|artisan …>
