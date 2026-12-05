@@ -58,6 +58,17 @@ return [
     ],
     // Behavioural probe monitor (bin/mh-probe on every server). Sites start in
     // observe mode; "enforce" throttles on the server and bans at the edge.
+    // Automatic "I'm Under Attack" mode (docs/CLOUDFLARE.md). A zone opts out on its DNS page.
+    'attack_mode' => [
+        'enabled' => true,
+        'min_rpm' => 600,          // origin requests a minute before a surge counts
+        'surge_factor' => 10,      // ...and this many times the zone's normal rate
+        'attackers' => 30,         // addresses tripping the WAF / probe monitor in 10 minutes
+        'hold_minutes' => 30,      // doubled for each switch-on in the last six hours, up to max_hold_minutes
+        'max_hold_minutes' => 360,
+        'calm_minutes' => 20,
+        'snooze_minutes' => 60,    // after an administrator ends it
+    ],
     'probe' => [
         'enabled' => true,
         'throttle_minutes' => 15,   // nginx limit of 30 requests a minute for the address on that site

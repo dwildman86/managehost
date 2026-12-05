@@ -517,6 +517,13 @@ final class Worker
                         fwrite(STDOUT, "probe monitor: banned {$ip} at Cloudflare\n");
                     }
                 }
+                try {
+                    foreach ((new \ManageHost\Security\AttackMode($this->db, $this->cf()))->run() as $line) {
+                        fwrite(STDOUT, "attack mode: {$line}\n");
+                    }
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "attack mode: {$e->getMessage()}\n");
+                }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
             \ManageHost\Services\ImportService::prune($this->db);

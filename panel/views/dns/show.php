@@ -52,6 +52,13 @@ $short = static function (string $name) use ($zone): string {
     <?= $zone['security_message'] ? '<span class="badge badge-warning">applied with warnings</span>' : ($zone['security_synced_at'] ? '<span class="badge badge-success">applied ' . e(time_ago($zone['security_synced_at'])) . '</span>' : '<span class="badge badge-neutral">not applied</span>') ?>
   </header>
   <?php if ($zone['security_message']): ?><div class="alert alert-warning small"><?= e($zone['security_message']) ?></div><?php endif; ?>
+  <?php if (!empty($zone['attack_mode_since'])): ?>
+    <div class="alert alert-error small">
+      <strong>I'm Under Attack mode is on</strong> (automatically, <?= e(time_ago($zone['attack_mode_since'])) ?>): <?= e((string) $zone['attack_mode_reason']) ?>.
+      Every visitor passes Cloudflare's browser check first. It switches back to the level below after at least <?= (int) $zone['attack_mode_hold_minutes'] ?> minutes, once the sites have been calm for a while.
+      <?php if (\ManageHost\Core\Auth::isAdmin()): ?><form method="post" action="/dns/<?= (int) $zone['id'] ?>/attack-mode/end" class="inline" data-confirm="End Under Attack mode now? It won't switch on again automatically for an hour."><?= csrf_field() ?><button class="btn btn-sm">End now</button></form><?php endif; ?>
+    </div>
+  <?php endif; ?>
   <form method="post" action="/dns/<?= (int) $zone['id'] ?>/security" class="security-grid" data-security-form>
     <?= csrf_field() ?>
     <div class="span-all profile-switch">
@@ -75,6 +82,7 @@ $short = static function (string $name) use ($zone): string {
     <label class="check"><input type="checkbox" name="block_scanners" value="1" <?= ($security['block_scanners'] ?? true) ? 'checked' : '' ?>><span><strong>Block scanners</strong><small class="muted block">Internet scanners and attack tools that name themselves: Palo Alto Xpanse, Censys, Nuclei, sqlmap, Nikto, WPScan, zgrab, masscan and others. Untick if your own security team scans this site with one of them.</small></span></label>
     <label class="check"><input type="checkbox" name="block_fake_bots" value="1" <?= ($security['block_fake_bots'] ?? true) ? 'checked' : '' ?>><span><strong>Block fake search-engine bots</strong><small class="muted block">Requests claiming to be Googlebot, Bingbot and the like that Cloudflare can't verify: a common disguise for scrapers and scanners.</small></span></label>
     <label class="check" data-profile="website"><input type="checkbox" name="browser_check" value="1" <?= $security['browser_check'] ? 'checked' : '' ?>><span><strong>Browser Integrity Check</strong><small class="muted block">Block requests with spoofed or abusive headers.</small></span></label>
+    <label class="check" data-profile="website"><input type="checkbox" name="auto_under_attack" value="1" <?= ($security['auto_under_attack'] ?? true) ? 'checked' : '' ?>><span><strong>Switch to "I'm Under Attack" automatically</strong><small class="muted block">When the sites in this zone see a traffic surge, struggle under raised traffic, or many addresses attack at once, every visitor gets Cloudflare's browser check until it's over. Administrators are emailed when it switches on and off.</small></span></label>
     <label class="check" data-profile="website"><input type="checkbox" name="challenge_empty_ua" value="1" <?= $security['challenge_empty_ua'] ? 'checked' : '' ?>><span><strong>Challenge empty user agents</strong><small class="muted block">Verified bots are exempt.</small></span></label>
     <p class="field small muted" data-profile="api"><strong class="block" style="color: var(--text)">Security level: essentially off</strong>Every other level challenges visitors with a poor IP reputation, and API clients can't pass a challenge. Abuse is stopped by the blocklist, probe rules and rate limit instead.</p>
     <label class="field" data-profile="website"><span>Security level</span>

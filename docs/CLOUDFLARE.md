@@ -100,7 +100,27 @@ Each is written as `(lower(url_decode(http.request.uri)) contains "…")`. These
 - **Customer rules are preserved.** Only rules whose `ref` starts with `managehost_` are replaced. Ours go first, so the blocklist is checked before anything else.
 - **Plan limits.** Free zones allow 5 custom rules and 1 rate-limiting rule with a 10-second period. Each part is applied independently, so if Cloudflare rejects one part (for example, the zone already uses its rate-limit rule), the rest still applies. The warning is shown on the zone page and the Firewall page. Pro and higher can use longer windows via `cloudflare.ratelimit_period` / `ratelimit_timeout`.
 - **The blocklist** is one account-level IP list (`managehost_blocklist`) shared by every zone. A ban therefore protects every site at once. Add entries on the *Firewall* page, with `mh firewall ban <ip>`, or automatically from fail2ban.
-- **Under attack?** Set the zone's security level to *I'm Under Attack!* on its DNS page.
+- **Under attack?** Set the zone's security level to *I'm Under Attack!* on its DNS page, or let ManageHost do it (below).
+
+### Automatic "I'm Under Attack" mode
+
+Once a minute the control server looks at every zone's sites over the last five complete minutes, and switches the zone's security level to *I'm Under Attack!* when any of these hold:
+
+| Signal | Test (defaults) |
+| --- | --- |
+| Traffic surge | Origin requests at least 600 a minute **and** 10 times the zone's normal rate (its average over the previous day, leaving out the last half hour) |
+| Strain | At least 300 a minute and 3 times normal, **while** 20% or more of answers are 5xx or the slowest 5% take 5 seconds or more |
+| Distributed attack | 30 or more different addresses tripped the WAF or the probe monitor in 10 minutes |
+
+Every visitor then passes Cloudflare's browser check before reaching the site, which stops most automated traffic. **Administrators are emailed** (the platform alerts, [ALERTS.md](ALERTS.md)) when it switches on, with the reason, and again when it switches off.
+
+- **Switching back.** The zone returns to its saved level once it has been held at least 30 minutes **and** the sites have been calm for 20. The hold doubles for every switch-on in the last six hours (30, 60, 120 … up to 360 minutes), so an attack that resumes as soon as the challenge lifts doesn't flap the zone.
+- **Saving the zone's settings** during an attack keeps it under attack; the saved level comes back when it ends.
+- **Ending it by hand:** *End now* on the zone's DNS page, or `mh attack end <zone or site>`. It isn't switched on again automatically for an hour.
+- **Never switched:** API-profile zones (a challenge would break their clients), zones with *Switch to "I'm Under Attack" automatically* unticked, and zones already set to it by hand. An attack on them is still emailed, at most hourly.
+- **Webhooks.** Payment and email providers posting to a site are challenged too while it lasts. Stripe, GoCardless and GhostParse retry failed deliveries, so they arrive once the mode ends.
+- `mh attack status` lists zones in the mode and recent switches; `mh attack check` shows each zone's numbers now and the verdict. Thresholds are in the `attack_mode` block of the configuration; `'enabled' => false` turns it off everywhere.
+- What it sees is traffic that reached the origin. A flood Cloudflare already stops never counts, which is the point: the mode is for attacks that get through.
 
 ### AI crawlers and automated scanners
 
