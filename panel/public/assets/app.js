@@ -148,20 +148,93 @@
         : (err && err.message) || 'Something went wrong.';
       if (target) { target.textContent = msg; target.hidden = false; }
     };
-    $$('[data-passkey-login]').forEach((btn) => btn.addEventListener('click', async () => {
-      btn.disabled = true;
+    // Biometrics: a passkey on this device signs in with Face ID, Touch ID, a fingerprint or Windows Hello.
+    const store = {
+      get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+      set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } },
+      del: (k) => { try { localStorage.removeItem(k); } catch (e) { /* storage blocked */ } },
+    };
+    const bioName = (() => {
+      const ua = navigator.userAgent;
+      if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'Face ID or Touch ID';
+      if (/Macintosh/.test(ua)) return 'Touch ID';
+      if (/Android/.test(ua)) return 'your fingerprint or face';
+      if (/Windows/.test(ua)) return 'Windows Hello';
+      return 'a passkey';
+    })();
+    const platformAuth = supportsPasskeys && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable
+      ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false) : Promise.resolve(false);
+    const hasDevicePasskey = () => store.get('mh-passkey') === '1';
+    platformAuth.then((ok) => {
+      if (!ok) return;
+      $$('[data-biometric-label]').forEach((el) => {
+        el.textContent = el.closest('[data-biometric-unlock]') ? `Unlock with ${bioName}` : el.closest('[data-biometric-nudge]') ? bioName : `Sign in with ${bioName}`;
+      });
+      const nudge = $('[data-biometric-nudge]');
+      if (nudge && !hasDevicePasskey() && store.get('mh-passkey-nudge') !== 'dismissed') nudge.hidden = false;
+    });
+    $$('[data-dismiss-nudge]').forEach((b) => b.addEventListener('click', () => {
+      store.set('mh-passkey-nudge', 'dismissed');
+      b.closest('[data-biometric-nudge]').hidden = true;
+    }));
+    // On the sign-in page of a device that has signed in with a passkey before, lead with the biometric unlock.
+    const unlock = $('[data-biometric-unlock]');
+    const pwLogin = $('[data-password-login]');
+    if (unlock && pwLogin && supportsPasskeys && hasDevicePasskey()) { unlock.hidden = false; pwLogin.hidden = true; }
+    $$('[data-show-password]').forEach((b) => b.addEventListener('click', () => {
+      if (unlock) unlock.hidden = true;
+      if (pwLogin) { pwLogin.hidden = false; const email = pwLogin.querySelector('input[name="email"]'); if (email) email.focus(); }
+    }));
+
+    let conditional = null; // the pending autofill request, if any
+    const passkeyLogin = async (mediation) => {
+      const opts = await postJson('/webauthn/login/options');
+      opts.challenge = toBuf(opts.challenge);
+      opts.allowCredentials = (opts.allowCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) }));
+      const req = { publicKey: opts };
+      if (mediation) { conditional = new AbortController(); req.mediation = 'conditional'; req.signal = conditional.signal; }
+      const cred = await navigator.credentials.get(req);
+      const r = cred.response;
       try {
-        const opts = await postJson('/webauthn/login/options');
-        opts.challenge = toBuf(opts.challenge);
-        opts.allowCredentials = (opts.allowCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) }));
-        const cred = await navigator.credentials.get({ publicKey: opts });
-        const r = cred.response;
         const result = await postJson('/webauthn/login', { credential: { id: cred.id, rawId: toB64u(cred.rawId), type: cred.type, response: {
           clientDataJSON: toB64u(r.clientDataJSON), authenticatorData: toB64u(r.authenticatorData), signature: toB64u(r.signature),
           userHandle: r.userHandle ? toB64u(r.userHandle) : null } } });
+        store.set('mh-passkey', '1');
         location.href = result.redirect || '/';
-      } catch (err) { showError(btn, err); btn.disabled = false; }
+      } catch (err) {
+        if (/not registered/i.test(err.message)) store.del('mh-passkey');
+        throw err;
+      }
+    };
+    $$('[data-passkey-login]').forEach((btn) => btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      if (conditional) { conditional.abort(); conditional = null; }
+      try { await passkeyLogin(false); } catch (err) { showError(btn, err); btn.disabled = false; }
     }));
+    // Passkey autofill: offered in the email field's suggestions on the sign-in page.
+    const emailField = $('input[autocomplete~="webauthn"]');
+    if (emailField && supportsPasskeys && PublicKeyCredential.isConditionalMediationAvailable) {
+      PublicKeyCredential.isConditionalMediationAvailable().then((ok) => {
+        if (ok) passkeyLogin(true).catch(() => { /* dismissed, aborted or not available */ });
+      }).catch(() => {});
+    }
+
+    // Installable app: register the service worker (static files and the offline page only).
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      navigator.serviceWorker.register('/sw.js').catch(() => { /* not fatal */ });
+    }
+    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    const installBtn = $('[data-install-app]');
+    if (standalone) {
+      $$('[data-install-installed]').forEach((el) => { el.hidden = false; });
+      $$('[data-install-steps]').forEach((el) => { el.hidden = true; });
+    }
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      if (!installBtn) return;
+      installBtn.hidden = false;
+      installBtn.onclick = async () => { installBtn.hidden = true; e.prompt(); await e.userChoice.catch(() => null); };
+    });
     $$('[data-passkey-register]').forEach((btn) => btn.addEventListener('click', async () => {
       btn.disabled = true;
       try {
@@ -173,6 +246,7 @@
         const nameInput = $('#passkey-name');
         const result = await postJson('/account/passkeys', { name: nameInput ? nameInput.value : '', credential: { id: cred.id, rawId: toB64u(cred.rawId), type: cred.type, response: {
           clientDataJSON: toB64u(cred.response.clientDataJSON), attestationObject: toB64u(cred.response.attestationObject) } } });
+        store.set('mh-passkey', '1');
         location.href = result.redirect || '/account';
       } catch (err) { showError(btn, err); btn.disabled = false; }
     }));

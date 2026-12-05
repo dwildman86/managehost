@@ -79,3 +79,15 @@
   <p class="hint mt" data-passkey-unsupported hidden>This browser doesn't support passkeys. Use a current version of Safari, Chrome, Edge or Firefox.</p>
 </section>
 
+<section class="card" id="app">
+  <header class="card-head"><h3><?= icon('zap') ?> Install the app</h3></header>
+  <p class="muted">Add <?= e(config('app.name', 'ManageHost')) ?> to your home screen or dock. It opens in its own window and signs you in with Face ID, Touch ID, your fingerprint or Windows Hello once you've added a passkey on that device. Nothing about your sites is stored on the device.</p>
+  <button type="button" class="btn btn-primary" data-install-app hidden><?= icon('plus') ?> Install</button>
+  <p class="small muted" data-install-installed hidden>You're using the installed app.</p>
+  <ul class="small muted install-steps" data-install-steps>
+    <li><strong>iPhone and iPad:</strong> open this page in Safari, tap Share, then <em>Add to Home Screen</em>.</li>
+    <li><strong>Android:</strong> in Chrome, open the ⋮ menu and tap <em>Install app</em>.</li>
+    <li><strong>Mac:</strong> in Safari, choose File → <em>Add to Dock</em>; in Chrome or Edge, use the install icon in the address bar.</li>
+    <li><strong>Windows:</strong> in Edge or Chrome, use the install icon in the address bar.</li>
+  </ul>
+</section>

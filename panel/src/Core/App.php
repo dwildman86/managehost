@@ -13,6 +13,10 @@ final class App
         $guest = ['auth' => false];
         $admin = ['admin' => true];
 
+        $static = ['auth' => false, 'csrf' => false, 'session' => false];
+        $r->get('/manifest.webmanifest', [Controllers\PwaController::class, 'manifest'], $static);
+        $r->get('/sw.js', [Controllers\PwaController::class, 'serviceWorker'], $static);
+        $r->get('/offline', [Controllers\PwaController::class, 'offline'], $static);
         $r->get('/login', [Controllers\AuthController::class, 'showLogin'], $guest);
         $r->post('/login', [Controllers\AuthController::class, 'login'], $guest);
         $r->get('/login/2fa', [Controllers\AuthController::class, 'showTwoFactor'], ['auth' => false]);

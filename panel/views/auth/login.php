@@ -1,4 +1,10 @@
 <?php /** @var array $errors @var array $old */ ?>
+<div class="biometric-unlock" data-biometric-unlock hidden>
+  <h2 class="auth-title">Welcome back</h2>
+  <button type="button" class="btn btn-primary btn-block btn-lg" data-passkey-login data-passkey-error="#passkey-error"><?= icon('key') ?> <span data-biometric-label>Unlock with a passkey</span></button>
+  <button type="button" class="btn btn-ghost btn-block" data-show-password>Use my password instead</button>
+</div>
+<div data-password-login>
 <h2 class="auth-title">Sign in to your panel</h2>
 <form method="post" action="/login" class="stack">
   <?= csrf_field() ?>
@@ -14,5 +20,6 @@
   <button class="btn btn-primary btn-block">Sign in</button>
 </form>
 <div class="divider" data-passkey-only hidden><span>or</span></div>
-<button type="button" class="btn btn-block" data-passkey-login data-passkey-only data-passkey-error="#passkey-error" hidden><?= icon('key') ?> Sign in with a passkey</button>
+<button type="button" class="btn btn-block" data-passkey-login data-passkey-only data-passkey-error="#passkey-error" hidden><?= icon('key') ?> <span data-biometric-label>Sign in with a passkey</span></button>
+</div>
 <p class="field-error" id="passkey-error" hidden></p>
