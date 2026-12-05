@@ -10,12 +10,23 @@ import pathlib
 import re
 
 SITE = "https://wildye.com"  # the live address: canonical links, sitemap and social cards use it
+# Legal entity details, shown in the footer of every page and in the legal documents. Fill in the [brackets].
+COMPANY = {
+    "name": "WILDYE LIMITED",
+    "number": "[company number]",
+    "address": "[registered office address]",
+    "vat": "[VAT number]",
+    "email": "hello@wildye.co.uk",
+}
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 index = (ROOT / "index.html").read_text()
 
 # The Desk illustration lives in one file and is copied into the homepage.
 mock = (ROOT / "tools/partials/desk-mock.html").read_text()
 index = re.sub(r"<!-- desk-mock -->.*?<!-- /desk-mock -->", lambda m: f"<!-- desk-mock -->\n{mock}<!-- /desk-mock -->", index, flags=re.S)
+company_line = (f'<span>© <span data-year>2026</span> {COMPANY["name"]}. Registered in England and Wales, company number {COMPANY["number"]}. '
+                f'Registered office: {COMPANY["address"]}. All prices exclude VAT.</span>')
+index = re.sub(r"<!-- company -->.*?<!-- /company -->", lambda m: f"<!-- company -->{company_line}<!-- /company -->", index, flags=re.S)
 (ROOT / "index.html").write_text(index)
 
 head_start = index[: index.index("<title>")]
@@ -310,52 +321,6 @@ page("contact.html",
 """,
      crumb="Contact", priority="0.6")
 
-page("privacy.html",
-     "Privacy · WILDYE",
-     "How WILDYE handles personal information on this website: no cookies, no tracking, and only what you choose to send us.",
-     """
-  <section class="page-head">
-    <div class="wrap">
-      <p class="label">Privacy</p>
-      <h1>Privacy notice</h1>
-      <p class="lede">The short version: this site doesn't track you, doesn't use cookies, and only collects what you choose to send us.</p>
-    </div>
-  </section>
-
-  <div class="wrap">
-    <div class="prose" style="padding: clamp(40px, 6vw, 72px) 0;">
-      <h2>Who we are</h2>
-      <p>This website is run by <strong>[Registered company name]</strong>, trading as WILDYE, registered in England and Wales under company number <strong>[number]</strong>, with its registered office at <strong>[address]</strong>. For anything to do with your personal information, email <a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a>.</p>
-
-      <h2>What we collect</h2>
-      <h3>When you contact us</h3>
-      <p>If you fill in our contact form or email us, we receive the details you give us: your name, email address and message, plus your company, application URL and the options you choose if you add them. We use these only to reply to you and, if you go ahead, to set up your service.</p>
-      <h3>When you visit the site</h3>
-      <p>Like any web server, ours records basic request logs: your IP address, the page requested, the time, and your browser's user-agent. We use these to keep the site running and secure, including blocking abusive traffic, and they're deleted automatically after eight weeks.</p>
-      <p>The site doesn't use cookies, analytics, advertising tags or any other tracking. Fonts and images are served from our own server.</p>
-
-      <h2>Our lawful basis</h2>
-      <p>We handle enquiries on the basis of our legitimate interest in answering them, or because you've asked us to take steps before entering into a contract. Server logs are kept on the basis of our legitimate interest in keeping the site secure.</p>
-
-      <h2>Who else is involved</h2>
-      <ul>
-        <li><strong>Cloudflare</strong>, which sits in front of this website to protect it and deliver it quickly, processes the requests your browser makes.</li>
-        <li><strong>Our email provider</strong> stores the messages you send us.</li>
-      </ul>
-      <p>We don't sell or share your information with anyone else, and we don't use it for marketing unless you've asked us to.</p>
-
-      <h2>How long we keep it</h2>
-      <p>If you don't become a customer, we delete your enquiry within 12 months. If you do, we keep the details we need to look after your account for as long as you're with us, and afterwards for as long as the law requires.</p>
-
-      <h2>Your rights</h2>
-      <p>Under UK data protection law you can ask for a copy of the information we hold about you, and ask us to correct or delete it, or to stop using it. Email us and we'll respond within one month.</p>
-      <p>If you're unhappy with how we've handled your information, you can complain to the Information Commissioner's Office at <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk</a>, though we'd appreciate the chance to put things right first.</p>
-
-      <p class="small">Last updated: November 2026.</p>
-    </div>
-  </div>
-""", crumb="Privacy", priority="0.3")
-
 page("404.html",
      "Page not found · WILDYE",
      "The page you were looking for isn't here.",
@@ -638,21 +603,21 @@ page("pricing.html",
         <article class="plan reveal" data-spotlight>
           <div class="tier"><h3>Essential</h3><span>Shared platform</span></div>
           <p class="for">For a single production application that needs looking after properly.</p>
-          <p class="price">from<strong>£195</strong>/ month</p>
+          <p class="price">from<strong>£195</strong>/ month + VAT</p>
           <ul><li>One production environment on our hardened shared platform</li><li>Git deploys, workers, scheduler and Redis</li><li>A web application firewall, tuned to your application</li><li>Nightly encrypted off-site backups</li><li>Weekly security patching</li><li>Business-hours support from an engineer</li></ul>
           <a class="btn btn-ghost" href="contact.html?type=product">Talk to us</a>
         </article>
         <article class="plan featured reveal reveal-d1" data-spotlight>
           <div class="tier"><h3>Production</h3><span>Most teams start here</span></div>
           <p class="for">For products with paying customers and a team that deploys often.</p>
-          <p class="price">from<strong>£595</strong>/ month</p>
+          <p class="price">from<strong>£595</strong>/ month + VAT</p>
           <ul><li>Your own dedicated server</li><li>A staging environment on its own hostname</li><li>Deploys with no downtime and one-click rollback</li><li>Logs and metrics in the panel for your whole team</li><li>4-hour response in business hours</li></ul>
           <a class="btn btn-solid btn-glow" href="contact.html?type=product">Get a quote</a>
         </article>
         <article class="plan reveal reveal-d2" data-spotlight>
           <div class="tier"><h3>Critical</h3><span>Several servers</span></div>
           <p class="for">For applications where an outage costs real money.</p>
-          <p class="price">from<strong>£1,650</strong>/ month</p>
+          <p class="price">from<strong>£1,650</strong>/ month + VAT</p>
           <ul><li>Several servers with autoscaling</li><li>Database and Redis replication with automatic failover</li><li>24/7 on-call with a 1-hour response</li><li>Disaster-recovery tests every quarter</li><li>A named engineer who knows your application</li></ul>
           <a class="btn btn-ghost" href="contact.html?type=product">Talk to us</a>
         </article>
@@ -703,10 +668,10 @@ page("pricing.html",
         <article class="card reveal reveal-d1" data-spotlight><h3>Extended retention</h3><p>Keep 12 weekly and 12 monthly backups, as well as the last 14 days.</p></article>
       </div>
       <div class="extras">
-        <div><strong>Moving in</strong>£500 to £2,500 one-off, depending on what we need to untangle first.</div>
-        <div><strong>Extra engineering</strong>£95 an hour, in blocks or as needed.</div>
+        <div><strong>Moving in</strong>£500 to £2,500 + VAT one-off, depending on what we need to untangle first.</div>
+        <div><strong>Extra engineering</strong>£95 an hour + VAT, in blocks or as needed.</div>
         <div><strong>Business email</strong>GhostParse Desk, quoted with your hosting or on its own.</div>
-        <div><strong>Terms</strong>12 months, with a discount if you pay annually. Bacs Direct Debit or card.</div>
+        <div><strong>Terms</strong>12 months, with a discount if you pay annually. Bacs Direct Debit or card. See our <a href="terms.html">Terms of Service</a>.</div>
       </div>
     </div>
   </section>
@@ -945,7 +910,7 @@ page("moving.html",
       <div class="section-head center"><p class="label">Questions</p><h2 id="mfaq-title" class="reveal">Moving <span class="hl">questions</span>.</h2></div>
       <div class="faq">
         <details><summary>How much downtime should we expect?</summary><div><p>Usually minutes, while the final copy of your data is taken. For applications that can't stop at all, we plan a read-only window or replication instead.</p></div></details>
-        <details><summary>What does it cost?</summary><div><p>A one-off £500 to £2,500, depending on what needs untangling first. It's fixed in your quote before we start.</p></div></details>
+        <details><summary>What does it cost?</summary><div><p>A one-off £500 to £2,500 plus VAT, depending on what needs untangling first. It's fixed in your quote before we start.</p></div></details>
         <details><summary>Do we need to change our code?</summary><div><p>Rarely. The things that usually need a tweak, such as a hard-coded file path or a cron entry, are found during testing and we'll tell you exactly what and why.</p></div></details>
         <details><summary>Do we have to use your email?</summary><div><p>No. Plenty of customers keep Microsoft 365 or Google Workspace. We carry your email records across exactly, so nothing changes for your team.</p></div></details>
         <details><summary>Can we move our email at the same time?</summary><div><p>Yes, if you'd like to. We set up GhostParse Desk as part of your onboarding and copy email from Gmail, Microsoft 365 and other providers with folders and read marks, then check again for new mail after the switch. Tick the email option on the contact form, or mention it on the call.</p></div></details>
@@ -955,6 +920,9 @@ page("moving.html",
   </section>
 """ + cta('Ready to <span class="hl">move</span>?', "Tell us where your application lives today, and whether you'd like us to look after your email too. We'll come back with a plan and a fixed price for the move.", "Plan my move"),
      current="moving.html", crumb="Moving to WILDYE", service="Hosting migration", priority="0.8")
+
+# ---------------------------------------------------------------- legal and policies
+exec((ROOT / "tools/legal.py").read_text())
 
 # ---------------------------------------------------------------- sitemap, robots, manifest
 (ROOT / "sitemap.xml").write_text(

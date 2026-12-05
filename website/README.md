@@ -76,6 +76,10 @@ To preview locally: `php -S 127.0.0.1:8090 -t website`
 - After launch: submit `sitemap.xml` in Google Search Console and Bing Webmaster Tools.
 - Cloudflare's **Block AI crawlers** and **AI Labyrinth** (on by default for site zones) also keep this site out of AI search answers (ChatGPT search, Perplexity). For the marketing zone you may want them off: DNS → the zone → Security.
 
+## Legal documents
+
+`tools/legal.py` (run by `build-pages.py`) writes `legal.html`, `terms.html`, `acceptable-use.html`, `dpa.html`, `sla.html`, `privacy.html` and `cookies.html`. Company details (number, registered office, VAT number) are in `COMPANY` at the top of `build-pages.py` and are written into every page's footer and the documents. Have a solicitor review the documents before relying on them, and keep the sub-processor list in `dpa.html` and the cookie list in `cookies.html` in step with the platform.
+
 ## Editing
 
 - Edit the homepage (`index.html`) directly. Inner pages are generated: change their content in `tools/build-pages.py` and run `python3 website/tools/build-pages.py`. A header or footer change in `index.html` is copied to every page when you run it.

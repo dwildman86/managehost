@@ -20,6 +20,7 @@
     <?= $content ?>
   </div>
   <p class="auth-foot">Protected by Cloudflare · Origin TLS</p>
+  <?php require __DIR__ . '/../partials/legal-links.php'; ?>
 </main>
 </body>
 </html>

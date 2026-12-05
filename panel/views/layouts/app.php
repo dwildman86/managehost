@@ -80,6 +80,7 @@ $isActive = static fn (string $href): bool => $href === '/' ? $currentPath === '
         <div class="alert alert-error"><?= e($errors['site']) ?></div>
       <?php endif; ?>
       <?= $content ?>
+      <?php require __DIR__ . '/../partials/legal-links.php'; ?>
     </main>
   </div>
 </div>
