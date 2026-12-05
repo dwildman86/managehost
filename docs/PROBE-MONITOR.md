@@ -30,6 +30,12 @@ nginx (every site) ─▶ /var/log/managehost-probe/requests.jsonl   one JSON li
 
 At **4.5** an alert is raised with the tier *throttle*; at **7** the tier is *ban*. An address gets at most one alert per site every two minutes.
 
+### Slow probing
+
+Some scanners send one exploit attempt every hour or so, for days: far too slow for the 5-minute window, fail2ban's two minutes or the WAF autoban's ten. The monitor also counts, **per address across every site on the server**, requests refused with 400, 401, 403, 404 or 405 over the last **24 hours**. An address with **10 or more**, spread over **at least 4 different hours**, and **no real page** (a 2xx or 3xx that isn't an asset) in that time gets a *ban* alert with the reason `slow_repeat_probing(errors=…,hours=…,sites=…)`, at most once every six hours.
+
+**Slow probing is banned at Cloudflare's edge for a week, on every site, even from sites that are only observing.** The pattern is unambiguous (a visitor who also loads real pages never matches), and an hour's ban wouldn't outlast it. Turn it off with `probe.slow_ban => false`; change the length with `probe.slow_ban_minutes` (default 10080). The thresholds are `mh-probe`'s `--slow-window`, `--slow-errors` and `--slow-hours`.
+
 What it ignores:
 
 - **Page assets that loaded fine** (CSS, JS, images, fonts). Most are never logged (nginx serves them with logging off), and the rest are skipped, so an ordinary page view never looks like enumeration.
@@ -40,7 +46,7 @@ What it ignores:
 
 | Mode | What happens |
 | --- | --- |
-| **Observe** (the default for every site) | Alerts are recorded and shown, nothing is blocked. |
+| **Observe** (the default for every site) | Alerts are recorded and shown, nothing is blocked, except slow probing (above), which is banned for a week. |
 | **Enforce** | Every alert throttles that address on that site to 30 requests a minute (burst 10, then HTTP 429) for 15 minutes, on the server that saw it. *Ban*-tier alerts also ban the address at Cloudflare's edge for an hour, on every site (source `probe` on the admin Firewall page). |
 | **Off** | The site isn't watched. |
 
@@ -53,6 +59,8 @@ What it ignores:
     'enabled' => true,          // false: no monitor on this server, and no request log
     'throttle_minutes' => 15,
     'ban_minutes' => 60,
+    'slow_ban' => true,         // ban slow repeated probing, even from observing sites
+    'slow_ban_minutes' => 10080, // a week
     'retention_days' => 30,     // alerts in the panel
 ],
 ```

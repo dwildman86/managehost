@@ -7,7 +7,10 @@ AI-driven, probing: endpoint enumeration, iterative mutation of the same
 endpoint's parameters, error-heavy sweeps that turn into hits, rotating user
 agents, machine-regular pacing and WAF matches. It scores each
 (site, client address) over a sliding window and writes an alert line when
-the score crosses the thresholds. It never blocks anything itself: the
+the score crosses the thresholds. Separately, it spots slow probing: an address
+that, across this server's sites, gets error after error over many hours and
+never a real page (one exploit attempt an hour is invisible to any short
+window); those alerts carry "slow_repeat_probing" and the ban tier. It never blocks anything itself: the
 ManageHost agent reads the alerts, records them for the panel and, only for
 sites set to "enforce", throttles (on this server) or bans (at Cloudflare's
 edge, on every site).
@@ -240,6 +243,69 @@ class SiteProbeScorer:
         }
 
 
+PROBE_STATUSES = (400, 401, 403, 404, 405)
+
+
+class SlowProbeTracker:
+    """Addresses probing slowly: many refused requests spread over hours, never a real page.
+
+    Scored per address across every site on this server, because a ban covers every site.
+    """
+
+    def __init__(self, allow_nets: list, window_sec: int = 86400, min_errors: int = 10, min_hours: int = 4,
+                 realert_sec: int = 6 * 3600):
+        self.allow_nets = allow_nets
+        self.window_sec = window_sec
+        self.min_errors = min_errors
+        self.min_hours = min_hours
+        self.realert_sec = realert_sec
+        self.errors = {}    # ip -> deque of (ts, site, skel_path)
+        self.last_ok = {}   # ip -> time of its last successful, non-asset response
+        self.alerted = {}   # ip -> time of its last slow alert
+
+    def ingest(self, ev: RequestEvent):
+        if 200 <= ev.status < 400:
+            self.last_ok[ev.ip] = max(ev.ts, self.last_ok.get(ev.ip, 0.0))
+            return None
+        if ev.status not in PROBE_STATUSES or is_protected_ip(ev.ip, self.allow_nets):
+            return None
+        dq = self.errors.setdefault(ev.ip, collections.deque())
+        dq.append((ev.ts, ev.site, ev.skel_path))
+        cutoff = ev.ts - self.window_sec
+        while dq and dq[0][0] < cutoff:
+            dq.popleft()
+        while len(dq) > 500:
+            dq.popleft()
+        if len(dq) < self.min_errors or self.last_ok.get(ev.ip, 0.0) >= cutoff:
+            return None
+        hours = len({int(t // 3600) for t, _, _ in dq})
+        if hours < self.min_hours or ev.ts - self.alerted.get(ev.ip, 0.0) < self.realert_sec:
+            return None
+        self.alerted[ev.ip] = ev.ts
+        sites = collections.Counter(site for _, site, _ in dq)
+        return {
+            "ts": datetime.datetime.fromtimestamp(ev.ts, tz=datetime.timezone.utc).isoformat(),
+            "site": sites.most_common(1)[0][0],
+            "ip": ev.ip,
+            "score": 7.0,
+            "recommended_tier": "ban",
+            "events": len(dq),
+            "unique_paths": len({p for _, _, p in dq}),
+            "unique_signatures": 0,
+            "waf_rule_ids": [],
+            "reasons": [f"slow_repeat_probing(errors={len(dq)},hours={hours},sites={len(sites)})"],
+        }
+
+    def evict(self, now_ts: float) -> None:
+        cutoff = now_ts - self.window_sec
+        for ip in [ip for ip, dq in self.errors.items() if not dq or dq[-1][0] < cutoff]:
+            del self.errors[ip]
+        for ip in [ip for ip, t in self.last_ok.items() if t < cutoff]:
+            del self.last_ok[ip]
+        for ip in [ip for ip, t in self.alerted.items() if t < now_ts - self.realert_sec]:
+            del self.alerted[ip]
+
+
 class WafIndex:
     """Recent WAF matches per client address, read incrementally from the audit log."""
 
@@ -394,6 +460,9 @@ def main() -> int:
     ap.add_argument("--window", type=int, default=300)
     ap.add_argument("--cooldown", type=int, default=120, help="Seconds between alerts for one (site, address)")
     ap.add_argument("--allowlist", default="", help="Extra comma-separated CIDRs/IPs never scored")
+    ap.add_argument("--slow-window", type=int, default=86400, help="Seconds over which slow probing is counted")
+    ap.add_argument("--slow-errors", type=int, default=10, help="Refused requests, with no real page, that make slow probing")
+    ap.add_argument("--slow-hours", type=int, default=4, help="...spread over at least this many different hours")
     ap.add_argument("--from-start", action="store_true")
     ap.add_argument(
         "--enforce-hook",
@@ -405,6 +474,7 @@ def main() -> int:
     settings = Settings(args.config, args.allowlist)
     settings.reload()
     scorer = SiteProbeScorer(window_sec=args.window, allow_nets=settings.allow_nets)
+    slow = SlowProbeTracker(settings.allow_nets, args.slow_window, args.slow_errors, args.slow_hours)
     waf = WafIndex(args.waf_log, args.window)
     cooldowns = {}
     last = {"waf": 0.0, "evict": time.time(), "config": 0.0}
@@ -415,16 +485,35 @@ def main() -> int:
             last["config"] = now
             if settings.reload():
                 scorer.allow_nets = settings.allow_nets
+                slow.allow_nets = settings.allow_nets
         if now - last["waf"] > 10.0:
             last["waf"] = now
             waf.refresh(now)
         if now - last["evict"] > 60.0:
             last["evict"] = now
             scorer.evict(now)
+            slow.evict(now)
             for k in [k for k, t in cooldowns.items() if now - t > args.cooldown]:
                 del cooldowns[k]
 
     out = open(args.alerts, "a", encoding="utf-8") if args.alerts else None
+
+    def emit(alert: dict, out):
+        line = json.dumps(alert)
+        print(line, flush=True)
+        if out is not None:
+            # Reopen if the alerts file was rotated away.
+            try:
+                if os.fstat(out.fileno()).st_ino != os.stat(args.alerts).st_ino:
+                    out.close()
+                    out = open(args.alerts, "a", encoding="utf-8")
+            except OSError:
+                out = open(args.alerts, "a", encoding="utf-8")
+            out.write(line + "\n")
+            out.flush()
+        if args.enforce_hook and alert["recommended_tier"] == "ban":
+            run_hook(args.enforce_hook, alert)
+        return out
 
     for raw in tail_lines(args.log, from_end=not args.from_start, idle=housekeeping):
         housekeeping()
@@ -464,29 +553,18 @@ def main() -> int:
             waf_rules=waf.rules_for(ip),
         )
 
+        alerts = []
         alert = scorer.ingest(ev)
-        if not alert:
-            continue
-
-        cd_key = (site, ip)
-        if now - cooldowns.get(cd_key, 0.0) < args.cooldown:
-            continue
-        cooldowns[cd_key] = now
-
-        line = json.dumps(alert)
-        print(line, flush=True)
-        if out is not None:
-            # Reopen if the alerts file was rotated away.
-            try:
-                if os.fstat(out.fileno()).st_ino != os.stat(args.alerts).st_ino:
-                    out.close()
-                    out = open(args.alerts, "a", encoding="utf-8")
-            except OSError:
-                out = open(args.alerts, "a", encoding="utf-8")
-            out.write(line + "\n")
-            out.flush()
-        if args.enforce_hook and alert["recommended_tier"] == "ban":
-            run_hook(args.enforce_hook, alert)
+        if alert:
+            cd_key = (site, ip)
+            if now - cooldowns.get(cd_key, 0.0) >= args.cooldown:
+                cooldowns[cd_key] = now
+                alerts.append(alert)
+        slow_alert = slow.ingest(ev)   # has its own re-alert interval
+        if slow_alert:
+            alerts.append(slow_alert)
+        for alert in alerts:
+            out = emit(alert, out)
 
     return 0
 

@@ -24,13 +24,23 @@ test('security: rules are built from settings and countries are validated', func
 });
 
 test('security: attack payloads share the probes rule, so a Free-plan zone stays within five custom rules', function () {
-    $all = SecurityManager::normalize(['block_probes' => '1', 'block_attacks' => '1', 'block_countries' => 'kp', 'challenge_countries' => 'ru', 'challenge_empty_ua' => '1']);
+    $all = SecurityManager::normalize(['block_probes' => '1', 'block_attacks' => '1', 'block_cms_probes' => '1', 'block_scanners' => '1', 'block_ai_bots' => '1', 'block_fake_bots' => '1',
+        'block_countries' => 'kp', 'block_asns' => 'AS64500', 'challenge_countries' => 'ru', 'challenge_asns' => 'as132203, 45102', 'challenge_empty_ua' => '1']);
     $rules = SecurityManager::customRules($all);
-    assert_same(5, count($rules), 'every option on: still five rules');
-    $probes = array_column($rules, 'expression', 'ref')['managehost_probes'];
-    assert_same('[ManageHost] Block exploit probes and attack payloads', array_column($rules, 'description', 'ref')['managehost_probes']);
+    assert_same(['managehost_blocklist', 'managehost_probes', 'managehost_bots', 'managehost_geo_block', 'managehost_challenge'], array_column($rules, 'ref'), 'every option on: still five rules');
+    foreach ($rules as $rule) {
+        assert_true(strlen($rule['expression']) <= 4000, "{$rule['ref']} is " . strlen($rule['expression']) . ' characters; keep it under 4,000');
+    }
+    $byRef = array_column($rules, 'expression', 'ref');
+    assert_same('(ip.src.country in {"KP"}) or (ip.src.asnum in {64500})', $byRef['managehost_geo_block']);
+    assert_same('((ip.src.country in {"RU"}) or (ip.src.asnum in {132203 45102}) or (http.user_agent eq "")) and not cf.client.bot', $byRef['managehost_challenge']);
+    assert_same('managed_challenge', array_column($rules, 'action', 'ref')['managehost_challenge']);
+    assert_true(str_contains($byRef['managehost_probes'], 'lower(http.request.uri.path) contains "/wp-includes/"') && str_contains($byRef['managehost_probes'], 'lower(http.request.uri.query) contains "option=com_"'), 'WordPress and Joomla probes');
+    assert_true(str_contains($byRef['managehost_bots'], 'lower(http.user_agent) contains "palo alto networks"') && str_contains($byRef['managehost_bots'], 'contains "nx-zdhub"'), 'self-identified scanners');
+    $probes = $byRef['managehost_probes'];
+    assert_same('[ManageHost] Block exploit probes, WordPress/Joomla probes and attack payloads', array_column($rules, 'description', 'ref')['managehost_probes']);
     foreach (['union select', 'union all select', 'information_schema', 'sleep(', 'benchmark(', 'load_file(', 'into outfile', "' or '1'='1", '<script', 'javascript:', 'onerror=', '/etc/passwd', '${jndi:', 'base64_decode(', 'eval('] as $p) {
-        assert_true(str_contains($probes, '(lower(url_decode(http.request.uri)) contains "' . $p . '")'), $p);
+        assert_true(str_contains($probes, 'lower(url_decode(http.request.uri)) contains "' . $p . '"'), $p);
     }
     assert_true(str_contains($probes, 'contains "/.env"'), 'probes still there');
     assert_true(strlen($probes) < 4096, 'within Cloudflare\'s expression length limit: ' . strlen($probes));
@@ -39,8 +49,16 @@ test('security: attack payloads share the probes rule, so a Free-plan zone stays
     assert_same(0, substr_count($bare, '"' . '"' . '"'), 'no quote breaks out of a string');
 
     $attacksOnly = array_column(SecurityManager::customRules(SecurityManager::normalize(['block_attacks' => '1'])), 'expression', 'ref')['managehost_probes'];
-    assert_true(!str_contains($attacksOnly, '/.env') && str_contains($attacksOnly, 'union select'));
-    assert_same(['managehost_blocklist'], array_column(SecurityManager::customRules(SecurityManager::normalize([])), 'ref'), 'both off: no rule');
+    assert_true(!str_contains($attacksOnly, '/.env') && !str_contains($attacksOnly, '/wp-includes/') && str_contains($attacksOnly, 'union select'));
+    assert_same(['managehost_blocklist'], array_column(SecurityManager::customRules(SecurityManager::normalize([])), 'ref'), 'all off: no rule');
+    assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['block_asns' => 'AS1} or true or {']));
+    assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['profile' => 'api', 'challenge_asns' => 'AS132203']));
+    // New zones get WordPress/Joomla probe blocking and the Tencent Cloud challenge; zones saved earlier keep CMS blocking off.
+    assert_same([true, [132203]], [SecurityManager::defaults()['block_cms_probes'], SecurityManager::defaults()['challenge_asns']]);
+    assert_same([], SecurityManager::defaults('api')['challenge_asns']);
+    assert_same(false, SecurityManager::settingsFor(['security' => json_encode(['block_probes' => true])])['block_cms_probes'], 'an existing zone might run WordPress');
+    assert_same(true, SecurityManager::settingsFor(['security' => json_encode(['block_probes' => true])])['block_scanners']);
+    assert_same(true, SecurityManager::settingsFor(['security' => null])['block_cms_probes']);
     assert_true(SecurityManager::defaults()['block_attacks'] && SecurityManager::defaults('api')['block_attacks'], 'on by default, existing zones included');
     assert_true(SecurityManager::settingsFor(['security' => json_encode(['block_probes' => true])])['block_attacks'], 'zones saved before this setting get it');
 });
@@ -68,7 +86,7 @@ test('security: sync applies rules via Cloudflare and reports plan-limit failure
     $warnings = (new SecurityManager($db, $fake->client()))->sync(['id' => 1, 'cf_zone_id' => $zoneId, 'security' => null]);
     assert_same(1, count($warnings), implode("\n", $warnings));
     assert_true(str_starts_with($warnings[0], 'Rate limiting:'));
-    assert_same(['managehost_blocklist', 'managehost_probes', 'mine'], array_column($fake->rulesets[$zoneId]['http_request_firewall_custom'], 'ref'));
+    assert_same(['managehost_blocklist', 'managehost_probes', 'managehost_bots', 'managehost_challenge', 'mine'], array_column($fake->rulesets[$zoneId]['http_request_firewall_custom'], 'ref'));
     assert_same('medium', $fake->settings[$zoneId]['security_level']);
     assert_same('on', $fake->settings[$zoneId]['browser_check']);
     assert_same(true, $fake->botFight[$zoneId]);
@@ -79,9 +97,9 @@ test('security: sync applies rules via Cloudflare and reports plan-limit failure
     // AI crawlers: training, search and assistants blocked; Labyrinth and the managed robots.txt on.
     $agents = array_fill_keys(['anthropic_agent', 'google_agent', 'instinct', 'muse', 'openai_agent'], 'block');
     assert_same(['enable_js' => true, 'ai_bots_protection' => 'block', 'crawler_protection' => 'enabled', 'is_robots_txt_managed' => true, 'ai_training' => 'block', 'ai_search' => 'block', 'ai_user' => 'block', 'ai_agents' => $agents], $fake->botManagement[$zoneId], 'Bot Fight Mode goes with JS detections; AI training, search, assistants and agents blocked');
-    $probes = $fake->rulesets[$zoneId]['http_request_firewall_custom'][1]['expression'];
-    assert_true(str_contains($probes, '(lower(http.user_agent) contains "gptbot")') && str_contains($probes, '(lower(http.user_agent) contains "claudebot")') && str_contains($probes, '(lower(http.user_agent) contains "perplexity-user")'), 'AI user agents blocked in the same rule');
-    assert_true(str_contains($probes, '(lower(http.user_agent) contains "googlebot")') && str_contains($probes, ') and not cf.client.bot)'), 'claimed search-engine bots blocked unless verified');
+    $bots = $fake->rulesets[$zoneId]['http_request_firewall_custom'][2]['expression'];
+    assert_true(str_contains($bots, 'lower(http.user_agent) contains "gptbot"') && str_contains($bots, 'lower(http.user_agent) contains "claudebot"') && str_contains($bots, 'lower(http.user_agent) contains "perplexity-user"'), 'AI user agents blocked in the bots rule');
+    assert_true(str_contains($bots, 'lower(http.user_agent) contains "googlebot"') && str_contains($bots, ') and not cf.client.bot)'), 'claimed search-engine bots blocked unless verified');
 });
 
 test('security: AI and fake-bot blocking fall back cleanly where the plan refuses them', function () {
@@ -94,8 +112,9 @@ test('security: AI and fake-bot blocking fall back cleanly where the plan refuse
     $pdo->exec('INSERT INTO zones (id) VALUES (1)');
     $warnings = (new SecurityManager(new \ManageHost\Core\Database($pdo), $fake->client()))->sync(['id' => 1, 'cf_zone_id' => $zoneId, 'security' => null]);
     assert_same(2, count($warnings), implode("\n", $warnings));
-    $probes = $fake->rulesets[$zoneId]['http_request_firewall_custom'][1]['expression'];
-    assert_true(!str_contains($probes, 'cf.client.bot') && str_contains($probes, '"gptbot"') && str_contains($probes, '/.env'), 'everything else still applied');
+    $rules = array_column($fake->rulesets[$zoneId]['http_request_firewall_custom'], 'expression', 'ref');
+    assert_true(!str_contains(implode(' ', $rules), 'cf.client.bot') && str_contains($rules['managehost_bots'], '"gptbot"') && str_contains($rules['managehost_probes'], '/.env'), 'everything else still applied');
+    assert_same('((ip.src.asnum in {132203}))', $rules['managehost_challenge'], 'challenges still applied, without the verified-bot exemption');
     assert_same('block', $fake->botManagement[$zoneId]['ai_bots_protection'], 'the all-in-one switch is used instead');
     assert_true(!isset($fake->botManagement[$zoneId]['ai_training']));
     // The API profile leaves AI Labyrinth off (no HTML pages), and settings can be switched off.
