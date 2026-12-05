@@ -2225,6 +2225,86 @@ test('integration: the probe monitor gets a JSON line per request, records alert
     }
 });
 
+test('integration: an outbound allowlist refuses and records what a site connects to outside it; builds are exempt', function () {
+    if (!is_executable('/usr/sbin/nft')) {
+        return;
+    }
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $id = (int) $site['id'];
+    $user = (string) $site['system_user'];
+    $serverId = (int) $db->scalar('SELECT server_id FROM site_placements WHERE site_id = ? ORDER BY server_id LIMIT 1', [$id]);
+    $saved = \ManageHost\Core\Config::all();
+    $tmp = sys_get_temp_dir() . '/mh-egress-it-' . bin2hex(random_bytes(3));
+    mkdir($tmp, 0755);
+    // 198.51.100.0/24 (documentation range) on loopback stands in for "the internet": .1 is not allowed, .2 is.
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, [
+        'paths' => ['egress_rules' => "{$tmp}/egress.nft", 'egress_dns' => "{$tmp}/dns.conf", 'egress_logs' => $tmp, 'metrics_state' => $tmp],
+        'egress' => ['always_allow' => ['198.51.100.2']],
+    ]));
+    exec('ip addr add 198.51.100.1/32 dev lo 2>&1; ip addr add 198.51.100.2/32 dev lo 2>&1');
+    $listener = proc_open(['python3', '-c', 'import socket,threading
+def serve(a):
+    s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((a,8099)); s.listen(16)
+    while True:
+        c,_=s.accept(); c.sendall(b"hi"); c.close()
+for a in ("198.51.100.1","198.51.100.2"): threading.Thread(target=serve,args=(a,),daemon=True).start()
+threading.Event().wait()'], [], $pipes);
+    usleep(400000);
+    // As the site's own user, the way its PHP and workers run; with the mh-egress group, the way builds run.
+    $connect = static function (string $ip, bool $build = false) use ($user): string {
+        $cmd = ['runuser', '-u', $user, ...($build ? \ManageHost\Provisioning\Egress::exemptRunuserArgs($user) : []), '--', 'python3', '-c',
+            "import socket\ntry:\n s=socket.create_connection(('{$ip}',8099),timeout=3); print(s.recv(2).decode())\nexcept Exception as e: print(type(e).__name__)"];
+        return trim((string) shell_exec(implode(' ', array_map('escapeshellarg', $cmd)) . ' 2>&1'));
+    };
+    $egress = new \ManageHost\Provisioning\Egress($db, new TestSystem());
+    try {
+        assert_same('hi', $connect('198.51.100.1'), 'off: the site connects anywhere');
+        assert_same('', $egress->apply($serverId), 'nothing to do while no site uses one');
+
+        $db->update('sites', ['egress_mode' => 'enforce', 'egress_services' => 'stripe,anthropic', 'egress_hosts' => "api.example.com"], 'id = ?', [$id]);
+        $did = $egress->apply($serverId);
+        assert_true(str_contains($did, 'rules loaded for 1 site'), $did);
+        exec('nft list chain inet managehost_egress site' . $id . ' 2>&1', $chain);
+        assert_true(str_contains(implode("\n", $chain), 'reject with tcp reset'), implode("\n", $chain));
+        $boot = (string) file_get_contents("{$tmp}/egress.nft");
+        assert_true(str_contains($boot, 'jump site' . $id) && !str_contains($boot, 'delete '), 'saved for boot');
+        assert_true(str_contains((string) file_get_contents("{$tmp}/dns.conf"), "nftset=/stripe.com/4#inet#managehost_egress#a{$id}_4"));
+        assert_same('', $egress->apply($serverId), 'unchanged: nothing reloaded');
+
+        assert_same('ConnectionRefusedError', $connect('198.51.100.1'), 'refused at once, not after a timeout');
+        assert_same('hi', $connect('198.51.100.2'), 'the platform\'s own addresses stay reachable');
+        assert_same('hi', $connect('198.51.100.1', true), 'builds and the console are exempt');
+        assert_same(1, $egress->collect($serverId));
+        $ev = $db->first('SELECT * FROM egress_events WHERE site_id = ?', [$id]);
+        assert_same(['198.51.100.1', 8099, 'blocked', 'enforce'], [$ev['ip'], (int) $ev['port'], $ev['action'], $ev['mode']]);
+        $connect('198.51.100.1');
+        $egress->collect($serverId);
+        assert_same(2, (int) $db->scalar('SELECT hits FROM egress_events WHERE id = ?', [$ev['id']]), 'counted, not duplicated');
+        assert_same(1, count(\ManageHost\Provisioning\Egress::overview($db, $id)));
+
+        $db->update('sites', ['egress_mode' => 'observe'], 'id = ?', [$id]);
+        $egress->apply($serverId);
+        assert_same('hi', $connect('198.51.100.1'), 'observe lets it through');
+        $egress->collect($serverId);
+        assert_same('observed', (string) $db->scalar("SELECT action FROM egress_events WHERE site_id = ? AND action = 'observed'", [$id]));
+
+        $db->update('sites', ['egress_mode' => 'off'], 'id = ?', [$id]);
+        assert_true(str_contains($egress->apply($serverId), 'removed'));
+        exec('nft list table inet managehost_egress 2>&1', $o, $code);
+        assert_true($code !== 0, 'table gone');
+        assert_true(!is_file("{$tmp}/egress.nft"), 'nothing left to load at boot');
+        assert_same('hi', $connect('198.51.100.1'));
+    } finally {
+        proc_terminate($listener);
+        exec('nft delete table inet managehost_egress 2>/dev/null; ip addr del 198.51.100.1/32 dev lo 2>/dev/null; ip addr del 198.51.100.2/32 dev lo 2>/dev/null');
+        $db->update('sites', ['egress_mode' => 'off', 'egress_services' => '', 'egress_hosts' => null], 'id = ?', [$id]);
+        $db->query('DELETE FROM egress_events WHERE site_id = ?', [$id]);
+        \ManageHost\Core\Config::set($saved);
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
+});
+
 test('integration: a Katapult pool server is built, enrols itself with a single-use token, joins the pool and is removed when idle', function () {
     $db = Itest::$db;
     $control = Config::all();

@@ -36,3 +36,15 @@
     endscript
     su root root
 }
+
+# Outbound allowlist resolver: lookups by sites that have one (names for refused destinations).
+/var/log/managehost-egress/dns.log {
+    daily
+    rotate 1
+    maxsize 200M
+    missingok
+    notifempty
+    compress
+    copytruncate
+    su root root
+}

@@ -253,6 +253,12 @@ final class Worker
             case 'site.vhost':
                 $this->node()->refreshVhost($site, isset($payload['htpasswd']) ? (string) $payload['htpasswd'] : null, !empty($payload['php_refresh']));
                 break;
+            case 'site.egress':
+                $did = (new Egress($this->db, $this->system))->apply($this->serverId);
+                if ($did !== '') {
+                    $this->system->log($did);
+                }
+                break;
             case 'site.ssh_sync':
                 $this->node()->syncSsh($site);
                 break;
@@ -491,6 +497,16 @@ final class Worker
             } catch (\Throwable $e) {
                 fwrite(STDERR, "waf events: {$e->getMessage()}\n");
             }
+            try {
+                $egress = new Egress($this->db, $this->system);
+                $did = $egress->apply($this->serverId);
+                if ($did !== '') {
+                    fwrite(STDOUT, "egress: {$did}\n");
+                }
+                $egress->collect($this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "egress: {$e->getMessage()}\n");
+            }
             if (ProbeMonitor::enabled()) {
                 try {
                     (new ProbeMonitor($this->db, $this->system))->collect($this->serverId);
@@ -547,6 +563,7 @@ final class Worker
                 Metrics::prune($this->db);
                 WafEvents::prune($this->db);
                 ProbeMonitor::prune($this->db);
+                Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);
                 $this->db->query("UPDATE db_imports SET token_hash = NULL WHERE token_hash IS NOT NULL AND status IN ('done','failed','cancelled')");
             }

@@ -91,6 +91,8 @@ Turn it on per site on its **Firewall** tab (*PHP lock*), or with `mh site php-l
 
 Tested against nginx 1.24 and PHP-FPM 8.3: listed files ran; planted files in the root, subfolders and upload folders returned 404, as did `..`, `%2e%2e`, `//`, `/./` and upper-case variants.
 
+The [outbound allowlist](EGRESS.md) covers the next step of the same attack: sending stolen data out.
+
 ## Banning repeat offenders
 
 Once a minute, the control plane looks for addresses with **20 or more blocked requests in 10 minutes** across all sites in block mode that allow auto-ban. It bans them for **an hour** in the platform's Cloudflare IP list, so they are stopped at the edge on every zone. Bans appear on the admin *Firewall* page with source `waf` and expire on their own. A manual ban is never shortened. Detect-mode sites never cause a ban. Private, allowlisted and Cloudflare addresses, and the server's own, are never banned. A site can opt out on its Firewall tab. Thresholds are in the `waf` block of the configuration file:

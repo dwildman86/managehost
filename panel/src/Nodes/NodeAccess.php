@@ -77,6 +77,9 @@ final class NodeAccess
             'db_clusters' => ["SELECT id, name, primary_server_id, status, auto_failover, failover_after_seconds, max_lag_seconds FROM {$m}.`db_clusters` WHERE id = (SELECT db_cluster_id FROM {$m}.`servers` WHERE id = {$n})", 'SELECT'],
             'waf_exclusions' => ["SELECT * FROM {$m}.`waf_exclusions` WHERE site_id IN ({$placed})", 'SELECT'],
             'waf_events' => ["SELECT * FROM {$m}.`waf_events` WHERE server_id = {$n}", 'SELECT, INSERT'],
+            'egress_events' => ["SELECT * FROM {$m}.`egress_events` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (hits, last_seen, host, mode)'],
+            // The platform's own servers, which every site may reach even with an outbound allowlist.
+            'egress_peers' => ["SELECT id, public_ipv4, public_ipv6, private_ip FROM {$m}.`servers`", 'SELECT'],
             'probe_alerts' => ["SELECT * FROM {$m}.`probe_alerts` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (action)'],
             'db_imports' => ["SELECT * FROM {$m}.`db_imports` WHERE server_id = {$n}", 'SELECT, UPDATE (status, processed_bytes, statements, error, started_at, finished_at, updated_at)'],
             'patch_runs' => ["SELECT * FROM {$m}.`patch_runs` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],

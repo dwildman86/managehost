@@ -194,7 +194,7 @@ fail_point() { [[ "${MH_UPDATE_SIMULATE_FAILURE:-}" == "$1" ]] && rollback "simu
 
 # ------------------------------------------------------------------ update
 step "Updating v${OLD_VERSION} → v${NEW_VERSION}"
-ensure_packages supervisor redis-server acl python3
+ensure_packages supervisor redis-server acl python3 nftables dnsmasq-base
 install_waf_packages
 ensure_composer
 ensure_runtime_dirs

@@ -98,6 +98,8 @@ managed_paths() {
         /etc/systemd/system/managehost-agent.service \
         /etc/systemd/system/managehost-heartbeat.service \
         /etc/systemd/system/managehost-probe.service \
+        /etc/systemd/system/managehost-egress.service \
+        /etc/systemd/system/managehost-egress-dns.service \
         /etc/systemd/system/managehost-cloudflare-ips.service \
         /etc/systemd/system/managehost-cloudflare-ips.timer \
         /etc/systemd/system/managehost-backup.service \
@@ -217,6 +219,9 @@ ensure_runtime_dirs() {
     [[ -e /etc/nginx/managehost/tls.conf ]] || : > /etc/nginx/managehost/tls.conf
     [[ -e /etc/nginx/managehost/probe-throttle.map ]] || : > /etc/nginx/managehost/probe-throttle.map
     install -d -m 0750 -o root -g adm /var/log/managehost-probe
+    install -d -m 0750 -o root -g adm /var/log/managehost-egress
+    # Builds and the site console run in this group, which outbound allowlists let through.
+    getent group mh-egress > /dev/null || groupadd --system mh-egress
     install -d -m 0755 -o root -g root /etc/managehost-waf /etc/managehost-waf/sites
     install -d -m 0750 -o www-data -g adm /var/log/managehost-waf
 }
@@ -346,6 +351,8 @@ apply_system_config() {
     fi
     render managehost-heartbeat.service /etc/systemd/system/managehost-heartbeat.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-probe.service /etc/systemd/system/managehost-probe.service "PANEL_DIR=${INSTALL_DIR}"
+    render managehost-egress.service /etc/systemd/system/managehost-egress.service
+    render managehost-egress-dns.service /etc/systemd/system/managehost-egress-dns.service
     render managehost-cloudflare-ips.service /etc/systemd/system/managehost-cloudflare-ips.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}" "FIREWALL_FLAG=${fw}"
     render managehost-cloudflare-ips.timer /etc/systemd/system/managehost-cloudflare-ips.timer
     render managehost-backup.service /etc/systemd/system/managehost-backup.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
@@ -392,6 +399,12 @@ reload_services() {
         svc restart managehost-probe.service > /dev/null 2>&1 || true
     else
         svc disable --now managehost-probe.service > /dev/null 2>&1 || true
+    fi
+    # Outbound allowlists: rules saved by the agent are loaded at boot; its resolver runs while a site uses one.
+    svc enable managehost-egress.service > /dev/null 2>&1 || true
+    if [[ -f /etc/managehost/egress-dns.conf ]]; then
+        svc enable managehost-egress-dns.service > /dev/null 2>&1 || true
+        svc restart managehost-egress-dns.service > /dev/null 2>&1 || true
     fi
     if [[ -f /etc/systemd/system/managehost-agent.service ]]; then
         svc enable managehost-agent.service > /dev/null 2>&1 || true

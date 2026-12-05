@@ -79,6 +79,13 @@ return [
         'trap_ban_minutes' => 10080, // a week
         'retention_days' => 30,
     ],
+    // Outbound allowlist: which outside services each site's code may connect to (per site, Firewall tab).
+    'egress' => [
+        'enabled' => true,          // false: no outbound rules on this server, whatever the sites say
+        'always_allow' => [],       // extra addresses or CIDRs every site may reach (private networks and our servers always are)
+        'dns_port' => 5354,         // the allowlist resolver, on 127.0.0.1 and ::1
+        'retention_days' => 30,     // refused destinations shown in the panel
+    ],
     'cloudflare' => [
         'authenticated_origin_pulls' => true,
         // TLS 1.3 on every zone with a site: Cloudflare's post-quantum key

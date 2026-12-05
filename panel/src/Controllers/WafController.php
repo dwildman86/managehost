@@ -7,6 +7,7 @@ use ManageHost\Core\Access;
 use ManageHost\Core\Auth;
 use ManageHost\Core\Request;
 use ManageHost\Core\Response;
+use ManageHost\Provisioning\Egress;
 use ManageHost\Services\WafService;
 
 /** The site's web application firewall: what it has seen (everyone), settings and exclusions (administrators). */
@@ -34,6 +35,7 @@ final class WafController extends Controller
             'prefill' => ['rule_ids' => mb_substr($request->string('ex_rule'), 0, 32), 'path_prefix' => mb_substr($request->string('ex_path'), 0, 255)],
             'pending' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type = 'site.vhost' AND status IN ('queued','running') LIMIT 1", [$site['id']]),
             'probe' => \ManageHost\Provisioning\ProbeMonitor::overview($this->db(), (int) $site['id']),
+            'egress' => \ManageHost\Provisioning\Egress::overview($this->db(), (int) $site['id']),
         ]);
     }
 
@@ -68,6 +70,57 @@ final class WafController extends Controller
             default => 'PHP lock off: any PHP file in the site can run again.',
         };
         return $this->redirect("/sites/{$site['id']}/waf#php-lock", $message);
+    }
+
+    /** The site's outbound allowlist: mode, services and other hosts. */
+    public function egress(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $mode = $request->string('egress_mode');
+        if (!in_array($mode, ['off', 'observe', 'enforce'], true)) {
+            return $this->redirect("/sites/{$site['id']}/waf#egress", 'Choose off, observe or enforce.', 'error');
+        }
+        $services = array_values(array_intersect(array_keys(Egress::SERVICES), array_map('strval', array_filter((array) $request->input('egress_services', []), 'is_scalar'))));
+        $parsed = Egress::parseHosts(mb_substr($request->string('egress_hosts'), 0, 10000));
+        if ($parsed['bad'] !== []) {
+            return $this->redirect("/sites/{$site['id']}/waf#egress", 'Not a host name: ' . implode(', ', array_slice($parsed['bad'], 0, 5)) . '. Enter names such as api.example.com, without addresses.', 'error');
+        }
+        if (count($parsed['hosts']) > Egress::MAX_HOSTS) {
+            return $this->redirect("/sites/{$site['id']}/waf#egress", 'At most ' . Egress::MAX_HOSTS . ' hosts.', 'error');
+        }
+        $note = $mode === 'enforce' && $services === [] && $parsed['hosts'] === [] ? ' The list is empty, so the site can reach only this platform\'s servers.' : '';
+        $this->save($site, $mode, $services, $parsed['hosts']);
+        Auth::audit('site.egress', "{$site['domain']} {$mode} " . implode(',', array_merge($services, $parsed['hosts'])));
+        $message = match ($mode) {
+            'enforce' => 'Outbound allowlist enforced: connections to anything else are refused. Applying on every server within a minute.',
+            'observe' => 'Observing outbound connections: anything outside the list is recorded, nothing is refused.',
+            default => 'Outbound allowlist off: the site can connect anywhere.',
+        };
+        return $this->redirect("/sites/{$site['id']}/waf#egress", $message . $note);
+    }
+
+    /** Add one recorded destination to the site's list. */
+    public function egressAllow(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $host = Egress::normalizeHost($request->string('host'));
+        if ($host === null) {
+            return $this->redirect("/sites/{$site['id']}/waf#egress", 'Not a host name.', 'error');
+        }
+        $hosts = Egress::parseHosts((string) ($site['egress_hosts'] ?? ''))['hosts'];
+        if (!in_array($host, Egress::domains($site), true) && !array_filter(Egress::domains($site), static fn ($d) => Egress::covers($d, $host))) {
+            $hosts[] = $host;
+        }
+        $this->save($site, (string) $site['egress_mode'], Egress::services($site), array_slice($hosts, 0, Egress::MAX_HOSTS));
+        Auth::audit('site.egress_allow', "{$site['domain']} {$host}");
+        return $this->redirect("/sites/{$site['id']}/waf#egress", "{$host} added to the list. Applying on every server.");
+    }
+
+    /** @param list<string> $services @param list<string> $hosts */
+    private function save(array $site, string $mode, array $services, array $hosts): void
+    {
+        $this->db()->update('sites', ['egress_mode' => $mode, 'egress_services' => implode(',', $services), 'egress_hosts' => $hosts === [] ? null : implode("\n", $hosts)], 'id = ?', [$site['id']]);
+        (new \ManageHost\Services\Placements($this->db()))->fanOut($this->jobs(), (int) $site['id'], 'site.egress', [], Auth::id());
     }
 
     /** The behavioural probe monitor's mode for the site: off, observe or enforce. */
