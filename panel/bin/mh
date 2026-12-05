@@ -951,9 +951,18 @@ try {
                 }
                 [, $tags] = $system->run([...$git, 'tag', '--list', 'v*', '--sort=-v:refname'], false);
                 $latest = trim(strtok($tags, "\n") ?: '');
-                if ($latest !== '' && preg_match('/^v(\d+\.\d+\.\d+)$/', $latest, $m)) {
-                    $status['latest'] = $m[1];
-                    $status['available'] = version_compare($m[1], MH_VERSION, '>');
+                $candidates = preg_match('/^v(\d+\.\d+\.\d+)$/', $latest, $m) ? [$m[1]] : [];
+                // Releases aren't always tagged: the VERSION file on the branch self-update follows counts too.
+                [, $head] = $system->run([...$git, 'symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], false);
+                $branch = trim($head) !== '' ? trim($head) : 'origin/main';
+                [$vcode, $version] = $system->run([...$git, 'show', "{$branch}:panel/VERSION"], false);
+                if ($vcode === 0 && preg_match('/^\d+\.\d+\.\d+$/', trim($version))) {
+                    $candidates[] = trim($version);
+                }
+                usort($candidates, 'version_compare');
+                if ($candidates !== []) {
+                    $status['latest'] = end($candidates);
+                    $status['available'] = version_compare($status['latest'], MH_VERSION, '>');
                 }
             }
             @mkdir(dirname($statusFile), 0750, true);
