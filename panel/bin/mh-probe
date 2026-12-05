@@ -10,7 +10,10 @@ agents, machine-regular pacing and WAF matches. It scores each
 the score crosses the thresholds. Separately, it spots slow probing: an address
 that, across this server's sites, gets error after error over many hours and
 never a real page (one exploit attempt an hour is invisible to any short
-window); those alerts carry "slow_repeat_probing" and the ban tier. It never blocks anything itself: the
+window); those alerts carry "slow_repeat_probing" and the ban tier. And it sets traps: decoy paths
+that AI attack agents hunt for and no site serves (two different ones answered 404 from one address
+within 10 minutes), or a user agent that announces such an agent, raise "trap_paths" or
+"ai_attack_agent_ua" ban alerts. It never blocks anything itself: the
 ManageHost agent reads the alerts, records them for the panel and, only for
 sites set to "enforce", throttles (on this server) or bans (at Cloudflare's
 edge, on every site).
@@ -306,6 +309,80 @@ class SlowProbeTracker:
             del self.alerted[ip]
 
 
+# Decoys: paths AI attack agents (ARTEX and others) hunt for during recon that no site we host serves.
+# Only refused requests count (a site that really has one of these answers 2xx and is never trapped),
+# and it takes two different decoys from one address, so a single stray request never bans anyone.
+TRAP_PATHS = frozenset((
+    "/swagger.json", "/swagger/v1/swagger.json", "/swagger-ui.html", "/openapi.json", "/openapi.yaml",
+    "/api-docs", "/v2/api-docs", "/v3/api-docs", "/api/swagger.json", "/graphql/schema.json",
+    "/actuator", "/actuator/env", "/actuator/heapdump", "/actuator/health",
+    "/env.js", "/config.json", "/assets/config.json", "/app-config.json", "/runtime-config.js",
+    "/backup.sql", "/db.sql", "/dump.sql", "/database.sql", "/data.sql", "/backup.zip", "/backup.tar.gz",
+    "/site.tar.gz", "/www.zip", "/id_rsa", "/id_ed25519", "/config.php.bak", "/config.php.old",
+    "/web.config.bak", "/settings.php.bak", "/credentials.json", "/secrets.json", "/docker-compose.yml",
+    "/_ignition/execute-solution", "/_profiler/phpinfo", "/debug/default/view", "/console",
+    "/admin/backup", "/admin/config", "/api/admin/users", "/api/internal/config",
+))
+TRAP_MARKERS = ("nonexistent", "artex", "zzz-")   # ARTEX's 404 baseline probes and probe file names
+TRAP_STATUSES = (404, 410)   # the path doesn't exist here: a real page that refuses a visitor never traps them
+AI_AGENT_UAS = ("artex", "norma/", "scopeweaver", "spa-api-recon", "reconprobe", "hexstrike", "cyberstrikeai")
+
+
+def trap_path(skel_path: str) -> bool:
+    path = skel_path.rstrip("/") or "/"
+    return path in TRAP_PATHS or any(m in path for m in TRAP_MARKERS)
+
+
+class TrapTracker:
+    """Addresses that touch decoy paths, or announce an AI attack agent: banned on sight, every site."""
+
+    def __init__(self, allow_nets: list, window_sec: int = 600, min_traps: int = 2, realert_sec: int = 6 * 3600):
+        self.allow_nets = allow_nets
+        self.window_sec = window_sec
+        self.min_traps = min_traps
+        self.realert_sec = realert_sec
+        self.hits = {}      # ip -> deque of (ts, site, path)
+        self.alerted = {}   # ip -> time of its last trap alert
+
+    def ingest(self, ev: RequestEvent):
+        agent = next((u for u in AI_AGENT_UAS if u in ev.ua.lower()), None)
+        trapped = ev.status in TRAP_STATUSES and trap_path(ev.skel_path)
+        if not (agent or trapped) or is_protected_ip(ev.ip, self.allow_nets):
+            return None
+        dq = self.hits.setdefault(ev.ip, collections.deque())
+        dq.append((ev.ts, ev.site, ev.skel_path if trapped else f"ua:{agent}"))
+        cutoff = ev.ts - self.window_sec
+        while dq and dq[0][0] < cutoff:
+            dq.popleft()
+        while len(dq) > 100:
+            dq.popleft()
+        distinct = sorted({p for _, _, p in dq})
+        if (len(distinct) < self.min_traps and not agent) or ev.ts - self.alerted.get(ev.ip, 0.0) < self.realert_sec:
+            return None
+        self.alerted[ev.ip] = ev.ts
+        sites = collections.Counter(site for _, site, _ in dq)
+        reason = f"ai_attack_agent_ua({agent})" if agent else f"trap_paths(n={len(distinct)}: {', '.join(distinct[:5])})"
+        return {
+            "ts": datetime.datetime.fromtimestamp(ev.ts, tz=datetime.timezone.utc).isoformat(),
+            "site": sites.most_common(1)[0][0],
+            "ip": ev.ip,
+            "score": 9.0,
+            "recommended_tier": "ban",
+            "events": len(dq),
+            "unique_paths": len(distinct),
+            "unique_signatures": 0,
+            "waf_rule_ids": [],
+            "reasons": [reason],
+        }
+
+    def evict(self, now_ts: float) -> None:
+        cutoff = now_ts - self.window_sec
+        for ip in [ip for ip, dq in self.hits.items() if not dq or dq[-1][0] < cutoff]:
+            del self.hits[ip]
+        for ip in [ip for ip, t in self.alerted.items() if t < now_ts - self.realert_sec]:
+            del self.alerted[ip]
+
+
 class WafIndex:
     """Recent WAF matches per client address, read incrementally from the audit log."""
 
@@ -463,6 +540,7 @@ def main() -> int:
     ap.add_argument("--slow-window", type=int, default=86400, help="Seconds over which slow probing is counted")
     ap.add_argument("--slow-errors", type=int, default=10, help="Refused requests, with no real page, that make slow probing")
     ap.add_argument("--slow-hours", type=int, default=4, help="...spread over at least this many different hours")
+    ap.add_argument("--trap-hits", type=int, default=2, help="Different decoy paths, within 10 minutes, that ban an address")
     ap.add_argument("--from-start", action="store_true")
     ap.add_argument(
         "--enforce-hook",
@@ -475,6 +553,7 @@ def main() -> int:
     settings.reload()
     scorer = SiteProbeScorer(window_sec=args.window, allow_nets=settings.allow_nets)
     slow = SlowProbeTracker(settings.allow_nets, args.slow_window, args.slow_errors, args.slow_hours)
+    traps = TrapTracker(settings.allow_nets, min_traps=args.trap_hits)
     waf = WafIndex(args.waf_log, args.window)
     cooldowns = {}
     last = {"waf": 0.0, "evict": time.time(), "config": 0.0}
@@ -486,6 +565,7 @@ def main() -> int:
             if settings.reload():
                 scorer.allow_nets = settings.allow_nets
                 slow.allow_nets = settings.allow_nets
+                traps.allow_nets = settings.allow_nets
         if now - last["waf"] > 10.0:
             last["waf"] = now
             waf.refresh(now)
@@ -493,6 +573,7 @@ def main() -> int:
             last["evict"] = now
             scorer.evict(now)
             slow.evict(now)
+            traps.evict(now)
             for k in [k for k, t in cooldowns.items() if now - t > args.cooldown]:
                 del cooldowns[k]
 
@@ -563,6 +644,9 @@ def main() -> int:
         slow_alert = slow.ingest(ev)   # has its own re-alert interval
         if slow_alert:
             alerts.append(slow_alert)
+        trap_alert = traps.ingest(ev)  # so does this
+        if trap_alert:
+            alerts.append(trap_alert)
         for alert in alerts:
             out = emit(alert, out)
 

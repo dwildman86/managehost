@@ -36,6 +36,16 @@ Some scanners send one exploit attempt every hour or so, for days: far too slow 
 
 **Slow probing is banned at Cloudflare's edge for a week, on every site, even from sites that are only observing.** The pattern is unambiguous (a visitor who also loads real pages never matches), and an hour's ban wouldn't outlast it. Turn it off with `probe.slow_ban => false`; change the length with `probe.slow_ban_minutes` (default 10080). The thresholds are `mh-probe`'s `--slow-window`, `--slow-errors` and `--slow-hours`.
 
+### Decoy traps (AI attack agents)
+
+AI attack agents such as ARTEX map a site before attacking it: they ask for a page that can't exist (`/zzz-nonexistent-xyz123`) to learn what "not found" looks like, then go through API docs, config files, backups and debug consoles. Real visitors and search engines never ask for these. The monitor treats them as traps:
+
+- **Decoy paths** that answer 404 or 410: `/swagger*`, `/openapi.json`, `/api-docs`, `/v2|v3/api-docs`, `/actuator/*`, `/env.js`, `/config.json`, `/backup.sql`, `/db.sql`, `/dump.sql`, `/backup.zip`, `/id_rsa`, `/config.php.bak`, `/_ignition/execute-solution`, `/_profiler`, `/phpinfo.php`, `/console`, `/admin/backup`, `/admin/config`, and any path containing `nonexistent`, `artex` or `zzz-`. A site that really serves one of these (a 200, or a 401/403 from its own login) never counts.
+- **Two different decoys within ten minutes**, from one address on any site, raise a *ban* alert with the reason `trap_paths(n=…: …)`. One on its own is ignored: a mistyped link can't trip it.
+- **An attack agent's own user agent** (`artex`, `norma/`, `scopeweaver`, `spa-api-recon`, `reconprobe`, `hexstrike`, `cyberstrikeai`) raises one straight away, as `ai_attack_agent_ua(…)`. Cloudflare blocks these at the edge too (*Block scanners*), so this catches the ones that reach the server directly.
+
+**Traps ban at Cloudflare's edge for a week, on every site, even from sites that are only observing**, like slow probing. Protected addresses are never banned. Turn it off with `probe.trap_ban => false`; change the length with `probe.trap_ban_minutes` (default 10080). `mh-probe --trap-hits` changes how many decoys it takes.
+
 What it ignores:
 
 - **Page assets that loaded fine** (CSS, JS, images, fonts). Most are never logged (nginx serves them with logging off), and the rest are skipped, so an ordinary page view never looks like enumeration.
@@ -46,7 +56,7 @@ What it ignores:
 
 | Mode | What happens |
 | --- | --- |
-| **Observe** (the default for every site) | Alerts are recorded and shown, nothing is blocked, except slow probing (above), which is banned for a week. |
+| **Observe** (the default for every site) | Alerts are recorded and shown, nothing is blocked, except slow probing and decoy traps (above), which are banned for a week. |
 | **Enforce** | Every alert throttles that address on that site to 30 requests a minute (burst 10, then HTTP 429) for 15 minutes, on the server that saw it. *Ban*-tier alerts also ban the address at Cloudflare's edge for an hour, on every site (source `probe` on the admin Firewall page). |
 | **Off** | The site isn't watched. |
 
@@ -61,6 +71,8 @@ What it ignores:
     'ban_minutes' => 60,
     'slow_ban' => true,         // ban slow repeated probing, even from observing sites
     'slow_ban_minutes' => 10080, // a week
+    'trap_ban' => true,         // ban addresses caught by decoy traps, even from observing sites
+    'trap_ban_minutes' => 10080, // a week
     'retention_days' => 30,     // alerts in the panel
 ],
 ```

@@ -256,11 +256,14 @@ final class NodeProvisioner
     }
 
     /** Re-render the vhost (e.g. after the first release, or basic-auth changes). */
-    public function refreshVhost(int $siteId, ?string $htpasswd = null): void
+    public function refreshVhost(int $siteId, ?string $htpasswd = null, bool $refreshPhpList = false): void
     {
         $site = $this->load($siteId);
         if ($htpasswd !== null) {
             $this->writeHtpasswd($site, $htpasswd);
+        }
+        if ($refreshPhpList) {
+            $this->phpAllow($site, true);
         }
         $this->writeVhost($site, $site['status'] === 'suspended');
         // Pool template changes (run by every update) reach existing sites too.
@@ -620,6 +623,8 @@ final class NodeProvisioner
             'wafRules' => $wafFile,
             'probeLog' => $probeLog,
             'preset' => AppPresets::nginx($site),
+            'phpAllow' => $suspended ? null : $this->phpAllow($site),
+            'phpMapVar' => \ManageHost\Security\PhpLock::mapVar((int) $site['id']),
         ]);
 
         $path = Paths::nginxSite($site['domain']);
@@ -633,6 +638,30 @@ final class NodeProvisioner
             $wafPrevious === null ? $this->system->removeFile($wafPath) : $this->system->writeFile($wafPath, $wafPrevious, 0644, 'root', 'root');
             throw $e;
         }
+    }
+
+    /**
+     * The PHP files allowed to run when the site's PHP lock is on (null: lock off, any PHP runs).
+     * A release's list is taken when it's built; a site without releases gets one the first time
+     * (or when an administrator refreshes it), from its document root as it stands.
+     * @param array<string, mixed> $site
+     * @return list<string>|null
+     */
+    public function phpAllow(array $site, bool $refresh = false): ?array
+    {
+        if (empty($site['php_lock'])) {
+            return null;
+        }
+        $home = Paths::siteHome((string) $site['system_user']);
+        $release = $site['deploy_repo'] ? Releases::currentRelease($home) : null;
+        $file = \ManageHost\Security\PhpLock::listFile($home, $release);
+        $list = $refresh ? null : \ManageHost\Security\PhpLock::read($file);
+        if ($list === null) {
+            $list = \ManageHost\Security\PhpLock::scan(self::documentRoot($site));
+            $this->system->writeFile($file, \ManageHost\Security\PhpLock::encode($list), 0644, 'root', 'root');
+            $this->system->log('PHP lock: ' . count($list) . " PHP file(s) listed for {$site['domain']}");
+        }
+        return $list;
     }
 
     /**

@@ -2202,9 +2202,19 @@ test('integration: the probe monitor gets a JSON line per request, records alert
         assert_true(strtotime($ban['expires_at'] . ' UTC') > time() + 6 * 86400 && str_contains((string) $ban['reason'], 'slow repeated probing'), json_encode($ban));
         $fw->unban('81.2.69.12');
 
+        // Trap hits (decoy paths, or an AI attack agent's user agent) too: a week, while observing.
+        $trap = json_encode(['ts' => gmdate('c'), 'site' => 'bob-app.test', 'ip' => '81.2.69.13', 'score' => 9.0, 'recommended_tier' => 'ban', 'events' => 2, 'unique_paths' => 2,
+            'unique_signatures' => 0, 'waf_rule_ids' => [], 'reasons' => ['trap_paths(n=2: /swagger.json, /zzz-nonexistent-xyz123)']]) . "\n";
+        file_put_contents($alerts, $trap, FILE_APPEND);
+        assert_same(['alerts' => 1, 'throttled' => 0], $monitor->collect(1, null, $state));
+        assert_same(['81.2.69.13'], $monitor->enforce($fw), 'trap hits are banned while observing');
+        $ban = $db->first("SELECT * FROM blocked_ips WHERE ip = '81.2.69.13'");
+        assert_true(strtotime($ban['expires_at'] . ' UTC') > time() + 6 * 86400 && str_contains((string) $ban['reason'], 'AI attack agent caught by traps'), json_encode($ban));
+        $fw->unban('81.2.69.13');
+
         $o = \ManageHost\Provisioning\ProbeMonitor::overview($db, $id);
-        assert_same(6, $o['totals']['alerts']);
-        assert_same(2, $o['totals']['banned']);
+        assert_same(7, $o['totals']['alerts']);
+        assert_same(3, $o['totals']['banned']);
     } finally {
         exec('nginx -s stop 2>/dev/null');
         file_put_contents('/etc/nginx/managehost/probe-throttle.map', "# none\n");

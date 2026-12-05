@@ -42,6 +42,12 @@ function probe_run(array $requests, ?array $settings = null, string $waf = '', s
     return $alerts;
 }
 
+/** The behavioural (sliding-window) alerts only, without trap or slow-probing ones. */
+function probe_behaviour(array $alerts): array
+{
+    return array_values(array_filter($alerts, static fn ($a) => !preg_match('/^(trap_paths|ai_attack_agent_ua|slow_repeat_probing)/', (string) ($a['reasons'][0] ?? ''))));
+}
+
 /** A scanner: one request every 1.5 s, sweeping paths, mostly 404s, then some hits. */
 function probe_scanner(string $ip, string $site = 'shop.test', float $start = 1_700_000_000.0): array
 {
@@ -57,7 +63,7 @@ function probe_scanner(string $ip, string $site = 'shop.test', float $start = 1_
 }
 
 test('probe monitor: a probing sweep is flagged early and escalates to the ban tier, with its reasons', function () {
-    $alerts = probe_run(probe_scanner('81.2.69.7'), null, '', '--cooldown=0');
+    $alerts = probe_behaviour(probe_run(probe_scanner('81.2.69.7'), null, '', '--cooldown=0'));
     assert_true(count($alerts) >= 2, 'alerts as the score grows');
     assert_same('shop.test', $alerts[0]['site']);
     assert_same('81.2.69.7', $alerts[0]['ip']);
@@ -68,7 +74,7 @@ test('probe monitor: a probing sweep is flagged early and escalates to the ban t
     foreach (['endpoint_enumeration', 'iterative_mutation', 'high_error_probe_ratio', 'probe_to_discovery_shift', 'ua_rotation', 'automated_pacing'] as $r) {
         assert_true(str_contains($reasons, $r), "{$r} in {$reasons}");
     }
-    assert_same(1, count(probe_run(probe_scanner('81.2.69.7'))), 'one alert per address per cooldown');
+    assert_same(1, count(probe_behaviour(probe_run(probe_scanner('81.2.69.7')))), 'one alert per address per cooldown');
 });
 
 test('probe monitor: ordinary browsing, page assets, allowlisted and private addresses raise nothing', function () {
@@ -93,8 +99,8 @@ test('probe monitor: the agent\'s settings choose which sites are watched; www. 
     $settings = ['sites' => ['shop.test' => 'off', 'api.test' => 'enforce'], 'allowlist' => []];
     assert_same([], probe_run(probe_scanner('81.2.69.7'), $settings), 'site off');
     assert_same([], probe_run(probe_scanner('81.2.69.7', 'unknown.test'), $settings), 'not a site on this server');
-    assert_true(count(probe_run(probe_scanner('81.2.69.8', 'api.test'), $settings)) === 1, 'enforcing site');
-    assert_true(count(probe_run(probe_scanner('81.2.69.9', 'www.api.test'), $settings)) === 1, 'www. of a watched site');
+    assert_true(count(probe_behaviour(probe_run(probe_scanner('81.2.69.8', 'api.test'), $settings))) === 1, 'enforcing site');
+    assert_true(count(probe_behaviour(probe_run(probe_scanner('81.2.69.9', 'www.api.test'), $settings))) === 1, 'www. of a watched site');
 });
 
 test('probe monitor: WAF matches from the JSON audit log add to the score, IPv6 included', function () {
@@ -142,4 +148,24 @@ test('probe monitor: slow repeated probing across hours is flagged for a ban; vi
         $burst[] = ['ts' => $t + $i * 200, 'site' => 'shop.test', 'ip' => '81.2.69.42', 'method' => 'GET', 'uri' => '/same', 'status' => 404, 'bytes' => 1, 'ua' => 'x'];
     }
     assert_same([], array_values(array_filter(probe_run($burst), static fn ($a) => str_starts_with($a['reasons'][0] ?? '', 'slow_'))), 'not spread over hours');
+});
+
+test('probe monitor: two decoy paths answered 404, or an AI attack agent\'s user agent, are banned on sight', function () {
+    $t = 1_700_000_000.0;
+    $req = static fn (float $ts, string $ip, string $uri, int $status, string $ua = 'Mozilla/5.0') => ['ts' => $ts, 'site' => 'shop.test', 'ip' => $ip, 'method' => 'GET', 'uri' => $uri, 'status' => $status, 'bytes' => 100, 'ua' => $ua];
+    // ARTEX-style recon: a 404 baseline, then API docs, slowly enough to dodge the behavioural window.
+    $alerts = probe_run([$req($t, '81.2.69.40', '/', 200), $req($t + 40, '81.2.69.40', '/zzz-nonexistent-xyz123', 404), $req($t + 95, '81.2.69.40', '/swagger/v1/swagger.json', 404)]);
+    assert_same(1, count($alerts), json_encode($alerts));
+    assert_same('ban', $alerts[0]['recommended_tier']);
+    assert_true(str_starts_with($alerts[0]['reasons'][0], 'trap_paths(n=2:'), $alerts[0]['reasons'][0]);
+
+    assert_same([], probe_run([$req($t, '81.2.69.41', '/openapi.json', 404)]), 'one stray decoy never bans');
+    assert_same([], probe_run([$req($t, '81.2.69.42', '/openapi.json', 200), $req($t + 5, '81.2.69.42', '/swagger.json', 200)]), 'a site that really serves them is never trapped');
+    assert_same([], probe_run([$req($t, '81.2.69.43', '/admin/config', 403), $req($t + 5, '81.2.69.43', '/console', 401)]), 'a real page refusing a visitor is not a trap');
+    assert_same([], probe_run([$req($t, '10.0.0.5', '/backup.sql', 404), $req($t + 5, '10.0.0.5', '/db.sql', 404)]), 'protected addresses');
+
+    $ua = probe_run([$req($t, '81.2.69.44', '/', 200, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ARTeX-authorized-pentest')]);
+    assert_same(1, count($ua));
+    assert_same('ai_attack_agent_ua(artex)', $ua[0]['reasons'][0]);
+    assert_same('ban', $ua[0]['recommended_tier']);
 });

@@ -78,6 +78,10 @@ final class Releases
                 $this->system->log('build: running release commands (once per deploy)');
                 $this->runAsSite($site, $dir, (string) $site['release_commands'], $releaseId);
             }
+            // The PHP lock's list: what this release ships, taken before it can take any traffic.
+            $docroot = trim((string) $site['docroot'], '/');
+            $phpFiles = \ManageHost\Security\PhpLock::scan($docroot === '' || $docroot === '.' ? $dir : "{$dir}/{$docroot}");
+            $this->system->writeFile(\ManageHost\Security\PhpLock::listFile($home, $releaseId), \ManageHost\Security\PhpLock::encode($phpFiles), 0644, 'root', 'root');
             $this->markNode($deploymentId, 'built', $this->buildLog . "release {$releaseId} built\n");
         } catch (\Throwable $e) {
             $this->markNode($deploymentId, 'failed', $this->buildLog . $e->getMessage() . "\n");
@@ -334,6 +338,7 @@ final class Releases
             throw new ProvisioningException('Refusing to remove a path outside releases/');
         }
         $this->system->run(['rm', '-rf', '--one-file-system', '--', $path]);
+        @unlink(\ManageHost\Security\PhpLock::listFile($home, $releaseId));
         clearstatcache();
     }
 

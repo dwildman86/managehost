@@ -251,7 +251,7 @@ final class Worker
                 $this->node()->setSuspended($site, false);
                 break;
             case 'site.vhost':
-                $this->node()->refreshVhost($site, isset($payload['htpasswd']) ? (string) $payload['htpasswd'] : null);
+                $this->node()->refreshVhost($site, isset($payload['htpasswd']) ? (string) $payload['htpasswd'] : null, !empty($payload['php_refresh']));
                 break;
             case 'site.ssh_sync':
                 $this->node()->syncSsh($site);
