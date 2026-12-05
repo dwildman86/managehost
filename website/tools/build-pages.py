@@ -4,47 +4,104 @@ header and footer so every page stays identical. Run after editing either:
 
     python3 website/tools/build-pages.py
 """
+import html
+import json
 import pathlib
+import re
 
+SITE = "https://wildye.com"  # the live address: canonical links, sitemap and social cards use it
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 index = (ROOT / "index.html").read_text()
+
+# The Desk illustration lives in one file and is copied into the homepage.
+mock = (ROOT / "tools/partials/desk-mock.html").read_text()
+index = re.sub(r"<!-- desk-mock -->.*?<!-- /desk-mock -->", lambda m: f"<!-- desk-mock -->\n{mock}<!-- /desk-mock -->", index, flags=re.S)
+(ROOT / "index.html").write_text(index)
+
 head_start = index[: index.index("<title>")]
 links = index[index.index('<meta name="theme-color"'): index.index("</head>")]
 header = index[index.index('<header class="site-header">'): index.index("</header>") + len("</header>")]
 f0 = index.index('<footer class="site-footer">')
 footer = index[f0: index.index("</footer>", f0) + len("</footer>")]
 
+SITEMAP: list[tuple[str, str]] = [("", "1.0")]
+ORG = {"@id": f"{SITE}/#org"}
 
-def page(filename: str, title: str, description: str, body: str, current: str | None = None) -> None:
+
+def text(fragment: str) -> str:
+    return html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", fragment))).strip()
+
+
+def page(filename: str, title: str, description: str, body: str, current: str | None = None,
+         crumb: str | None = None, service: str | None = None, noindex: bool = False, priority: str = "0.8") -> None:
     nav = header
     if current:
         nav = nav.replace(f'<a href="{current}">', f'<a href="{current}" aria-current="page">')
-    html = (
-        f"{head_start}<title>{title}</title>\n"
-        f'<meta name="description" content="{description}">\n'
+    url = f"{SITE}/{filename}"
+    graph: list[dict] = [{
+        "@type": "WebPage", "@id": url, "url": url, "name": title, "description": description,
+        "isPartOf": {"@id": f"{SITE}/#website"}, "inLanguage": "en-GB", "publisher": ORG,
+    }]
+    if crumb:
+        graph.append({"@type": "BreadcrumbList", "itemListElement": [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{SITE}/"},
+            {"@type": "ListItem", "position": 2, "name": crumb, "item": url},
+        ]})
+        body = body.replace('<section class="page-head">\n',
+                            '<section class="page-head">\n    <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol>'
+                            f'<li><a href="index.html">Home</a></li><li aria-current="page">{html.escape(crumb)}</li></ol></nav></div>\n', 1)
+    if service:
+        graph.append({"@type": "Service", "name": service, "provider": ORG, "areaServed": "GB", "description": description, "url": url})
+    faq = re.findall(r"<summary>(.*?)</summary>\s*<div>(.*?)</div>\s*</details>", body, re.S)
+    if faq:
+        graph.append({"@type": "FAQPage", "mainEntity": [
+            {"@type": "Question", "name": text(q), "acceptedAnswer": {"@type": "Answer", "text": text(a)}} for q, a in faq]})
+    esc = html.escape
+    meta = (
+        f'<meta name="description" content="{esc(description)}">\n'
+        + (f'<meta name="robots" content="noindex">\n' if noindex else
+           f'<link rel="canonical" href="{url}">\n<meta name="robots" content="index, follow, max-image-preview:large">\n')
+        + '<meta property="og:type" content="website">\n<meta property="og:site_name" content="WILDYE">\n<meta property="og:locale" content="en_GB">\n'
+        + f'<meta property="og:url" content="{url}">\n<meta property="og:title" content="{esc(title)}">\n'
+        + f'<meta property="og:description" content="{esc(description)}">\n'
+        + f'<meta property="og:image" content="{SITE}/assets/og-image.png">\n<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n'
+        + f'<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:title" content="{esc(title)}">\n'
+        + f'<meta name="twitter:description" content="{esc(description)}">\n<meta name="twitter:image" content="{SITE}/assets/og-image.png">\n'
+        + ('' if noindex else f'<script type="application/ld+json">{json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False)}</script>\n')
+    )
+    out = (
+        f"{head_start}<title>{esc(title)}</title>\n{meta}"
         f"{links}</head>\n<body>\n"
         '<a class="skip" href="#main">Skip to content</a>\n\n'
         f"{nav}\n\n<main id=\"main\">\n{body.strip()}\n</main>\n\n{footer}\n</body>\n</html>\n"
     )
-    (ROOT / filename).write_text(html)
+    (ROOT / filename).write_text(out)
+    if not noindex:
+        SITEMAP.append((filename, priority))
     print("wrote", filename)
 
 
-CTA = """
+def cta(heading: str = 'Tell us about your <span class="hl">application</span>.',
+        text_: str = "A few lines on your stack and where it runs today is plenty. We'll arrange a technical call, then come back with a recommendation and a fixed quote.",
+        button: str = "Book a technical call", href: str = "contact.html") -> str:
+    return f"""
   <section class="cta" aria-labelledby="cta-title">
     <div class="wrap">
-      <div><h2 id="cta-title" class="reveal">Tell us about your <em>application</em>.</h2></div>
-      <div class="reveal reveal-d1">
-        <p>A few lines on your stack and where it runs today is plenty. We'll arrange a technical call, then come back with a recommendation and a quote.</p>
-        <div class="actions"><a class="btn btn-solid btn-glow" href="contact.html">Book a technical call <span class="arrow" aria-hidden="true">→</span></a></div>
+      <div class="cta-box" data-spotlight>
+        <h2 id="cta-title" class="reveal">{heading}</h2>
+        <p class="reveal">{text_}</p>
+        <div class="actions reveal"><a class="btn btn-solid btn-glow" href="{href}">{button} <span class="arrow" aria-hidden="true">→</span></a></div>
       </div>
     </div>
   </section>
 """
 
+
+CTA = cta()
+
 page("platform.html",
-     "The platform · WILDYE",
-     "How WILDYE is built: post-quantum TLS end to end, PHP 8.6, Cloudflare at the edge, a firewall in front of every site, isolated PHP sites, git releases on every server, replicated Percona and Redis, autoscaling, and what happens when parts of it fail.",
+     "The platform · How WILDYE is built",
+     "How WILDYE is built: post-quantum TLS, PHP 8.6, a firewall on every site, git releases, replicated databases, autoscaling, and what happens when things fail.",
      """
   <section class="page-head">
     <div class="wrap">
@@ -166,7 +223,7 @@ page("platform.html",
       </div>
     </section>
   </div>
-""" + CTA, current="platform.html")
+""" + CTA, current="platform.html", crumb="Platform", service="Managed PHP hosting platform", priority="0.9")
 
 page("contact.html",
      "Book a technical call · WILDYE",
@@ -215,6 +272,7 @@ page("contact.html",
             <label><input type="radio" name="type" value="product"> A product or SaaS</label>
             <label><input type="radio" name="type" value="api"> An API or app backend</label>
             <label><input type="radio" name="type" value="agency"> Client builds (agency)</label>
+            <label><input type="radio" name="type" value="email"> Business email (Desk)</label>
             <label><input type="radio" name="type" value="other"> Something else</label>
           </div>
         </fieldset>
@@ -241,11 +299,11 @@ page("contact.html",
     </div>
   </div>
 """,
-     current=None)
+     crumb="Contact", priority="0.6")
 
 page("privacy.html",
      "Privacy · WILDYE",
-     "How WILDYE handles personal information on this website.",
+     "How WILDYE handles personal information on this website: no cookies, no tracking, and only what you choose to send us.",
      """
   <section class="page-head">
     <div class="wrap">
@@ -287,7 +345,7 @@ page("privacy.html",
       <p class="small">Last updated: November 2026.</p>
     </div>
   </div>
-""")
+""", crumb="Privacy", priority="0.3")
 
 page("404.html",
      "Page not found · WILDYE",
@@ -300,8 +358,580 @@ page("404.html",
       <p class="lede">The page may have moved, or the link might be wrong. Try the <a href="index.html">home page</a>, or <a href="contact.html">get in touch</a> if you were looking for something in particular.</p>
     </div>
   </section>
-""")
+""", noindex=True)
 
-for name in ["platform.html", "contact.html", "privacy.html", "404.html"]:
+
+# ---------------------------------------------------------------- security
+page("security.html",
+     "Security & post-quantum hosting · WILDYE",
+     "Post-quantum TLS from browser to server, a firewall and AI probe monitor on every site, isolated PHP and encrypted backups. Hosting security you can explain.",
+     """
+  <section class="page-head">
+    <div class="wrap split">
+      <div>
+        <p class="label">Security</p>
+        <h1 class="reveal">Security you can <em>explain to your auditor</em>.</h1>
+        <p class="lede reveal reveal-d1">Every layer between the internet and your code, written down plainly: who can reach your servers, how traffic is encrypted, what's inspected, what's isolated, and what we can and can't see.</p>
+        <div class="chips reveal reveal-d2"><span class="on">X25519MLKEM768</span><span class="on">TLS 1.3</span><span>OWASP CRS</span><span>mTLS origin</span><span>XChaCha20-Poly1305</span><span>Passkeys</span></div>
+      </div>
+      <div class="visual reveal reveal-d2">
+        <div class="pq" aria-label="How a post-quantum key is agreed">
+          <div class="pq-keys">
+            <div class="key k1"><span>X25519</span><small>classic elliptic curve</small></div>
+            <div class="plus" aria-hidden="true">+</div>
+            <div class="key k2"><span>ML-KEM-768</span><small>lattice-based · FIPS 203</small></div>
+          </div>
+          <div class="pq-merge" aria-hidden="true"><i></i></div>
+          <div class="key k3"><span>Shared secret</span><small>safe unless both are broken</small></div>
+          <dl class="pq-legs">
+            <div><dt>Browser ↔ edge</dt><dd><span class="badge">TLS 1.3</span><span class="badge on">X25519MLKEM768</span></dd></div>
+            <div><dt>Edge ↔ origin</dt><dd><span class="badge">TLS 1.3</span><span class="badge on">X25519MLKEM768</span><span class="badge">mTLS</span></dd></div>
+          </dl>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <p class="big-quote reveal">Encrypted traffic recorded today could be read tomorrow, once quantum computers are big enough. <span class="hl">Ours can't.</span></p>
+      <div class="kpis reveal" style="margin-top: 48px;">
+        <div><strong>2 of 2</strong><span>Encrypted connections using post-quantum key agreement</span></div>
+        <div><strong>0</strong><span>Ways to reach a site's server except through Cloudflare</span></div>
+        <div><strong>1</strong><span>Linux user and PHP pool per site, never shared</span></div>
+        <div><strong>256-bit</strong><span>XChaCha20-Poly1305 keys for every backup</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="pq-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">01</span>Post-quantum TLS</p>
+        <h2 id="pq-title" class="reveal">Hybrid post-quantum encryption, <span class="hl">end to end</span>.</h2>
+        <p class="reveal">The weak point quantum computers threaten is the key exchange at the start of every HTTPS connection. We replaced it on both connections that carry your visitors' data with X25519MLKEM768: the elliptic-curve exchange the web uses today, combined with ML-KEM-768, the lattice-based standard NIST published as FIPS 203. The session key depends on both, so it's never weaker than before.</p>
+      </div>
+      <div class="grid-3">
+        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🌐</div><h3>Browser to Cloudflare</h3><p>TLS 1.3 is switched on for every zone we manage. Current Chrome, Edge, Firefox and Safari agree a post-quantum key automatically. Older browsers fall back to X25519, as they do everywhere else.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🔐</div><h3>Cloudflare to our servers</h3><p>Our servers run Ubuntu 26.04 LTS with OpenSSL 3.5, so nginx offers X25519MLKEM768 first, and Cloudflare's origin connection is set to prefer it. Every connection also has to present Cloudflare's client certificate.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">🧩</div><h3>Nothing for you to do</h3><p>No code changes, no new certificates, no settings. 0-RTT early data stays off, because it can be replayed. Your API clients get post-quantum keys as soon as their own TLS library supports them.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band tint" aria-labelledby="layers-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">02</span>Layers</p>
+        <h2 id="layers-title" class="reveal">Six layers before a request <span class="hl">touches your code</span>.</h2>
+      </div>
+      <div class="bento">
+        <article class="card reveal" data-spotlight><p class="label">01 · Edge rules</p><h3>Cloudflare firewall on every zone</h3><p>An IP blocklist fed by our own firewalls, exploit probes blocked, login or API rate limits, country rules, and AI crawlers blocked or led into a maze of decoy pages.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">02 · Origin lock</p><h3>Only Cloudflare gets in</h3><p>Ports 80 and 443 drop anything that isn't from Cloudflare's published ranges, refreshed weekly. Each site has its own Cloudflare Origin CA certificate and requires Authenticated Origin Pulls.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><p class="label">03 · WAF</p><h3>ModSecurity + OWASP CRS</h3><p>Every site has its own web application firewall that reads whole requests, JSON included. Exclusions are made per page or field, never site-wide, and every block is in your panel.</p></article>
+        <article class="card reveal" data-spotlight><p class="label">04 · Probe monitor</p><h3>Bots that act like people</h3><p>Each address is scored for endpoint guessing, parameter fuzzing, error sweeps, rotating user agents and machine-steady timing. Observe first; when it's on, the worst are throttled and banned at the edge.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">05 · Brute force</p><h3>fail2ban, at Cloudflare's edge</h3><p>Repeated failed logins and scanners are banned at Cloudflare on every site we host, not just on the server that saw them. SSH attackers are blocked locally.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><p class="label">06 · Isolation</p><h3>One user, one pool, one chroot</h3><p>Every site is its own Linux user with its own PHP-FPM pool, <code>open_basedir</code>, temp folder and SFTP chroot. A compromised site can't read its neighbours.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="data-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">03</span>Data &amp; access</p>
+        <h2 id="data-title" class="reveal">What we can see, and <span class="hl">what we can't</span>.</h2>
+      </div>
+      <div class="grid-2">
+        <article class="card reveal" data-spotlight><h3>Secrets you can't read back</h3><p>Environment variables marked secret are sealed the moment they reach us. The panel can replace them but never show them again, and each server only receives what's encrypted to its own key.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><h3>Backups encrypted before they leave</h3><p>Files, uploads and databases are encrypted with XChaCha20-Poly1305 on the server, then stored off-site in S3-compatible storage. The key never travels with them.</p></article>
+        <article class="card reveal" data-spotlight><h3>Engineers sign in with passkeys</h3><p>Every engineer on our panel needs a second factor: a passkey (Face ID, Touch ID, Windows Hello, a security key) or an authenticator app. Every action is in an audit log.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><h3>Servers trusted with the minimum</h3><p>Servers that run your sites never hold our Cloudflare credentials, and see only the rows of our database that concern them. A new server gets nothing until its key is approved.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="threat-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">04</span>Threats</p>
+        <h2 id="threat-title" class="reveal">The threat, and <span class="hl">what stops it</span>.</h2>
+      </div>
+      <div class="table-wrap reveal">
+        <table class="table">
+          <thead><tr><th>Threat</th><th>What stops it</th><th>Where</th></tr></thead>
+          <tbody>
+            <tr><td>Harvest now, decrypt later</td><td>X25519MLKEM768 hybrid key agreement on TLS 1.3</td><td>Browser ↔ Cloudflare ↔ origin</td></tr>
+            <tr><td>Bypassing Cloudflare to hit the origin</td><td>Firewall allows Cloudflare ranges only; client certificate required</td><td>Every server</td></tr>
+            <tr><td>SQL injection, XSS, file inclusion</td><td>ModSecurity with the OWASP Core Rule Set, tuned per site</td><td>Every site</td></tr>
+            <tr><td>Automated and AI-driven probing</td><td>Probe monitor scores, throttles and bans at the edge</td><td>Every server, every zone</td></tr>
+            <tr><td>Credential stuffing</td><td>Login and API rate limits; fail2ban bans at Cloudflare</td><td>Edge and server</td></tr>
+            <tr><td>A neighbour being compromised</td><td>Per-site Linux user, PHP pool, <code>open_basedir</code> and chroot</td><td>Every server</td></tr>
+            <tr><td>Leaked backups</td><td>Encrypted with XChaCha20-Poly1305 before upload</td><td>Off-site storage</td></tr>
+            <tr><td>Unpatched software</td><td>Security updates weekly, one server at a time, traffic moved first</td><td>Every server</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="sfaq-title">
+    <div class="wrap narrow">
+      <div class="section-head center"><p class="label">Questions</p><h2 id="sfaq-title" class="reveal">Security <span class="hl">questions</span>.</h2></div>
+      <div class="faq">
+        <details><summary>Is post-quantum TLS on by default?</summary><div><p>Yes, for every site we host. There's nothing to enable and nothing to pay for. Visitors whose browsers don't support it yet connect as they always have.</p></div></details>
+        <details><summary>Does post-quantum encryption slow sites down?</summary><div><p>Not noticeably. ML-KEM-768 adds around a kilobyte to the first handshake of a connection, and the maths is fast. After that, traffic is encrypted exactly as before.</p></div></details>
+        <details><summary>Will the firewall block our own traffic?</summary><div><p>New sites start with the firewall watching rather than blocking, so we can see what your application looks like and tune it first. A rule that trips over legitimate traffic is switched off for that page or field only.</p></div></details>
+        <details><summary>Can your engineers read our secrets?</summary><div><p>Not through the panel. Secrets are sealed when they're saved: we can replace them but not read them back. Like any host, someone with root on a server could in principle read what your application reads at runtime, which is why access to servers is limited and logged.</p></div></details>
+      </div>
+    </div>
+  </section>
+""" + cta('Want the <span class="hl">security pack</span>?', "We'll walk your security team through the platform on a call and answer their questionnaire in writing.", "Talk to an engineer"),
+     current="security.html", crumb="Security", service="Post-quantum secure managed hosting", priority="0.9")
+
+# ---------------------------------------------------------------- email
+page("email.html",
+     "Business email with GhostParse Desk · WILDYE",
+     "Encrypted business email on your domain: GhostParse Desk brings mail, calendar, meetings, files and e-signatures into one app, with passkeys. UK hosted.",
+     """
+  <section class="page-head">
+    <div class="wrap split">
+      <div>
+        <p class="label">Email by GhostParse</p>
+        <h1 class="reveal">Email, calendar, meetings and files. <em>Encrypted.</em> In one app.</h1>
+        <p class="lede reveal reveal-d1">GhostParse Desk is business email for your own domain, built by the same team as our hosting. Every message, contact and file is encrypted in the database. It installs on phones and computers like an app, signs you in with your face or fingerprint, and runs on our post-quantum platform.</p>
+        <div class="actions reveal reveal-d2"><a class="btn btn-solid btn-glow" href="contact.html?type=email">Get Desk for your team <span class="arrow" aria-hidden="true">→</span></a><a class="btn btn-ghost" href="#moving">Moving from Gmail or 365</a></div>
+      </div>
+      <div class="visual reveal reveal-d2">
+""" + mock + """
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <div class="kpis reveal">
+        <div><strong>6 apps</strong><span>Mail, calendar, meetings, calls, files and e-signatures</span></div>
+        <div><strong>XChaCha20</strong><span>Encryption at rest for mail, contacts and files</span></div>
+        <div><strong>2-step</strong><span>Sign-in for everyone: passkey or authenticator</span></div>
+        <div><strong>10 s</strong><span>Undo send, on by default</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="feat-title">
+    <div class="wrap">
+      <div class="section-head center">
+        <p class="label"><span class="no">01</span>Everything in Desk</p>
+        <h2 id="feat-title" class="reveal">Replaces a <span class="hl">drawer full of subscriptions</span>.</h2>
+      </div>
+      <div class="bento">
+        <article class="card span-2 reveal" data-spotlight><p class="label">Mail</p><h3>An inbox that does the filing for you.</h3><p>Conversations in threads, rules that label and file email as it arrives, shared mailboxes like support@ for whole teams, snooze, send later, undo send, templates with placeholders, and a warning when you mention an attachment but forgot it.</p><div class="chips"><span>Threads</span><span>Rules &amp; labels</span><span>Snooze</span><span>Send later</span><span>Templates</span><span>Shared mailboxes</span><span>Catch-all</span><span>Keyboard shortcuts</span></div></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">Calendar</p><h3>Shared, repeating, on every device.</h3><p>Day, week, month and schedule views, drag to create, repeating events, shared calendars for rotas and rooms, invitations from Outlook, Google and Apple, and a private feed for your phone's own calendar.</p></article>
+        <article class="card reveal" data-spotlight><p class="label">Meetings</p><h3>Video calls with nothing to install.</h3><p>Meet now from any email. Small meetings go directly between browsers, encrypted. Guests wait in a lobby until you let them in. Screen sharing, raised hands, chat and recording to your Files.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">Calls</p><h3>A "call us" button for your website.</h3><p>Visitors call from their browser, voice only. It rings everyone on the line, with opening hours, and the call goes straight between the two browsers.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><p class="label">Files</p><h3>Your own encrypted drive.</h3><p>Folders, sharing, versions, a 30-day bin, and Word, Excel and PowerPoint files edited in the page with others. Plus a private vault encrypted in your browser with a key the server never has.</p></article>
+        <article class="card span-2 reveal" data-spotlight><p class="label">E-signatures</p><h3>Send a PDF to be signed. Get a sealed, verifiable document back.</h3><p>Signers need no account. Each signature is added as a sealed PKCS#7 digital signature that Adobe Acrobat shows and checks, and a Certificate of Completion records every step: who, when, from where, and the document's fingerprint before and after.</p><div class="chips"><span>Sent</span><span>Viewed</span><span>Code entered</span><span class="on">Signed ✓</span></div></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">Customers</p><h3>Who you're talking to, at a glance.</h3><p>Every conversation with a contact, their details, and fields GhostParse finds in their email, such as an order number. With Stripe connected, see their payments and refund from the inbox.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band tint" id="security" aria-labelledby="esec-title">
+    <div class="wrap split">
+      <div class="section-head">
+        <p class="label"><span class="no">02</span>Security</p>
+        <h2 id="esec-title" class="reveal">Encrypted where it's <span class="hl">stored</span>, not just where it travels.</h2>
+        <p class="reveal">Most email is encrypted on the wire and readable on the server. Desk encrypts senders, recipients, subjects, bodies, attachments, contacts and files in the database itself. Someone with a copy of the database sees only ciphertext.</p>
+        <ul class="ticks reveal">
+          <li><b>Encrypted search</b> keyed blind indexes, so the words you search for are never stored</li>
+          <li><b>Two-step sign-in for everyone</b> passkeys or an authenticator app, with recovery codes</li>
+          <li><b>Safe reading</b> each email in a sandboxed frame with no scripts; remote images blocked until you choose</li>
+          <li><b>Spoofing flagged</b> email that fails SPF, DKIM and DMARC is marked as an unverified sender</li>
+          <li><b>Only GhostParse can deliver</b> every incoming email is a signed, time-limited, one-time event</li>
+        </ul>
+      </div>
+      <div class="reveal reveal-d1">
+<pre class="term"><span class="t"># what's in the database</span>
+subject   <span class="ok">xchacha20poly1305:</span>9f3a…c41e
+from      <span class="ok">xchacha20poly1305:</span>02bd…77a0
+body      <span class="ok">xchacha20poly1305:</span>e81c…5d92
+search    <span class="ok">hmac-sha256:</span>4c1f… 8a20… 13de…
+<span class="t"># what's on screen</span>
+subject   Q1 contract, ready to sign
+from      Amira Rahman</pre>
+        <p class="caption">Illustration of encryption at rest. Example data.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="moving" aria-labelledby="move-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">03</span>Moving your email</p>
+        <h2 id="move-title" class="reveal">From Gmail or Microsoft 365 <span class="hl">in an afternoon</span>.</h2>
+        <p class="reveal">Desk copies your old email across with folders, dates, read marks and stars intact. Nothing on the old account is changed or deleted.</p>
+      </div>
+      <ol class="steps">
+        <li class="reveal"><span class="when">Step 1</span><h3>Sign in to your old account</h3><p>Google and Microsoft accounts sign in directly, with no app passwords. Other providers work over IMAP, and .mbox exports from Google Takeout, Thunderbird or Apple Mail upload in pieces.</p></li>
+        <li class="reveal"><span class="when">Step 2</span><h3>Choose where each folder goes</h3><p>Trash, Spam and Gmail's All Mail are left out unless you ask. Gmail labels decide each message's folder. Every message is re-read so it searches and threads like new mail.</p></li>
+        <li class="reveal"><span class="when">Step 3</span><h3>Point your domain at GhostParse</h3><p>We publish the records. A day later, one click copies anything that reached the old mailbox in the meantime, then Desk forgets the old sign-in.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="hosted-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">04</span>Hosted by WILDYE</p>
+        <h2 id="hosted-title" class="reveal">The same platform <span class="hl">as our hosting</span>.</h2>
+      </div>
+      <div class="grid-3">
+        <article class="card reveal" data-spotlight><h3>Post-quantum to the inbox</h3><p>Desk sits behind Cloudflare on our servers, so reading email uses the same X25519MLKEM768 key agreement as every site we host.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><h3>Backed up, encrypted</h3><p>The database, files and the settings that hold Desk's key are backed up off-site, encrypted before they leave the server.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><h3>Updated by engineers</h3><p>New Desk releases are deployed from git by us, tested first, on every server at once. No update buttons for you to worry about.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="efaq-title">
+    <div class="wrap narrow">
+      <div class="section-head center"><p class="label">Questions</p><h2 id="efaq-title" class="reveal">Email <span class="hl">questions</span>.</h2></div>
+      <div class="faq">
+        <details><summary>Does it work on phones?</summary><div><p>Yes. Desk installs from the browser as an app on iPhone, iPad, Android, Windows, Mac and Chrome OS, with new-mail notifications. On Chrome and Edge you can reply straight from the notification.</p></div></details>
+        <details><summary>Can we keep using Outlook or Apple Mail?</summary><div><p>Desk is a web app rather than an IMAP server, so it's designed to be used directly. Calendars can be subscribed to from Apple Calendar, Google Calendar or Outlook, and invitations from them land in Desk.</p></div></details>
+        <details><summary>Can several people share a mailbox?</summary><div><p>Yes. A shared mailbox such as support@ can belong to several people, with shared labels, rules and templates, and the customer panel shows who's handling each conversation.</p></div></details>
+        <details><summary>What is GhostParse?</summary><div><p>GhostParse sends and receives the email for your domain. It checks incoming mail for spam and authenticity, can pick out fields such as order numbers, and delivers each message to Desk as a signed event.</p></div></details>
+        <details><summary>How is it priced?</summary><div><p>Business email is quoted with your hosting, or on its own. Tell us how many people and mailboxes you need and we'll come back with a price.</p></div></details>
+      </div>
+    </div>
+  </section>
+""" + cta('Ready for email that’s <span class="hl">actually private</span>?', "Tell us how many people and mailboxes you need, and where your email lives today. We'll move it for you.", "Get a quote for email", "contact.html?type=email"),
+     current="email.html", crumb="Email", service="Encrypted business email (GhostParse Desk)", priority="0.9")
+
+# ---------------------------------------------------------------- pricing
+page("pricing.html",
+     "Pricing · Managed PHP hosting from £195 · WILDYE",
+     "Managed PHP hosting from £195 a month. PHP 8.6, post-quantum TLS, a web application firewall and encrypted backups on every plan. Fixed quotes, no per-GB fees.",
+     """
+  <section class="page-head">
+    <div class="wrap">
+      <p class="label">Pricing</p>
+      <h1 class="reveal">Priced by the level of <em>care</em>, not by the gigabyte.</h1>
+      <p class="lede reveal reveal-d1">You pay for an environment and a service level, which sets how fast we respond and how much of our time is included. Every plan gets the whole platform. We'll give you a fixed quote after a technical call.</p>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <div class="plans">
+        <article class="plan reveal" data-spotlight>
+          <div class="tier"><h3>Essential</h3><span>Shared platform</span></div>
+          <p class="for">For a single production application that needs looking after properly.</p>
+          <p class="price">from<strong>£195</strong>/ month</p>
+          <ul><li>One production environment on our hardened shared platform</li><li>Git deploys, workers, scheduler and Redis</li><li>A web application firewall, tuned to your application</li><li>Nightly encrypted off-site backups</li><li>Weekly security patching</li><li>Business-hours support from an engineer</li></ul>
+          <a class="btn btn-ghost" href="contact.html?type=product">Talk to us</a>
+        </article>
+        <article class="plan featured reveal reveal-d1" data-spotlight>
+          <div class="tier"><h3>Production</h3><span>Most teams start here</span></div>
+          <p class="for">For products with paying customers and a team that deploys often.</p>
+          <p class="price">from<strong>£595</strong>/ month</p>
+          <ul><li>Your own dedicated server</li><li>A staging environment on its own hostname</li><li>Deploys with no downtime and one-click rollback</li><li>Logs and metrics in the panel for your whole team</li><li>4-hour response in business hours</li></ul>
+          <a class="btn btn-solid btn-glow" href="contact.html?type=product">Get a quote</a>
+        </article>
+        <article class="plan reveal reveal-d2" data-spotlight>
+          <div class="tier"><h3>Critical</h3><span>Several servers</span></div>
+          <p class="for">For applications where an outage costs real money.</p>
+          <p class="price">from<strong>£1,650</strong>/ month</p>
+          <ul><li>Several servers with autoscaling</li><li>Database and Redis replication with automatic failover</li><li>24/7 on-call with a 1-hour response</li><li>Disaster-recovery tests every quarter</li><li>A named engineer who knows your application</li></ul>
+          <a class="btn btn-ghost" href="contact.html?type=product">Talk to us</a>
+        </article>
+      </div>
+      <p class="pricing-note">Prices exclude VAT. Your quote depends on what your application needs; these are where most teams land.</p>
+    </div>
+  </section>
+
+  <section class="band tint" aria-labelledby="all-title">
+    <div class="wrap">
+      <div class="section-head center"><p class="label">On every plan</p><h2 id="all-title" class="reveal">The whole platform, <span class="hl">whatever you pay</span>.</h2></div>
+      <div class="grid-3">
+        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">⚛</div><h3>Post-quantum TLS</h3><p>X25519MLKEM768 from the browser to Cloudflare and from Cloudflare to us.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🐘</div><h3>PHP 8.6 to 8.3</h3><p>Every version side by side; each site picks its own.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">🛡</div><h3>Firewall and probe monitor</h3><p>ModSecurity with the OWASP rules, and bot and AI probe scoring.</p></article>
+        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🚀</div><h3>Git deploys</h3><p>Push to deploy, migrations once, rollback in a second.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🔒</div><h3>Encrypted backups</h3><p>Nightly and off-site, encrypted before they leave the server.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">👩‍💻</div><h3>Real engineers</h3><p>The people who built the platform answer your tickets.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="cmp-title">
+    <div class="wrap">
+      <div class="section-head"><p class="label">Compare</p><h2 id="cmp-title" class="reveal">Side by <span class="hl">side</span>.</h2></div>
+      <div class="table-wrap reveal">
+        <table class="table">
+          <thead><tr><th></th><th class="c">Essential</th><th class="c">Production</th><th class="c">Critical</th></tr></thead>
+          <tbody>
+            <tr><td>Servers</td><td class="c">Shared platform</td><td class="c">1 dedicated</td><td class="c">Several</td></tr>
+            <tr><td>Post-quantum TLS, WAF, probe monitor</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+            <tr><td>Git deploys, workers, scheduler, Redis</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+            <tr><td>Nightly encrypted backups</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+            <tr><td>Staging on its own hostname</td><td class="c">–</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+            <tr><td>Logs and metrics for your team</td><td class="c">–</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+            <tr><td>Autoscaling</td><td class="c">–</td><td class="c">Add-on</td><td class="c yes">✓</td></tr>
+            <tr><td>Database and Redis failover</td><td class="c">–</td><td class="c">–</td><td class="c yes">✓</td></tr>
+            <tr><td>Disaster-recovery tests</td><td class="c">–</td><td class="c">–</td><td class="c">Quarterly</td></tr>
+            <tr><td>Response</td><td class="c">Business hours</td><td class="c">4 hours, business hours</td><td class="c">1 hour, 24/7</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="section-head" style="margin-top: 72px;"><p class="label">Add-ons</p><h2 class="reveal" style="font-size: clamp(28px, 3vw, 40px);">Add what you need, <span class="hl">when you need it</span>.</h2></div>
+      <div class="grid-2">
+        <article class="card reveal" data-spotlight><h3>Autoscaling</h3><p>Busy sites spread onto shared pool servers and come back when quiet. Burst server-hours are measured and shown to you.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><h3>Warm standby</h3><p>Your site kept deployed on one more server, out of rotation, so scaling out takes seconds.</p></article>
+        <article class="card reveal" data-spotlight><h3>Frequent backups</h3><p>Files every six hours and databases every hour, instead of nightly.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><h3>Extended retention</h3><p>Keep 12 weekly and 12 monthly backups, as well as the last 14 days.</p></article>
+      </div>
+      <div class="extras">
+        <div><strong>Moving in</strong>£500 to £2,500 one-off, depending on what we need to untangle first.</div>
+        <div><strong>Extra engineering</strong>£95 an hour, in blocks or as needed.</div>
+        <div><strong>Business email</strong>GhostParse Desk, quoted with your hosting or on its own.</div>
+        <div><strong>Terms</strong>12 months, with a discount if you pay annually. Bacs Direct Debit or card.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="pfaq-title">
+    <div class="wrap narrow">
+      <div class="section-head center"><p class="label">Questions</p><h2 id="pfaq-title" class="reveal">Pricing <span class="hl">questions</span>.</h2></div>
+      <div class="faq">
+        <details><summary>Why don't you charge per site or per gigabyte?</summary><div><p>Because the cost of looking after an application is mostly engineering time, not disk. You pay for the environment and how quickly we respond, and the number of sites inside it is up to you.</p></div></details>
+        <details><summary>How is autoscaling billed?</summary><div><p>The add-on covers having it switched on. Hours your site spends on extra servers are measured each day and shown to you, so you can see exactly what a busy week cost.</p></div></details>
+        <details><summary>How do we pay?</summary><div><p>Monthly or annually through Stripe, by Bacs Direct Debit or card, with UK VAT added. You can see your invoices and manage payment details yourself.</p></div></details>
+        <details><summary>What if we outgrow our plan?</summary><div><p>Moving up is a conversation, not a migration: we add servers or move you to a dedicated one on the same platform, with no change to how you deploy.</p></div></details>
+      </div>
+    </div>
+  </section>
+""" + cta('Get a <span class="hl">fixed quote</span>.', "Tell us about your application and we'll recommend a plan after a short technical call. No surprises on the invoice.", "Get a quote"),
+     current="pricing.html", crumb="Pricing", priority="0.9")
+
+
+def solution(filename: str, crumb: str, title: str, desc: str, label: str, h1: str, lede: str, chips: list[str],
+             code_title: str, code: str, cards: list[tuple[str, str]], faq: list[tuple[str, str]], service: str) -> None:
+    chips_html = "".join(f"<span{' class=\"on\"' if i < 2 else ''}>{c}</span>" for i, c in enumerate(chips))
+    cards_html = "\n".join(
+        f'        <article class="card reveal{" reveal-d" + str(i % 3) if i % 3 else ""}" data-spotlight><h3>{t}</h3><p>{b}</p></article>'
+        for i, (t, b) in enumerate(cards))
+    faq_html = "\n".join(f"        <details><summary>{q}</summary><div><p>{a}</p></div></details>" for q, a in faq)
+    body = f"""
+  <section class="page-head">
+    <div class="wrap split">
+      <div>
+        <p class="label">{label}</p>
+        <h1 class="reveal">{h1}</h1>
+        <p class="lede reveal reveal-d1">{lede}</p>
+        <div class="chips reveal reveal-d2">{chips_html}</div>
+        <div class="actions reveal reveal-d2"><a class="btn btn-solid btn-glow" href="contact.html">Get a quote <span class="arrow" aria-hidden="true">→</span></a><a class="btn btn-ghost" href="platform.html">How the platform works</a></div>
+      </div>
+      <div class="visual reveal reveal-d2">
+        <figure class="inspector" style="margin: 0;">
+          <div class="inspector-head"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="mono">{code_title}</span><span class="live"><i aria-hidden="true"></i>Ready</span></div>
+<pre class="term" style="margin: 16px 20px 20px;">{code}</pre>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="sol-title">
+    <div class="wrap">
+      <div class="section-head center"><p class="label">What you get</p><h2 id="sol-title" class="reveal">Built around how you <span class="hl">actually ship</span>.</h2></div>
+      <div class="grid-3">
+{cards_html}
+      </div>
+    </div>
+  </section>
+
+  <section class="band tint">
+    <div class="wrap">
+      <div class="kpis reveal">
+        <div><strong>8.6</strong><span>Newest PHP, with 8.5, 8.4 and 8.3 alongside</span></div>
+        <div><strong>ML-KEM</strong><span>Post-quantum TLS on every connection</span></div>
+        <div><strong>~1s</strong><span>Rollback to the previous release</span></div>
+        <div><strong>2→8</strong><span>Servers your app can grow to by itself</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="solfaq-title">
+    <div class="wrap narrow">
+      <div class="section-head center"><p class="label">Questions</p><h2 id="solfaq-title" class="reveal">{crumb} <span class="hl">questions</span>.</h2></div>
+      <div class="faq">
+{faq_html}
+      </div>
+    </div>
+  </section>
+""" + CTA
+    page(filename, title, desc, body, crumb=crumb, service=service, priority="0.8")
+
+
+solution(
+    "laravel-hosting.html", "Laravel hosting",
+    "Managed Laravel hosting · PHP 8.6 · WILDYE",
+    "Managed Laravel hosting: git deploys with migrations, supervised queue workers, a scheduler that never runs twice, Redis, PHP 8.6 and post-quantum TLS.",
+    "Laravel hosting",
+    'Laravel hosting where <em>queues, Redis and the scheduler</em> just work.',
+    "Push to deploy. Composer and npm build on every server, migrations run once, and every server switches together. Your queue workers restart gracefully, the scheduler runs on exactly one server, and Redis follows its primary through a failover without touching your .env.",
+    ["Laravel 12", "PHP 8.6", "Horizon or queue:work", "Redis", "Vite builds"],
+    "orders-api · build settings",
+    '<span class="t"># build, on every server</span>\ncomposer install --no-dev -o\nnpm ci &amp;&amp; npm run build\nphp artisan config:cache\n<span class="t"># release, once</span>\nphp artisan migrate --force\n<span class="t"># workers</span>\nphp artisan queue:work --tries=3\n<span class="t"># scheduler, one server</span>\nphp artisan schedule:run\n<span class="ok">✓ deployed to 3 servers · PHP 8.6</span>',
+    [("Migrations once, switch together", "Release commands run once, before anything goes live. If any server's build fails, nothing switches anywhere."),
+     ("Queue workers kept running", "Supervisor runs your queue:work or Horizon processes and restarts them gracefully after every deploy."),
+     ("A scheduler that never doubles up", "schedule:run fires on one server only, and moves with Redis if that server fails."),
+     ("Redis per site, replicated", "A private, password-protected Redis with replicas across your servers. REDIS_HOST stays 127.0.0.1 through any failover."),
+     ("storage/ that every server sees", "Shared paths like storage/app can live on network storage, so uploads look the same whichever server answers."),
+     ("Artisan from the panel", "Run artisan and composer commands as your site's user, with its PHP version, and watch the output live.")],
+    [("Which Laravel versions do you support?", "Any version that runs on PHP 8.3 to 8.6. Each site picks its own PHP version, so an older app and a new one can live side by side."),
+     ("Can we use Horizon?", "Yes. Horizon is a long-running artisan command, so Supervisor keeps it running and restarts it after each deploy, like any other worker."),
+     ("Where does our .env live?", "We manage it from the panel: variables you set, plus database and Redis settings the platform keeps up to date. Secrets are sealed so they can't be read back.")],
+    "Managed Laravel hosting")
+
+solution(
+    "symfony-hosting.html", "Symfony hosting",
+    "Managed Symfony hosting · PHP 8.6 · WILDYE",
+    "Managed Symfony hosting: atomic git deploys, Doctrine migrations, supervised Messenger workers, Redis, PHP 8.6, post-quantum TLS and autoscaling.",
+    "Symfony hosting",
+    'Symfony hosting that respects <em>how Symfony is built</em>.',
+    "Your build warms the cache on every server, Doctrine migrations run once, and the new release goes live everywhere at the same moment. Messenger consumers are kept running by Supervisor and stopped gracefully when the code changes.",
+    ["Symfony 7", "PHP 8.6", "Messenger", "Doctrine", "API Platform", "Redis"],
+    "billing-svc · build settings",
+    '<span class="t"># build, on every server</span>\ncomposer install --no-dev -o\nphp bin/console cache:warmup\n<span class="t"># release, once</span>\nphp bin/console doctrine:migrations:migrate -n\n<span class="t"># workers</span>\nphp bin/console messenger:consume async\n<span class="ok">✓ deployed to 2 servers · PHP 8.6</span>',
+    [("Atomic releases", "Each server builds a fresh release beside the live one. The current link switches on every server together."),
+     ("Messenger, supervised", "messenger:consume runs under Supervisor and restarts after each deploy, so workers never run stale code."),
+     ("Doctrine migrations once", "Release commands run on one server before the switch. A failed migration stops the deploy."),
+     ("Environment managed for you", "APP_ENV, DATABASE_URL and your own variables from the panel, with secrets sealed."),
+     ("API Platform ready", "An API security profile at Cloudflare with no browser challenges, and API rate limits per path."),
+     ("Logs and metrics", "Access, PHP error and worker logs, plus requests, errors and response times by the minute.")],
+    [("Do you support Symfony Flex and the Runtime component?", "Yes. It's a standard PHP-FPM setup, so anything that runs from public/index.php works as normal."),
+     ("Where does var/ live?", "Code and cache are built on each server's own disk for speed. Anything your app must share between servers, like uploads, goes in a shared path."),
+     ("Can we run several apps?", "Yes. Each app is its own site with its own user, PHP version and pool, on the same plan.")],
+    "Managed Symfony hosting")
+
+solution(
+    "api-hosting.html", "API hosting",
+    "Managed PHP API hosting · WILDYE",
+    "Hosting for PHP APIs: no browser challenges, per-path rate limits, a JSON-aware firewall, response-time autoscaling and post-quantum TLS.",
+    "API hosting",
+    'Hosting for APIs that <em>phones, servers and partners</em> depend on.',
+    "APIs aren't websites: there's no browser to solve a challenge, and every millisecond counts. Our API profile turns off browser challenges, rate-limits per path instead, inspects JSON bodies in the firewall and scales on response time.",
+    ["REST", "JSON", "Webhooks", "PHP 8.6", "TLS 1.3", "ML-KEM-768"],
+    "Cloudflare · API profile",
+    '<span class="t"># security profile: api</span>\nbrowser challenges    <span class="ok">off</span>\nbot fight mode        <span class="ok">off</span>\nbrowser checks        <span class="ok">off</span>\nrate limit /          <span class="ok">200 req / 10 s per IP, yours to set</span>\nexploit probes        <span class="ok">blocked</span>\nWAF JSON bodies       <span class="ok">inspected</span>\nTLS                   <span class="ok">1.3 · X25519MLKEM768</span>',
+    [("No challenges for machines", "The API profile never shows a browser challenge to your clients, and leaves Bot Fight Mode off so integrations aren't blocked."),
+     ("Rate limits per path", "Requests per IP limited on your API's path at Cloudflare's edge, before traffic reaches us. The limit and the path are yours to set."),
+     ("A firewall that reads JSON", "ModSecurity inspects JSON request bodies, with exclusions per endpoint or field for payloads that look like code."),
+     ("Scale on response time", "Autoscaling can watch response time, not just requests, so a slow endpoint gets help before users notice."),
+     ("Signed webhooks in", "Deploy hooks from GitHub and GitLab are signed; your own inbound webhooks get WAF exclusions where they verify signatures."),
+     ("Post-quantum for clients", "Clients whose TLS library supports ML-KEM get post-quantum keys automatically; others use X25519.")],
+    [("Will mobile apps and partners get challenged?", "No. The API profile turns off browser challenges and Bot Fight Mode for the zone, and relies on rate limits and the firewall instead."),
+     ("Can we see latency?", "Yes. Requests, errors and response times by the minute, per server, in your panel."),
+     ("Do you support gRPC or WebSockets?", "We host PHP over HTTP. Talk to us about real-time needs and we'll tell you honestly what fits.")],
+    "Managed API hosting")
+
+solution(
+    "agencies.html", "For agencies",
+    "Managed PHP hosting for agencies · WILDYE",
+    "Managed hosting for agencies building bespoke PHP: every client site isolated, staging links for sign-off, git deploys, and engineers on call.",
+    "For agencies",
+    'Your clients’ sites, <em>looked after like your own</em>.',
+    "You build it, we run it. Every client site gets its own isolated user and PHP version, a password-protected staging copy for sign-off, deploys from your repositories, and backups you never have to think about. When something breaks out of hours on Critical, our phone rings, not yours.",
+    ["Laravel", "Symfony", "Custom PHP", "Staging links", "Per-client isolation"],
+    "clients · sites",
+    'acme-portal.co.uk      <span class="ok">live</span>    PHP 8.6\nacme-portal staging    <span class="ok">ready</span>   password-protected\nbright-shop-api        <span class="ok">live</span>    PHP 8.5\nnorthwind.org.uk       <span class="ok">live</span>    PHP 8.4\n<span class="t"># each its own Linux user, pool and backups</span>',
+    [("Isolated per client", "Every site is its own Linux user with its own PHP pool and SFTP chroot. One client's plugin can't read another's files."),
+     ("Staging for sign-off", "A copy of any site on its own password-protected hostname, for clients to approve before you go live."),
+     ("Your repos, your workflow", "Deploy keys per site and deploy on push from GitHub or GitLab. Your developers keep their CI."),
+     ("Different PHP per client", "An old client on 8.3 and a new build on 8.6, on the same platform, no compromises."),
+     ("Clear ownership", "Sites, databases and DNS zones are held against each of your clients, so it's always clear what belongs to whom."),
+     ("Moves handled", "We move each client's existing site across, test it with you, and switch at a quiet time.")],
+    [("Can we host WordPress for clients?", "Only as part of a bespoke build, such as a headless front end. For off-the-shelf WordPress, a specialist host will suit your clients better."),
+     ("Can clients see their own logs?", "Customer access to the panel can be switched on per customer, showing only their own sites, logs and metrics."),
+     ("Do you work under our brand?", "We work behind you. Talk to us about how you'd like support and introductions to work.")],
+    "Managed hosting for agencies")
+
+# ---------------------------------------------------------------- moving
+page("moving.html",
+     "Moving to WILDYE · migrations done for you",
+     "We move your PHP application for you: a technical call, a full copy, testing with you, then a cut-over that usually takes minutes. Email moves too.",
+     """
+  <section class="page-head">
+    <div class="wrap">
+      <p class="label">Moving to WILDYE</p>
+      <h1 class="reveal">We do the move. <em>You barely notice it.</em></h1>
+      <p class="lede reveal reveal-d1">Moving hosts is where things usually go wrong, so we do it for you and test everything before a single visitor is switched over. Most cut-overs take minutes, at a time you choose.</p>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="how-title">
+    <div class="wrap split">
+      <div class="section-head">
+        <p class="label"><span class="no">01</span>How it works</p>
+        <h2 id="how-title" class="reveal">Six steps, <span class="hl">no surprises</span>.</h2>
+        <p class="reveal">You'll know exactly what's happening at each step, and nothing changes for your visitors until you've seen your application working on our platform.</p>
+        <div class="actions reveal"><a class="btn btn-solid btn-glow" href="contact.html">Start with a call <span class="arrow" aria-hidden="true">→</span></a></div>
+      </div>
+      <ol class="steps">
+        <li class="reveal"><span class="when">Week 1</span><h3>A technical call</h3><p>How your application runs today: PHP version, framework, workers, cron, databases, files, traffic and anything that's been causing grief.</p></li>
+        <li class="reveal"><span class="when">Week 1</span><h3>A written plan and fixed quote</h3><p>What we'll move, how, what changes for you (usually nothing), and the one-off onboarding fee.</p></li>
+        <li class="reveal"><span class="when">Week 2</span><h3>A full copy on our platform</h3><p>Your code from git, your database, your files, workers and scheduled jobs, on the PHP version you choose.</p></li>
+        <li class="reveal"><span class="when">Week 2</span><h3>Testing, with you</h3><p>You use the copy on a private address and tell us when you're happy. We fix anything that behaves differently.</p></li>
+        <li class="reveal"><span class="when">Cut-over day</span><h3>The switch</h3><p>A final copy of your data, then your domain points at us through Cloudflare. Usually minutes, at a quiet time you pick.</p></li>
+        <li class="reveal"><span class="when">After</span><h3>Aftercare</h3><p>We watch errors, response times and logs closely for the first days, and keep your old host's copy until you're sure.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="band tint" aria-labelledby="what-title">
+    <div class="wrap">
+      <div class="section-head center"><p class="label"><span class="no">02</span>What we move</p><h2 id="what-title" class="reveal">Everything your app <span class="hl">depends on</span>.</h2></div>
+      <div class="grid-3">
+        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">📦</div><h3>Code</h3><p>Into git deploys with build and release commands, if it isn't already.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🗄</div><h3>Databases</h3><p>MySQL and MariaDB dumps of any size, imported and checked.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">🗂</div><h3>Files and uploads</h3><p>Into shared paths that every server sees, with owners set right.</p></article>
+        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">⏱</div><h3>Cron and workers</h3><p>Cron jobs become the scheduler; daemons become supervised workers.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🌍</div><h3>DNS</h3><p>Your zone onto Cloudflare with every record kept, then the switch.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">✉️</div><h3>Email</h3><p>From Gmail, Microsoft 365 or IMAP into GhostParse Desk, folders and all.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="mfaq-title">
+    <div class="wrap narrow">
+      <div class="section-head center"><p class="label">Questions</p><h2 id="mfaq-title" class="reveal">Moving <span class="hl">questions</span>.</h2></div>
+      <div class="faq">
+        <details><summary>How much downtime should we expect?</summary><div><p>Usually minutes, while the final copy of your data is taken. For applications that can't stop at all, we plan a read-only window or replication instead.</p></div></details>
+        <details><summary>What does it cost?</summary><div><p>A one-off £500 to £2,500, depending on what needs untangling first. It's fixed in your quote before we start.</p></div></details>
+        <details><summary>Do we need to change our code?</summary><div><p>Rarely. The things that usually need a tweak, such as a hard-coded file path or a cron entry, are found during testing and we'll tell you exactly what and why.</p></div></details>
+        <details><summary>Can we move our email at the same time?</summary><div><p>Yes. Desk copies email from Gmail, Microsoft 365 and other providers with folders and read marks, and checks again for new mail after the switch.</p></div></details>
+      </div>
+    </div>
+  </section>
+""" + cta('Ready to <span class="hl">move</span>?', "Tell us where your application lives today. We'll come back with a plan and a fixed price for the move.", "Plan my move"),
+     current="moving.html", crumb="Moving to WILDYE", service="Hosting migration", priority="0.8")
+
+# ---------------------------------------------------------------- sitemap, robots, manifest
+(ROOT / "sitemap.xml").write_text(
+    '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+    + "".join(f"  <url><loc>{SITE}/{path}</loc><priority>{prio}</priority></url>\n" for path, prio in SITEMAP)
+    + "</urlset>\n")
+(ROOT / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /contact.php\nDisallow: /tools/\n\nSitemap: {SITE}/sitemap.xml\n")
+(ROOT / "site.webmanifest").write_text(json.dumps({
+    "name": "WILDYE", "short_name": "WILDYE", "start_url": "/", "display": "browser",
+    "background_color": "#07100d", "theme_color": "#07100d",
+    "icons": [{"src": "assets/android-chrome-512x512.png", "sizes": "512x512", "type": "image/png"},
+              {"src": "assets/apple-touch-icon.png", "sizes": "180x180", "type": "image/png"}],
+}, indent=2) + "\n")
+print("wrote sitemap.xml, robots.txt, site.webmanifest")
+
+for name in [p for p, _ in SITEMAP if p] + ["404.html"]:
     text = (ROOT / name).read_text()
     assert "<header" in text and 'class="site-footer"' in text, name

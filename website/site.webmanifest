@@ -1,0 +1,20 @@
+{
+  "name": "WILDYE",
+  "short_name": "WILDYE",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#07100d",
+  "theme_color": "#07100d",
+  "icons": [
+    {
+      "src": "assets/android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
