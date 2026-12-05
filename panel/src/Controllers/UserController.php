@@ -142,6 +142,7 @@ final class UserController extends Controller
             'notes' => mb_substr($request->string('notes'), 0, 5000) ?: null,
             'role' => $role,
             'portal_access' => $portal ? 1 : 0,
+            'view_only' => $role === 'customer' && $request->bool('view_only') ? 1 : 0,
             'max_sites' => max(0, min(1000, $request->int('max_sites', 5))),
             'max_databases' => max(0, min(1000, $request->int('max_databases', 10))),
             'is_active' => $creating ? 1 : ($request->bool('is_active') ? 1 : 0),

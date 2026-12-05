@@ -14,6 +14,7 @@ $isCustomer = $account['role'] === 'customer';
       <label class="field"><span>Phone</span><input name="phone" value="<?= e($account['phone'] ?? '') ?>" maxlength="50"></label>
       <label class="field"><span>Notes <small class="muted">(internal, never shown to the customer)</small></span><textarea name="notes" rows="4" class="plain"><?= e($account['notes'] ?? '') ?></textarea></label>
       <label class="check"><input type="checkbox" name="portal_access" value="1" <?= $account['portal_access'] ? 'checked' : '' ?>><span>Can sign in to the panel and manage their own sites</span></label>
+      <label class="check"><input type="checkbox" name="view_only" value="1" <?= $account['view_only'] ? 'checked' : '' ?>><span>View only: they can see their sites, DNS, backups, logs and firewall activity but change nothing (their own password and two-factor excepted)</span></label>
       <div class="row-2">
         <label class="field"><span>Max sites (self-service)</span><input type="number" name="max_sites" min="0" value="<?= (int) $account['max_sites'] ?>"></label>
         <label class="field"><span>Max databases (self-service)</span><input type="number" name="max_databases" min="0" value="<?= (int) $account['max_databases'] ?>"></label>

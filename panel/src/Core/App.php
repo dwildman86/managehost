@@ -32,6 +32,7 @@ final class App
         $r->post('/sites/{id}/delete', [Controllers\SiteController::class, 'destroy']);
         $r->post('/sites/{id}/storage/network', [Controllers\SiteController::class, 'moveToNetwork'], $admin);
         $r->post('/sites/{id}/go-live', [Controllers\SiteController::class, 'goLive'], $admin);
+        $r->post('/sites/{id}/owner', [Controllers\SiteController::class, 'owner'], $admin);
         $r->post('/sites/{id}/access', [Controllers\AccessController::class, 'mode']);
         $r->post('/sites/{id}/keys', [Controllers\AccessController::class, 'addKey']);
         $r->post('/sites/{id}/keys/{key}/delete', [Controllers\AccessController::class, 'removeKey']);
@@ -200,6 +201,9 @@ final class App
             if (($opts['admin'] ?? false) && !Auth::isAdmin()) {
                 throw new HttpException(403);
             }
+            if ($request->method !== 'GET' && !self::viewOnlyAllows($request->path) && Auth::check() && Auth::viewOnly()) {
+                throw new HttpException(403, 'This account is view only. Ask WILDYE to make any change.');
+            }
 
             [$class, $method] = $handler;
             $response = (new $class())->{$method}($request);
@@ -214,6 +218,12 @@ final class App
             $message = Config::get('app.debug', false) ? $e->getMessage() : 'An unexpected error occurred. It has been logged.';
             return self::error(500, $message, $request);
         }
+    }
+
+    /** What a view-only customer may still change: signing out, their own sign-in security, their payment card. */
+    public static function viewOnlyAllows(string $path): bool
+    {
+        return $path === '/logout' || $path === '/billing/portal' || str_starts_with($path, '/account/');
     }
 
     public static function back(Request $request): string

@@ -12,7 +12,7 @@
           <td class="small"><?= e($c['email']) ?><?= $c['phone'] ? '<small class="muted block">' . e($c['phone']) . '</small>' : '' ?></td>
           <td><?= (int) $c['site_count'] ?></td>
           <td><?= (int) $c['db_count'] ?></td>
-          <td><?= $c['portal_access'] ? status_badge('active', 'Can sign in') : '<span class="muted small">Managed only</span>' ?><?= $c['is_active'] ? '' : ' ' . status_badge('suspended', 'Inactive') ?></td>
+          <td><?= $c['portal_access'] ? status_badge('active', $c['view_only'] ? 'Can sign in · view only' : 'Can sign in') : '<span class="muted small">Managed only</span>' ?><?= $c['is_active'] ? '' : ' ' . status_badge('suspended', 'Inactive') ?></td>
         </tr>
       <?php endforeach; ?>
       <?php if (!$customers): ?><tr><td colspan="5" class="center muted">No customers yet. Add one to start building their sites.</td></tr><?php endif; ?>
@@ -35,6 +35,7 @@
         <summary class="link small">Give this customer panel access (optional)</summary>
         <div class="stack mt">
           <label class="check"><input type="checkbox" name="portal_access" value="1" <?= !empty($old['portal_access']) ? 'checked' : '' ?>><span>Can sign in to manage their own sites</span></label>
+          <label class="check"><input type="checkbox" name="view_only" value="1" <?= !empty($old['view_only']) ? 'checked' : '' ?>><span>View only (see everything, change nothing)</span></label>
           <label class="field"><span>Password</span><input type="password" name="password" minlength="12" autocomplete="new-password"><?= field_error($errors, 'password') ?></label>
           <div class="row-2">
             <label class="field"><span>Max sites</span><input type="number" name="max_sites" min="0" value="<?= e($old['max_sites'] ?? '5') ?>"></label>
