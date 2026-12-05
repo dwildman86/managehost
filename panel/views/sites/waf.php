@@ -149,9 +149,9 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
     <form method="post" action="/sites/<?= $id ?>/waf/exclusions" class="stack mt">
       <?= csrf_field() ?>
       <div class="grid-2 tight">
-        <label class="field"><span>Rule id or range</span><input name="rule_ids" value="<?= e($old['rule_ids'] ?? $prefill['rule_ids']) ?>" placeholder="942100" spellcheck="false"><?= field_error($errors, 'rule_ids') ?></label>
+        <label class="field"><span>Rule id, range or family <small class="muted">(942100, 941000-941999, attack-sqli)</small></span><input name="rule_ids" value="<?= e($old['rule_ids'] ?? $prefill['rule_ids']) ?>" placeholder="942100" spellcheck="false"><?= field_error($errors, 'rule_ids') ?></label>
         <label class="field"><span>Only under path <small class="muted">(optional)</small></span><input name="path_prefix" value="<?= e($old['path_prefix'] ?? $prefill['path_prefix']) ?>" placeholder="/api/import" spellcheck="false"><?= field_error($errors, 'path_prefix') ?></label>
-        <label class="field"><span>Only for field <small class="muted">(optional)</small></span><input name="target" value="<?= e($old['target'] ?? '') ?>" placeholder="ARGS:content" spellcheck="false"><?= field_error($errors, 'target') ?></label>
+        <label class="field"><span>Only for fields <small class="muted">(optional, up to 8, space-separated)</small></span><input name="target" value="<?= e($old['target'] ?? '') ?>" placeholder="ARGS:content ARGS:summary" spellcheck="false"><?= field_error($errors, 'target') ?></label>
         <label class="field"><span>Note</span><input name="note" value="<?= e($old['note'] ?? '') ?>" maxlength="255" placeholder="Rich-text editor posts HTML"></label>
       </div>
       <div><button class="btn btn-sm"><?= icon('plus', 15) ?> Add exclusion</button></div>

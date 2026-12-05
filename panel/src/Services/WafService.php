@@ -52,16 +52,19 @@ final class WafService
         $path = trim($path);
         $target = trim($target);
         $errors = [];
-        if (!Waf::validRuleIds($ruleIds)) {
-            $errors['rule_ids'] = 'A rule id such as 942100, or a range such as 941000-941999.';
+        if (!Waf::validRules($ruleIds)) {
+            $errors['rule_ids'] = 'A rule id such as 942100, a range such as 941000-941999, or a rule family such as attack-sqli.';
         }
         if ($path !== '' && !Waf::validPath($path)) {
             $errors['path_prefix'] = 'A path starting with / (letters, digits and . _ ~ - / only), e.g. /api/upload.';
         }
-        if ($target !== '' && !Waf::validTarget($target)) {
-            $errors['target'] = 'A field such as ARGS:body, ARGS:user[bio], REQUEST_COOKIES:session or REQUEST_HEADERS:x-signature.';
-        } elseif ($target !== '' && str_contains($ruleIds, '-')) {
-            $errors['target'] = 'Leave one field out of a single rule, not a range.';
+        if ($target !== '' && Waf::targets($target) === null) {
+            $errors['target'] = 'Up to 8 fields, separated by spaces, such as ARGS:body, ARGS:user[bio], REQUEST_COOKIES:session or REQUEST_HEADERS:x-signature.';
+        } elseif ($target !== '' && str_contains($ruleIds, '-') && !Waf::validTag($ruleIds)) {
+            $errors['target'] = 'ModSecurity ignores a range for single fields: give one rule id, or a rule family such as attack-sqli.';
+        }
+        if ($target !== '') {
+            $target = implode(' ', (array) Waf::targets($target));
         }
         if ((int) $this->db->scalar('SELECT COUNT(*) FROM waf_exclusions WHERE site_id = ?', [$site['id']]) >= self::MAX_EXCLUSIONS) {
             $errors['rule_ids'] = 'This site already has ' . self::MAX_EXCLUSIONS . ' exclusions. Tidy some up first.';
