@@ -228,6 +228,7 @@ page("platform.html",
           <li>Cloudflare firewall rules on every zone: an IP blocklist fed by fail2ban and our own firewall, exploit probes blocked, login or API rate limits</li>
           <li>A web application firewall on every site (ModSecurity with the OWASP Core Rule Set), with the requests it blocks shown in your panel</li>
           <li>A probe monitor that scores every address for automated and AI-driven scanning, and bans the worst at Cloudflare</li>
+          <li>Cloudflare's “I’m Under Attack” mode switched on automatically when a site is flooded or attacked from many addresses, with our engineers alerted straight away</li>
           <li>Passkeys or an authenticator app required for every engineer signing in to our panel</li>
           <li>Secrets you add are encrypted the moment they reach us: we can replace them, but our panel can never show them again</li>
           <li>Security updates installed weekly, one server at a time</li>
@@ -398,7 +399,7 @@ page("security.html",
     <div class="wrap">
       <div class="section-head">
         <p class="label"><span class="no">02</span>Layers</p>
-        <h2 id="layers-title" class="reveal">Six layers before a request <span class="hl">touches your code</span>.</h2>
+        <h2 id="layers-title" class="reveal">Seven layers before a request <span class="hl">touches your code</span>.</h2>
       </div>
       <div class="bento">
         <article class="card reveal" data-spotlight><p class="label">01 · Edge rules</p><h3>Cloudflare firewall on every zone</h3><p>An IP blocklist fed by our own firewalls, exploit probes blocked, login or API rate limits, country rules, and AI crawlers blocked or led into a maze of decoy pages.</p></article>
@@ -407,6 +408,7 @@ page("security.html",
         <article class="card reveal" data-spotlight><p class="label">04 · Probe monitor</p><h3>Bots that act like people</h3><p>Each address is scored for endpoint guessing, parameter fuzzing, error sweeps, rotating user agents and machine-steady timing. Observe first; when it's on, the worst are throttled and banned at the edge.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><p class="label">05 · Brute force</p><h3>fail2ban, at Cloudflare's edge</h3><p>Repeated failed logins and scanners are banned at Cloudflare on every site we host, not just on the server that saw them. SSH attackers are blocked locally.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><p class="label">06 · Isolation</p><h3>One user, one pool, one chroot</h3><p>Every site is its own Linux user with its own PHP-FPM pool, <code>open_basedir</code>, temp folder and SFTP chroot. A compromised site can't read its neighbours.</p></article>
+        <article class="card span-3 reveal" data-spotlight><p class="label">07 · Under attack</p><h3>Cloudflare's “I’m Under Attack” mode, switched on for you</h3><p>We watch every site's traffic minute by minute. A sudden flood, a site straining under it, or dozens of addresses attacking at once switches the domain to Cloudflare's browser check straight away and alerts our engineers. Once it has been calm for 20 minutes it switches back on its own. API domains are never challenged: we're alerted instead.</p></article>
       </div>
     </div>
   </section>
@@ -440,6 +442,7 @@ page("security.html",
             <tr><td>Bypassing Cloudflare to hit the origin</td><td>Firewall allows Cloudflare ranges only; client certificate required</td><td>Every server</td></tr>
             <tr><td>SQL injection, XSS, file inclusion</td><td>ModSecurity with the OWASP Core Rule Set, tuned per site</td><td>Every site</td></tr>
             <tr><td>Automated and AI-driven probing</td><td>Probe monitor scores, throttles and bans at the edge</td><td>Every server, every zone</td></tr>
+            <tr><td>Traffic floods and distributed attacks</td><td>Cloudflare's “I’m Under Attack” mode switched on automatically; engineers alerted</td><td>Every website zone</td></tr>
             <tr><td>Credential stuffing</td><td>Login and API rate limits; fail2ban bans at Cloudflare</td><td>Edge and server</td></tr>
             <tr><td>A neighbour being compromised</td><td>Per-site Linux user, PHP pool, <code>open_basedir</code> and chroot</td><td>Every server</td></tr>
             <tr><td>Leaked backups</td><td>Encrypted with XChaCha20-Poly1305 before upload</td><td>Off-site storage</td></tr>
@@ -650,6 +653,7 @@ page("pricing.html",
           <tbody>
             <tr><td>Servers</td><td class="c">Shared platform</td><td class="c">1 dedicated</td><td class="c">Several</td></tr>
             <tr><td>Post-quantum TLS, WAF, probe monitor</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+            <tr><td>Automatic “I’m Under Attack” mode with engineer alerts</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Git deploys, workers, scheduler, Redis</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Nightly encrypted backups</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Staging on its own hostname</td><td class="c">–</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
