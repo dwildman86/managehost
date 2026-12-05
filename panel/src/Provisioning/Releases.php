@@ -305,7 +305,8 @@ final class Releases
         $script = "cd " . escapeshellarg($dir) . "\n" . str_replace("\r", '', $commands) . "\n";
         [$code, $out] = $this->system->run([
             'timeout', '--kill-after=30', (string) (int) Config::get('deploy.build_timeout', self::BUILD_TIMEOUT),
-            'runuser', '-u', $user, '--',
+            // The mh-egress group: builds may fetch packages even when the site has an outbound allowlist.
+            'runuser', '-u', $user, ...Egress::exemptRunuserArgs($user), '--',
             'env', '-i',
             "HOME={$home}/tmp",
             "PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin",

@@ -139,6 +139,52 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
   <?php endif; ?>
 </section>
 
+<section class="card flush" id="egress">
+  <?php $em = (string) ($site['egress_mode'] ?? 'off'); $ticked = \ManageHost\Provisioning\Egress::services($site); ?>
+  <header class="card-head pad"><h3><?= icon('globe') ?> Outbound connections</h3><?= status_badge($em === 'enforce' ? 'active' : ($em === 'observe' ? 'pending' : 'off'), ['enforce' => 'Allowlist enforced', 'observe' => 'Observing', 'off' => 'Off'][$em] ?? $em) ?></header>
+  <p class="pad-x small muted">Which outside services this site's code may connect to. An attacker who gets code running on a site usually sends what they find to a server of their own (ARTEX uses webhook.site). With the allowlist <strong>enforced</strong>, the site's PHP, queue workers and scheduler can reach only the services below (and their subdomains), this platform's own servers and private networks; any other connection is refused straight away. <strong>Observe</strong> records what the site connects to without refusing anything: run it for a few days first and check the list below. Deploys and the console can still download packages.</p>
+  <?php if (!config('egress.enabled', true)): ?><div class="alert alert-warning">Outbound allowlists are switched off on this server (<code>egress.enabled</code>).</div><?php endif; ?>
+  <?php if ($isAdmin): ?>
+    <form method="post" action="/sites/<?= $id ?>/waf/egress" class="stack pad-x mt">
+      <?= csrf_field() ?>
+      <label class="field"><span>Mode</span>
+        <select name="egress_mode">
+          <option value="off" <?= $em === 'off' ? 'selected' : '' ?>>Off – connect anywhere</option>
+          <option value="observe" <?= $em === 'observe' ? 'selected' : '' ?>>Observe – record what isn't on the list</option>
+          <option value="enforce" <?= $em === 'enforce' ? 'selected' : '' ?>>Enforce – refuse what isn't on the list</option>
+        </select>
+      </label>
+      <fieldset class="field"><span>Services this site uses</span>
+        <?php foreach (\ManageHost\Provisioning\Egress::SERVICES as $key => [$label, $domains, $what]): ?>
+          <label class="check"><input type="checkbox" name="egress_services[]" value="<?= e($key) ?>" <?= in_array($key, $ticked, true) ? 'checked' : '' ?>> <span><strong><?= e($label) ?></strong> <span class="muted small">– <?= e($what) ?> (<?= e(implode(', ', $domains)) ?>)</span></span></label>
+        <?php endforeach; ?>
+      </fieldset>
+      <label class="field"><span>Other hosts <small class="muted">(one per line; subdomains are included)</small></span><textarea name="egress_hosts" rows="3" class="plain textarea-code" spellcheck="false" placeholder="api.example.com"><?= e((string) ($site['egress_hosts'] ?? '')) ?></textarea></label>
+      <div><button class="btn btn-sm btn-primary">Save</button></div>
+    </form>
+  <?php endif; ?>
+  <?php if ($egress): ?>
+    <h4 class="pad-x mt">Outside the list, last 7 days</h4>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Destination</th><th>Port</th><th>What happened</th><th>Minutes seen</th><th>Last</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
+      <tbody>
+      <?php foreach ($egress as $ev): ?>
+        <tr>
+          <td><?= $ev['host'] !== '' ? '<strong>' . e($ev['host']) . '</strong><br>' : '' ?><code class="small"><?= e($ev['ip']) ?></code></td>
+          <td><?= (int) $ev['port'] ?></td>
+          <td><?= $ev['action'] === 'blocked' ? status_badge('failed', 'Refused') : status_badge('pending', 'Allowed, recorded') ?></td>
+          <td><?= (int) $ev['hits'] ?><?= (int) $ev['servers'] > 1 ? ' <span class="muted small">on ' . (int) $ev['servers'] . ' servers</span>' : '' ?></td>
+          <td class="small"><?= e(time_ago($ev['last_seen'])) ?></td>
+          <?php if ($isAdmin): ?><td><?php if ($ev['host'] !== ''): ?><form method="post" action="/sites/<?= $id ?>/waf/egress/allow" data-confirm="Let this site connect to <?= e($ev['host']) ?> and its subdomains?"><?= csrf_field() ?><input type="hidden" name="host" value="<?= e($ev['host']) ?>"><button class="btn btn-sm">Allow</button></form><?php endif; ?></td><?php endif; ?>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table></div>
+  <?php elseif ($em !== 'off'): ?>
+    <p class="pad-x small muted">Nothing outside the list in the last 7 days.</p>
+  <?php endif; ?>
+</section>
+
 <section class="card" id="exclusions">
   <header class="card-head"><h3><?= icon('settings') ?> Exclusions</h3><span class="muted small">rules switched off for this site</span></header>
   <?php if ($exclusions): ?>

@@ -1,0 +1,14 @@
+[Unit]
+Description=ManageHost outbound allowlist rules (loaded at boot, before sites start)
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+ConditionPathExists=/etc/managehost/egress.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/managehost/egress.nft
+
+[Install]
+WantedBy=multi-user.target

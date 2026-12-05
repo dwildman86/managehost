@@ -197,7 +197,7 @@ final class SiteCommand
 
         $command = [
             'timeout', '--kill-after=15', (string) $timeout,
-            'runuser', '-u', $user, '--',
+            'runuser', '-u', $user, ...Egress::exemptRunuserArgs($user), '--',  // composer works under an outbound allowlist
             'env', '-i', '-C', $cwd,
             "HOME={$home}/tmp",
             "PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin",

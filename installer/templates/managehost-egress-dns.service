@@ -1,0 +1,15 @@
+[Unit]
+Description=ManageHost outbound allowlist resolver (adds allowed hosts' addresses to each site's rules)
+After=network-online.target managehost-egress.service
+Wants=network-online.target
+ConditionPathExists=/etc/managehost/egress-dns.conf
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/managehost/egress-dns.conf --pid-file
+Restart=always
+RestartSec=2
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

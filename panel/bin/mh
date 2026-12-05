@@ -30,6 +30,8 @@ declare(strict_types=1);
  *   mh attack status | check | end <zone or site domain>
  *   mh site owner <domain> <customer email|internal>   Move a site (staging, databases, zone) to another owner
  *   mh site php-lock <domain> on|off|refresh   Only run the PHP files the site shipped with
+ *   mh site egress <domain> [off|observe|enforce] [--services=stripe,..] [--allow=host,..] [--remove=host,..]
+ *                                             Outbound allowlist: which outside services the site may connect to
  *   mh customer view-only <email> on|off   A customer who can see their sites but change nothing
  *                                      Automatic "I'm Under Attack" mode: zones in it, what each zone looks like now, end it
  *   mh site-run <site> [--dir=] [--timeout=] -- <php|composer|artisan …>
@@ -877,8 +879,51 @@ try {
                 out("{$site['domain']}: PHP lock {$action}; web server config queued on every server (job #{$job}).");
                 break;
             }
+            if (($args[0] ?? '') === 'egress') {
+                // mh site egress <domain> [off|observe|enforce] [--services=a,b] [--allow=h1,h2] [--remove=h1]
+                $db = Database::connection();
+                isset($args[1]) || fail('usage: mh site egress <domain> [off|observe|enforce] [--services=' . implode(',', array_keys(\ManageHost\Provisioning\Egress::SERVICES)) . '] [--allow=host,..] [--remove=host,..]');
+                $site = $db->first('SELECT * FROM sites WHERE domain = ?', [strtolower($args[1])]) ?? fail("No site {$args[1]}.");
+                $mode = (string) $site['egress_mode'];
+                $services = \ManageHost\Provisioning\Egress::services($site);
+                $hosts = \ManageHost\Provisioning\Egress::parseHosts((string) $site['egress_hosts'])['hosts'];
+                $changed = false;
+                foreach (array_slice($args, 2) as $a) {
+                    if (in_array($a, ['off', 'observe', 'enforce'], true)) {
+                        $mode = $a;
+                    } elseif (preg_match('/^--(services|allow|remove)=(.*)$/', $a, $m)) {
+                        $items = array_values(array_filter(array_map('trim', explode(',', strtolower($m[2])))));
+                        if ($m[1] === 'services') {
+                            $unknown = array_diff($items, array_keys(\ManageHost\Provisioning\Egress::SERVICES));
+                            $unknown === [] || fail('Unknown service: ' . implode(', ', $unknown) . '. Known: ' . implode(', ', array_keys(\ManageHost\Provisioning\Egress::SERVICES)));
+                            $services = $items;
+                        } else {
+                            $parsed = \ManageHost\Provisioning\Egress::parseHosts(implode("\n", $items));
+                            $parsed['bad'] === [] || fail('Not a host name: ' . implode(', ', $parsed['bad']));
+                            $hosts = $m[1] === 'allow' ? array_values(array_unique(array_merge($hosts, $parsed['hosts']))) : array_values(array_diff($hosts, $parsed['hosts']));
+                        }
+                    } else {
+                        fail("Unknown option {$a}.");
+                    }
+                    $changed = true;
+                }
+                if ($changed) {
+                    count($hosts) <= \ManageHost\Provisioning\Egress::MAX_HOSTS || fail('At most ' . \ManageHost\Provisioning\Egress::MAX_HOSTS . ' hosts.');
+                    $db->update('sites', ['egress_mode' => $mode, 'egress_services' => implode(',', $services), 'egress_hosts' => $hosts === [] ? null : implode("\n", $hosts)], 'id = ?', [$site['id']]);
+                    $job = (new \ManageHost\Services\Placements($db))->fanOut(new \ManageHost\Services\JobQueue($db), (int) $site['id'], 'site.egress', [], null);
+                    $db->insert('audit_log', ['user_id' => null, 'action' => 'site.egress', 'details' => "{$site['domain']} {$mode} " . implode(',', array_merge($services, $hosts)) . ' via CLI', 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]);
+                }
+                out("{$site['domain']}: outbound allowlist {$site['egress_mode']}" . ($changed ? " (applying on every server, job #{$job})" : ''));
+                out('  services: ' . (implode(', ', \ManageHost\Provisioning\Egress::services($site)) ?: 'none'));
+                out('  allowed:  ' . (implode(', ', \ManageHost\Provisioning\Egress::domains($site)) ?: 'only this platform\'s servers'));
+                foreach (array_slice(\ManageHost\Provisioning\Egress::overview($db, (int) $site['id']), 0, 20) as $ev) {
+                    out(sprintf('  %-9s %s %s:%d  (%d min, last %s)', $ev['action'], $ev['host'] !== '' ? $ev['host'] : '-', $ev['ip'], $ev['port'], $ev['hits'], $ev['last_seen']));
+                }
+                break;
+            }
             if (($args[0] ?? '') !== 'owner' || !isset($args[1], $args[2])) {
-                fail('usage: mh site owner <domain> <customer email|internal> | php-lock <domain> on|off|refresh');
+                fail('usage: mh site owner <domain> <customer email|internal> | php-lock <domain> on|off|refresh | egress <domain> [off|observe|enforce] [--services=..] [--allow=..] [--remove=..]');
             }
             $db = Database::connection();
             $site = $db->first('SELECT * FROM sites WHERE domain = ?', [strtolower($args[1])]) ?? fail("No site {$args[1]}.");
