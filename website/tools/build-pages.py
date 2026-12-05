@@ -10,7 +10,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 index = (ROOT / "index.html").read_text()
 head_start = index[: index.index("<title>")]
 links = index[index.index('<meta name="theme-color"'): index.index("</head>")]
-links = links.replace('content="#0d0f16"', 'content="#f4f0e8"', 1)  # inner pages start light
 header = index[index.index('<header class="site-header">'): index.index("</header>") + len("</header>")]
 f0 = index.index('<footer class="site-footer">')
 footer = index[f0: index.index("</footer>", f0) + len("</footer>")]
@@ -37,7 +36,7 @@ CTA = """
       <div><h2 id="cta-title" class="reveal">Tell us about your <em>application</em>.</h2></div>
       <div class="reveal reveal-d1">
         <p>A few lines on your stack and where it runs today is plenty. We'll arrange a technical call, then come back with a recommendation and a quote.</p>
-        <div class="actions"><a class="btn btn-madder" href="contact.html">Book a technical call <span class="arrow" aria-hidden="true">→</span></a></div>
+        <div class="actions"><a class="btn btn-solid btn-glow" href="contact.html">Book a technical call <span class="arrow" aria-hidden="true">→</span></a></div>
       </div>
     </div>
   </section>
@@ -45,7 +44,7 @@ CTA = """
 
 page("platform.html",
      "The platform · WILDYE",
-     "How WILDYE is built: Cloudflare at the edge, a firewall in front of every site, isolated PHP sites, git releases on every server, replicated Percona and Redis, autoscaling, and what happens when parts of it fail.",
+     "How WILDYE is built: post-quantum TLS end to end, PHP 8.6, Cloudflare at the edge, a firewall in front of every site, isolated PHP sites, git releases on every server, replicated Percona and Redis, autoscaling, and what happens when parts of it fail.",
      """
   <section class="page-head">
     <div class="wrap">
@@ -64,13 +63,13 @@ page("platform.html",
       <div class="body">
         <div class="flow">
           <div><strong>Visitor</strong><span>Any browser, app or server calling your API</span></div>
-          <div><strong>Cloudflare</strong><span>TLS, firewall rules, rate limits, caching, load balancing</span></div>
-          <div><strong>nginx</strong><span>Accepts Cloudflare only, with mutual TLS</span></div>
+          <div class="pq-hop"><strong>Cloudflare</strong><span>TLS 1.3 with post-quantum key agreement, firewall rules, rate limits, caching, load balancing</span></div>
+          <div class="pq-hop"><strong>nginx</strong><span>Accepts Cloudflare only: mutual TLS 1.3, post-quantum key agreement</span></div>
           <div><strong>ModSecurity</strong><span>The OWASP Core Rule Set, tuned for each site</span></div>
           <div><strong>PHP-FPM</strong><span>Your site's own pool, running as its own user</span></div>
           <div><strong>127.0.0.1</strong><span>Local endpoints for your database and Redis</span></div>
         </div>
-        <p>Your servers don't answer anyone but Cloudflare on ports 80 and 443. Each site has a Cloudflare Origin CA certificate and requires Cloudflare's client certificate on every connection, so a request that skips Cloudflare goes nowhere. Before anything reaches PHP, the site's own application firewall inspects it, request body included, and refuses the ones that look like attacks. Behind that, your application talks to <code>127.0.0.1</code> for its database and Redis. A small proxy on every server forwards those connections to whichever machine currently holds the primary, which is why a failover doesn't need a config change or a redeploy.</p>
+        <p>Both encrypted connections, browser to Cloudflare and Cloudflare to us, agree their keys with X25519MLKEM768: classic X25519 combined with ML-KEM-768 (NIST FIPS 203), so traffic recorded today can't be decrypted later by a quantum computer. Our servers run Ubuntu 26.04 LTS, whose OpenSSL 3.5 speaks it natively. Your servers don't answer anyone but Cloudflare on ports 80 and 443. Each site has a Cloudflare Origin CA certificate and requires Cloudflare's client certificate on every connection, so a request that skips Cloudflare goes nowhere. Before anything reaches PHP, the site's own application firewall inspects it, request body included, and refuses the ones that look like attacks. Behind that, your application talks to <code>127.0.0.1</code> for its database and Redis. A small proxy on every server forwards those connections to whichever machine currently holds the primary, which is why a failover doesn't need a config change or a redeploy.</p>
       </div>
     </section>
 
@@ -88,7 +87,7 @@ page("platform.html",
           <li>A server we add by hand gets nothing until an engineer has checked and approved its key. A pool server the platform builds for itself has to prove who it is first: it presents a one-time token, from the address it was given, and the token stops working as soon as it's used.</li>
         </ul>
         <p>The shared pool grows and shrinks with demand. When a busy site needs another server and the pool has no room, the control server orders a new one from our cloud provider. It installs itself, joins the pool and takes the site's traffic once the live release is on it. Pool servers that have been empty for an hour are removed again, and there's a ceiling on how many can exist at once.</p>
-        <p>Every site has its own Linux user with the same numeric ID on every server, its own PHP-FPM pool and its own SFTP chroot. PHP 8.5, 8.4 and 8.3 are installed side by side.</p>
+        <p>Every site has its own Linux user with the same numeric ID on every server, its own PHP-FPM pool and its own SFTP chroot. PHP 8.6, 8.5, 8.4 and 8.3 are installed side by side, and each site picks its own.</p>
       </div>
     </section>
 
@@ -155,9 +154,11 @@ page("platform.html",
       </div>
       <div class="body">
         <ul>
-          <li>SSL set to Full (strict) everywhere, TLS 1.2 minimum, HSTS on the panel</li>
+          <li>Post-quantum key agreement (X25519MLKEM768) on TLS 1.3, from the browser to Cloudflare and from Cloudflare to our servers</li>
+          <li>SSL set to Full (strict) everywhere, TLS 1.2 minimum for older clients, HSTS on the panel</li>
           <li>Cloudflare firewall rules on every zone: an IP blocklist fed by fail2ban and our own firewall, exploit probes blocked, login or API rate limits</li>
           <li>A web application firewall on every site (ModSecurity with the OWASP Core Rule Set), with the requests it blocks shown in your panel</li>
+          <li>A probe monitor that scores every address for automated and AI-driven scanning, and bans the worst at Cloudflare</li>
           <li>Passkeys or an authenticator app required for every engineer signing in to our panel</li>
           <li>Secrets you add are encrypted the moment they reach us: we can replace them, but our panel can never show them again</li>
           <li>Security updates installed weekly, one server at a time</li>

@@ -3,7 +3,7 @@
 Positioning: fully managed infrastructure for **bespoke PHP applications and APIs** (Laravel, Symfony, Slim, Laminas, API Platform, custom PHP). WordPress and Magento are deliberately out of scope.
 
 A static site (HTML, CSS, a little JavaScript) plus one PHP file for the contact form.
-No build step, no frameworks, no third-party requests: fonts are self-hosted, and there
+No build step, no frameworks, no third-party requests: fonts (Space Grotesk, Inter, JetBrains Mono) are self-hosted, and there
 are no cookies, analytics or tracking. It is deliberately **not** connected to the
 ManageHost control panel.
 
@@ -14,7 +14,7 @@ contact.html        Quote form → contact.php
 privacy.html        UK GDPR privacy notice
 404.html            Not-found page
 contact.php         Form handler: validation, honeypot, time trap, hourly limit per IP, mail()
-assets/             site.css, site.js, favicon.svg, fonts/ (SIL Open Font Licence)
+assets/             site.css, site.js, favicons, brand/ (WILDYE logo SVGs), fonts/ (SIL Open Font Licence)
 tools/build-pages.py  Regenerates the inner pages so they share index.html's header and footer
 ```
 
@@ -47,4 +47,6 @@ To preview locally: `php -S 127.0.0.1:8090 -t website`
 
 - Edit the homepage (`index.html`) directly. Inner pages are generated: change their content in `tools/build-pages.py` and run `python3 website/tools/build-pages.py`. A header or footer change in `index.html` is copied to every page when you run it.
 - House style: British spelling, plain English, no claims the platform can't back up (no invented uptime figures, testimonials or customer counts). The code snippets on the site are real platform configuration and Cloudflare rules; keep them in step with the panel if those change.
-- Motion: scroll reveals and the hero's request-trace animation respect `prefers-reduced-motion`, and the page works fully without JavaScript.
+- Brand: Ink `#0E1A17`, Signal `#9BE564`, Wild `#1F7A5A`, Paper `#F4F6F3`. Headings in Space Grotesk, body in Inter. The header uses `assets/brand/wildye-lockup-reversed.svg` (the horizontal logo without its tagline); the footer uses the full reversed lockup.
+- Claims to keep true: PHP 8.6/8.5/8.4/8.3 on every server, and post-quantum key agreement (X25519MLKEM768) on both legs, which needs every server on an OpenSSL 3.5+ build (Ubuntu 26.04) with `mh tls sync --all` run. If a server is added on an older release, the origin leg falls back to X25519 and the homepage would overstate it.
+- Motion: scroll reveals, the hero's packet beams, the marquee and the pointer spotlight respect `prefers-reduced-motion`, and the page works fully without JavaScript.
