@@ -25,11 +25,12 @@ $isActive = static fn (string $href): bool => $href === '/' ? $currentPath === '
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="csrf-token" content="<?= e(\ManageHost\Core\Csrf::token()) ?>">
 <title><?= e($title) ?> · <?= e(config('app.name', 'ManageHost')) ?></title>
 <link rel="stylesheet" href="/assets/app.css?v=<?= MH_VERSION ?>">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<?php require __DIR__ . '/../partials/pwa-head.php'; ?>
 <script src="/assets/app.js?v=<?= MH_VERSION ?>" defer></script>
 </head>
 <body<?= \ManageHost\Core\Auth::viewOnly() ? ' class="view-only"' : '' ?>>
@@ -70,6 +71,11 @@ $isActive = static fn (string $href): bool => $href === '/' ? $currentPath === '
     </header>
 
     <main class="content">
+      <div class="alert alert-info biometric-nudge" data-biometric-nudge hidden>
+        <span class="grow"><strong>Sign in with <span data-biometric-label>a passkey</span> on this device.</strong> Faster than a password and code, and it can't be phished.</span>
+        <a class="btn btn-sm btn-primary" href="/account#passkeys">Set it up</a>
+        <button type="button" class="icon-btn" data-dismiss-nudge aria-label="Not now" title="Not now">×</button>
+      </div>
       <?php if (\ManageHost\Core\Auth::viewOnly()): ?>
         <div class="alert alert-info" role="status"><strong>View only.</strong> You can see everything about your sites here; WILDYE makes any changes. Contact us if something needs doing.</div>
       <?php endif; ?>

@@ -143,6 +143,18 @@ To show your company name and links to your Terms, Privacy, Acceptable Use and C
 
 Only `https://` links are shown; leave a URL empty to hide it.
 
+## The app and biometric sign-in
+
+The panel installs as an app (a PWA) on iPhone, iPad, Android, Mac and Windows. **Account → Install the app** shows how on each device. It opens in its own window, with shortcuts to Sites, DNS and Activity.
+
+- **Biometric sign-in uses passkeys.** Once someone adds a passkey on a device (**Account → Passkeys**), the sign-in page on that device leads with "Unlock with Face ID or Touch ID", fingerprint or Windows Hello. "Use my password instead" is always there.
+  - Passkeys also appear in the email field's autofill suggestions.
+  - Signed-in users on a device that supports biometrics see a prompt to set it up, which they can dismiss.
+  - The biometric check happens on the device: the panel receives only a signed passkey assertion and never any fingerprint or face data.
+  - Passkeys require the device's own verification (Face ID, fingerprint or PIN), and they only work on the panel's address.
+- **Nothing sensitive is stored on the device.** The service worker caches only the app's static files and an offline page. Panel pages and data always come from the network (and are sent `Cache-Control: no-store`). Offline, the app shows "You're offline".
+- **Nothing needs configuring.** The manifest (`/manifest.webmanifest`), the service worker (`/sw.js`) and `/offline` are served by the panel. The cache is versioned and refreshed on every update.
+
 ## Customers: ownership and view-only access
 
 Every site belongs to an account: a customer, or WILDYE itself ("Internal"). Administrators always have full access to every site, whoever owns it. Ownership only decides what a customer sees when they sign in.

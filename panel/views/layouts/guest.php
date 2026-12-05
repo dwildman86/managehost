@@ -3,11 +3,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="csrf-token" content="<?= e(\ManageHost\Core\Csrf::token()) ?>">
 <title><?= e($title) ?> · <?= e(config('app.name', 'ManageHost')) ?></title>
 <link rel="stylesheet" href="/assets/app.css?v=<?= MH_VERSION ?>">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<?php require __DIR__ . '/../partials/pwa-head.php'; ?>
 <script src="/assets/app.js?v=<?= MH_VERSION ?>" defer></script>
 </head>
 <body class="guest">

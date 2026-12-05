@@ -434,3 +434,21 @@ details > summary { cursor: pointer; }
 .view-only .content form[method="post"]:not([action^="/account/"]):not([action="/billing/portal"]),
 .view-only .content a[href$="/new"], .view-only .content a[href*="/new?"],
 .view-only .content [data-modal-open], .view-only .content .danger-zone { display: none !important; }
+
+/* Installed app and biometric sign-in */
+.btn-lg { height: 46px; font-size: 16px; }
+.btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.btn-ghost:hover { color: var(--text); border-color: transparent; }
+.biometric-unlock { display: grid; gap: 12px; }
+.biometric-unlock[hidden], [data-password-login][hidden] { display: none; }
+.biometric-nudge { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.biometric-nudge[hidden] { display: none; }
+.biometric-nudge .grow { flex: 1 1 260px; }
+.install-steps { margin: 12px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+@media (display-mode: standalone) {
+  .auth-wrap { padding-top: max(24px, env(safe-area-inset-top)); }
+  .content { padding-bottom: max(28px, env(safe-area-inset-bottom)); }
+}
+.biometric-unlock .btn { white-space: normal; height: auto; min-height: 46px; padding: 10px 14px; text-align: center; }
+.biometric-nudge { position: relative; padding-right: 48px; }
+.biometric-nudge [data-dismiss-nudge] { position: absolute; top: 8px; right: 8px; }
