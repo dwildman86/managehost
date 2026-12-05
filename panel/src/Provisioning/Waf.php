@@ -67,6 +67,40 @@ final class Waf
         return !isset($m[2]) || (int) $m[2] > (int) $m[1];
     }
 
+    /**
+     * A Core Rule Set tag such as attack-sqli or attack-xss: every rule in that
+     * family. Unlike a range, a tag can be switched off for single fields
+     * (ModSecurity ignores ranges in ctl:ruleRemoveTargetById).
+     */
+    public static function validTag(string $tag): bool
+    {
+        return preg_match('/^attack-[a-z]+(?:-[a-z]+){0,3}$/D', $tag) === 1 && strlen($tag) <= 40;
+    }
+
+    /** What an exclusion switches off: a rule id, a range of ids or a CRS tag. */
+    public static function validRules(string $rules): bool
+    {
+        return self::validRuleIds($rules) || self::validTag($rules);
+    }
+
+    /**
+     * One or more fields (up to 8), separated by spaces or commas, or null when any is invalid.
+     * @return list<string>|null
+     */
+    public static function targets(string $targets): ?array
+    {
+        $list = array_values(array_unique(preg_split('/[\s,]+/', trim($targets), -1, PREG_SPLIT_NO_EMPTY) ?: []));
+        if ($list === [] || count($list) > 8) {
+            return null;
+        }
+        foreach ($list as $t) {
+            if (!self::validTarget($t)) {
+                return null;
+            }
+        }
+        return $list;
+    }
+
     public static function validPath(string $path): bool
     {
         return strlen($path) <= 255 && preg_match('#^/[A-Za-z0-9._~/%@+,;=:-]*$#D', $path) === 1;
@@ -110,14 +144,18 @@ final class Waf
         foreach ($exclusions as $ex) {
             $ids = (string) $ex['rule_ids'];
             $path = (string) ($ex['path_prefix'] ?? '');
-            $target = (string) ($ex['target'] ?? '');
-            if (!self::validRuleIds($ids) || ($path !== '' && !self::validPath($path)) || ($target !== '' && !self::validTarget($target))) {
+            $targets = trim((string) ($ex['target'] ?? ''));
+            $fields = $targets !== '' ? self::targets($targets) : [];
+            if (!self::validRules($ids) || ($path !== '' && !self::validPath($path)) || $fields === null) {
                 throw new ProvisioningException("Refusing to write an invalid WAF exclusion (#{$ex['id']})");
             }
-            if ($target !== '' && str_contains($ids, '-')) {
-                throw new ProvisioningException("A field-level WAF exclusion needs a single rule id (#{$ex['id']})");
+            if ($fields && str_contains($ids, '-') && !self::validTag($ids)) {
+                throw new ProvisioningException("A field-level WAF exclusion needs a single rule id or a tag (#{$ex['id']})");
             }
-            $ctl = $target !== '' ? "ctl:ruleRemoveTargetById={$ids};{$target}" : "ctl:ruleRemoveById={$ids}";
+            $by = self::validTag($ids) ? 'Tag' : 'Id';
+            $ctl = $fields
+                ? implode(',', array_map(static fn (string $f) => "ctl:ruleRemoveTargetBy{$by}={$ids};{$f}", $fields))
+                : "ctl:ruleRemoveBy{$by}={$ids}";
             $id++;
             $out[] = "# exclusion #{$ex['id']}";
             $out[] = $path !== ''

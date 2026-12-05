@@ -18,6 +18,15 @@ test('waf: per-site rules set the engine, paranoia, threshold and methods, then 
     assert_true(str_contains($rules, 'SecRule REQUEST_FILENAME "@beginsWith /admin/editor" "id:11002,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=941000-941999"'));
     assert_true(str_contains($rules, 'ctl:ruleRemoveTargetById=941100;ARGS:user[bio]'));
 
+    $more = (string) Waf::render($site, [
+        ['id' => 4, 'rule_ids' => 'attack-sqli', 'path_prefix' => null, 'target' => 'ARGS:password ARGS:new_password'],
+        ['id' => 5, 'rule_ids' => 'attack-xss', 'path_prefix' => '/webhook.php', 'target' => null],
+        ['id' => 6, 'rule_ids' => '942100', 'path_prefix' => null, 'target' => 'ARGS:a,ARGS:b'],
+    ]);
+    assert_true(str_contains($more, 'SecAction "id:11001,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=attack-sqli;ARGS:password,ctl:ruleRemoveTargetByTag=attack-sqli;ARGS:new_password"'));
+    assert_true(str_contains($more, '"@beginsWith /webhook.php" "id:11002,phase:1,pass,nolog,t:none,ctl:ruleRemoveByTag=attack-xss"'));
+    assert_true(str_contains($more, 'ctl:ruleRemoveTargetById=942100;ARGS:a,ctl:ruleRemoveTargetById=942100;ARGS:b"'));
+
     assert_true(str_contains((string) Waf::render(['waf_mode' => 'detect'] + $site, []), 'SecRuleEngine DetectionOnly'));
     assert_same(null, Waf::render(['waf_mode' => 'off'] + $site, []));
     assert_true(str_contains((string) Waf::render(['waf_paranoia' => 9, 'waf_threshold' => 0] + $site, []), 'paranoia_level=4,'), 'clamped');
@@ -42,7 +51,18 @@ test('waf: nothing that could break out of the rules file gets written', functio
     foreach (['ARGS:x;ctl:ruleEngine=Off', 'TX:anomaly_score', 'ARGS:a b', 'ARGS:"x"', 'args:x'] as $bad) {
         assert_true(!Waf::validTarget($bad), $bad);
     }
+    foreach (['attack-sqli', 'attack-xss', 'attack-injection-php', 'attack-rce'] as $ok) {
+        assert_true(Waf::validTag($ok) && Waf::validRules($ok), $ok);
+    }
+    foreach (['attack-', 'sqli', 'attack-sqli,ctl:ruleEngine=Off', 'attack-SQLI', 'attack-sqli ', 'attack-a-b-c-d-e'] as $bad) {
+        assert_true(!Waf::validRules($bad), $bad);
+    }
+    assert_same(['ARGS:a', 'ARGS:b'], Waf::targets(' ARGS:a, ARGS:b ARGS:a '));
+    foreach (['', 'ARGS:a TX:x', 'ARGS:a;ctl:ruleEngine=Off', implode(' ', array_map(static fn ($i) => "ARGS:f{$i}", range(1, 9)))] as $bad) {
+        assert_same(null, Waf::targets($bad), $bad);
+    }
     $site = ['id' => 1, 'domain' => 'x.test', 'waf_mode' => 'block'];
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => Waf::render($site, [['id' => 9, 'rule_ids' => '942100', 'path_prefix' => null, 'target' => 'ARGS:a "x']]));
     assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => Waf::render($site, [['id' => 9, 'rule_ids' => '1"', 'path_prefix' => null, 'target' => null]]));
     assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => Waf::render($site, [['id' => 9, 'rule_ids' => '1-5', 'path_prefix' => null, 'target' => 'ARGS:x']]));
 });

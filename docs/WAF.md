@@ -52,10 +52,25 @@ A legitimate request flagged by a rule (an editor posting HTML, an API taking SQ
 | Scope | Example | Written as |
 | --- | --- | --- |
 | One field | rule `941100`, field `ARGS:content` | `ctl:ruleRemoveTargetById=941100;ARGS:content` |
+| A rule family on some fields | `attack-sqli` for `ARGS:password ARGS:new_password` | `ctl:ruleRemoveTargetByTag=attack-sqli;ARGS:password,…` |
 | A path | rules `941000-941999` under `/admin/editor/` | `SecRule REQUEST_FILENAME "@beginsWith /admin/editor/" … ctl:ruleRemoveById=…` |
 | The whole site | rule `920350` | `ctl:ruleRemoveById=920350` |
 
-Fields can be `ARGS`, `ARGS_GET`, `ARGS_POST`, `ARGS_NAMES`, `REQUEST_COOKIES`, `REQUEST_HEADERS` or `XML`, with an optional `:name` (`ARGS:user[bio]`, `REQUEST_HEADERS:x-signature`). There is a limit of 200 exclusions per site.
+What to switch off is a rule id, a range of ids, or a **rule family**: a Core Rule Set tag such as `attack-sqli`, `attack-xss`, `attack-rce`, `attack-injection-php`, `attack-lfi`, `attack-rfi` or `attack-fixation`. ModSecurity ignores a *range* for single fields, so a field-level exclusion takes one rule id or a family; families are how a free-form field (a rich-text editor, a password) is let through without listing every rule that might fire on it.
+
+Fields can be `ARGS`, `ARGS_GET`, `ARGS_POST`, `ARGS_NAMES`, `REQUEST_COOKIES`, `REQUEST_HEADERS` or `XML`, with an optional `:name` (`ARGS:user[bio]`, `REQUEST_HEADERS:x-signature`). One exclusion can name up to 8 fields, separated by spaces. There is a limit of 200 exclusions per site.
+
+From the command line on the control server (each command is safe to repeat; an exclusion that already exists isn't added twice):
+
+```
+mh waf list example.org
+mh waf exclude example.org attack-xss --fields="ARGS:content_html ARGS:body_html" --note="Rich-text editor"
+mh waf exclude example.org 920000-949999 --path=/stripe-webhook.php --note="Signed by Stripe"
+mh waf unexclude example.org 12
+mh waf mode example.org block
+```
+
+**Tuning an application before blocking.** Exclusions don't need to wait for real traffic to show up false positives: replay the application's own legitimate requests (its forms, editors, uploads, webhooks, sign-in) against ModSecurity with the CRS in detect mode, read which rules fire on which fields, and exclude those. Then check that attacks on the same pages are still blocked, and switch to block.
 
 ### Paranoia levels
 
