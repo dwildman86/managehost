@@ -62,6 +62,8 @@ return [
         'enabled' => true,
         'throttle_minutes' => 15,   // nginx limit of 30 requests a minute for the address on that site
         'ban_minutes' => 60,        // Cloudflare edge ban for "ban"-tier alerts
+        'slow_ban' => true,         // ban slow repeated probing (errors over 4+ hours, never a real page) from any watched site
+        'slow_ban_minutes' => 10080, // a week
         'retention_days' => 30,
     ],
     'cloudflare' => [

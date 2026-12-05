@@ -112,3 +112,34 @@ test('probe monitor: WAF matches from the JSON audit log add to the score, IPv6 
     assert_same(1, count($alerts), 'enumeration plus WAF hits');
     assert_same(['941100', '942100'], $alerts[0]['waf_rule_ids']);
 });
+
+test('probe monitor: slow repeated probing across hours is flagged for a ban; visitors who also get real pages are not', function () {
+    $t = 1_700_000_000.0;
+    $drip = [];
+    // One Joomla exploit attempt every 50 minutes, always refused, over nine hours.
+    for ($i = 0; $i < 11; $i++) {
+        $drip[] = ['ts' => $t + $i * 3000, 'site' => 'shop.test', 'ip' => '81.2.69.40', 'method' => 'GET', 'status' => 403, 'bytes' => 35, 'ua' => 'Nx-zDHub',
+            'uri' => '/index.php?option=com_acym&ctrl=frontentityselect&task=loadEntityFront&offset=' . $i];
+    }
+    $alerts = probe_run($drip);
+    assert_same(1, count($alerts), json_encode($alerts));
+    assert_same(['81.2.69.40', 'ban', 'shop.test'], [$alerts[0]['ip'], $alerts[0]['recommended_tier'], $alerts[0]['site']]);
+    assert_true(str_starts_with($alerts[0]['reasons'][0], 'slow_repeat_probing(errors=10,'), $alerts[0]['reasons'][0]);
+
+    // The same errors from someone who also loads real pages: a broken link, not a probe.
+    $reader = $drip;
+    foreach ($reader as &$r) {
+        $r['ip'] = '81.2.69.41';
+    }
+    unset($r);
+    $reader[] = ['ts' => $t + 100, 'site' => 'shop.test', 'ip' => '81.2.69.41', 'method' => 'GET', 'uri' => '/', 'status' => 200, 'bytes' => 9000, 'ua' => 'Nx-zDHub'];
+    usort($reader, static fn ($a, $b) => $a['ts'] <=> $b['ts']);
+    assert_same([], probe_run($reader), 'got a real page');
+
+    // Ten errors within one hour are left to the short-window scorer.
+    $burst = [];
+    for ($i = 0; $i < 12; $i++) {
+        $burst[] = ['ts' => $t + $i * 200, 'site' => 'shop.test', 'ip' => '81.2.69.42', 'method' => 'GET', 'uri' => '/same', 'status' => 404, 'bytes' => 1, 'ua' => 'x'];
+    }
+    assert_same([], array_values(array_filter(probe_run($burst), static fn ($a) => str_starts_with($a['reasons'][0] ?? '', 'slow_'))), 'not spread over hours');
+});

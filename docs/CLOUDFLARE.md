@@ -76,9 +76,10 @@ Every zone gets these rules through the Rulesets API when it's first linked, and
 | Rule (ref) | Phase | What it does | Default |
 | --- | --- | --- | --- |
 | `managehost_blocklist` | custom rules | `ip.src in $managehost_blocklist`, then **block** | always on |
-| `managehost_probes` | custom rules | Blocks requests for `.env`, `.git/`, `phpinfo.php`, phpunit `eval-stdin.php`, SQL dumps and similar paths (*Block exploit probes*), and URLs carrying common attack payloads (*Block attack payloads in URLs*, below). One rule, so Free-plan zones keep room for the others | on |
-| `managehost_geo_block` / `managehost_geo_challenge` | custom rules | `ip.src.country in {…}`, then block or managed challenge | off |
-| `managehost_empty_ua` | custom rules | Managed challenge for an empty `User-Agent` (verified bots exempt) | off |
+| `managehost_probes` | custom rules | Blocks requests for `.env`, `.git/`, `phpinfo.php`, phpunit `eval-stdin.php`, SQL dumps and similar paths (*Block exploit probes*), WordPress and Joomla paths (*Not WordPress or Joomla*, below), and URLs carrying common attack payloads (*Block attack payloads in URLs*, below) | on |
+| `managehost_bots` | custom rules | Blocks by user agent: AI crawlers, self-identified scanners (*Block scanners*, below) and unverified "Googlebot"s | on |
+| `managehost_geo_block` | custom rules | `ip.src.country in {…}` or `ip.src.asnum in {…}`: blocked countries and networks | off |
+| `managehost_challenge` | custom rules | Managed challenge for challenged countries and networks and, optionally, an empty `User-Agent` (verified bots exempt) | Tencent Cloud (AS132203) on the website profile |
 | `managehost_login_ratelimit` | rate limiting | `wp-login.php`, `xmlrpc.php`, `/login` and similar: N requests per 10 s per IP, then block | on, 10 |
 | zone settings | — | Security level, Browser Integrity Check, Bot Fight Mode | medium, on, on |
 
@@ -87,6 +88,14 @@ Every zone gets these rules through the Rulesets API when it's first linked, and
 `union select` · `union all select` · `information_schema` · `sleep(` · `benchmark(` · `load_file(` · `into outfile` · `' or '1'='1` · `<script` · `javascript:` · `onerror=` · `/etc/passwd` · `${jndi:` · `base64_decode(` · `eval(`
 
 Each is written as `(lower(url_decode(http.request.uri)) contains "…")`. These are blocked at Cloudflare's edge before reaching any server. Request bodies, other encodings and subtler attacks are left to each site's origin WAF ([WAF.md](WAF.md)). If an application legitimately puts one of these strings in a URL (a search page for SQL tutorials, say), switch the option off for that zone on its DNS page. Updates re-apply the rules to every zone; `mh security sync --all` does it on demand.
+
+**At most five custom rules**, whatever is switched on (the Free plan's limit): blocklist, probes, bots, blocked countries and networks, and one challenge rule. A test keeps each expression under Cloudflare's 4,096-character limit.
+
+**Not WordPress or Joomla** (on for new zones): `/wp-admin`, `/wp-includes/`, `/wp-content/`, `/wp-login.php`, `/xmlrpc.php`, `wlwmanifest.xml`, `/wp-json/`, `/wp-cron.php` and Joomla's `option=com_` query are blocked at the edge. Most of our sites are neither, so these requests are scanners looking for an old plugin. **Zones saved before this option keep it off** (they might run WordPress); tick it on the zone's DNS page.
+
+**Block scanners** (on): internet scanners and attack tools that name themselves in their user agent: Palo Alto Networks Cortex Xpanse, Censys, zgrab, masscan, Nmap, Nuclei, LeakIX, Driftnet, sqlmap, Nikto, WPScan, ffuf, gobuster, DirBuster, Nx-zDHub and similar. Untick for a zone whose own security team scans it with one of these. (Palo Alto also offers an opt-out from its scans; the link is in its user agent.)
+
+**Networks (ASNs).** *Block networks* and *Challenge networks* take AS numbers (`AS132203` or `132203`, up to 100). The website profile challenges **Tencent Cloud (AS132203)** by default: a steady source of bots posing as old iPhones, from addresses that change every visit. A managed challenge lets people through; verified bots are exempt. The API profile never challenges, so it can only block networks.
 
 - **Customer rules are preserved.** Only rules whose `ref` starts with `managehost_` are replaced. Ours go first, so the blocklist is checked before anything else.
 - **Plan limits.** Free zones allow 5 custom rules and 1 rate-limiting rule with a 10-second period. Each part is applied independently, so if Cloudflare rejects one part (for example, the zone already uses its rate-limit rule), the rest still applies. The warning is shown on the zone page and the Firewall page. Pro and higher can use longer windows via `cloudflare.ratelimit_period` / `ratelimit_timeout`.

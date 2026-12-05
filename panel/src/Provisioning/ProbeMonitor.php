@@ -20,7 +20,10 @@ use ManageHost\Security\Firewall;
  *
  * On the control server, alerts with the "ban" tier from enforcing sites ban
  * the address at Cloudflare's edge for an hour (blocked_ips, source "probe"),
- * through the same list as manual, fail2ban and WAF bans. Protected addresses
+ * through the same list as manual, fail2ban and WAF bans. Slow probing (many
+ * refused requests over hours, never a real page) is banned for a week from
+ * any watched site, observing ones included: it is unambiguous, and a
+ * one-hour ban would not outlast it (probe.slow_ban, probe.slow_ban_minutes). Protected addresses
  * (allowlist, private, Cloudflare's, our own) are never throttled or banned.
  */
 final class ProbeMonitor
@@ -250,17 +253,24 @@ final class ProbeMonitor
     {
         $now ??= time();
         $ttl = max(5, (int) Config::get('probe.ban_minutes', 60)) * 60;
+        $slowTtl = max(5, (int) Config::get('probe.slow_ban_minutes', 10080)) * 60;
+        $slowBan = (bool) Config::get('probe.slow_ban', true);
         $rows = $this->db->all(
-            "SELECT a.id, a.client_ip, a.score, a.reasons, s.domain FROM probe_alerts a JOIN sites s ON s.id = a.site_id
-             WHERE a.tier = 'ban' AND a.mode = 'enforce' AND s.probe_mode = 'enforce' AND a.action IN ('observed','throttled') AND a.occurred_at >= ?
+            "SELECT a.id, a.client_ip, a.score, a.mode, a.reasons, s.domain, s.probe_mode FROM probe_alerts a JOIN sites s ON s.id = a.site_id
+             WHERE a.tier = 'ban' AND s.probe_mode <> 'off' AND a.action IN ('observed','throttled') AND a.occurred_at >= ?
              ORDER BY a.id LIMIT 200",
             [gmdate('Y-m-d H:i:s', $now - 15 * 60)],
         );
         $banned = [];
         foreach ($rows as $r) {
-            $reasons = implode(', ', array_slice((array) json_decode((string) $r['reasons'], true), 0, 3));
+            $reasons = array_slice((array) json_decode((string) $r['reasons'], true), 0, 3);
+            $slow = str_starts_with((string) ($reasons[0] ?? ''), 'slow_repeat_probing');
+            if ($slow ? !$slowBan : ($r['mode'] !== 'enforce' || $r['probe_mode'] !== 'enforce')) {
+                continue;
+            }
+            $why = $slow ? "slow repeated probing of {$r['domain']} (" . implode(', ', $reasons) . ')' : "probing {$r['domain']} (score {$r['score']}: " . implode(', ', $reasons) . ')';
             try {
-                $cidr = $firewall->ban((string) $r['client_ip'], "probing {$r['domain']} (score {$r['score']}: {$reasons})", 'probe', $ttl);
+                $cidr = $firewall->ban((string) $r['client_ip'], $why, 'probe', $slow ? $slowTtl : $ttl);
                 $this->db->update('probe_alerts', ['action' => 'banned'], 'id = ?', [$r['id']]);
                 $banned[$cidr] = true;
             } catch (\ManageHost\Core\ValidationException) {

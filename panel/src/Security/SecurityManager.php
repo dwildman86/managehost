@@ -17,7 +17,10 @@ use ManageHost\Core\ValidationException;
  *    and requests carrying common attack payloads in the URL (SQL injection,
  *    XSS, path traversal, Log4Shell, PHP code injection)
  *  - rate-limit login endpoints (wp-login.php, xmlrpc.php, …)
- *  - optional: challenge empty user agents, block/challenge countries
+ *  - block self-identified scanners (sqlmap, Nuclei, Palo Alto Xpanse, Censys…)
+ *    and WordPress/Joomla probes on sites that aren't WordPress or Joomla
+ *  - optional: challenge empty user agents, block/challenge countries and
+ *    networks (ASNs)
  *  - zone settings: security level, Browser Integrity Check, Bot Fight Mode
  *
  * Rules owned by ManageHost carry refs starting with "managehost_"; any other
@@ -63,6 +66,22 @@ final class SecurityManager
         'meta-externalfetcher', 'google-cloudvertexbot', 'applebot-extended', 'cohere-ai', 'diffbot', 'youbot',
         'duckassistbot', 'mistralai-user', 'ai2bot', 'timpibot', 'omgili', 'img2dataset',
     ];
+    /**
+     * WordPress and Joomla paths. Most of our sites are neither, so these are
+     * scanners looking for an old plugin; switch it off for a zone that is.
+     */
+    public const CMS_PROBE_PATHS = ['/wp-admin', '/wp-includes/', '/wp-content/', '/wp-login.php', '/xmlrpc.php', '/wlwmanifest.xml', '/wp-json/', '/wp-cron.php'];
+    public const CMS_PROBE_QUERIES = ['option=com_'];
+    /**
+     * Internet-wide scanners and attack tools that say who they are. Some are
+     * research or attack-surface services (Palo Alto Xpanse, Censys), none
+     * are visitors, and their findings are what others scan for next.
+     */
+    public const SCANNER_USER_AGENTS = [
+        'palo alto networks', 'expanse, a palo alto', 'censysinspect', 'zgrab', 'masscan', 'nmap scripting engine',
+        'nuclei', 'l9explore', 'l9tcpid', 'leakix', 'internet-measurement', 'modatscanner', 'nx-zdhub', 'sqlmap',
+        'nikto', 'wpscan', 'fuzz faster u fool', 'gobuster', 'dirbuster', 'netsystemsresearch', 'webprosbot',
+    ];
     /** Search-engine crawlers scrapers like to pretend to be: blocked unless Cloudflare verifies them. */
     public const IMPERSONATED_BOTS = ['googlebot', 'bingbot', 'applebot', 'duckduckbot', 'yandexbot', 'baiduspider', 'slurp'];
     public const LOGIN_PATHS = ['/wp-login.php', '/xmlrpc.php', '/administrator/index.php', '/user/login', '/admin/login', '/login'];
@@ -87,6 +106,10 @@ final class SecurityManager
         'ai_labyrinth' => true,      // feed AI crawlers that ignore the rules a maze of decoy pages
         'ai_robots_txt' => true,     // Cloudflare-managed robots.txt: no AI use
         'block_fake_bots' => true,   // "Googlebot" etc. that Cloudflare can't verify
+        'block_scanners' => true,    // self-identified scanners and attack tools
+        'block_cms_probes' => true,  // WordPress/Joomla paths: off for zones that run them
+        'block_asns' => [],          // networks (AS numbers) to block
+        'challenge_asns' => [132203], // networks to challenge (website profile): Tencent Cloud, a steady source of disguised bots
     ];
 
     /** What the API profile changes from the website defaults. */
@@ -100,6 +123,7 @@ final class SecurityManager
         'browser_check' => false,
         'bot_fight_mode' => false,
         'ai_labyrinth' => false,     // API responses aren't HTML pages
+        'challenge_asns' => [],
     ];
 
     public function __construct(private readonly Database $db, private readonly Client $cf)
@@ -119,6 +143,11 @@ final class SecurityManager
         $stored = json_decode((string) ($zone['security'] ?? ''), true);
         $stored = is_array($stored) ? $stored : [];
         $profile = in_array($stored['profile'] ?? null, self::PROFILES, true) ? $stored['profile'] : 'website';
+        if ($stored !== [] && !array_key_exists('block_cms_probes', $stored)) {
+            // Zones saved before this option may run WordPress or Joomla, which it would break:
+            // they keep it off until someone ticks it on the zone's DNS page.
+            $stored['block_cms_probes'] = false;
+        }
         return array_replace(self::defaults($profile), $stored);
     }
 
@@ -143,6 +172,20 @@ final class SecurityManager
             }
             return $codes;
         };
+        $asns = static function (string $k) use ($input): array {
+            $raw = is_array($input[$k] ?? null) ? implode(',', $input[$k]) : (string) ($input[$k] ?? '');
+            $out = [];
+            foreach (array_filter(array_map('trim', preg_split('/[\s,]+/', $raw) ?: [])) as $a) {
+                if (!preg_match('/^(?:AS)?([1-9][0-9]{0,9})$/i', $a, $m) || (int) $m[1] > 4294967295) {
+                    throw new ValidationException([$k => "“{$a}” is not a network number (for example AS132203)."]);
+                }
+                $out[(int) $m[1]] = (int) $m[1];
+            }
+            if (count($out) > 100) {
+                throw new ValidationException([$k => 'List at most 100 networks.']);
+            }
+            return array_values($out);
+        };
         $profile = in_array($input['profile'] ?? 'website', self::PROFILES, true) ? (string) ($input['profile'] ?? 'website') : 'website';
         $level = (string) ($input['security_level'] ?? ($profile === 'api' ? 'essentially_off' : 'medium'));
         if (!in_array($level, self::LEVELS, true)) {
@@ -166,6 +209,9 @@ final class SecurityManager
             if ($countries('challenge_countries') !== []) {
                 throw new ValidationException(['challenge_countries' => 'API clients can\'t solve challenges. Block those countries instead, or switch to the website profile.']);
             }
+            if ($asns('challenge_asns') !== []) {
+                throw new ValidationException(['challenge_asns' => 'API clients can\'t solve challenges. Block those networks instead, or switch to the website profile.']);
+            }
             return [
                 'profile' => 'api',
                 'blocklist' => true,
@@ -187,6 +233,10 @@ final class SecurityManager
                 'ai_labyrinth' => false,
                 'ai_robots_txt' => $bool('ai_robots_txt'),
                 'block_fake_bots' => $bool('block_fake_bots'),
+                'block_scanners' => $bool('block_scanners'),
+                'block_cms_probes' => $bool('block_cms_probes'),
+                'block_asns' => $asns('block_asns'),
+                'challenge_asns' => [],
             ];
         }
 
@@ -210,63 +260,107 @@ final class SecurityManager
             'ai_labyrinth' => $bool('ai_labyrinth'),
             'ai_robots_txt' => $bool('ai_robots_txt'),
             'block_fake_bots' => $bool('block_fake_bots'),
+            'block_scanners' => $bool('block_scanners'),
+            'block_cms_probes' => $bool('block_cms_probes'),
+            'block_asns' => $asns('block_asns'),
+            'challenge_asns' => $asns('challenge_asns'),
         ];
     }
 
-    /** @param array<string, mixed> $s @return list<array<string, mixed>> */
+    /**
+     * At most five rules (the Free plan's limit) whatever is switched on:
+     * blocklist, probes (paths and payloads), bots (user agents), blocked
+     * countries and networks, and one challenge rule. Each expression stays
+     * under Cloudflare's 4,096-character limit (a test checks it).
+     * @param array<string, mixed> $s
+     * @return list<array<string, mixed>>
+     */
     public static function customRules(array $s, bool $verifiedBotField = true): array
     {
+        $contains = static fn (string $field, array $needles): array => array_map(static fn ($n) => "{$field} contains \"{$n}\"", $needles);
         $rules = [];
         if ($s['blocklist']) {
             $rules[] = self::rule('blocklist', 'Platform IP blocklist (fail2ban + admins)', '(ip.src in $' . self::LIST_NAME . ')', 'block');
         }
-        // Probes and attack payloads share one rule (both block), so a Free-plan zone,
-        // which allows five custom rules, still has room for every other option.
+
+        // Paths and URL payloads.
         $parts = [];
+        $what = [];
         if ($s['block_probes']) {
-            $parts = array_map(static fn ($p) => '(lower(http.request.uri.path) contains "' . $p . '")', self::PROBE_PATHS);
-            $parts[] = '(ends_with(lower(http.request.uri.path), ".sql"))';
-            $parts[] = '(ends_with(lower(http.request.uri.path), ".bak"))';
+            $what[] = 'exploit probes';
+            $parts = $contains('lower(http.request.uri.path)', self::PROBE_PATHS);
+            $parts[] = 'ends_with(lower(http.request.uri.path), ".sql")';
+            $parts[] = 'ends_with(lower(http.request.uri.path), ".bak")';
+        }
+        if ($s['block_cms_probes'] ?? true) {
+            $what[] = 'WordPress/Joomla probes';
+            array_push($parts, ...$contains('lower(http.request.uri.path)', self::CMS_PROBE_PATHS), ...$contains('lower(http.request.uri.query)', self::CMS_PROBE_QUERIES));
         }
         if ($s['block_attacks'] ?? true) {
-            foreach (self::ATTACK_PATTERNS as $p) {
-                $parts[] = '(lower(url_decode(http.request.uri)) contains "' . $p . '")';
-            }
-        }
-        $extra = [];
-        if ($s['block_ai_bots'] ?? true) {
-            $extra[] = 'AI crawlers';
-            foreach (self::AI_USER_AGENTS as $ua) {
-                $parts[] = '(lower(http.user_agent) contains "' . $ua . '")';
-            }
-        }
-        if (($s['block_fake_bots'] ?? true) && $verifiedBotField) {
-            $extra[] = 'fake search-engine bots';
-            $claims = implode(' or ', array_map(static fn ($b) => '(lower(http.user_agent) contains "' . $b . '")', self::IMPERSONATED_BOTS));
-            $parts[] = "(({$claims}) and not cf.client.bot)";
+            $what[] = 'attack payloads';
+            array_push($parts, ...$contains('lower(url_decode(http.request.uri))', self::ATTACK_PATTERNS));
         }
         if ($parts !== []) {
-            $label = match (true) {
-                $s['block_probes'] && ($s['block_attacks'] ?? true) => 'Block exploit probes and attack payloads',
-                (bool) $s['block_probes'] => 'Block probes for secrets and exploit paths',
-                ($s['block_attacks'] ?? true) => 'Block attack payloads in URLs',
-                default => 'Block unwanted bots',
-            };
-            $label .= $extra ? ', ' . implode(' and ', $extra) : '';
-            // All blocks share one rule: the Free plan allows five custom rules.
-            $rules[] = self::rule('probes', $label, implode(' or ', $parts), 'block');
+            $rules[] = self::rule('probes', 'Block ' . self::listing($what), implode(' or ', $parts), 'block');
         }
+
+        // User agents.
+        $parts = [];
+        $what = [];
+        if ($s['block_ai_bots'] ?? true) {
+            $what[] = 'AI crawlers';
+            array_push($parts, ...$contains('lower(http.user_agent)', self::AI_USER_AGENTS));
+        }
+        if ($s['block_scanners'] ?? true) {
+            $what[] = 'scanners';
+            array_push($parts, ...$contains('lower(http.user_agent)', self::SCANNER_USER_AGENTS));
+        }
+        if (($s['block_fake_bots'] ?? true) && $verifiedBotField) {
+            $what[] = 'fake search-engine bots';
+            $parts[] = '((' . implode(' or ', $contains('lower(http.user_agent)', self::IMPERSONATED_BOTS)) . ') and not cf.client.bot)';
+        }
+        if ($parts !== []) {
+            $rules[] = self::rule('bots', 'Block ' . self::listing($what), implode(' or ', $parts), 'block');
+        }
+
+        // Countries and networks.
+        $block = [];
         if ($s['block_countries']) {
-            $rules[] = self::rule('geo_block', 'Blocked countries', '(ip.src.country in {"' . implode('" "', $s['block_countries']) . '"})', 'block');
+            $block[] = '(ip.src.country in {"' . implode('" "', $s['block_countries']) . '"})';
         }
-        $api = ($s['profile'] ?? 'website') === 'api';
-        if ($s['challenge_countries'] && !$api) {
-            $rules[] = self::rule('geo_challenge', 'Challenged countries', '(ip.src.country in {"' . implode('" "', $s['challenge_countries']) . '"}) and not cf.client.bot', 'managed_challenge');
+        if ($s['block_asns'] ?? []) {
+            $block[] = '(ip.src.asnum in {' . implode(' ', array_map('intval', $s['block_asns'])) . '})';
         }
-        if ($s['challenge_empty_ua'] && !$api) {
-            $rules[] = self::rule('empty_ua', 'Challenge requests without a user agent', '(http.user_agent eq "") and not cf.client.bot', 'managed_challenge');
+        if ($block) {
+            $rules[] = self::rule('geo_block', 'Blocked countries and networks', implode(' or ', $block), 'block');
+        }
+
+        // Challenges (never on the API profile: API clients can't solve them).
+        $challenge = [];
+        if (($s['profile'] ?? 'website') !== 'api') {
+            if ($s['challenge_countries']) {
+                $challenge[] = '(ip.src.country in {"' . implode('" "', $s['challenge_countries']) . '"})';
+            }
+            if ($s['challenge_asns'] ?? []) {
+                $challenge[] = '(ip.src.asnum in {' . implode(' ', array_map('intval', $s['challenge_asns'])) . '})';
+            }
+            if ($s['challenge_empty_ua']) {
+                $challenge[] = '(http.user_agent eq "")';
+            }
+        }
+        if ($challenge) {
+            // Verified bots (search engines) are let through, where the plan can tell them apart.
+            $expr = '(' . implode(' or ', $challenge) . ')' . ($verifiedBotField ? ' and not cf.client.bot' : '');
+            $rules[] = self::rule('challenge', 'Challenged countries, networks and empty user agents', $expr, 'managed_challenge');
         }
         return $rules;
+    }
+
+    /** @param list<string> $items */
+    private static function listing(array $items): string
+    {
+        $last = array_pop($items);
+        return $items ? implode(', ', $items) . ' and ' . $last : (string) $last;
     }
 
     /** @param array<string, mixed> $s @return list<array<string, mixed>> */
@@ -348,11 +442,11 @@ final class SecurityManager
                 $this->cf->putPhaseRules($zoneId, 'http_request_firewall_custom', self::merge($existing, self::customRules($s)));
             } catch (\Throwable $e) {
                 // Verified-bot detection (cf.client.bot) may not be on this plan: apply everything else.
-                if (!($s['block_fake_bots'] ?? true) || self::customRules($s, false) === self::customRules($s)) {
+                if (self::customRules($s, false) === self::customRules($s)) {
                     throw $e;
                 }
                 $this->cf->putPhaseRules($zoneId, 'http_request_firewall_custom', self::merge($existing, self::customRules($s, false)));
-                $warnings[] = 'Fake search-engine bot blocking needs Cloudflare\'s verified-bot detection, which this zone\'s plan refused (' . $e->getMessage() . '); everything else was applied';
+                $warnings[] = 'Fake search-engine bot blocking (and letting verified bots past challenges) needs Cloudflare\'s verified-bot detection, which this zone\'s plan refused (' . $e->getMessage() . '); everything else was applied';
             }
         });
         $attempt('Rate limiting', function () use ($zoneId, $s): void {
