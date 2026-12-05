@@ -31,6 +31,46 @@
     reveals.forEach(function (el) { el.classList.add('in'); });
   }
 
+  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // A soft light that follows the pointer over the hero and the cards.
+  if (!still && window.matchMedia('(hover: hover)').matches) {
+    document.querySelectorAll('[data-spotlight]').forEach(function (el) {
+      el.addEventListener('pointermove', function (e) {
+        var r = el.getBoundingClientRect();
+        el.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+        el.style.setProperty('--my', (e.clientY - r.top) + 'px');
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- PHP version switcher (illustration)
+  var switcher = document.querySelector('[data-switcher]');
+  if (switcher) {
+    var log = switcher.querySelector('[data-switch-log]');
+    var buttons = switcher.querySelectorAll('[data-v]');
+    var choose = function (btn, focus) {
+      buttons.forEach(function (b) {
+        var on = b === btn;
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+        b.tabIndex = on ? 0 : -1;
+      });
+      if (focus) btn.focus();
+      log.querySelectorAll('[data-ver]').forEach(function (el) { el.textContent = btn.getAttribute('data-v'); });
+      log.classList.remove('flash');
+      void log.offsetWidth;
+      log.classList.add('flash');
+    };
+    buttons.forEach(function (b, i) {
+      b.tabIndex = b.getAttribute('aria-checked') === 'true' ? 0 : -1;
+      b.addEventListener('click', function () { choose(b, false); });
+      b.addEventListener('keydown', function (e) {
+        var step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0);
+        if (step) { e.preventDefault(); choose(buttons[(i + step + buttons.length) % buttons.length], true); }
+      });
+    });
+  }
+
   // ---------------------------------------------------------------- simulator
   // The same rules as the platform's autoscaler, with one tick standing in for
   // a minute: add a server when the 3-minute average per server is over the
