@@ -227,7 +227,9 @@ page("platform.html",
           <li>SSL set to Full (strict) everywhere, TLS 1.2 minimum for older clients, HSTS on the panel</li>
           <li>Cloudflare firewall rules on every zone: an IP blocklist fed by fail2ban and our own firewall, exploit probes blocked, login or API rate limits</li>
           <li>A web application firewall on every site (ModSecurity with the OWASP Core Rule Set), with the requests it blocks shown in your panel</li>
-          <li>A probe monitor that scores every address for automated and AI-driven scanning, and bans the worst at Cloudflare</li>
+          <li>A probe monitor that scores every address for automated and AI-driven scanning, bans the worst at Cloudflare, and catches attack tools with decoy URLs</li>
+          <li>A PHP lock that runs only the code you shipped, so a planted web shell never runs</li>
+          <li>An outbound allowlist per site: your app reaches the services it uses and nothing else, so stolen data has nowhere to go</li>
           <li>Cloudflare's “I’m Under Attack” mode switched on automatically when a site is flooded or attacked from many addresses, with our engineers alerted straight away</li>
           <li>Passkeys or an authenticator app required for every engineer signing in to our panel</li>
           <li>Secrets you add are encrypted the moment they reach us: we can replace them, but our panel can never show them again</li>
@@ -399,16 +401,18 @@ page("security.html",
     <div class="wrap">
       <div class="section-head">
         <p class="label"><span class="no">02</span>Layers</p>
-        <h2 id="layers-title" class="reveal">Seven layers before a request <span class="hl">touches your code</span>.</h2>
+        <h2 id="layers-title" class="reveal">Nine layers between an attacker <span class="hl">and your data</span>.</h2>
       </div>
       <div class="bento">
         <article class="card reveal" data-spotlight><p class="label">01 · Edge rules</p><h3>Cloudflare firewall on every zone</h3><p>An IP blocklist fed by our own firewalls, exploit probes blocked, login or API rate limits, country rules, and AI crawlers blocked or led into a maze of decoy pages.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><p class="label">02 · Origin lock</p><h3>Only Cloudflare gets in</h3><p>Ports 80 and 443 drop anything that isn't from Cloudflare's published ranges, refreshed weekly. Each site has its own Cloudflare Origin CA certificate and requires Authenticated Origin Pulls.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><p class="label">03 · WAF</p><h3>ModSecurity + OWASP CRS</h3><p>Every site has its own web application firewall that reads whole requests, JSON included. Exclusions are made per page or field, never site-wide, and every block is in your panel.</p></article>
-        <article class="card reveal" data-spotlight><p class="label">04 · Probe monitor</p><h3>Bots that act like people</h3><p>Each address is scored for endpoint guessing, parameter fuzzing, error sweeps, rotating user agents and machine-steady timing. Observe first; when it's on, the worst are throttled and banned at the edge.</p></article>
+        <article class="card reveal" data-spotlight><p class="label">04 · Probe monitor</p><h3>Bots that act like people</h3><p>Each address is scored for endpoint guessing, parameter fuzzing, error sweeps, rotating user agents and machine-steady timing. Observe first; when it's on, the worst are throttled and banned at the edge. Decoy URLs that only attack tools ask for ban on sight, everywhere, for a week.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><p class="label">05 · Brute force</p><h3>fail2ban, at Cloudflare's edge</h3><p>Repeated failed logins and scanners are banned at Cloudflare on every site we host, not just on the server that saw them. SSH attackers are blocked locally.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><p class="label">06 · Isolation</p><h3>One user, one pool, one chroot</h3><p>Every site is its own Linux user with its own PHP-FPM pool, <code>open_basedir</code>, temp folder and SFTP chroot. A compromised site can't read its neighbours.</p></article>
         <article class="card span-3 reveal" data-spotlight><p class="label">07 · Under attack</p><h3>Cloudflare's “I’m Under Attack” mode, switched on for you</h3><p>We watch every site's traffic minute by minute. A sudden flood, a site straining under it, or dozens of addresses attacking at once switches the domain to Cloudflare's browser check straight away and alerts our engineers. Once it has been calm for 20 minutes it switches back on its own. API domains are never challenged: we're alerted instead.</p></article>
+        <article class="card reveal" data-spotlight><p class="label">08 · PHP lock</p><h3>Only the code you shipped runs</h3><p>Turn it on and the server runs only the PHP files in your release. A web shell dropped through an upload or a plugin flaw gets a 404, never PHP. PHP in upload folders never runs, on any site.</p></article>
+        <article class="card span-2 reveal reveal-d1" data-spotlight><p class="label">09 · Outbound allowlist</p><h3>Your data can't be sent anywhere else</h3><p>Tick the services your app really talks to (Stripe, TrueLayer, Anthropic, Turnstile, web push, your own APIs) and it can reach those and nothing else. Anything else is refused at once and shown in your panel, so even code an attacker manages to plant can't post your data to their own server. Observe first, then enforce. Deploys can still fetch packages.</p></article>
       </div>
     </div>
   </section>
@@ -441,9 +445,11 @@ page("security.html",
             <tr><td>Harvest now, decrypt later</td><td>X25519MLKEM768 hybrid key agreement on TLS 1.3</td><td>Browser ↔ Cloudflare ↔ origin</td></tr>
             <tr><td>Bypassing Cloudflare to hit the origin</td><td>Firewall allows Cloudflare ranges only; client certificate required</td><td>Every server</td></tr>
             <tr><td>SQL injection, XSS, file inclusion</td><td>ModSecurity with the OWASP Core Rule Set, tuned per site</td><td>Every site</td></tr>
-            <tr><td>Automated and AI-driven probing</td><td>Probe monitor scores, throttles and bans at the edge</td><td>Every server, every zone</td></tr>
+            <tr><td>Automated and AI-driven probing</td><td>Probe monitor scores, throttles and bans at the edge; decoy URLs ban attack tools on sight</td><td>Every server, every zone</td></tr>
             <tr><td>Traffic floods and distributed attacks</td><td>Cloudflare's “I’m Under Attack” mode switched on automatically; engineers alerted</td><td>Every website zone</td></tr>
             <tr><td>Credential stuffing</td><td>Login and API rate limits; fail2ban bans at Cloudflare</td><td>Edge and server</td></tr>
+            <tr><td>A web shell planted through an upload or plugin flaw</td><td>PHP lock: only the files in your release run; PHP never runs in upload folders</td><td>Every site</td></tr>
+            <tr><td>Stolen data sent to an attacker's server</td><td>Outbound allowlist: a site connects only to the services it uses</td><td>Every site</td></tr>
             <tr><td>A neighbour being compromised</td><td>Per-site Linux user, PHP pool, <code>open_basedir</code> and chroot</td><td>Every server</td></tr>
             <tr><td>Leaked backups</td><td>Encrypted with XChaCha20-Poly1305 before upload</td><td>Off-site storage</td></tr>
             <tr><td>Unpatched software</td><td>Security updates weekly, one server at a time, traffic moved first</td><td>Every server</td></tr>
@@ -654,6 +660,7 @@ page("pricing.html",
             <tr><td>Servers</td><td class="c">Shared platform</td><td class="c">1 dedicated</td><td class="c">Several</td></tr>
             <tr><td>Post-quantum TLS, WAF, probe monitor</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Automatic “I’m Under Attack” mode with engineer alerts</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+            <tr><td>PHP lock and outbound allowlist</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Git deploys, workers, scheduler, Redis</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Nightly encrypted backups</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Staging on its own hostname</td><td class="c">–</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
