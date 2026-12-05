@@ -317,6 +317,25 @@ $isAdmin = $user['role'] === 'admin';
   <?= \ManageHost\Core\View::capture('partials/jobs-table', ['jobs' => $jobs]) ?>
 </section>
 
+<?php if ($isAdmin && empty($site['parent_site_id'])): ?>
+<section class="card" id="owner">
+  <header class="card-head"><h3><?= icon('user') ?> Customer</h3></header>
+  <p>This site belongs to <strong><?= ($owner['role'] ?? '') === 'customer' ? e($owner['company'] ?: $owner['name']) : 'WILDYE (internal)' ?></strong>. Administrators keep full access whoever it belongs to; the customer sees it when they sign in.</p>
+  <form method="post" action="/sites/<?= (int) $site['id'] ?>/owner" class="inline-form" data-confirm="Move <?= e($site['domain']) ?>, its staging copies, databases and DNS zone to the chosen account?">
+    <?= csrf_field() ?>
+    <select name="user_id" required>
+      <option value="">Choose…</option>
+      <option value="<?= (int) $user['id'] ?>">Internal — no customer</option>
+      <?php foreach ($customers as $c): if ((int) $c['id'] === (int) $site['user_id']) { continue; } ?>
+        <option value="<?= (int) $c['id'] ?>"><?= e($c['company'] ?: $c['name']) ?> (<?= e($c['email']) ?>)<?= $c['view_only'] ? ' · view only' : '' ?></option>
+      <?php endforeach; ?>
+    </select>
+    <button class="btn"><?= icon('user') ?> Change customer</button>
+  </form>
+  <p class="hint">Moves its staging copies, their databases and the DNS zone too (unless other sites use the zone), and updates both customers' billing. To let a customer see but not change anything, tick “View only” on their account.</p>
+</section>
+<?php endif; ?>
+
 <section class="card danger-zone">
   <header class="card-head"><h3>Danger zone</h3></header>
   <div class="danger-row">

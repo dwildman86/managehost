@@ -89,6 +89,7 @@ final class SiteController extends Controller
                    AND id NOT IN (SELECT server_id FROM site_placements WHERE site_id = ?) ORDER BY id",
                 [$site['user_id'], $site['id']],
             ) : [],
+            'customers' => Auth::isAdmin() ? $this->db()->all("SELECT id, name, company, email, view_only FROM users WHERE role = 'customer' AND is_active = 1 ORDER BY COALESCE(company, name)") : [],
             'busy' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND status IN ('queued','running') AND type <> 'site.log_tail' LIMIT 1", [$site['id']]),
         ]);
     }
@@ -168,5 +169,23 @@ final class SiteController extends Controller
         Auth::audit('site.delete', $site['domain']);
         (new \ManageHost\Billing\Billing($this->db()))->afterChange((int) $site['user_id']); // its add-ons stop (prorated)
         return $this->redirect('/sites', "{$site['domain']} is being deleted. Its files will be archived first.");
+    }
+
+    /** Admin: move the site (with its staging copies, databases and zone) to another customer, or to internal. */
+    public function owner(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $owner = $this->db()->first("SELECT * FROM users WHERE id = ? AND (role = 'customer' OR id = ?)", [$request->int('user_id'), Auth::id()])
+            ?? throw new \ManageHost\Core\ValidationException(['user_id' => 'Choose a customer.']);
+        $r = (new \ManageHost\Services\OwnershipService($this->db()))->transfer($site, $owner);
+        $name = $owner['role'] === 'customer' ? ($owner['company'] ?: $owner['name']) : 'internal';
+        Auth::audit('site.owner', "{$site['domain']} from #{$r['from']} to #{$owner['id']} ({$name}); sites: " . implode(', ', $r['sites']) . "; zones: " . (implode(', ', $r['zones']) ?: 'none') . "; databases: {$r['databases']}");
+        $billing = new \ManageHost\Billing\Billing($this->db());
+        $warn = array_filter([$billing->afterChange($r['from']), $billing->afterChange((int) $owner['id'])]);
+        $msg = "{$site['domain']} now belongs to {$name}"
+            . (count($r['sites']) > 1 ? ', with ' . (count($r['sites']) - 1) . ' staging copy(ies)' : '')
+            . ($r['databases'] ? ", {$r['databases']} database(s)" : '')
+            . ($r['zones'] ? ' and the DNS zone' : '') . '. ' . implode(' ', [...$r['notes'], ...$warn]);
+        return $this->redirect("/sites/{$site['id']}", trim($msg), $r['notes'] || $warn ? 'warning' : 'success');
     }
 }

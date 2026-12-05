@@ -22,7 +22,7 @@ final class Auth
             return null;
         }
         $row = Database::connection()->first(
-            "SELECT id, name, email, role, max_sites, max_databases, alert_emails, billing_past_due_since, totp_secret IS NOT NULL AS has_totp,
+            "SELECT id, name, email, role, view_only, max_sites, max_databases, alert_emails, billing_past_due_since, totp_secret IS NOT NULL AS has_totp,
                     (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) AS passkey_count
                FROM users WHERE id = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)",
             [$id],
@@ -66,6 +66,13 @@ final class Auth
     public static function isAdmin(): bool
     {
         return (self::user()['role'] ?? null) === 'admin';
+    }
+
+    /** A customer who may look but not change anything (a transparency login). Never an admin. */
+    public static function viewOnly(): bool
+    {
+        $u = self::user();
+        return $u !== null && $u['role'] !== 'admin' && (int) ($u['view_only'] ?? 0) === 1;
     }
 
     public static function check(): bool

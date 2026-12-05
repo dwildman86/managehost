@@ -28,6 +28,8 @@ declare(strict_types=1);
  *           | unexclude <site> <exclusion id>
  *                                      A site's web application firewall: mode and rule exclusions
  *   mh attack status | check | end <zone or site domain>
+ *   mh site owner <domain> <customer email|internal>   Move a site (staging, databases, zone) to another owner
+ *   mh customer view-only <email> on|off   A customer who can see their sites but change nothing
  *                                      Automatic "I'm Under Attack" mode: zones in it, what each zone looks like now, end it
  *   mh site-run <site> [--dir=] [--timeout=] -- <php|composer|artisan …>
  *                                      Run a command as a site's user, on its server, and show the output
@@ -856,6 +858,52 @@ try {
                 fail(implode(' ', $e->errors));
             }
             break;
+        case 'site':
+            // mh site owner <domain> <customer email|internal>
+            requireConfig();
+            requireControl();
+            if (($args[0] ?? '') !== 'owner' || !isset($args[1], $args[2])) {
+                fail('usage: mh site owner <domain> <customer email|internal>');
+            }
+            $db = Database::connection();
+            $site = $db->first('SELECT * FROM sites WHERE domain = ?', [strtolower($args[1])]) ?? fail("No site {$args[1]}.");
+            $owner = $args[2] === 'internal'
+                ? $db->first("SELECT * FROM users WHERE role = 'admin' AND is_active = 1 ORDER BY id LIMIT 1")
+                : $db->first("SELECT * FROM users WHERE email = ? AND role = 'customer'", [strtolower($args[2])]);
+            $owner ?? fail("No customer {$args[2]}.");
+            try {
+                $r = (new \ManageHost\Services\OwnershipService($db))->transfer($site, $owner);
+            } catch (\ManageHost\Core\ValidationException $e) {
+                fail(implode(' ', $e->errors));
+            }
+            $name = $owner['role'] === 'customer' ? ($owner['company'] ?: $owner['name']) : 'internal';
+            $db->insert('audit_log', ['user_id' => null, 'action' => 'site.owner', 'details' => mb_substr("{$site['domain']} from #{$r['from']} to #{$owner['id']} ({$name}) via CLI", 0, 1000), 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+            $billing = new \ManageHost\Billing\Billing($db);
+            foreach ([$r['from'], (int) $owner['id']] as $uid) {
+                if (($w = $billing->afterChange($uid)) !== null) {
+                    out($w);
+                }
+            }
+            out("{$site['domain']} now belongs to {$name}: sites " . implode(', ', $r['sites']) . "; databases {$r['databases']}; zones " . (implode(', ', $r['zones']) ?: 'none') . '.');
+            foreach ($r['notes'] as $n) {
+                out($n);
+            }
+            out('Administrators keep full access.');
+            break;
+
+        case 'customer':
+            // mh customer view-only <email> on|off
+            requireConfig();
+            if (($args[0] ?? '') !== 'view-only' || !isset($args[1]) || !in_array($args[2] ?? '', ['on', 'off'], true)) {
+                fail('usage: mh customer view-only <email> on|off');
+            }
+            $db = Database::connection();
+            $c = $db->first("SELECT id, email FROM users WHERE email = ? AND role = 'customer'", [strtolower($args[1])]) ?? fail("No customer {$args[1]}.");
+            $db->update('users', ['view_only' => $args[2] === 'on' ? 1 : 0], 'id = ?', [$c['id']]);
+            $db->insert('audit_log', ['user_id' => null, 'action' => 'user.view_only', 'details' => "{$c['email']} {$args[2]} via CLI", 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+            out("{$c['email']}: view only " . $args[2] . '.');
+            break;
+
         case 'attack':
             // mh attack status | check | end <zone or site domain>
             requireConfig();

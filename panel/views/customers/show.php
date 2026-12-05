@@ -17,7 +17,7 @@
   <section class="card">
     <header class="card-head"><h3><?= icon('user') ?> Account</h3></header>
     <dl class="kv">
-      <dt>Panel access</dt><dd><?= $customer['portal_access'] ? status_badge('active', 'Can sign in') : 'Managed only' ?></dd>
+      <dt>Panel access</dt><dd><?= $customer['portal_access'] ? status_badge('active', $customer['view_only'] ? 'Can sign in · view only' : 'Can sign in') : 'Managed only' ?></dd>
       <dt>Customer since</dt><dd><?= e(date('M j, Y', strtotime($customer['created_at']))) ?></dd>
       <?php if ($customer['portal_access']): ?>
         <dt>Last sign-in</dt><dd><?= e(time_ago($customer['last_login_at'])) ?></dd>

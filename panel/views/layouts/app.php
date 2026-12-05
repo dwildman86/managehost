@@ -32,7 +32,7 @@ $isActive = static fn (string $href): bool => $href === '/' ? $currentPath === '
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <script src="/assets/app.js?v=<?= MH_VERSION ?>" defer></script>
 </head>
-<body>
+<body<?= \ManageHost\Core\Auth::viewOnly() ? ' class="view-only"' : '' ?>>
 <div class="shell">
   <aside class="sidebar" id="sidebar">
     <a class="brand" href="/">
@@ -70,6 +70,9 @@ $isActive = static fn (string $href): bool => $href === '/' ? $currentPath === '
     </header>
 
     <main class="content">
+      <?php if (\ManageHost\Core\Auth::viewOnly()): ?>
+        <div class="alert alert-info" role="status"><strong>View only.</strong> You can see everything about your sites here; WILDYE makes any changes. Contact us if something needs doing.</div>
+      <?php endif; ?>
       <?php if (($user['role'] ?? '') === 'customer' && !empty($user['billing_past_due_since']) && !str_starts_with($currentPath, '/billing')): ?>
         <div class="alert alert-error" role="status"><strong>A payment has failed.</strong> Your sites keep running. <a class="link" href="/billing">Pay or update your payment details</a>.</div>
       <?php endif; ?>

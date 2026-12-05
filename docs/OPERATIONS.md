@@ -143,6 +143,24 @@ To show your company name and links to your Terms, Privacy, Acceptable Use and C
 
 Only `https://` links are shown; leave a URL empty to hide it.
 
+## Customers: ownership and view-only access
+
+Every site belongs to an account: a customer, or WILDYE itself ("Internal"). Administrators always have full access to every site, whoever owns it. Ownership only decides what a customer sees when they sign in.
+
+- **Choose the customer when creating a site:** use the **Customer** list on **Sites → New site**.
+- **Change it later:** an administrator uses the **Customer** card on the site's page, or runs `mh site owner <domain> <customer email|internal>`.
+  - The site moves with its staging copies, their databases and its DNS zone.
+  - A zone that other accounts' sites still use stays where it is.
+  - Both customers' billing is recalculated, and the change is audited (`site.owner`).
+  - A staging copy can't be moved on its own: move the site it belongs to.
+- **View-only customers:** tick **View only** on the customer's account, or run `mh customer view-only <email> on|off`. This suits a customer who signs in only for transparency.
+  - They can see their sites, DNS, backups, deployments, environment, logs, metrics and firewall activity.
+  - Every change is refused on the server (HTTP 403), and the panel hides the controls.
+  - They can still change their own password, two-factor and passkeys, open the billing portal to update their payment card, and sign out.
+  - Values marked secret stay sealed, as for every customer.
+
+Portal access ("Can sign in") must also be on for a customer to sign in at all.
+
 ## Sign-in security and lockouts
 
 - Every administrator must set up a **passkey** or an **authenticator app** at their first sign-in; the panel allows nothing else until they do. Encourage two passkeys (for example, laptop and phone) so losing one device doesn't lock anyone out.
