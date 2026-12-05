@@ -8,4 +8,6 @@ return [
     'from' => 'website@wildye.co.uk',
     // Messages per visitor (IP address) per hour before we ask them to wait.
     'per_hour' => 5,
+    // Send through GhostParse instead of mail(): a sending key. 'from' must be on a verified domain.
+    'ghostparse_api_key' => '',
 ];
