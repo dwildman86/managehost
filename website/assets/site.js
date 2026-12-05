@@ -208,6 +208,11 @@
       var radio = form.querySelector('input[name="type"][value="' + type.replace(/[^a-z]/g, '') + '"]');
       if (radio) radio.checked = true;
     }
+    var mail = params.get('mail') || (type === 'email' ? 'desk' : '');
+    var mailSelect = form.querySelector('select[name="mail"]');
+    if (mail && mailSelect && mailSelect.querySelector('option[value="' + mail.replace(/[^a-z]/g, '') + '"]')) {
+      mailSelect.value = mail.replace(/[^a-z]/g, '');
+    }
     var status = params.get('sent') ? 'sent' : params.get('error');
     if (status) {
       var notice = document.querySelector('[data-notice="' + status.replace(/[^a-z]/g, '') + '"]');

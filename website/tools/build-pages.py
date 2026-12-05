@@ -277,6 +277,15 @@ page("contact.html",
           </div>
         </fieldset>
         <div class="field">
+          <label for="mail">Your email <span class="hint">(optional)</span></label>
+          <select id="mail" name="mail">
+            <option value="">Not sure yet</option>
+            <option value="keep">Keep our current email provider</option>
+            <option value="desk">Set up GhostParse Desk and move our email</option>
+            <option value="info">Tell me more about Desk</option>
+          </select>
+        </div>
+        <div class="field">
           <label for="tier">Level of service you're considering <span class="hint">(optional)</span></label>
           <select id="tier" name="tier">
             <option value="">Not sure yet</option>
@@ -570,7 +579,7 @@ from      Amira Rahman</pre>
       <div class="section-head">
         <p class="label"><span class="no">03</span>Moving your email</p>
         <h2 id="move-title" class="reveal">From Gmail or Microsoft 365 <span class="hl">in an afternoon</span>.</h2>
-        <p class="reveal">Desk copies your old email across with folders, dates, read marks and stars intact. Nothing on the old account is changed or deleted.</p>
+        <p class="reveal">Desk copies your old email across with folders, dates, read marks and stars intact. Nothing on the old account is changed or deleted. Moving your hosting to us? We'll do all of this for you as part of the setup.</p>
       </div>
       <ol class="steps">
         <li class="reveal"><span class="when">Step 1</span><h3>Sign in to your old account</h3><p>Google and Microsoft accounts sign in directly, with no app passwords. Other providers work over IMAP, and .mbox exports from Google Takeout, Thunderbird or Apple Mail upload in pieces.</p></li>
@@ -602,6 +611,7 @@ from      Amira Rahman</pre>
         <details><summary>Can we keep using Outlook or Apple Mail?</summary><div><p>Desk is a web app rather than an IMAP server, so it's designed to be used directly. Calendars can be subscribed to from Apple Calendar, Google Calendar or Outlook, and invitations from them land in Desk.</p></div></details>
         <details><summary>Can several people share a mailbox?</summary><div><p>Yes. A shared mailbox such as support@ can belong to several people, with shared labels, rules and templates, and the customer panel shows who's handling each conversation.</p></div></details>
         <details><summary>What is GhostParse?</summary><div><p>GhostParse sends and receives the email for your domain. It checks incoming mail for spam and authenticity, can pick out fields such as order numbers, and delivers each message to Desk as a signed event.</p></div></details>
+        <details><summary>Do we need Desk to host with you?</summary><div><p>No. Desk is optional. If you host with us and keep your email elsewhere, we carry your email records across untouched. If you'd like Desk, we'll set it up and move your mail as part of your onboarding.</p></div></details>
         <details><summary>How is it priced?</summary><div><p>Business email is quoted with your hosting, or on its own. Tell us how many people and mailboxes you need and we'll come back with a price.</p></div></details>
       </div>
     </div>
@@ -861,7 +871,7 @@ solution(
 # ---------------------------------------------------------------- moving
 page("moving.html",
      "Moving to WILDYE · migrations done for you",
-     "We move your PHP application for you: a technical call, a full copy, testing with you, then a cut-over that usually takes minutes. Email moves too.",
+     "We move your PHP application for you: a technical call, a full copy, testing with you, then a cut-over that usually takes minutes. Your email keeps working, or we move it too.",
      """
   <section class="page-head">
     <div class="wrap">
@@ -880,42 +890,70 @@ page("moving.html",
         <div class="actions reveal"><a class="btn btn-solid btn-glow" href="contact.html">Start with a call <span class="arrow" aria-hidden="true">→</span></a></div>
       </div>
       <ol class="steps">
-        <li class="reveal"><span class="when">Week 1</span><h3>A technical call</h3><p>How your application runs today: PHP version, framework, workers, cron, databases, files, traffic and anything that's been causing grief.</p></li>
-        <li class="reveal"><span class="when">Week 1</span><h3>A written plan and fixed quote</h3><p>What we'll move, how, what changes for you (usually nothing), and the one-off onboarding fee.</p></li>
+        <li class="reveal"><span class="when">Week 1</span><h3>A technical call</h3><p>How your application runs today: PHP version, framework, workers, cron, databases, files, traffic and anything that's been causing grief. We'll also ask where your email lives and whether you'd like to keep it there.</p></li>
+        <li class="reveal"><span class="when">Week 1</span><h3>A written plan and fixed quote</h3><p>What we'll move, how, what changes for you (usually nothing), what happens to your email, and the one-off onboarding fee.</p></li>
         <li class="reveal"><span class="when">Week 2</span><h3>A full copy on our platform</h3><p>Your code from git, your database, your files, workers and scheduled jobs, on the PHP version you choose.</p></li>
         <li class="reveal"><span class="when">Week 2</span><h3>Testing, with you</h3><p>You use the copy on a private address and tell us when you're happy. We fix anything that behaves differently.</p></li>
-        <li class="reveal"><span class="when">Cut-over day</span><h3>The switch</h3><p>A final copy of your data, then your domain points at us through Cloudflare. Usually minutes, at a quiet time you pick.</p></li>
+        <li class="reveal"><span class="when">Cut-over day</span><h3>The switch</h3><p>A final copy of your data, then your domain points at us through Cloudflare. Your email records go across untouched. Usually minutes, at a quiet time you pick.</p></li>
         <li class="reveal"><span class="when">After</span><h3>Aftercare</h3><p>We watch errors, response times and logs closely for the first days, and keep your old host's copy until you're sure.</p></li>
       </ol>
     </div>
   </section>
 
-  <section class="band tint" aria-labelledby="what-title">
+  <section class="band tint" aria-labelledby="mail-title">
     <div class="wrap">
-      <div class="section-head center"><p class="label"><span class="no">02</span>What we move</p><h2 id="what-title" class="reveal">Everything your app <span class="hl">depends on</span>.</h2></div>
+      <div class="section-head center">
+        <p class="label"><span class="no">02</span>Your email</p>
+        <h2 id="mail-title" class="reveal">Keep your email, <span class="hl">or let us move it</span>.</h2>
+        <p class="reveal">Email is part of every move we plan, because your domain carries it. You don't have to use our email to host with us: it's entirely your choice, and either way we make sure no message goes missing on the day.</p>
+      </div>
+      <div class="grid-2">
+        <article class="card reveal" data-spotlight>
+          <p class="label">Option A</p>
+          <h3>Keep it where it is</h3>
+          <p>Staying with Microsoft 365, Google Workspace or your current provider? That's fine. When your domain moves to Cloudflare we copy every email record exactly (MX, SPF, DKIM, DMARC, autodiscover and verification records) and check them before the switch, so mail carries on arriving as it does today.</p>
+          <div class="chips"><span>No change for your team</span><span>Records checked before cut-over</span><span>Included in every move</span></div>
+        </article>
+        <article class="card reveal reveal-d1" data-spotlight>
+          <p class="label">Option B</p>
+          <h3>Move to GhostParse Desk</h3>
+          <p>If you'd like encrypted email, calendar, meetings and files on your own domain, we'll set Desk up as part of your onboarding. We create the mailboxes, copy your old email across with folders and read marks, publish the DNS records, then catch up on anything that arrived during the switch.</p>
+          <div class="chips"><span>Optional</span><span>Set up by us</span><span>Gmail, 365 &amp; IMAP</span><span>Quoted separately</span></div>
+          <p style="margin-top: 16px;"><a href="email.html">What's in Desk →</a></p>
+        </article>
+      </div>
+      <p class="small reveal" style="text-align: center; margin-top: 24px;">Not sure yet? Move the application first and decide about email later. Desk can be added at any time.</p>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="what-title">
+    <div class="wrap">
+      <div class="section-head center"><p class="label"><span class="no">03</span>What we move</p><h2 id="what-title" class="reveal">Everything your app <span class="hl">depends on</span>.</h2></div>
       <div class="grid-3">
         <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">📦</div><h3>Code</h3><p>Into git deploys with build and release commands, if it isn't already.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🗄</div><h3>Databases</h3><p>MySQL and MariaDB dumps of any size, imported and checked.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">🗂</div><h3>Files and uploads</h3><p>Into shared paths that every server sees, with owners set right.</p></article>
         <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">⏱</div><h3>Cron and workers</h3><p>Cron jobs become the scheduler; daemons become supervised workers.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🌍</div><h3>DNS</h3><p>Your zone onto Cloudflare with every record kept, then the switch.</p></article>
-        <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">✉️</div><h3>Email</h3><p>From Gmail, Microsoft 365 or IMAP into GhostParse Desk, folders and all.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">✉️</div><h3>Email</h3><p>Records kept exactly where your email stays put, or mailboxes moved into GhostParse Desk if you choose it.</p></article>
       </div>
     </div>
   </section>
 
-  <section class="band" aria-labelledby="mfaq-title">
+  <section class="band tint" aria-labelledby="mfaq-title">
     <div class="wrap narrow">
       <div class="section-head center"><p class="label">Questions</p><h2 id="mfaq-title" class="reveal">Moving <span class="hl">questions</span>.</h2></div>
       <div class="faq">
         <details><summary>How much downtime should we expect?</summary><div><p>Usually minutes, while the final copy of your data is taken. For applications that can't stop at all, we plan a read-only window or replication instead.</p></div></details>
         <details><summary>What does it cost?</summary><div><p>A one-off £500 to £2,500, depending on what needs untangling first. It's fixed in your quote before we start.</p></div></details>
         <details><summary>Do we need to change our code?</summary><div><p>Rarely. The things that usually need a tweak, such as a hard-coded file path or a cron entry, are found during testing and we'll tell you exactly what and why.</p></div></details>
-        <details><summary>Can we move our email at the same time?</summary><div><p>Yes. Desk copies email from Gmail, Microsoft 365 and other providers with folders and read marks, and checks again for new mail after the switch.</p></div></details>
+        <details><summary>Do we have to use your email?</summary><div><p>No. Plenty of customers keep Microsoft 365 or Google Workspace. We carry your email records across exactly, so nothing changes for your team.</p></div></details>
+        <details><summary>Can we move our email at the same time?</summary><div><p>Yes, if you'd like to. We set up GhostParse Desk as part of your onboarding and copy email from Gmail, Microsoft 365 and other providers with folders and read marks, then check again for new mail after the switch. Tick the email option on the contact form, or mention it on the call.</p></div></details>
+        <details><summary>Will email stop working during the move?</summary><div><p>No. If your email stays where it is, its records are copied and checked before your domain moves, so mail never stops. If you move to Desk, the old mailbox keeps receiving until the records change, and Desk copies anything that arrived in between.</p></div></details>
       </div>
     </div>
   </section>
-""" + cta('Ready to <span class="hl">move</span>?', "Tell us where your application lives today. We'll come back with a plan and a fixed price for the move.", "Plan my move"),
+""" + cta('Ready to <span class="hl">move</span>?', "Tell us where your application lives today, and whether you'd like us to look after your email too. We'll come back with a plan and a fixed price for the move.", "Plan my move"),
      current="moving.html", crumb="Moving to WILDYE", service="Hosting migration", priority="0.8")
 
 # ---------------------------------------------------------------- sitemap, robots, manifest

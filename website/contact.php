@@ -75,6 +75,8 @@ $email = filter_var(field('email', 190), FILTER_VALIDATE_EMAIL) ?: '';
 $company = str_replace(["\r", "\n"], ' ', field('company', 190));
 $website = filter_var(field('website', 250), FILTER_VALIDATE_URL) ?: '';
 $type = in_array($_POST['type'] ?? '', ['product', 'api', 'agency', 'email', 'other'], true) ? $_POST['type'] : 'not given';
+$mailChoices = ['keep' => 'Keep current provider', 'desk' => 'Set up Desk and move email', 'info' => 'Wants to know more about Desk'];
+$mail = $mailChoices[$_POST['mail'] ?? ''] ?? 'Not sure yet';
 $tier = in_array($_POST['tier'] ?? '', ['essential', 'production', 'critical'], true) ? ucfirst($_POST['tier']) : 'Not sure yet';
 $message = field('message', 5000);
 
@@ -101,11 +103,12 @@ foreach (glob($dir . '/*') ?: [] as $old) {
 $labels = ['product' => 'Product or SaaS', 'api' => 'API or app backend', 'agency' => 'Client builds (agency)', 'email' => 'Business email (GhostParse Desk)', 'other' => 'Something else', 'not given' => 'Not given'];
 $body = "New enquiry from wildye website\n\n"
     . "Name:     {$name}\n"
-    . "Email:    {$email}\n"
+    . "From:     {$email}\n"
     . 'Company:  ' . ($company ?: '-') . "\n"
     . 'Website:  ' . ($website ?: '-') . "\n"
     . "Running:  {$labels[$type]}\n"
-    . "Service:  {$tier}\n\n"
+    . "Service:  {$tier}\n"
+    . "Email:    {$mail}\n\n"
     . "{$message}\n";
 
 $subjectText = 'Website enquiry: ' . ($company ?: $name);
