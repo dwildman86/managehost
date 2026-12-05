@@ -16,6 +16,15 @@ return [
         'maintenance_file' => '/var/lib/managehost-state/maintenance',
         'update_status_file' => '/var/lib/managehost-state/update-status.json',
     ],
+    // Links to the operator's policies, shown under the sign-in form and at the foot of every panel page.
+    // Leave a URL empty to hide that link.
+    'legal' => [
+        'company' => '',        // e.g. 'WILDYE LIMITED'
+        'terms_url' => '',      // e.g. 'https://wildye.com/terms.html'
+        'privacy_url' => '',
+        'aup_url' => '',
+        'cookies_url' => '',
+    ],
     'db' => [
         'host' => '127.0.0.1',
         'port' => 3306,

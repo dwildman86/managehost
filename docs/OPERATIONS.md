@@ -127,6 +127,22 @@ Site archives contain `files.tar.gz` (the `public/` folder) plus `db-<name>.sql.
   For a single customer database: `mysqldump --single-transaction u3_shop | gzip > u3_shop.sql.gz`.
 - Copy `/home/sites`, `/etc/managehost` and the backup folder off the server (restic, borg or rclone).
 
+## Policy links in the panel
+
+To show your company name and links to your Terms, Privacy, Acceptable Use and Cookie policies under the sign-in form and at the foot of every panel page, add to `/etc/managehost/config.php`:
+
+```php
+'legal' => [
+    'company' => 'WILDYE LIMITED',
+    'terms_url' => 'https://wildye.com/terms.html',
+    'privacy_url' => 'https://wildye.com/privacy.html',
+    'aup_url' => 'https://wildye.com/acceptable-use.html',
+    'cookies_url' => 'https://wildye.com/cookies.html',
+],
+```
+
+Only `https://` links are shown; leave a URL empty to hide it.
+
 ## Sign-in security and lockouts
 
 - Every administrator must set up a **passkey** or an **authenticator app** at their first sign-in; the panel allows nothing else until they do. Encourage two passkeys (for example, laptop and phone) so losing one device doesn't lock anyone out.

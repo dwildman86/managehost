@@ -606,3 +606,6 @@ input[type="radio"] { accent-color: var(--signal); }
   .pq-merge::before { left: 40%; } .pq-merge::after { right: 40%; }
   .term { font-size: 12px; }
 }
+
+/* Tables inside legal documents */
+.prose .table-wrap { margin: 20px 0 24px; }
