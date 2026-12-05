@@ -261,7 +261,7 @@ test('integration: site.create provisions user, pool, zone, DNS, Origin cert and
 test('integration: new zones get Cloudflare WAF rules, and bans reach the edge list', function () {
     $zone = Itest::$db->first("SELECT * FROM zones WHERE name = 'alice-shop.test'");
     $rules = Itest::$cf->rulesets[$zone['cf_zone_id']] ?? [];
-    assert_same(['managehost_blocklist', 'managehost_probes'], array_column($rules['http_request_firewall_custom'] ?? [], 'ref'));
+    assert_same(['managehost_blocklist', 'managehost_probes', 'managehost_bots', 'managehost_challenge'], array_column($rules['http_request_firewall_custom'] ?? [], 'ref'));
     assert_same(['managehost_login_ratelimit'], array_column($rules['http_ratelimit'] ?? [], 'ref'));
     assert_true($zone['security_synced_at'] !== null && $zone['security_message'] === null);
 
@@ -2160,16 +2160,6 @@ test('integration: the probe monitor gets a JSON line per request, records alert
         $fw = new \ManageHost\Security\Firewall($db, Itest::$cf->client());
         assert_same([], $monitor->enforce($fw), 'observe mode never bans');
 
-        // ...except slow repeated probing, which is banned for a week from any watched site.
-        $slow = json_encode(['ts' => gmdate('c'), 'site' => 'bob-app.test', 'ip' => '81.2.69.12', 'score' => 7.0, 'recommended_tier' => 'ban', 'events' => 12, 'unique_paths' => 1,
-            'unique_signatures' => 0, 'waf_rule_ids' => [], 'reasons' => ['slow_repeat_probing(errors=12,hours=6,sites=1)']]) . "\n";
-        file_put_contents($alerts, $slow, FILE_APPEND);
-        assert_same(['alerts' => 1, 'throttled' => 0], $monitor->collect(1, null, $state));
-        assert_same(['81.2.69.12'], $monitor->enforce($fw), 'slow probing is banned while observing');
-        $ban = $db->first("SELECT * FROM blocked_ips WHERE ip = '81.2.69.12'");
-        assert_true(strtotime($ban['expires_at'] . ' UTC') > time() + 6 * 86400 && str_contains((string) $ban['reason'], 'slow repeated probing'), json_encode($ban));
-        $fw->unban('81.2.69.12');
-
         // Enforce: throttled on this server; the ban tier is banned at the edge; protected addresses are left alone.
         $db->update('sites', ['probe_mode' => 'enforce'], 'id = ?', [$id]);
         file_put_contents($alerts, '"}' . "\n" . $alert('81.2.69.10', 'challenge_or_throttle', 5.0) . $alert('81.2.69.11', 'ban', 8.5) . $alert('81.2.69.250', 'ban', 8.5), FILE_APPEND);
@@ -2201,6 +2191,16 @@ test('integration: the probe monitor gets a JSON line per request, records alert
         $db->update('sites', ['probe_mode' => 'observe'], 'id = ?', [$id]);
         $monitor->collect(1, null, $state);
         assert_true(!str_contains((string) file_get_contents('/etc/nginx/managehost/probe-throttle.map'), '81.2.69'), 'throttles dropped');
+
+        // Observing sites ban nothing, except slow repeated probing: a week, from any watched site.
+        $slow = json_encode(['ts' => gmdate('c'), 'site' => 'bob-app.test', 'ip' => '81.2.69.12', 'score' => 7.0, 'recommended_tier' => 'ban', 'events' => 12, 'unique_paths' => 1,
+            'unique_signatures' => 0, 'waf_rule_ids' => [], 'reasons' => ['slow_repeat_probing(errors=12,hours=6,sites=1)']]) . "\n";
+        file_put_contents($alerts, $slow, FILE_APPEND);
+        assert_same(['alerts' => 1, 'throttled' => 0], $monitor->collect(1, null, $state));
+        assert_same(['81.2.69.12'], $monitor->enforce($fw), 'slow probing is banned while observing');
+        $ban = $db->first("SELECT * FROM blocked_ips WHERE ip = '81.2.69.12'");
+        assert_true(strtotime($ban['expires_at'] . ' UTC') > time() + 6 * 86400 && str_contains((string) $ban['reason'], 'slow repeated probing'), json_encode($ban));
+        $fw->unban('81.2.69.12');
 
         $o = \ManageHost\Provisioning\ProbeMonitor::overview($db, $id);
         assert_same(6, $o['totals']['alerts']);
