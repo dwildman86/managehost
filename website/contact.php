@@ -7,9 +7,41 @@ declare(strict_types=1);
  * hourly limit) and emails it. Redirects back to contact.html with a status.
  */
 
+/**
+ * Settings, later ones winning: the defaults; contact-config.php beside this
+ * file; then the site's environment (.env one folder up when the site is
+ * deployed from git, which is where the panel's Environment tab writes it):
+ *   CONTACT_TO, CONTACT_FROM, CONTACT_PER_HOUR, GHOSTPARSE_API_KEY
+ */
+function env_file(string $path): array
+{
+    $vars = [];
+    foreach (is_readable($path) ? (file($path, FILE_IGNORE_NEW_LINES) ?: []) : [] as $line) {
+        if (preg_match('/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*)$/', $line, $m)) {
+            $v = trim($m[2]);
+            if (preg_match('/^"((?:[^"\\\\]|\\\\.)*)"/', $v, $q)) {
+                $v = strtr($q[1], ['\\\\' => '\\', '\\"' => '"', '\\$' => '$', '\\n' => "\n"]);
+            } elseif (preg_match("/^'([^']*)'/", $v, $q)) {
+                $v = $q[1];
+            } else {
+                $v = trim(preg_replace('/\s+#.*$/', '', $v) ?? '');
+            }
+            $vars[$m[1]] = $v;
+        }
+    }
+    return $vars;
+}
+
+$env = env_file(dirname(__DIR__) . '/.env');
 $config = array_replace(
-    ['to' => 'hello@wildye.co.uk', 'from' => 'website@wildye.co.uk', 'per_hour' => 5],
+    ['to' => 'hello@wildye.co.uk', 'from' => 'website@wildye.co.uk', 'per_hour' => 5, 'ghostparse_api_key' => '', 'ghostparse_url' => 'https://ghostparse.com'],
     is_file(__DIR__ . '/contact-config.php') ? (array) require __DIR__ . '/contact-config.php' : [],
+    array_filter([
+        'to' => $env['CONTACT_TO'] ?? '',
+        'from' => $env['CONTACT_FROM'] ?? '',
+        'per_hour' => $env['CONTACT_PER_HOUR'] ?? '',
+        'ghostparse_api_key' => $env['GHOSTPARSE_API_KEY'] ?? '',
+    ], static fn ($v) => $v !== ''),
 );
 
 function back(string $status): never
@@ -76,13 +108,47 @@ $body = "New enquiry from wildye website\n\n"
     . "Service:  {$tier}\n\n"
     . "{$message}\n";
 
+$subjectText = 'Website enquiry: ' . ($company ?: $name);
+
+if ((string) $config['ghostparse_api_key'] !== '' && function_exists('curl_init')) {
+    // Through GhostParse: the From address must be one GhostParse is allowed to send from on a verified domain.
+    $ch = curl_init(rtrim((string) $config['ghostparse_url'], '/') . '/v1/emails');
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_HTTPHEADER => [
+            'Authorization: Bearer ' . $config['ghostparse_api_key'],
+            'Content-Type: application/json',
+            'Accept: application/json',
+            'User-Agent: wildye-contact',
+        ],
+        CURLOPT_POSTFIELDS => json_encode([
+            'from' => ['address' => (string) $config['from'], 'name' => 'WILDYE website'],
+            'to' => [(string) $config['to']],
+            'subject' => $subjectText,
+            'text' => $body,
+            'headers' => ['Reply-To' => $email],
+        ], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
+    ]);
+    $raw = curl_exec($ch);
+    $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_close($ch);
+    if ($raw === false || $status < 200 || $status >= 300) {
+        error_log('contact form: GhostParse send failed (HTTP ' . $status . '): ' . substr((string) $raw, 0, 300));
+        back('failed');
+    }
+    back('sent');
+}
+
 $headers = [
     'From' => 'WILDYE website <' . $config['from'] . '>',
     'Reply-To' => $email,
     'Content-Type' => 'text/plain; charset=UTF-8',
     'X-Mailer' => 'wildye-contact',
 ];
-$subject = '=?UTF-8?B?' . base64_encode('Website enquiry: ' . ($company ?: $name)) . '?=';
+$subject = '=?UTF-8?B?' . base64_encode($subjectText) . '?=';
 
 $ok = @mail((string) $config['to'], $subject, $body, $headers);
 back($ok ? 'sent' : 'failed');

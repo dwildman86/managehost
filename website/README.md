@@ -45,11 +45,27 @@ Fill in or check these placeholders:
 
 ## Hosting it
 
-It runs on any PHP host, including our own platform:
+### From git on ManageHost (how wildye.com runs)
 
-1. Create a site for the domain, upload this folder's contents to `/public` over SFTP, and leave out `tools/` and `README.md`.
-2. Copy `contact-config.example.php` to `contact-config.php` and set the addresses.
-3. `contact.php` sends with PHP's `mail()`, which needs a mail transfer agent on the server. The platform doesn't ship one, so install a relay such as `msmtp-mta` pointed at your transactional email provider (Postmark, Amazon SES, Mailgun…), and add the provider's SPF/DKIM records for the sending domain in Cloudflare.
+1. Panel → Sites → **wildye.com** → **Deployments**:
+   - Repository `git@github.com:dwildman86/managehost.git`, branch `main`.
+   - Web root `website`.
+   - Build command: `rm -rf website/tools website/README.md website/contact-config.example.php`
+   - Leave the application preset at the default.
+2. Copy the **deploy key** the tab shows into GitHub → managehost → Settings → Deploy keys (read-only).
+3. Turn on **Deploy on push** and add the webhook it shows (payload URL and secret) in GitHub → Settings → Webhooks, content type `application/json`, push events only. A push to `main` then deploys the site; every push to `main` touches it, which costs a few seconds and nothing else.
+4. **Environment** tab, for the contact form:
+   - `CONTACT_TO`: where enquiries go.
+   - `CONTACT_FROM`: the sender address. It must be on a domain verified in GhostParse.
+   - `GHOSTPARSE_API_KEY`: a GhostParse sending key (mark it secret).
+   - Optional: `CONTACT_PER_HOUR` (default 5 per visitor).
+5. **Deploy**. Send a test enquiry from `/contact.html`. Failures are logged to the site's PHP error log as `contact form: GhostParse send failed`.
+
+`contact.php` reads the site's `.env` (which the Environment tab writes into each release) itself, because PHP-FPM doesn't pass it through `getenv()`. Without a GhostParse key it falls back to PHP's `mail()`.
+
+### Anywhere else
+
+Upload this folder to the web root (leave out `tools/` and `README.md`), copy `contact-config.example.php` to `contact-config.php` and set the addresses (it also takes `ghostparse_api_key`). Without a GhostParse key, `mail()` needs a mail transfer agent such as `msmtp-mta` pointed at a transactional provider, plus its SPF/DKIM records.
 
 To preview locally: `php -S 127.0.0.1:8090 -t website`
 
