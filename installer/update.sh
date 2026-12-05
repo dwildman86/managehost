@@ -21,7 +21,8 @@
 # kept as they are; new settings get their values from panel/config/defaults.php.
 #
 # Options:
-#   --ref REF      git tag/branch/commit to update to (default: fast-forward the current branch)
+#   --ref REF      git tag/branch/commit to update to (default: fast-forward the current branch,
+#                  or switch a detached checkout to the remote's default branch)
 #   --no-fetch     use the checkout exactly as it is (no git fetch/pull)
 #   --force        allow re-installing the same version, a downgrade, or a dirty checkout
 #
@@ -73,6 +74,14 @@ if [[ "${FETCH}" == "yes" ]] && git_ rev-parse --git-dir > /dev/null 2>&1; then
         git_ checkout --quiet "${REF}" || die "cannot check out ${REF}"
     elif git_ symbolic-ref -q HEAD > /dev/null; then
         git_ pull --ff-only --quiet || die "cannot fast-forward the current branch"
+    else
+        # A detached checkout (a migration or an earlier --ref leaves one) would never move:
+        # follow the remote's default branch. Pass --ref to stay pinned to a release.
+        DEFAULT_BRANCH="$(git_ symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')"
+        DEFAULT_BRANCH="${DEFAULT_BRANCH:-main}"
+        git_ rev-parse --verify --quiet "origin/${DEFAULT_BRANCH}" > /dev/null || die "the checkout is detached and origin/${DEFAULT_BRANCH} doesn't exist: use --ref"
+        echo "  · the checkout was detached at $(git_ rev-parse --short HEAD); switching to ${DEFAULT_BRANCH}"
+        git_ checkout --quiet -B "${DEFAULT_BRANCH}" "origin/${DEFAULT_BRANCH}" || die "cannot check out ${DEFAULT_BRANCH}"
     fi
     if [[ "$(git_ rev-parse HEAD)" != "${BEFORE}" && -z "${MH_UPDATE_REEXEC:-}" ]]; then
         # This script and lib.sh were loaded from the old code: start again with the new ones,
