@@ -70,6 +70,7 @@ page("legal.html",
       Registered in England and Wales, company number {COMPANY["number"]}.<br>
       Registered office: {COMPANY["address"]}.<br>
       VAT number: {COMPANY["vat"]}.<br>
+      Registered with the Information Commissioner's Office: {COMPANY["ico"]}.<br>
       Email: {MAILTO}</p>
       <p>All prices on this website exclude VAT, which is added at the prevailing rate.</p>
     </div>
@@ -132,7 +133,7 @@ legal_page("terms.html", "Terms of Service",
 <p>6.6 We may change our prices by giving you at least 60 days' written notice. A change takes effect from the start of your next billing period after the notice ends, or, if you're within a Minimum Term, from the end of that term. If you don't accept a change, you may end the affected Services by notice before it takes effect.</p>
 """),
     ("term", "7. Term, renewal and ending the Agreement", """
-<p>7.1 Each Service runs for the <strong>Minimum Term</strong> in your Order (if your Order doesn't give one, one month), then continues month to month (or year to year if you pay annually) until either of us ends it.</p>
+<p>7.1 Each Service runs for the <strong>Minimum Term</strong> in your Order, then continues month to month (or year to year if you pay annually) until either of us ends it. Unless your Order says otherwise, the Minimum Term is one month for Essential and Production plans, add-ons, and business email, and 12 months for Critical plans. Paying annually in advance makes the Minimum Term 12 months.</p>
 <p>7.2 Either of us may end a Service by giving at least 30 days' written notice, taking effect at the end of the billing period in which the notice period ends, but not before the end of any Minimum Term. Email <a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a> to give notice.</p>
 <p>7.3 If you end a Service before the end of its Minimum Term (other than under clause 7.4), the charges for the rest of the Minimum Term remain payable.</p>
 <p>7.4 Either of us may end the Agreement straight away by written notice if the other: commits a material breach that can't be put right, or isn't put right within 30 days of being asked; or becomes insolvent, enters administration or liquidation (other than for a solvent reorganisation), or stops trading.</p>
@@ -284,7 +285,7 @@ legal_page("dpa.html", "Data Processing Agreement",
 <tbody>
 <tr><td>Krystal Hosting Ltd (Katapult)</td><td>Cloud servers and object storage for backups</td><td>UK (London)</td></tr>
 <tr><td>Cloudflare, Inc.</td><td>DNS, TLS, firewall, rate limiting, caching and load balancing in front of every site</td><td>Global network; UK and US</td></tr>
-<tr><td>GhostParse</td><td>Sending and receiving email for Desk mailboxes and platform alerts</td><td>[to confirm]</td></tr>
+<tr><td>GhostParse (part of the same group as WILDYE LIMITED)</td><td>Sending and receiving email for Desk mailboxes and platform alerts, on Krystal (Katapult) servers</td><td>UK (London)</td></tr>
 <tr><td>Stripe Payments Europe, Ltd.</td><td>Payments and invoicing (account and billing contacts only)</td><td>Ireland, UK and US</td></tr>
 </tbody></table></div>
 <p>5.3 We'll tell you at least 30 days before adding or replacing a sub-processor, by email or by updating this page with notice to you. If you object on reasonable data protection grounds, we'll discuss it with you in good faith; if we can't resolve it, you may end the affected Services without penalty.</p>
@@ -315,7 +316,7 @@ legal_page("sla.html", "Support and service levels",
 <p>Email {MAILTO} with your company name, the site or mailbox affected, and what you're seeing. Critical plan customers also get an emergency phone number for out-of-hours P1 incidents, given in their onboarding pack.</p>
 """),
     ("hours", "2. Support hours", """
-<p><strong>Business hours</strong> are 09:00 to 17:30 UK time on Business Days (Monday to Friday, excluding bank holidays in England). Critical plans are covered 24 hours a day, 7 days a week for P1 and P2 incidents.</p>
+<p><strong>Business hours</strong> are 09:00 to 17:00 UK time on Business Days (Monday to Friday, excluding bank holidays in England). Critical plans are covered 24 hours a day, 7 days a week for P1 and P2 incidents.</p>
 """),
     ("priorities", "3. Priorities", """
 <div class="table-wrap"><table class="table">
@@ -360,7 +361,7 @@ legal_page("privacy.html", "Privacy",
     "The short version: this site doesn't track you or use advertising cookies, and we only use your information to answer you and look after your account.",
     [
     ("who", "1. Who we are", f"""
-<p>{CO} (company number {COMPANY["number"]}, registered office {COMPANY["address"]}), trading as WILDYE, is the controller for the information described in this notice. Contact us about your personal information at {MAILTO}.</p>
+<p>{CO} (company number {COMPANY["number"]}, registered office {COMPANY["address"]}), trading as WILDYE, is the controller for the information described in this notice, and is registered with the Information Commissioner's Office under number {COMPANY["ico"]}. Contact us about your personal information at {MAILTO}.</p>
 <p>When our customers host applications or email with us, they decide what personal data those hold. For that data we act as their processor under our <a href="dpa.html">Data Processing Agreement</a>, and the customer's own privacy notice applies.</p>
 """),
     ("collect", "2. What we collect and why", """
@@ -390,7 +391,7 @@ legal_page("privacy.html", "Privacy",
 <li><strong>Cloudflare</strong>, which sits in front of this website and our platform;</li>
 <li><strong>Krystal (Katapult)</strong>, our UK data centre and backup storage provider;</li>
 <li><strong>Stripe</strong>, for payments and invoices;</li>
-<li><strong>GhostParse</strong>, which sends and receives our email;</li>
+<li><strong>GhostParse</strong>, part of the same group of companies as us, which sends and receives our email from UK servers;</li>
 <li>our accountants and professional advisers, where needed.</li>
 </ul>
 <p>We don't sell your information. We'll disclose it if the law requires, or to protect our rights or others' safety.</p>

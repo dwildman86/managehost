@@ -10,12 +10,13 @@ import pathlib
 import re
 
 SITE = "https://wildye.com"  # the live address: canonical links, sitemap and social cards use it
-# Legal entity details, shown in the footer of every page and in the legal documents. Fill in the [brackets].
+# Legal entity details, shown in the footer of every page and in the legal documents.
 COMPANY = {
     "name": "WILDYE LIMITED",
-    "number": "[company number]",
-    "address": "[registered office address]",
-    "vat": "[VAT number]",
+    "number": "14019828",
+    "address": "82a James Carter Road, Mildenhall, Bury St. Edmunds, Suffolk, IP28 7DE, United Kingdom",
+    "vat": "GB408856666",
+    "ico": "ZB695239",
     "email": "hello@wildye.co.uk",
 }
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -25,7 +26,7 @@ index = (ROOT / "index.html").read_text()
 mock = (ROOT / "tools/partials/desk-mock.html").read_text()
 index = re.sub(r"<!-- desk-mock -->.*?<!-- /desk-mock -->", lambda m: f"<!-- desk-mock -->\n{mock}<!-- /desk-mock -->", index, flags=re.S)
 company_line = (f'<span>© <span data-year>2026</span> {COMPANY["name"]}. Registered in England and Wales, company number {COMPANY["number"]}. '
-                f'Registered office: {COMPANY["address"]}. All prices exclude VAT.</span>')
+                f'Registered office: {COMPANY["address"]}. VAT {COMPANY["vat"]}. ICO {COMPANY["ico"]}. All prices exclude VAT.</span>')
 index = re.sub(r"<!-- company -->.*?<!-- /company -->", lambda m: f"<!-- company -->{company_line}<!-- /company -->", index, flags=re.S)
 (ROOT / "index.html").write_text(index)
 
@@ -671,7 +672,7 @@ page("pricing.html",
         <div><strong>Moving in</strong>£500 to £2,500 + VAT one-off, depending on what we need to untangle first.</div>
         <div><strong>Extra engineering</strong>£95 an hour + VAT, in blocks or as needed.</div>
         <div><strong>Business email</strong>GhostParse Desk, quoted with your hosting or on its own.</div>
-        <div><strong>Terms</strong>12 months, with a discount if you pay annually. Bacs Direct Debit or card. See our <a href="terms.html">Terms of Service</a>.</div>
+        <div><strong>Terms</strong>Essential and Production are monthly, with 30 days&#39; notice. Critical has a 12-month minimum term. A discount if you pay annually. Bacs Direct Debit or card. See our <a href="terms.html">Terms of Service</a>.</div>
       </div>
     </div>
   </section>
