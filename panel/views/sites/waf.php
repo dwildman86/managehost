@@ -122,6 +122,23 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
   <?php endif; ?>
 </section>
 
+<section class="card" id="php-lock">
+  <?php $locked = !empty($site['php_lock']); ?>
+  <header class="card-head"><h3><?= icon('lock') ?> PHP lock</h3><?= status_badge($locked ? 'active' : 'off', $locked ? 'Only its own PHP runs' : 'Off') ?></header>
+  <p class="small muted">With the lock on, only the PHP files this site shipped with can run. A file added later, such as a web shell planted through an upload flaw, gets a 404 instead of running. With git deploys, each release's list is taken when it's built, before it goes live, so new pages arrive with the next deploy. Without them, the list is taken when you switch the lock on; refresh it after uploading new PHP files. PHP inside an <code>uploads/</code> folder never runs, lock or not.</p>
+  <?php if ($isAdmin): ?>
+    <form method="post" action="/sites/<?= $id ?>/waf/php-lock" class="inline-form mt">
+      <?= csrf_field() ?>
+      <?php if ($locked): ?>
+        <button class="btn btn-sm" name="php_lock" value="refresh"><?= icon('refresh') ?> Refresh the list</button>
+        <button class="btn btn-sm" name="php_lock" value="off">Turn off</button>
+      <?php else: ?>
+        <button class="btn btn-sm btn-primary" name="php_lock" value="on"><?= icon('lock') ?> Turn on</button>
+      <?php endif; ?>
+    </form>
+  <?php endif; ?>
+</section>
+
 <section class="card" id="exclusions">
   <header class="card-head"><h3><?= icon('settings') ?> Exclusions</h3><span class="muted small">rules switched off for this site</span></header>
   <?php if ($exclusions): ?>

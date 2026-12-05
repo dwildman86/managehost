@@ -81,6 +81,8 @@ final class SecurityManager
         'palo alto networks', 'expanse, a palo alto', 'censysinspect', 'zgrab', 'masscan', 'nmap scripting engine',
         'nuclei', 'l9explore', 'l9tcpid', 'leakix', 'internet-measurement', 'modatscanner', 'nx-zdhub', 'sqlmap',
         'nikto', 'wpscan', 'fuzz faster u fool', 'gobuster', 'dirbuster', 'netsystemsresearch', 'webprosbot',
+        // AI attack agents (ARTEX and similar) when they announce themselves.
+        'artex', 'norma/', 'scopeweaver', 'spa-api-recon', 'reconprobe', 'hexstrike', 'cyberstrikeai',
     ];
     /** Search-engine crawlers scrapers like to pretend to be: blocked unless Cloudflare verifies them. */
     public const IMPERSONATED_BOTS = ['googlebot', 'bingbot', 'applebot', 'duckduckbot', 'yandexbot', 'baiduspider', 'slurp'];

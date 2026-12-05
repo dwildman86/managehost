@@ -93,6 +93,7 @@ final class App
         $r->post('/sites/{id}/waf', [Controllers\WafController::class, 'settings'], $admin);
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);
         $r->post('/sites/{id}/waf/probe', [Controllers\WafController::class, 'probe'], $admin);
+        $r->post('/sites/{id}/waf/php-lock', [Controllers\WafController::class, 'phpLock'], $admin);
         $r->post('/sites/{id}/waf/exclusions/{exclusion}/delete', [Controllers\WafController::class, 'deleteExclusion'], $admin);
         $r->get('/sites/{id}/app', [Controllers\AppController::class, 'show']);
         $r->post('/sites/{id}/workers', [Controllers\AppController::class, 'saveWorker'], $admin);

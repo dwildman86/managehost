@@ -16,6 +16,8 @@
  * @var string $wafRules
  * @var string $probeLog
  * @var array{deny_dirs: list<string>, deny_files: list<string>, nocache_static: list<string>, nocache_php: list<string>} $preset
+ * @var list<string>|null $phpAllow  the only PHP files that run (null: any)
+ * @var string $phpMapVar
  */
 $preset ??= ['deny_dirs' => [], 'deny_files' => [], 'nocache_static' => [], 'nocache_php' => []];
 $lit = static fn (string $name): string => preg_match('/^[A-Za-z0-9._-]+$/', $name) ? $name : throw new \InvalidArgumentException('bad preset path');
@@ -26,10 +28,23 @@ $basicAuthFile ??= '';
 $noindex ??= false;
 $wafRules ??= '';
 $probeLog ??= '';
+$phpAllow ??= null;
+$phpMapVar ??= '';
+$phpLocked = $phpAllow !== null && preg_match('/^mh_php_\d+$/', $phpMapVar) === 1;
 $names = implode(' ', $serverNames);
 ?>
 # Managed by ManageHost — changes will be overwritten.
 # Site: <?= $domain ?>
+<?php if ($phpLocked): ?>
+
+# Only the PHP files this site shipped with run (<?= count($phpAllow) ?>); anything added later is a 404.
+map $uri $<?= $phpMapVar ?> {
+    default 0;
+<?php foreach ($phpAllow as $u): if (\ManageHost\Security\PhpLock::safe($u)): ?>
+    <?= $u ?> 1;
+<?php endif; endforeach; ?>
+}
+<?php endif; ?>
 
 server {
     listen 80;
@@ -106,6 +121,9 @@ server {
 
     # Never serve dotfiles (.env, .git, .htaccess) except ACME/well-known.
     location ~ /\.(?!well-known/) { deny all; }
+
+    # Never run PHP from upload folders: that is where planted web shells land.
+    location ~* /uploads?/.*\.(?:php\d?|phtml|phar)$ { return 404; }
 <?php if ($preset['deny_dirs'] !== [] || $preset['deny_files'] !== []): ?>
 
     # The application's private files (it serves its repository's top folder).
@@ -145,6 +163,9 @@ server {
     }
 
     location ~ \.php$ {
+<?php if ($phpLocked): ?>
+        if ($<?= $phpMapVar ?> = 0) { return 404; }
+<?php endif; ?>
         try_files $uri =404;
         fastcgi_split_path_info ^(.+\.php)(/.+)$;
         fastcgi_pass unix:<?= $socket ?>;

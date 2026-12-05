@@ -51,6 +51,25 @@ final class WafController extends Controller
         return $this->redirect("/sites/{$site['id']}/waf", $message);
     }
 
+    /** Admin: lock the site to the PHP files it shipped with (on), refresh the list, or unlock it (off). */
+    public function phpLock(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $action = $request->string('php_lock');
+        if (!in_array($action, ['on', 'off', 'refresh'], true)) {
+            return $this->redirect("/sites/{$site['id']}/waf#php-lock", 'Choose on, off or refresh.', 'error');
+        }
+        $this->db()->update('sites', ['php_lock' => $action === 'off' ? 0 : 1], 'id = ?', [$site['id']]);
+        (new \ManageHost\Services\Placements($this->db()))->fanOut($this->jobs(), (int) $site['id'], 'site.vhost', $action === 'off' ? [] : ['php_refresh' => $action === 'refresh' || !$site['deploy_repo']], Auth::id());
+        Auth::audit('site.php_lock', "{$site['domain']} {$action}");
+        $message = match ($action) {
+            'on' => 'PHP lock on: only the PHP files this site shipped with will run. Applying on every server.',
+            'refresh' => 'Refreshing the list of PHP files allowed to run, on every server.',
+            default => 'PHP lock off: any PHP file in the site can run again.',
+        };
+        return $this->redirect("/sites/{$site['id']}/waf#php-lock", $message);
+    }
+
     /** The behavioural probe monitor's mode for the site: off, observe or enforce. */
     public function probe(Request $request): Response
     {

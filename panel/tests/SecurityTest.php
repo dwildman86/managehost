@@ -37,6 +37,9 @@ test('security: attack payloads share the probes rule, so a Free-plan zone stays
     assert_same('managed_challenge', array_column($rules, 'action', 'ref')['managehost_challenge']);
     assert_true(str_contains($byRef['managehost_probes'], 'lower(http.request.uri.path) contains "/wp-includes/"') && str_contains($byRef['managehost_probes'], 'lower(http.request.uri.query) contains "option=com_"'), 'WordPress and Joomla probes');
     assert_true(str_contains($byRef['managehost_bots'], 'lower(http.user_agent) contains "palo alto networks"') && str_contains($byRef['managehost_bots'], 'contains "nx-zdhub"'), 'self-identified scanners');
+    foreach (['artex', 'norma/', 'hexstrike', 'cyberstrikeai', 'spa-api-recon'] as $ua) {
+        assert_true(str_contains($byRef['managehost_bots'], 'lower(http.user_agent) contains "' . $ua . '"'), "AI attack agent {$ua}");
+    }
     $probes = $byRef['managehost_probes'];
     assert_same('[ManageHost] Block exploit probes, WordPress/Joomla probes and attack payloads', array_column($rules, 'description', 'ref')['managehost_probes']);
     foreach (['union select', 'union all select', 'information_schema', 'sleep(', 'benchmark(', 'load_file(', 'into outfile', "' or '1'='1", '<script', 'javascript:', 'onerror=', '/etc/passwd', '${jndi:', 'base64_decode(', 'eval('] as $p) {

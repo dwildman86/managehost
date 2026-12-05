@@ -255,6 +255,8 @@ final class ProbeMonitor
         $ttl = max(5, (int) Config::get('probe.ban_minutes', 60)) * 60;
         $slowTtl = max(5, (int) Config::get('probe.slow_ban_minutes', 10080)) * 60;
         $slowBan = (bool) Config::get('probe.slow_ban', true);
+        $trapTtl = max(5, (int) Config::get('probe.trap_ban_minutes', 10080)) * 60;
+        $trapBan = (bool) Config::get('probe.trap_ban', true);
         $rows = $this->db->all(
             "SELECT a.id, a.client_ip, a.score, a.mode, a.reasons, s.domain, s.probe_mode FROM probe_alerts a JOIN sites s ON s.id = a.site_id
              WHERE a.tier = 'ban' AND s.probe_mode <> 'off' AND a.action IN ('observed','throttled') AND a.occurred_at >= ?
@@ -264,13 +266,20 @@ final class ProbeMonitor
         $banned = [];
         foreach ($rows as $r) {
             $reasons = array_slice((array) json_decode((string) $r['reasons'], true), 0, 3);
-            $slow = str_starts_with((string) ($reasons[0] ?? ''), 'slow_repeat_probing');
-            if ($slow ? !$slowBan : ($r['mode'] !== 'enforce' || $r['probe_mode'] !== 'enforce')) {
+            $first = (string) ($reasons[0] ?? '');
+            $slow = str_starts_with($first, 'slow_repeat_probing');
+            // Decoy paths and self-announced AI attack agents: unambiguous, so banned from any watched site.
+            $trap = str_starts_with($first, 'trap_paths') || str_starts_with($first, 'ai_attack_agent_ua');
+            if ($trap ? !$trapBan : ($slow ? !$slowBan : ($r['mode'] !== 'enforce' || $r['probe_mode'] !== 'enforce'))) {
                 continue;
             }
-            $why = $slow ? "slow repeated probing of {$r['domain']} (" . implode(', ', $reasons) . ')' : "probing {$r['domain']} (score {$r['score']}: " . implode(', ', $reasons) . ')';
+            $why = match (true) {
+                $trap => "AI attack agent caught by traps on {$r['domain']} (" . implode(', ', $reasons) . ')',
+                $slow => "slow repeated probing of {$r['domain']} (" . implode(', ', $reasons) . ')',
+                default => "probing {$r['domain']} (score {$r['score']}: " . implode(', ', $reasons) . ')',
+            };
             try {
-                $cidr = $firewall->ban((string) $r['client_ip'], $why, 'probe', $slow ? $slowTtl : $ttl);
+                $cidr = $firewall->ban((string) $r['client_ip'], $why, 'probe', $trap ? $trapTtl : ($slow ? $slowTtl : $ttl));
                 $this->db->update('probe_alerts', ['action' => 'banned'], 'id = ?', [$r['id']]);
                 $banned[$cidr] = true;
             } catch (\ManageHost\Core\ValidationException) {

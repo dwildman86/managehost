@@ -29,6 +29,7 @@ declare(strict_types=1);
  *                                      A site's web application firewall: mode and rule exclusions
  *   mh attack status | check | end <zone or site domain>
  *   mh site owner <domain> <customer email|internal>   Move a site (staging, databases, zone) to another owner
+ *   mh site php-lock <domain> on|off|refresh   Only run the PHP files the site shipped with
  *   mh customer view-only <email> on|off   A customer who can see their sites but change nothing
  *                                      Automatic "I'm Under Attack" mode: zones in it, what each zone looks like now, end it
  *   mh site-run <site> [--dir=] [--timeout=] -- <php|composer|artisan …>
@@ -862,8 +863,22 @@ try {
             // mh site owner <domain> <customer email|internal>
             requireConfig();
             requireControl();
+            if (($args[0] ?? '') === 'php-lock') {
+                // mh site php-lock <domain> on|off|refresh
+                $db = Database::connection();
+                $action = $args[2] ?? '';
+                if (!isset($args[1]) || !in_array($action, ['on', 'off', 'refresh'], true)) {
+                    fail('usage: mh site php-lock <domain> on|off|refresh');
+                }
+                $site = $db->first('SELECT * FROM sites WHERE domain = ?', [strtolower($args[1])]) ?? fail("No site {$args[1]}.");
+                $db->update('sites', ['php_lock' => $action === 'off' ? 0 : 1], 'id = ?', [$site['id']]);
+                $job = (new \ManageHost\Services\Placements($db))->fanOut(new \ManageHost\Services\JobQueue($db), (int) $site['id'], 'site.vhost', $action === 'off' ? [] : ['php_refresh' => $action === 'refresh' || !$site['deploy_repo']], null);
+                $db->insert('audit_log', ['user_id' => null, 'action' => 'site.php_lock', 'details' => "{$site['domain']} {$action} via CLI", 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                out("{$site['domain']}: PHP lock {$action}; web server config queued on every server (job #{$job}).");
+                break;
+            }
             if (($args[0] ?? '') !== 'owner' || !isset($args[1], $args[2])) {
-                fail('usage: mh site owner <domain> <customer email|internal>');
+                fail('usage: mh site owner <domain> <customer email|internal> | php-lock <domain> on|off|refresh');
             }
             $db = Database::connection();
             $site = $db->first('SELECT * FROM sites WHERE domain = ?', [strtolower($args[1])]) ?? fail("No site {$args[1]}.");

@@ -80,6 +80,17 @@ mh waf mode example.org block
 | 2 | Stricter. For sites handling sensitive data, after a spell in detect mode. |
 | 3–4 | Strict and very strict. Expect to write exclusions. |
 
+## PHP lock (planted web shells)
+
+An attacker who gets a file onto a site (through an upload form, a vulnerable plugin or a stolen password) usually drops a small PHP "web shell" and then requests it. The PHP lock stops that file from ever running:
+
+- **Every site, always:** PHP in an `upload` or `uploads` folder is never run (404).
+- **With the lock on**, only the PHP files the site shipped with run. The panel lists them when the lock is turned on, and again after each deploy of a site with a repository (the list is part of the release, so a rollback brings its own list back). nginx answers 404 for any other `.php` file, before PHP-FPM sees the request, so a planted `shell.php` never runs, wherever it is. Front-controller routes (`/about` → `index.php`) are unaffected.
+
+Turn it on per site on its **Firewall** tab (*PHP lock*), or with `mh site php-lock <domain> on`. If you add a PHP file to a site without a deploy (SFTP, the file manager), press **Refresh** (`mh site php-lock <domain> refresh`) to take a new list, otherwise the new file answers 404. `off` removes the lock. Hidden folders and upload folders are never listed, and a site can list up to 20,000 files.
+
+Tested against nginx 1.24 and PHP-FPM 8.3: listed files ran; planted files in the root, subfolders and upload folders returned 404, as did `..`, `%2e%2e`, `//`, `/./` and upper-case variants.
+
 ## Banning repeat offenders
 
 Once a minute, the control plane looks for addresses with **20 or more blocked requests in 10 minutes** across all sites in block mode that allow auto-ban. It bans them for **an hour** in the platform's Cloudflare IP list, so they are stopped at the edge on every zone. Bans appear on the admin *Firewall* page with source `waf` and expire on their own. A manual ban is never shortened. Detect-mode sites never cause a ban. Private, allowlisted and Cloudflare addresses, and the server's own, are never banned. A site can opt out on its Firewall tab. Thresholds are in the `waf` block of the configuration file:
