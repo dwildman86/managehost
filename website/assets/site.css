@@ -349,6 +349,7 @@ input[type="range"] { width: 100%; accent-color: var(--signal); height: 28px; }
 [data-spotlight]:hover::before { opacity: 1; }
 .card:hover { border-color: rgba(155, 229, 100, .35); transform: translateY(-3px); }
 .card.span-2 { grid-column: span 2; }
+.card.span-3 { grid-column: 1 / -1; }
 .card h3 { margin-bottom: 12px; }
 .card p:not(.label) { color: var(--muted); font-size: 15.5px; }
 .card .label { margin-bottom: 14px; }
@@ -587,7 +588,7 @@ input[type="radio"] { accent-color: var(--signal); }
 @media (max-width: 680px) {
   body { font-size: 16px; }
   .bento, .fit { grid-template-columns: 1fr; }
-  .card.span-2 { grid-column: auto; }
+  .card.span-2, .card.span-3 { grid-column: auto; }
   .nodes { grid-template-columns: 1fr 1fr; }
   .sim-summary .stat { padding: 10px 12px; }
   .sim-summary strong { font-size: 22px; }
