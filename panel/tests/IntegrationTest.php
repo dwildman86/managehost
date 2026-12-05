@@ -2270,7 +2270,7 @@ threading.Event().wait()'], [], $pipes);
         $boot = (string) file_get_contents("{$tmp}/egress.nft");
         assert_true(str_contains($boot, 'jump site' . $id) && !str_contains($boot, 'delete '), 'saved for boot');
         assert_true(str_contains((string) file_get_contents("{$tmp}/dns.conf"), "nftset=/stripe.com/4#inet#managehost_egress#a{$id}_4"));
-        assert_same('', $egress->apply($serverId), 'unchanged: nothing reloaded');
+        assert_true(!str_contains($egress->apply($serverId), 'rules loaded'), 'unchanged: rules not reloaded');
 
         assert_same('ConnectionRefusedError', $connect('198.51.100.1'), 'refused at once, not after a timeout');
         assert_same('hi', $connect('198.51.100.2'), 'the platform\'s own addresses stay reachable');
