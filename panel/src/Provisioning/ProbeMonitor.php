@@ -299,6 +299,29 @@ final class ProbeMonitor
      * A site's alerts for the panel.
      * @return array{alerts: list<array<string, mixed>>, totals: array<string, int>}
      */
+    /** A monitor reason code ("endpoint_enumeration(12/13)") in plain English. */
+    public static function describeReason(string $reason): string
+    {
+        if (!preg_match('/^([a-z_]+)(?:\((.*)\))?$/s', trim($reason), $m)) {
+            return $reason;
+        }
+        $arg = $m[2] ?? '';
+        $num = static fn (string $key) => preg_match('/(?:^|[,\s])' . $key . '=([0-9.]+)/', $arg, $x) ? $x[1] : null;
+        return match ($m[1]) {
+            'endpoint_enumeration' => preg_match('#^(\d+)/(\d+)$#', $arg, $x) ? "Mapping the site: {$x[1]} different pages in {$x[2]} requests" : 'Mapping the site',
+            'iterative_mutation' => ($v = $num('variants')) !== null ? "Same page tried {$v} different ways" : 'Same page tried many ways',
+            'high_error_probe_ratio' => $arg !== '' ? "Mostly refused: {$arg} of requests" : 'Mostly refused requests',
+            'probe_to_discovery_shift' => 'Errors turning into hits',
+            'ua_rotation' => ($v = $num('count')) !== null ? "{$v} different browser names" : 'Changing browser names',
+            'waf_rule_hits' => ($v = $num('count')) !== null ? "{$v} firewall " . ((int) $v === 1 ? 'match' : 'matches') : 'Firewall matches',
+            'automated_pacing' => preg_match('/^([0-9.]+)_rpm$/', $arg, $x) ? 'Machine-steady timing, ' . round((float) $x[1]) . ' a minute' : 'Machine-steady timing',
+            'slow_repeat_probing' => ($e = $num('errors')) !== null && ($h = $num('hours')) !== null ? "Slow probing: {$e} refused requests over {$h} hours" : 'Slow probing over hours',
+            'trap_paths' => preg_match('/^n=\d+:\s*(.+)$/s', $arg, $x) ? 'Asked for decoys: ' . $x[1] : 'Asked for decoys',
+            'ai_attack_agent_ua' => $arg !== '' ? "Attack tool's browser name: {$arg}" : "An attack tool's browser name",
+            default => ucfirst(str_replace('_', ' ', $m[1])) . ($arg !== '' ? " ({$arg})" : ''),
+        };
+    }
+
     public static function overview(Database $db, int $siteId): array
     {
         $since = gmdate('Y-m-d H:i:s', time() - 7 * 86400);

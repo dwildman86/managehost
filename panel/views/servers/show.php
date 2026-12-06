@@ -24,7 +24,7 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
   <p class="muted">After running the installer with its join bundle, the new server prints a public key. Paste it here: the platform then seals certificates, deploy keys and environment files to that key only.</p>
   <form method="post" action="/servers/<?= $id ?>/approve" class="inline-form">
     <?= csrf_field() ?>
-    <input name="public_key" placeholder="Base64 public key" spellcheck="false" autocomplete="off" class="textarea-code" style="min-width:min(100%,420px)">
+    <input name="public_key" placeholder="Base64 public key" spellcheck="false" autocomplete="off" class="textarea-code min-w-420">
     <button class="btn btn-primary btn-sm">Approve</button>
   </form>
   <?= field_error($errors, 'public_key') ?>
@@ -36,7 +36,7 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
   <div class="stat-tile"><div class="stat-label">Memory</div><div class="stat-value"><?= $server['mem_total_mb'] ? e(format_bytes((int) $server['mem_used_mb'] * 1048576)) : '—' ?></div><div class="stat-sub">of <?= $server['mem_total_mb'] ? e(format_bytes((int) $server['mem_total_mb'] * 1048576)) : '—' ?></div></div>
   <div class="stat-tile"><div class="stat-label">Disk</div><div class="stat-value"><?= $server['disk_total_gb'] ? e($server['disk_used_gb']) . ' GB' : '—' ?></div><div class="stat-sub">of <?= e($server['disk_total_gb'] ?: '—') ?> GB</div></div>
   <div class="stat-tile"><div class="stat-label">Updates</div><div class="stat-value"><?= $server['updates_checked_at'] ? (int) $server['pending_updates'] : '—' ?></div><div class="stat-sub"><?= (int) $server['security_updates'] ?> security<?= (int) $server['reboot_required'] ? ' · reboot required' : '' ?></div></div>
-  <div class="stat-tile"><div class="stat-label">Last seen</div><div class="stat-value" style="font-size:18px"><?= $server['last_seen_at'] ? e(time_ago($server['last_seen_at'])) : 'never' ?></div><div class="stat-sub"><?= $server['agent_version'] ? 'agent v' . e($server['agent_version']) : '' ?></div></div>
+  <div class="stat-tile"><div class="stat-label">Last seen</div><div class="stat-value stat-value-sm"><?= $server['last_seen_at'] ? e(time_ago($server['last_seen_at'])) : 'never' ?></div><div class="stat-sub"><?= $server['agent_version'] ? 'agent v' . e($server['agent_version']) : '' ?></div></div>
 </div>
 
 <div class="toolbar">

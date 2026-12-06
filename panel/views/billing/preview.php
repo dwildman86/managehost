@@ -5,7 +5,7 @@ use ManageHost\Billing\Catalogue;
 $name = Catalogue::ADDONS[$addon]['name'];
 $vat = Catalogue::vatRate();
 ?>
-<section class="card" style="max-width:640px">
+<section class="card max-w-640">
   <header class="card-head"><h3><?= icon('zap') ?> <?= $on ? 'Add' : 'Remove' ?> <?= e($name) ?> <?= $on ? 'to' : 'from' ?> <?= e($site['domain']) ?></h3></header>
   <?php if ($why !== null): ?>
     <p><?= e($why) ?></p>

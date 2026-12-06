@@ -76,11 +76,11 @@ $date = static fn ($v) => $v ? date('j M Y', strtotime((string) $v)) : '—';
     <div class="empty small"><p>No sites yet.</p></div>
   <?php else: ?>
   <div class="table-wrap"><table class="table">
-    <thead><tr><th>Site</th><?php foreach ($siteAddons as $a): ?><th><?= e(Catalogue::ADDONS[$a]['name']) ?><small class="muted" style="display:block;font-weight:400"><?= Catalogue::money(Catalogue::addonAmount($a)) ?>/month</small></th><?php endforeach; ?></tr></thead>
+    <thead><tr><th>Site</th><?php foreach ($siteAddons as $a): ?><th><?= e(Catalogue::ADDONS[$a]['name']) ?><small class="muted block fw-normal"><?= Catalogue::money(Catalogue::addonAmount($a)) ?>/month</small></th><?php endforeach; ?></tr></thead>
     <tbody>
     <?php foreach ($sites as $s): $on = Catalogue::siteAddons($s); $paused = array_filter(explode(',', (string) ($s['billing_paused'] ?? ''))); ?>
       <tr>
-        <td><strong><?= e($s['domain']) ?></strong><?php if (!empty($minutes[(int) $s['id']])): ?><small class="muted" style="display:block"><?= e(number_format($minutes[(int) $s['id']] / 60, 1)) ?> burst hours this month</small><?php endif; ?></td>
+        <td><strong><?= e($s['domain']) ?></strong><?php if (!empty($minutes[(int) $s['id']])): ?><small class="muted block"><?= e(number_format($minutes[(int) $s['id']] / 60, 1)) ?> burst hours this month</small><?php endif; ?></td>
         <?php foreach ($siteAddons as $a): $isOn = in_array($a, $on, true); $why = Catalogue::unavailable($a, $plan, $s); ?>
           <td>
             <?php if (in_array($a, $paused, true)): ?>

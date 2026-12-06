@@ -108,10 +108,10 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
       <tbody>
       <?php foreach ($probe['alerts'] as $a): ?>
         <tr>
-          <td class="small"><?= e(time_ago($a['occurred_at'])) ?><small class="muted" style="display:block"><?= e((string) ($a['server_name'] ?? '')) ?></small></td>
+          <td class="small"><?= e(time_ago($a['occurred_at'])) ?><small class="muted block"><?= e((string) ($a['server_name'] ?? '')) ?></small></td>
           <td class="mono small"><a class="link" href="/sites/<?= $id ?>/waf?ip=<?= e(urlencode((string) $a['client_ip'])) ?>#events"><?= e($a['client_ip']) ?></a></td>
-          <td><strong><?= e((string) (float) $a['score']) ?></strong><small class="muted" style="display:block"><?= $a['tier'] === 'ban' ? 'ban tier' : 'throttle tier' ?> · <?= (int) $a['events'] ?> requests</small></td>
-          <td class="small"><?= e(implode(', ', array_map('strval', $a['reasons']))) ?><?= $a['waf_rule_ids'] !== '' ? '<small class="muted" style="display:block">WAF rules ' . e($a['waf_rule_ids']) . '</small>' : '' ?></td>
+          <td><strong><?= e((string) (float) $a['score']) ?></strong><small class="muted block"><?= $a['tier'] === 'ban' ? 'ban tier' : 'throttle tier' ?> · <?= (int) $a['events'] ?> requests</small></td>
+          <td class="small reasons"><?php foreach ($a['reasons'] as $r): ?><span class="block" title="<?= e((string) $r) ?>"><?= e(\ManageHost\Provisioning\ProbeMonitor::describeReason((string) $r)) ?></span><?php endforeach; ?><?= $a['waf_rule_ids'] !== '' ? '<small class="muted block">WAF rules ' . e($a['waf_rule_ids']) . '</small>' : '' ?></td>
           <td><span class="chip<?= in_array($a['action'], ['throttled', 'banned'], true) ? ' chip-cf' : ($a['action'] === 'protected' ? ' chip-ok' : '') ?>"><?= e($a['action'] === 'observed' ? 'observed only' : $a['action']) ?></span></td>
         </tr>
       <?php endforeach; ?>

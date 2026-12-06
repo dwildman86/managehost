@@ -32,14 +32,14 @@ $subtitle = $isStaging && $parent ? 'Staging for <a class="link" href="/sites/' 
             </tr>
           <?php else: ?>
             <tr>
-              <td><input name="vars[<?= $vid ?>][name]" value="<?= e($v['name']) ?>" aria-label="Name" spellcheck="false" autocomplete="off" class="textarea-code" style="min-width:12rem"></td>
-              <td style="width:50%">
+              <td><input name="vars[<?= $vid ?>][name]" value="<?= e($v['name']) ?>" aria-label="Name" spellcheck="false" autocomplete="off" class="textarea-code min-w-12"></td>
+              <td class="w-half">
                 <?php if ((int) $v['is_secret']): ?>
-                  <input name="vars[<?= $vid ?>][value]" value="" placeholder="•••••• unchanged – type to replace" aria-label="New value for <?= e($v['name']) ?>" spellcheck="false" autocomplete="new-password" class="textarea-code" style="width:100%">
+                  <input name="vars[<?= $vid ?>][value]" value="" placeholder="•••••• unchanged – type to replace" aria-label="New value for <?= e($v['name']) ?>" spellcheck="false" autocomplete="new-password" class="textarea-code w-full">
                 <?php elseif (str_contains($val, "\n")): ?>
-                  <textarea name="vars[<?= $vid ?>][value]" rows="3" aria-label="Value of <?= e($v['name']) ?>" spellcheck="false" class="textarea-code" style="width:100%"><?= e($val) ?></textarea>
+                  <textarea name="vars[<?= $vid ?>][value]" rows="3" aria-label="Value of <?= e($v['name']) ?>" spellcheck="false" class="textarea-code w-full"><?= e($val) ?></textarea>
                 <?php else: ?>
-                  <input name="vars[<?= $vid ?>][value]" value="<?= e($val) ?>" aria-label="Value of <?= e($v['name']) ?>" spellcheck="false" autocomplete="off" class="textarea-code" style="width:100%">
+                  <input name="vars[<?= $vid ?>][value]" value="<?= e($val) ?>" aria-label="Value of <?= e($v['name']) ?>" spellcheck="false" autocomplete="off" class="textarea-code w-full">
                 <?php endif; ?>
               </td>
               <td><label class="check"><input type="checkbox" name="vars[<?= $vid ?>][secret]" value="1"<?= (int) $v['is_secret'] ? ' checked' : '' ?>> <span class="sr-only">Secret</span></label></td>
