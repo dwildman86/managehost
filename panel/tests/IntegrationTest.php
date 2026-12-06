@@ -3165,7 +3165,7 @@ test('integration: the GhostParse Desk preset serves the repository with its pri
     $home = '/srv/mh-test/sites/' . $site['system_user'];
     $deploys = new \ManageHost\Services\DeployService($db, Itest::$queue);
     assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/desk.git', 'docroot' => '.']), 'the top folder only with a preset');
-    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/desk.git', 'app_preset' => 'wordpress']));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/desk.git', 'app_preset' => 'drupal']));
     $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/desk.git', 'deploy_branch' => 'main', 'app_preset' => 'ghostparse-desk', 'shared_paths' => 'exports', 'keep_releases' => '3']);
     $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
     assert_same(['ghostparse-desk', '.', "storage\nexports", 'php due.php'], [$site['app_preset'], $site['docroot'], $site['shared_paths'], $site['scheduler_command']]);
