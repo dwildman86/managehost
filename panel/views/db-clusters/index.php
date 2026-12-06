@@ -2,7 +2,7 @@
 <section class="card flush">
   <header class="card-head"><h3><?= icon('database') ?> Database clusters</h3></header>
   <?php if (!$clusters): ?>
-    <p class="muted" style="padding:0 20px 16px">No clusters yet. A cluster keeps a live standby copy of a primary database server and takes over automatically if the primary fails.</p>
+    <p class="muted empty-pad">No clusters yet. A cluster keeps a live standby copy of a primary database server and takes over automatically if the primary fails.</p>
   <?php else: ?>
   <div class="table-wrap"><table class="table">
     <thead><tr><th>Cluster</th><th>Status</th><th>Primary</th><th>Standby</th><th>Sites</th><th>Failover</th></tr></thead>

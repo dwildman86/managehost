@@ -17,7 +17,7 @@ Choose **Application → GhostParse Desk** on the site's **Deployments** tab. Sa
 | Updates | `DESK_UPDATES=git`: Desk still says when a release is out, but its one-click updater is switched off. Update by deploying the new version, so every server gets the same files |
 | Scheduler | `php due.php` every minute (scheduled email, snoozes, calendar reminders), unless a scheduler was already set |
 | Caching | `sw.js` and `manifest.php` are sent with `Cache-Control: no-cache`, so installed apps pick up a deploy straight away. Other assets keep the usual 30 days |
-| WAF | Exclusions for `/webhook.php` (deliveries are signed by GhostParse and checked by Desk) and `/api.php` (Desk's own signed-in API carries email, documents and code that look like attacks to the Core Rule Set). Listed on the Firewall tab and can be removed there |
+| WAF | Narrow exclusions, so Desk works with the WAF blocking: see [the WAF and Desk](#the-waf-and-desk) below. Listed on the Firewall tab and can be removed there |
 | Headers | Desk's own `Referrer-Policy`, `X-Frame-Options` and `X-Content-Type-Options` win over ManageHost's defaults (nginx no longer sends both) |
 
 ## A new Desk
@@ -83,6 +83,40 @@ mail as possible:
 5. Keep the old server's copy until you've seen mail arrive and old messages open.
 
 Delete `/root/desk-move` afterwards: it holds the key and every message.
+
+## The WAF and Desk
+
+Desk's normal requests were replayed through ModSecurity and the OWASP Core Rule Set (paranoia level 1, the
+platform's settings): about 90 of them, covering sign-in, email with HTML and pasted code, shared replies, notes,
+signatures, templates, rules, contacts and calendar imports, the document and spreadsheet editor, file and mailbox
+uploads, e-signing, meetings, calls and voicemail, shared links and GhostParse's deliveries. Without exclusions,
+24 would be blocked. The preset adds these, each as narrow as the rules allow:
+
+| Where | Switched off | Why |
+| --- | --- | --- |
+| `/webhook.php` | everything | Whole emails from GhostParse, signed by GhostParse and checked by Desk |
+| `/api.php`, password fields only | SQL, XSS, command and PHP injection | Passwords can contain anything; they are hashed or used to sign in |
+| `send`, `draft`, `scheduled`, `templates/save`, `push/action`: the email's `html`, `text`, `subject` | all text attack families | Emails are HTML, and people paste code, logs and SQL into them |
+| `team/draft/start`, `team/draft/save`: the same fields | all text attack families | Replies written together |
+| `team/note`, `files/comments`: `body` | all text attack families | Notes and comments |
+| `mailbox/signature`: `signature`, `disclaimer` | XSS, SQL, command injection | Signatures are HTML |
+| `book/import`: `text`; `calendar/import`: `ics` | the families that fire on vCard, CSV and iCalendar | Imported files |
+| `files/edit/sync` | all text attack families | Documents and spreadsheets being edited: any text and formulas, in a list of edits whose field names can't be listed |
+| `import/chunk`, `files/upload/piece`, `share.php?a=upload/piece` | rule 920420 | Uploads are sent as raw bytes (`application/octet-stream`), which the CRS refuses by default |
+| `call.php?a=voicemail` | rules 920420, 920470 | Voicemail is recorded audio (`audio/webm;codecs=opus`) |
+| `sign.php?a=sign`: `image` | XSS | A drawn signature is a PNG `data:` URL |
+| `share.php?a=unlock`: `password` | SQL, XSS, command and PHP injection | A shared link's password |
+
+With them on, every normal request passes and these are still blocked: SQL injection in a message id, the search
+box and the sign-in email; XSS in a contact's name, a meeting name and an e-signing decline; path traversal in a
+folder and in the action itself; command injection in a file name; PHP in a label; SQL injection in a shared link's
+token; scanners; a PHP web shell posted to a shared folder; and the bypasses tried against the action limits (the
+action sent twice or in another case, an attack in a field next to the excluded one, email HTML posted to another
+action). Desk's own firewall (Settings → Firewall) still checks sign-ins and the API as well.
+
+A Desk set up before ManageHost 0.32 has the older exclusion that switched the attack rules off for the whole API.
+Replace it with `mh waf preset <domain>`, then leave the site in detect mode for a few days and check its Firewall
+tab before blocking.
 
 ## Cloudflare and webhooks
 

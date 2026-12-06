@@ -32,7 +32,7 @@ $stripe = static fn (string $path) => 'https://dashboard.stripe.com/' . $path;
         <?php if (!empty($c['billing_term_ends_at'])): ?><dt>Minimum term</dt><dd>until <?= e($date($c['billing_term_ends_at'])) ?></dd><?php endif; ?>
         <?php if (!empty($c['billing_cancel_at'])): ?><dt>Cancels</dt><dd><?= e($date($c['billing_cancel_at'])) ?></dd><?php endif; ?>
         <?php if (!empty($c['billing_paused_at'])): ?><dt>Add-ons</dt><dd><?= status_badge('suspended', 'Paused ' . $date($c['billing_paused_at'])) ?></dd><?php endif; ?>
-        <?php if (!empty($c['billing_sync_error'])): ?><dt>Last sync</dt><dd class="small" style="color:var(--danger)"><?= e($c['billing_sync_error']) ?></dd><?php endif; ?>
+        <?php if (!empty($c['billing_sync_error'])): ?><dt>Last sync</dt><dd class="small text-danger"><?= e($c['billing_sync_error']) ?></dd><?php endif; ?>
       </dl>
       <?php if ($plan && $billing['quantities']): ?>
         <ul class="list mt small"><?php foreach ($billing['quantities'] as $key => $n): $def = Catalogue::fixedPrices()[$key] ?? null; if (!$def) continue; ?>

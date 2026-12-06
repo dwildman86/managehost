@@ -9,7 +9,7 @@
       <a class="btn btn-sm btn-primary" href="/servers/new"><?= icon('plus', 15) ?> Add server</a>
     </div>
   </header>
-  <?php if ($patching): ?><div class="alert alert-info" data-autorefresh="5000" style="margin:0 20px 12px">Patching <?= e($patching['name']) ?> (<?= e($patching['status']) ?>)…</div><?php endif; ?>
+  <?php if ($patching): ?><div class="alert alert-info alert-inset" data-autorefresh="5000">Patching <?= e($patching['name']) ?> (<?= e($patching['status']) ?>)…</div><?php endif; ?>
   <div class="table-wrap"><table class="table">
     <thead><tr><th>Server</th><th>Status</th><th>Address</th><th>Sites</th><th>Load</th><th>Memory</th><th>Disk</th><th>Updates</th></tr></thead>
     <tbody>

@@ -54,8 +54,19 @@ test('waf: nothing that could break out of the rules file gets written', functio
     foreach (['attack-sqli', 'attack-xss', 'attack-injection-php', 'attack-rce'] as $ok) {
         assert_true(Waf::validTag($ok) && Waf::validRules($ok), $ok);
     }
-    foreach (['attack-', 'sqli', 'attack-sqli,ctl:ruleEngine=Off', 'attack-SQLI', 'attack-sqli ', 'attack-a-b-c-d-e'] as $bad) {
+    foreach (['attack-', 'sqli', 'attack-sqli,ctl:ruleEngine=Off', 'attack-SQLI', 'attack-sqli ', 'attack-a-b-c-d-e', 'attack-xss,', ',942100',
+        'attack-xss, attack-sqli', 'attack-xss,attack-xss', '1,2,3,4,5,6,7,8,9', '942100;942101'] as $bad) {
         assert_true(!Waf::validRules($bad), $bad);
+    }
+    foreach (['942100,942190', 'attack-xss,attack-sqli,attack-rce', '920420,920470', '941000-941999,942100'] as $ok) {
+        assert_true(Waf::validRules($ok), $ok);
+    }
+    assert_true(Waf::hasRange('941000-941999,942100') && !Waf::hasRange('attack-xss,942100') && !Waf::hasRange('attack-injection-php'));
+    // A path can be limited to some values of one query parameter (apps routed through one script).
+    assert_same(['/api.php', 'a', ['send', 'files/edit/sync', 'v1.2']], Waf::pathParts('/api.php?a=send,files/edit/sync,v1.2'));
+    assert_same(['/api/', null, []], Waf::pathParts('/api/'));
+    foreach (['/api.php?a=', '/api.php?=send', '/api.php?a=send&b=x', '/api.php?a=send,', '/api.php?a=se"nd', '/api.php?a=x)|.*(', '/api.php?1a=x', '/api.php?a=x?y', '/api.php?a=x y'] as $bad) {
+        assert_true(!Waf::validPath($bad), $bad);
     }
     assert_same(['ARGS:a', 'ARGS:b'], Waf::targets(' ARGS:a, ARGS:b ARGS:a '));
     foreach (['', 'ARGS:a TX:x', 'ARGS:a;ctl:ruleEngine=Off', implode(' ', array_map(static fn ($i) => "ARGS:f{$i}", range(1, 9)))] as $bad) {
@@ -65,6 +76,23 @@ test('waf: nothing that could break out of the rules file gets written', functio
     assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => Waf::render($site, [['id' => 9, 'rule_ids' => '942100', 'path_prefix' => null, 'target' => 'ARGS:a "x']]));
     assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => Waf::render($site, [['id' => 9, 'rule_ids' => '1"', 'path_prefix' => null, 'target' => null]]));
     assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => Waf::render($site, [['id' => 9, 'rule_ids' => '1-5', 'path_prefix' => null, 'target' => 'ARGS:x']]));
+});
+
+test('waf: an exclusion can name several families and be limited to some actions of one script', function () {
+    $conf = (string) Waf::render(['id' => 1, 'domain' => 'x.test', 'waf_mode' => 'block'], [
+        ['id' => 1, 'rule_ids' => 'attack-xss,attack-sqli', 'path_prefix' => '/api.php?a=send,v1.2', 'target' => 'ARGS:json.html ARGS:json.text'],
+        ['id' => 2, 'rule_ids' => '920420,920470', 'path_prefix' => '/call.php?a=voicemail', 'target' => null],
+        ['id' => 3, 'rule_ids' => '942100,942190', 'path_prefix' => '/x', 'target' => null],
+    ]);
+    $want = "SecRule REQUEST_FILENAME \"@beginsWith /api.php\" \"id:11001,phase:1,pass,nolog,t:none,chain\"\n"
+        . "    SecRule &ARGS_GET:a \"@eq 1\" \"chain\"\n"
+        . "    SecRule ARGS_GET:a \"@rx ^(?:send|v1[.]2)$\" \"t:none,ctl:ruleRemoveTargetByTag=attack-xss;ARGS:json.html,ctl:ruleRemoveTargetByTag=attack-xss;ARGS:json.text,"
+        . "ctl:ruleRemoveTargetByTag=attack-sqli;ARGS:json.html,ctl:ruleRemoveTargetByTag=attack-sqli;ARGS:json.text\"\n";
+    assert_true(str_contains($conf, $want), $conf);
+    assert_true(str_contains($conf, "    SecRule ARGS_GET:a \"@rx ^(?:voicemail)$\" \"t:none,ctl:ruleRemoveById=920420,ctl:ruleRemoveById=920470\"\n"), $conf);
+    assert_true(str_contains($conf, "SecRule REQUEST_FILENAME \"@beginsWith /x\" \"id:11003,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=942100,ctl:ruleRemoveById=942190\"\n"), $conf);
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => Waf::render(['id' => 1, 'domain' => 'x.test', 'waf_mode' => 'block'],
+        [['id' => 9, 'rule_ids' => 'attack-xss', 'path_prefix' => '/api.php?a=x|y', 'target' => null]]));
 });
 
 test('waf: audit log lines become events without headers; matches below the threshold are ignored', function () {

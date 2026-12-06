@@ -169,3 +169,17 @@ test('probe monitor: two decoy paths answered 404, or an AI attack agent\'s user
     assert_same('ai_attack_agent_ua(artex)', $ua[0]['reasons'][0]);
     assert_same('ban', $ua[0]['recommended_tier']);
 });
+
+test('probe monitor: reasons read in plain English on the Firewall tab', function () {
+    $d = [\ManageHost\Provisioning\ProbeMonitor::class, 'describeReason'];
+    assert_same('Mapping the site: 12 different pages in 13 requests', $d('endpoint_enumeration(12/13)'));
+    assert_same('Mostly refused: 77% of requests', $d('high_error_probe_ratio(77%)'));
+    assert_same('Same page tried 4 different ways', $d('iterative_mutation(variants=4)'));
+    assert_same('1 firewall match', $d('waf_rule_hits(count=1)'));
+    assert_same('Machine-steady timing, 14 a minute', $d('automated_pacing(14.2_rpm)'));
+    assert_same('Errors turning into hits', $d('probe_to_discovery_shift'));
+    assert_same('Asked for decoys: /_profiler/phpinfo, /credentials.json', $d('trap_paths(n=2: /_profiler/phpinfo, /credentials.json)'));
+    assert_same('Slow probing: 14 refused requests over 6 hours', $d('slow_repeat_probing(errors=14,hours=6,sites=2)'));
+    assert_same("Attack tool's browser name: hexstrike", $d('ai_attack_agent_ua(hexstrike)'));
+    assert_same('Something new (x=1)', $d('something_new(x=1)'));
+});

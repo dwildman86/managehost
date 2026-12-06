@@ -54,9 +54,12 @@ A legitimate request flagged by a rule (an editor posting HTML, an API taking SQ
 | One field | rule `941100`, field `ARGS:content` | `ctl:ruleRemoveTargetById=941100;ARGS:content` |
 | A rule family on some fields | `attack-sqli` for `ARGS:password ARGS:new_password` | `ctl:ruleRemoveTargetByTag=attack-sqli;ARGS:password,…` |
 | A path | rules `941000-941999` under `/admin/editor/` | `SecRule REQUEST_FILENAME "@beginsWith /admin/editor/" … ctl:ruleRemoveById=…` |
+| Some actions of one script | `attack-xss,attack-sqli` on `ARGS:json.html` under `/api.php?a=send,draft` | the path rule, then `&ARGS_GET:a "@eq 1"`, then `ARGS_GET:a "@rx ^(?:send\|draft)$"` |
 | The whole site | rule `920350` | `ctl:ruleRemoveById=920350` |
 
-What to switch off is a rule id, a range of ids, or a **rule family**: a Core Rule Set tag such as `attack-sqli`, `attack-xss`, `attack-rce`, `attack-injection-php`, `attack-lfi`, `attack-rfi` or `attack-fixation`. ModSecurity ignores a *range* for single fields, so a field-level exclusion takes one rule id or a family; families are how a free-form field (a rich-text editor, a password) is let through without listing every rule that might fire on it.
+What to switch off is a rule id, a range of ids, or a **rule family**: a Core Rule Set tag such as `attack-sqli`, `attack-xss`, `attack-rce`, `attack-injection-php`, `attack-lfi`, `attack-rfi`, `attack-protocol` or `attack-fixation`. Up to 8 of them can go in one exclusion, separated by commas (`attack-xss,attack-sqli,attack-rce`, `920420,920470`). ModSecurity ignores a *range* for single fields, so a field-level exclusion takes rule ids or families; families are how a free-form field (a rich-text editor, a password) is let through without listing every rule that might fire on it.
+
+**Apps that route everything through one script** (`api.php?a=send`, `index.php?route=…`) can't be told apart by path. Add the query parameter and its values to the path: `/api.php?a=send,draft` limits the exclusion to those two actions. The parameter must appear exactly once in the request, so a second copy (`?a=send&a=delete`, which PHP reads as `delete`) can't borrow one action's exclusions for another. Values are letters, digits and `/ _ . -`; up to 20 of them. JSON request bodies are fields too: `{"html": "…"}` is `ARGS:json.html`, `{"fields": {"text": "…"}}` is `ARGS:json.fields.text`.
 
 Fields can be `ARGS`, `ARGS_GET`, `ARGS_POST`, `ARGS_NAMES`, `REQUEST_COOKIES`, `REQUEST_HEADERS` or `XML`, with an optional `:name` (`ARGS:user[bio]`, `REQUEST_HEADERS:x-signature`). One exclusion can name up to 8 fields, separated by spaces. There is a limit of 200 exclusions per site.
 
@@ -66,7 +69,9 @@ From the command line on the control server (each command is safe to repeat; an 
 mh waf list example.org
 mh waf exclude example.org attack-xss --fields="ARGS:content_html ARGS:body_html" --note="Rich-text editor"
 mh waf exclude example.org 920000-949999 --path=/stripe-webhook.php --note="Signed by Stripe"
+mh waf exclude example.org attack-xss,attack-sqli --path='/api.php?a=send,draft' --fields="ARGS:json.html" --note="Email editor"
 mh waf unexclude example.org 12
+mh waf preset example.org      # the exclusions the site's application preset needs now
 mh waf mode example.org block
 ```
 

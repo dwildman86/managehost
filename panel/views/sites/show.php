@@ -234,7 +234,7 @@ $isAdmin = $user['role'] === 'admin';
     <?= csrf_field() ?>
     <label class="check"><input type="checkbox" name="autoscale_enabled" value="1" <?= (int) $site['autoscale_enabled'] ? 'checked' : '' ?>> <span>Add servers from the pool when the site is busy, remove them when it's quiet</span></label>
     <?= field_error($errors, 'autoscale_enabled') ?>
-    <div class="grid-3 tight" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+    <div class="grid-3 tight grid-auto-150">
       <label class="field"><span>Minimum servers</span><input type="number" name="autoscale_min" min="1" max="10" value="<?= (int) $site['autoscale_min'] ?>"><?= field_error($errors, 'autoscale_min') ?></label>
       <label class="field"><span>Maximum servers</span><input type="number" name="autoscale_max" min="1" max="20" value="<?= (int) $site['autoscale_max'] ?>"><?= field_error($errors, 'autoscale_max') ?></label>
       <label class="field"><span>Requests/min per server</span><input type="number" name="autoscale_rpm" min="10" value="<?= (int) $site['autoscale_rpm'] ?>"><?= field_error($errors, 'autoscale_rpm') ?></label>

@@ -140,12 +140,7 @@ final class DeployService
         } elseif ($fresh['current_release']) {
             (new AppConfigService($this->db, $this->jobs))->apply($fresh, null);
         }
-        foreach (AppPresets::wafExclusions($preset) as [$path, $ids, $note]) {
-            $exists = $this->db->scalar('SELECT 1 FROM waf_exclusions WHERE site_id = ? AND rule_ids = ? AND path_prefix = ?', [$site['id'], $ids, $path]);
-            if (!$exists) {
-                $this->db->insert('waf_exclusions', ['site_id' => $site['id'], 'rule_ids' => $ids, 'path_prefix' => $path, 'target' => null, 'note' => $note, 'created_by' => null, 'created_at' => gmdate('Y-m-d H:i:s')]);
-            }
-        }
+        (new WafService($this->db, $this->jobs))->applyPreset($site, $preset);
     }
 
     /** @param array<string, mixed> $site */
