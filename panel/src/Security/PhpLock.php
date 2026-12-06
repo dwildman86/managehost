@@ -15,7 +15,7 @@ namespace ManageHost\Security;
  */
 final class PhpLock
 {
-    public const MAX_FILES = 20000;
+    public const MAX_FILES = 60000;
     /** Folder names whose PHP never runs: where applications keep what visitors upload. */
     public const UPLOAD_DIRS = ['uploads', 'upload'];
 

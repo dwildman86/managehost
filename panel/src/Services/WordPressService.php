@@ -304,10 +304,10 @@ final class WordPressService
                     }
                     break;
                 case 'core':
-                    if (!in_array($action, ['update', 'update-db'], true)) {
+                    if (!in_array($action, ['update', 'update-db', 'reinstall'], true)) {
                         throw new ProvisioningException('Unknown action');
                     }
-                    if ($action === 'update' && !self::managesCode($site)) {
+                    if ($action !== 'update-db' && !self::managesCode($site)) {
                         throw new ProvisioningException('This site\'s WordPress comes from its git repository: update it there, then deploy');
                     }
                     $clean['minor'] = !empty($params['minor']);
@@ -361,7 +361,7 @@ final class WordPressService
                 'reset' => 'Send password reset to user #' . ($params['id'] ?? ''),
                 default => 'Remove user #' . ($params['id'] ?? ''),
             },
-            'core' => $a === 'update-db' ? 'Update the database' : 'Update WordPress' . (!empty($params['minor']) ? ' (minor)' : ''),
+            'core' => match ($a) { 'update-db' => 'Update the database', 'reinstall' => 'Reinstall WordPress\'s core files', default => 'Update WordPress' . (!empty($params['minor']) ? ' (minor)' : '') },
             'verify' => 'Check files',
             'refresh' => 'Refresh',
             default => $op,

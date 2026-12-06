@@ -132,6 +132,7 @@ $button = static function (string $op, string $act, array $fields, string $label
       <?php if (!empty($wp['problems'])): ?>
         <ul class="small"><?php foreach (array_slice($wp['problems'], 0, 20) as $p): ?><li class="mono"><?= e($p) ?></li><?php endforeach; ?></ul>
         <p class="hint">Files that differ from wordpress.org can mean a break-in. Look at them (SFTP) before reinstalling: reinstalling a plugin replaces its files with clean copies.</p>
+        <?php if ($managesCode): ?><?= $button('core', 'reinstall', [], 'Reinstall core files', 'Replace WordPress\'s core files with clean copies of version ' . $wp['core_version'] . '? Plugins, themes and uploads are left alone.', 'btn btn-sm') ?><?php endif; ?>
       <?php endif; ?>
     </dd>
     <dt>Email</dt>

@@ -828,7 +828,7 @@ try {
                 . ' | plugin <site> install|update|delete|activate|deactivate <slug, https://….zip or --all> [--activate]'
                 . ' | theme <site> install|update|delete|activate <slug> [--activate]'
                 . ' | user <site> create <login> <email> <role> | user <site> role <id> <role> | user <site> reset <id> | user <site> delete <id> --reassign=<id>'
-                . ' | core <site> update|update-db | verify <site> | refresh <site>';
+                . ' | core <site> update|update-db|reinstall | verify <site> | refresh <site>';
             if (!in_array($sub, ['status', 'install', 'adopt', 'plugin', 'theme', 'user', 'core', 'verify', 'refresh'], true) || $target === '') {
                 fail($usage);
             }
