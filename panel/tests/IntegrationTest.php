@@ -3437,13 +3437,22 @@ test('integration (live): WordPress with WooCommerce installs, serves, is manage
         return $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
     };
 
-    // 1. A new shop.
-    $site = $newSite('bob-shop.test');
-    $id = (int) $site['id'];
+    // 1. A new shop, as the New site form makes it: WordPress is queued straight after the site, before it's provisioned.
+    $in = ['title' => 'Bob Shop', 'admin_user' => 'bob', 'admin_email' => 'bob@bob-shop.test', 'locale' => 'en_GB', 'woocommerce' => true];
+    assert_same([], \ManageHost\Services\WordPressService::installErrors($in));
+    assert_same(['admin_user'], array_keys(\ManageHost\Services\WordPressService::installErrors(['admin_user' => 'admin'] + $in)));
+    $id = Itest::sites()->create(Itest::$bob, 'bob-shop.test', Itest::$php, false, $admin);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    $password = $wp->install($site, $in, $admin);
+    $db->update('sites', ['waf_mode' => 'block'], 'id = ?', [$id]);
+    $drain();
+    // The zone exists once the site is set up: no Cloudflare client certificates in this test, then the vhost again.
+    $db->update('zones', ['aop_enabled' => 0], 'id = (SELECT zone_id FROM sites WHERE id = ?)', [$id]);
+    (new \ManageHost\Services\Placements($db))->fanOut(Itest::$queue, $id, 'site.vhost', [], $admin);
+    $drain();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
     $user = (string) $site['system_user'];
     $home = '/srv/mh-test/sites/' . $user;
-    $password = $wp->install($site, ['title' => 'Bob Shop', 'admin_user' => 'bob', 'admin_email' => 'bob@bob-shop.test', 'locale' => 'en_GB', 'woocommerce' => true], $admin);
-    $drain();
     $job = $lastWp($id);
     assert_same('done', $job['status'], (string) $job['log']);
     $s = $state($id);

@@ -476,3 +476,10 @@ details > summary { cursor: pointer; }
 .wp-inline[open] > form { text-align: left; min-width: 220px; }
 .wp-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .wp-row .field { margin: 0; }
+
+/* New site: WordPress fields only when WordPress is chosen */
+.wp-new { display: none; }
+form:has(input[name="app_type"][value="wordpress"]:checked) .wp-new { display: flex; }
+.wp-new .wp-existing-hint { display: none; }
+.wp-new:has(input[name="wp_mode"][value="existing"]:checked) .wp-new-fields { display: none; }
+.wp-new:has(input[name="wp_mode"][value="existing"]:checked) .wp-existing-hint { display: block; }

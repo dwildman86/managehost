@@ -33,6 +33,13 @@ For both presets:
 
 ## New sites
 
+The quickest way is the **New site** form: choose **WordPress** under Application, then either:
+
+- **Install a new WordPress:** enter the site name and the administrator's username and email, and tick WooCommerce if it's a shop. WordPress is queued straight after the site, and installs once the site is ready. The administrator's password is shown on the next page.
+- **Move an existing site in:** the site is created empty, and its WordPress tab shows the steps (see [Existing sites](#existing-sites)).
+
+An existing site in the panel can be given WordPress from its **WordPress** tab instead:
+
 On the site's **WordPress** tab, choose **Install WordPress**:
 
 1. Enter the site title, the administrator's username and email, and the language. Usernames like `admin` and `administrator` are refused, because they are the first ones guessed.
