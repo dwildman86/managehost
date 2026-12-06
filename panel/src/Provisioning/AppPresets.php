@@ -18,7 +18,8 @@ namespace ManageHost\Provisioning;
  *    outside every release and inside the site's backups;
  *  - Desk doesn't replace its own files (DESK_UPDATES=git): updates are deploys;
  *  - due.php runs every minute (scheduled email, snoozes, reminders);
- *  - the WAF leaves GhostParse's signed deliveries and Desk's own API alone.
+ *  - the WAF leaves GhostParse's signed deliveries alone, and checks Desk's API except the fields that carry
+ *    free text (email, notes, documents) and the raw bytes of uploads.
  */
 final class AppPresets
 {
@@ -89,14 +90,51 @@ final class AppPresets
         };
     }
 
-    /** WAF exclusions the preset adds: [path, rule ids, note]. @return list<array{string, string, string}> */
+    /** Every kind of attack the Core Rule Set looks for in text. */
+    private const TEXT_ATTACKS = 'attack-xss,attack-sqli,attack-rce,attack-lfi,attack-rfi,attack-injection-php';
+
+    /**
+     * WAF exclusions the preset adds: [path, rules, fields, note]. Desk sends almost everything through
+     * api.php?a=<action>, so each is limited to the actions and fields that carry free text (email, notes,
+     * documents, imports) or raw file bytes. Everything else Desk receives keeps the full rule set.
+     * Worked out by replaying Desk's own requests through ModSecurity and the CRS (docs/DESK.md).
+     * @return list<array{string, string, string, string}>
+     */
     public static function wafExclusions(string $preset): array
     {
         return match ($preset) {
             self::DESK => [
-                ['/webhook.php', '920000-949999', 'GhostParse Desk: email deliveries are signed by GhostParse and checked by Desk'],
-                ['/api.php', '930000-944999', 'GhostParse Desk: email, documents and code pass through its own signed-in API'],
+                ['/webhook.php', '920000-949999', '', 'GhostParse Desk: email deliveries are signed by GhostParse and checked by Desk'],
+                ['/api.php', 'attack-sqli,attack-xss,attack-rce,attack-injection-php', 'ARGS:json.password ARGS:json.current ARGS:json.new ARGS:json.confirm ARGS:json.confirm_password ARGS:json.p12_password',
+                    'GhostParse Desk: passwords can contain anything; they are hashed or used to sign in, never queried'],
+                ['/api.php?a=send,draft,scheduled,templates/save,push/action', self::TEXT_ATTACKS, 'ARGS:json.html ARGS:json.text ARGS:json.subject',
+                    'GhostParse Desk: emails being written (HTML from the editor, pasted code and logs)'],
+                ['/api.php?a=team/draft/start,team/draft/save', self::TEXT_ATTACKS, 'ARGS:json.fields.html ARGS:json.fields.text ARGS:json.fields.subject',
+                    'GhostParse Desk: replies written together by the team'],
+                ['/api.php?a=team/note,files/comments', self::TEXT_ATTACKS, 'ARGS:json.body', 'GhostParse Desk: team notes and comments on files'],
+                ['/api.php?a=mailbox/signature', 'attack-xss,attack-sqli,attack-rce', 'ARGS:json.signature ARGS:json.disclaimer', 'GhostParse Desk: email signatures (HTML)'],
+                ['/api.php?a=book/import', 'attack-xss,attack-sqli,attack-rce,attack-lfi', 'ARGS:json.text', 'GhostParse Desk: contacts imported from vCard or CSV files'],
+                ['/api.php?a=calendar/import', 'attack-protocol,attack-xss,attack-sqli,attack-rce,attack-lfi', 'ARGS:json.ics', 'GhostParse Desk: calendars imported from .ics files'],
+                ['/api.php?a=files/edit/sync', self::TEXT_ATTACKS, '', 'GhostParse Desk: documents and spreadsheets being edited (any text, formulas)'],
+                ['/api.php?a=import/chunk,files/upload/piece', '920420', '', 'GhostParse Desk: files and mailbox imports are uploaded as raw bytes'],
+                ['/share.php?a=upload/piece', '920420', '', 'GhostParse Desk: uploads to a shared folder are sent as raw bytes'],
+                ['/call.php?a=voicemail', '920420,920470', '', 'GhostParse Desk: voicemail is recorded audio (audio/webm)'],
+                ['/sign.php?a=sign', 'attack-xss', 'ARGS:json.image', 'GhostParse Desk: a drawn signature is a PNG data URL'],
+                ['/share.php?a=unlock', 'attack-sqli,attack-xss,attack-rce,attack-injection-php', 'ARGS:password', 'GhostParse Desk: a shared link\'s password'],
             ],
+            default => [],
+        };
+    }
+
+    /**
+     * Exclusions earlier versions of a preset added, removed when the preset is applied again: [path, rules].
+     * @return list<array{string, string}>
+     */
+    public static function retiredWafExclusions(string $preset): array
+    {
+        return match ($preset) {
+            // Switched every attack check off for the whole API (and still missed uploads and imports).
+            self::DESK => [['/api.php', '930000-944999']],
             default => [],
         };
     }

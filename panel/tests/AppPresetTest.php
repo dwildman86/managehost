@@ -34,9 +34,18 @@ test('presets: Desk gets its settings path and git updates in PHP-FPM, outside e
     assert_same(['shared/desk'], AppPresets::privateDirs(['app_preset' => AppPresets::DESK]));
     assert_same(['docroot' => '.', 'shared_paths' => ['storage'], 'scheduler' => 'php due.php'], AppPresets::deploy(AppPresets::DESK));
     assert_true(AppPresets::valid('') && AppPresets::valid(AppPresets::DESK) && !AppPresets::valid('wordpress'));
-    foreach (AppPresets::wafExclusions(AppPresets::DESK) as [$path, $ids]) {
-        assert_true(\ManageHost\Provisioning\Waf::validPath($path) && \ManageHost\Provisioning\Waf::validRuleIds($ids), $path);
+    foreach (AppPresets::wafExclusions(AppPresets::DESK) as [$path, $ids, $fields, $note]) {
+        assert_true(\ManageHost\Provisioning\Waf::validPath($path) && \ManageHost\Provisioning\Waf::validRules($ids), "{$path} {$ids}");
+        assert_true($fields === '' || (\ManageHost\Provisioning\Waf::targets($fields) !== null && !\ManageHost\Provisioning\Waf::hasRange($ids)), "{$path} {$fields}");
+        assert_true($note !== '' && strlen($note) <= 255);
     }
+    // The preset's exclusions render, and the API is no longer exempt from the attack rules as a whole.
+    $rows = array_map(static fn ($x, $i) => ['id' => $i + 1, 'path_prefix' => $x[0], 'rule_ids' => $x[1], 'target' => $x[2] ?: null], AppPresets::wafExclusions(AppPresets::DESK), array_keys(AppPresets::wafExclusions(AppPresets::DESK)));
+    $conf = (string) \ManageHost\Provisioning\Waf::render(['id' => 1, 'domain' => 'desk.test', 'waf_mode' => 'block'], $rows);
+    assert_true(!str_contains($conf, 'ruleRemoveById=930000-944999'));
+    assert_true(str_contains($conf, 'SecRule ARGS_GET:a "@rx ^(?:send|draft|scheduled|templates/save|push/action)$" "t:none,ctl:ruleRemoveTargetByTag=attack-xss;ARGS:json.html,'));
+    assert_true(str_contains($conf, 'SecRule REQUEST_FILENAME "@beginsWith /webhook.php" "id:11001,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920000-949999"'));
+    assert_same([['/api.php', '930000-944999']], AppPresets::retiredWafExclusions(AppPresets::DESK));
 });
 
 test('desk import: settings keep the key and secrets and take the new database; dumps must stay in their database', function () {

@@ -193,13 +193,15 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
       <tbody>
       <?php foreach ($exclusions as $x): ?>
         <tr>
-          <td><code><?= e($x['rule_ids']) ?></code></td>
-          <td><?= $x['path_prefix'] ? 'under <code>' . e($x['path_prefix']) . '</code>' : '<span class="muted">everywhere</span>' ?></td>
+          <td><code><?= e(str_replace(',', ', ', (string) $x['rule_ids'])) ?></code></td>
+          <td><?php if (!$x['path_prefix']): ?><span class="muted">everywhere</span><?php else: [$xBase, $xParam, $xValues] = \ManageHost\Provisioning\Waf::pathParts((string) $x['path_prefix']) ?? [(string) $x['path_prefix'], null, []]; ?>
+            under <code><?= e($xBase) ?></code><?php if ($xParam !== null): ?> when <code><?= e($xParam) ?></code> is <code><?= e(implode(', ', $xValues)) ?></code><?php endif; ?>
+          <?php endif; ?></td>
           <td><?= $x['target'] ? '<code>' . e($x['target']) . '</code>' : '<span class="muted">all</span>' ?></td>
           <td class="small"><?= e($x['note']) ?></td>
           <td class="small muted"><?= e(substr((string) $x['created_at'], 0, 10)) ?><?= $x['user_name'] ? ' · ' . e($x['user_name']) : '' ?></td>
           <td class="right"><?php if ($isAdmin): ?>
-            <form method="post" action="/sites/<?= $id ?>/waf/exclusions/<?= (int) $x['id'] ?>/delete" data-confirm="Switch rule <?= e($x['rule_ids']) ?> back on?"><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove exclusion"><?= icon('trash', 16) ?></button></form>
+            <form method="post" action="/sites/<?= $id ?>/waf/exclusions/<?= (int) $x['id'] ?>/delete" data-confirm="Switch <?= e(str_replace(',', ', ', (string) $x['rule_ids'])) ?> back on?"><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove exclusion"><?= icon('trash', 16) ?></button></form>
           <?php endif; ?></td>
         </tr>
       <?php endforeach; ?>
@@ -212,8 +214,8 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
     <form method="post" action="/sites/<?= $id ?>/waf/exclusions" class="stack mt">
       <?= csrf_field() ?>
       <div class="grid-2 tight">
-        <label class="field"><span>Rule id, range or family <small class="muted">(942100, 941000-941999, attack-sqli)</small></span><input name="rule_ids" value="<?= e($old['rule_ids'] ?? $prefill['rule_ids']) ?>" placeholder="942100" spellcheck="false"><?= field_error($errors, 'rule_ids') ?></label>
-        <label class="field"><span>Only under path <small class="muted">(optional)</small></span><input name="path_prefix" value="<?= e($old['path_prefix'] ?? $prefill['path_prefix']) ?>" placeholder="/api/import" spellcheck="false"><?= field_error($errors, 'path_prefix') ?></label>
+        <label class="field"><span>Rule ids, range or families <small class="muted">(942100, 941000-941999, attack-sqli; several separated by commas)</small></span><input name="rule_ids" value="<?= e($old['rule_ids'] ?? $prefill['rule_ids']) ?>" placeholder="942100" spellcheck="false"><?= field_error($errors, 'rule_ids') ?></label>
+        <label class="field"><span>Only under path <small class="muted">(optional; /api.php?a=send,draft for some values of one parameter)</small></span><input name="path_prefix" value="<?= e($old['path_prefix'] ?? $prefill['path_prefix']) ?>" placeholder="/api/import" spellcheck="false"><?= field_error($errors, 'path_prefix') ?></label>
         <label class="field"><span>Only for fields <small class="muted">(optional, up to 8, space-separated)</small></span><input name="target" value="<?= e($old['target'] ?? '') ?>" placeholder="ARGS:content ARGS:summary" spellcheck="false"><?= field_error($errors, 'target') ?></label>
         <label class="field"><span>Note</span><input name="note" value="<?= e($old['note'] ?? '') ?>" maxlength="255" placeholder="Rich-text editor posts HTML"></label>
       </div>

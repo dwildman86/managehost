@@ -77,10 +77,42 @@ final class Waf
         return preg_match('/^attack-[a-z]+(?:-[a-z]+){0,3}$/D', $tag) === 1 && strlen($tag) <= 40;
     }
 
-    /** What an exclusion switches off: a rule id, a range of ids or a CRS tag. */
+    /**
+     * What an exclusion switches off: a rule id, a range of ids or a CRS tag, or
+     * up to 8 of them separated by commas (942100,942190 or attack-xss,attack-sqli).
+     */
     public static function validRules(string $rules): bool
     {
-        return self::validRuleIds($rules) || self::validTag($rules);
+        return self::ruleItems($rules) !== null;
+    }
+
+    /** @return list<string>|null the rule ids, ranges and tags in $rules, or null when any is invalid */
+    public static function ruleItems(string $rules): ?array
+    {
+        if (strlen($rules) > 255) {
+            return null;
+        }
+        $items = explode(',', $rules);
+        if (count($items) > 8 || count(array_unique($items)) !== count($items)) {
+            return null;
+        }
+        foreach ($items as $i) {
+            if (!self::validRuleIds($i) && !self::validTag($i)) {
+                return null;
+            }
+        }
+        return $items;
+    }
+
+    /** Whether $rules names a range, which ModSecurity ignores when switched off for single fields. */
+    public static function hasRange(string $rules): bool
+    {
+        foreach (self::ruleItems($rules) ?? [] as $i) {
+            if (!self::validTag($i) && str_contains($i, '-')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -101,9 +133,30 @@ final class Waf
         return $list;
     }
 
+    /**
+     * A path the exclusion is limited to, optionally for some values of one query
+     * parameter: /api/upload, or /api.php?a=send,draft for apps that route every
+     * call through one script (the parameter must then appear exactly once).
+     */
     public static function validPath(string $path): bool
     {
-        return strlen($path) <= 255 && preg_match('#^/[A-Za-z0-9._~/%@+,;=:-]*$#D', $path) === 1;
+        return strlen($path) <= 255 && self::pathParts($path) !== null;
+    }
+
+    /** @return array{0: string, 1: ?string, 2: list<string>}|null the path, the query parameter and its values */
+    public static function pathParts(string $path): ?array
+    {
+        [$base, $query] = array_pad(explode('?', $path, 2), 2, null);
+        if (preg_match('#^/[A-Za-z0-9._~/%@+,;=:-]*$#D', $base) !== 1) {
+            return null;
+        }
+        if ($query === null) {
+            return [$base, null, []];
+        }
+        if (preg_match('#^([A-Za-z_][A-Za-z0-9_]{0,31})=([A-Za-z0-9/_.-]{1,64}(?:,[A-Za-z0-9/_.-]{1,64}){0,19})$#D', $query, $m) !== 1) {
+            return null;
+        }
+        return [$base, $m[1], array_values(array_unique(explode(',', $m[2])))];
     }
 
     /** A request field: ARGS:name, REQUEST_COOKIES:name, REQUEST_HEADERS:name, or a whole collection. */
@@ -146,21 +199,37 @@ final class Waf
             $path = (string) ($ex['path_prefix'] ?? '');
             $targets = trim((string) ($ex['target'] ?? ''));
             $fields = $targets !== '' ? self::targets($targets) : [];
-            if (!self::validRules($ids) || ($path !== '' && !self::validPath($path)) || $fields === null) {
+            $items = self::ruleItems($ids);
+            $parts = $path !== '' ? self::pathParts($path) : ['', null, []];
+            if ($items === null || $parts === null || strlen($path) > 255 || $fields === null) {
                 throw new ProvisioningException("Refusing to write an invalid WAF exclusion (#{$ex['id']})");
             }
-            if ($fields && str_contains($ids, '-') && !self::validTag($ids)) {
-                throw new ProvisioningException("A field-level WAF exclusion needs a single rule id or a tag (#{$ex['id']})");
+            if ($fields && self::hasRange($ids)) {
+                throw new ProvisioningException("A field-level WAF exclusion needs single rule ids or tags (#{$ex['id']})");
             }
-            $by = self::validTag($ids) ? 'Tag' : 'Id';
-            $ctl = $fields
-                ? implode(',', array_map(static fn (string $f) => "ctl:ruleRemoveTargetBy{$by}={$ids};{$f}", $fields))
-                : "ctl:ruleRemoveBy{$by}={$ids}";
+            $ctls = [];
+            foreach ($items as $item) {
+                $by = self::validTag($item) ? 'Tag' : 'Id';
+                foreach ($fields ?: [null] as $f) {
+                    $ctls[] = $f !== null ? "ctl:ruleRemoveTargetBy{$by}={$item};{$f}" : "ctl:ruleRemoveBy{$by}={$item}";
+                }
+            }
+            $ctl = implode(',', $ctls);
+            [$base, $param, $values] = $parts;
             $id++;
             $out[] = "# exclusion #{$ex['id']}";
-            $out[] = $path !== ''
-                ? "SecRule REQUEST_FILENAME \"@beginsWith {$path}\" \"id:{$id},phase:1,pass,nolog,t:none,{$ctl}\""
-                : "SecAction \"id:{$id},phase:1,pass,nolog,t:none,{$ctl}\"";
+            if ($path === '') {
+                $out[] = "SecAction \"id:{$id},phase:1,pass,nolog,t:none,{$ctl}\"";
+            } elseif ($param === null) {
+                $out[] = "SecRule REQUEST_FILENAME \"@beginsWith {$base}\" \"id:{$id},phase:1,pass,nolog,t:none,{$ctl}\"";
+            } else {
+                // Only when the parameter appears once: PHP reads the last of several, so a second copy could pick the
+                // relaxed checks for one action and run another.
+                $rx = implode('|', array_map(static fn (string $v) => str_replace('.', '[.]', $v), $values));
+                $out[] = "SecRule REQUEST_FILENAME \"@beginsWith {$base}\" \"id:{$id},phase:1,pass,nolog,t:none,chain\"";
+                $out[] = "    SecRule &ARGS_GET:{$param} \"@eq 1\" \"chain\"";
+                $out[] = "    SecRule ARGS_GET:{$param} \"@rx ^(?:{$rx})\$\" \"t:none,{$ctl}\"";
+            }
             if ($id >= 11999) {
                 break;
             }

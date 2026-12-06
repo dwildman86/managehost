@@ -24,7 +24,7 @@ declare(strict_types=1);
  *   mh health                          Post-update health check (exit 1 on failure)
  *   mh desk import <site> --config= [--dump=] [--storage=] [--force]
  *                                      Bring a live GhostParse Desk (database, settings, files) into a Desk site (root)
- *   mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rule id|range|family> [--path=] [--fields=] [--note=]
+ *   mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rules> [--path=] [--fields=] [--note=] | preset <site>
  *           | unexclude <site> <exclusion id>
  *                                      A site's web application firewall: mode and rule exclusions
  *   mh attack status | check | end <zone or site domain>
@@ -814,13 +814,13 @@ try {
             out("Open https://{$site['domain']}/ and sign in with your usual account; check Settings → Status.");
             break;
         case 'waf':
-            // mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rules> [--path=] [--fields=] [--note=] | unexclude <site> <id>
+            // mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rules> [--path=] [--fields=] [--note=] | unexclude <site> <id> | preset <site>
             requireConfig();
             requireControl();
             $sub = $args[0] ?? '';
             $target = $args[1] ?? '';
-            if (!in_array($sub, ['list', 'mode', 'exclude', 'unexclude'], true) || $target === '') {
-                fail('usage: mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rule id|range|family> [--path=/x] [--fields="ARGS:a ARGS:b"] [--note=…] | unexclude <site> <exclusion id>');
+            if (!in_array($sub, ['list', 'mode', 'exclude', 'unexclude', 'preset'], true) || $target === '') {
+                fail('usage: mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rule ids|families, comma-separated> [--path=/x or /api.php?a=one,two] [--fields="ARGS:a ARGS:b"] [--note=…] | unexclude <site> <exclusion id> | preset <site>');
             }
             $db = Database::connection();
             $site = ctype_digit($target) ? $db->first('SELECT * FROM sites WHERE id = ?', [(int) $target]) : $db->first('SELECT * FROM sites WHERE domain = ?', [strtolower($target)]);
@@ -851,10 +851,17 @@ try {
                 } elseif ($sub === 'unexclude') {
                     $waf->deleteExclusion($site, (int) ($args[2] ?? 0), null);
                     out('removed');
+                } elseif ($sub === 'preset') {
+                    // The exclusions the site's application preset needs now (e.g. after an update narrowed them).
+                    $preset = \ManageHost\Provisioning\AppPresets::of($site) ?? fail("{$site['domain']} has no application preset");
+                    [$added, $removed] = $waf->applyPreset($site, $preset);
+                    $waf->apply($site, null);
+                    Auth::audit('site.waf_preset', "{$site['domain']} {$preset}: +{$added} -{$removed} (mh)");
+                    out("{$site['domain']}: {$added} exclusion(s) added, {$removed} old one(s) removed. Applying on every server.");
                 } else {
                     out("{$site['domain']}: mode {$site['waf_mode']}, paranoia {$site['waf_paranoia']}, threshold {$site['waf_threshold']}");
                     foreach ($db->all('SELECT * FROM waf_exclusions WHERE site_id = ? ORDER BY id', [$site['id']]) as $x) {
-                        out(sprintf('#%-5d %-15s %-28s %-40s %s', $x['id'], $x['rule_ids'], $x['path_prefix'] ?? '(any path)', $x['target'] ?? '(all fields)', $x['note']));
+                        out(sprintf('#%-5d %s | %s | %s | %s', $x['id'], $x['rule_ids'], $x['path_prefix'] ?? '(any path)', $x['target'] ?? '(all fields)', $x['note']));
                     }
                 }
             } catch (\ManageHost\Core\ValidationException $e) {

@@ -2046,6 +2046,17 @@ test('integration: the WAF inspects requests per site (detect, block, exclusions
         $site = $apply();
         assert_true($get('/editor/save?content=%3Cscript%3Ealert(1)%3C%2Fscript%3E') !== 403, 'XSS rules off for the editor');
         assert_same(403, $get($xss), '...but nowhere else');
+        // Limited to some actions of one script: the parameter decides, and only when it appears once.
+        $waf->addExclusion($site, 'attack-xss, attack-sqli', '/api.php?a=send,draft', 'ARGS:json.html', 'email editor', null);
+        $site = $apply();
+        assert_same('attack-xss,attack-sqli', $db->scalar("SELECT rule_ids FROM waf_exclusions WHERE site_id = ? AND note = 'email editor'", [$id]));
+        $html = '{"html":"<p>Hi</p><script>alert(document.cookie)</script> UNION SELECT 1"}';
+        assert_true($get('/api.php?a=send', 'POST', $html, 'application/json') !== 403, 'excluded for a=send');
+        assert_true($get('/api.php?a=draft', 'POST', $html, 'application/json') !== 403, 'and a=draft');
+        assert_same(403, $get('/api.php?a=book/save', 'POST', $html, 'application/json'), 'not for another action');
+        assert_same(403, $get('/api.php?a=send&a=book/save', 'POST', $html, 'application/json'), 'not when the action is sent twice');
+        assert_same(403, $get('/api.php?a=send', 'POST', '{"to":"<script>alert(document.cookie)</script>"}', 'application/json'), 'not for other fields');
+        assert_same(403, $get('/other.php?a=send', 'POST', $html, 'application/json'), 'not for another script');
 
         // Paranoia and threshold are per site.
         $mild = '/robots.txt?a=%22hello%22%3B%28%29%7B%7D%27%27%27';

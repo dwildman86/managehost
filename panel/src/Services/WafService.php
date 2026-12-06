@@ -6,6 +6,7 @@ namespace ManageHost\Services;
 use ManageHost\Core\Config;
 use ManageHost\Core\Database;
 use ManageHost\Core\ValidationException;
+use ManageHost\Provisioning\AppPresets;
 use ManageHost\Provisioning\Waf;
 use ManageHost\Security\Firewall;
 
@@ -48,20 +49,20 @@ final class WafService
     /** @param array<string, mixed> $site */
     public function addExclusion(array $site, string $ruleIds, string $path, string $target, string $note, ?int $actor): int
     {
-        $ruleIds = trim($ruleIds);
+        $ruleIds = implode(',', preg_split('/\s*,\s*/', trim($ruleIds)) ?: []); // "attack-xss, attack-sqli" as typed
         $path = trim($path);
         $target = trim($target);
         $errors = [];
         if (!Waf::validRules($ruleIds)) {
-            $errors['rule_ids'] = 'A rule id such as 942100, a range such as 941000-941999, or a rule family such as attack-sqli.';
+            $errors['rule_ids'] = 'A rule id such as 942100, a range such as 941000-941999, or a rule family such as attack-sqli; up to 8 separated by commas.';
         }
         if ($path !== '' && !Waf::validPath($path)) {
-            $errors['path_prefix'] = 'A path starting with / (letters, digits and . _ ~ - / only), e.g. /api/upload.';
+            $errors['path_prefix'] = 'A path starting with / (letters, digits and . _ ~ - / only), e.g. /api/upload, optionally for some values of one query parameter: /api.php?a=send,draft.';
         }
         if ($target !== '' && Waf::targets($target) === null) {
-            $errors['target'] = 'Up to 8 fields, separated by spaces, such as ARGS:body, ARGS:user[bio], REQUEST_COOKIES:session or REQUEST_HEADERS:x-signature.';
-        } elseif ($target !== '' && str_contains($ruleIds, '-') && !Waf::validTag($ruleIds)) {
-            $errors['target'] = 'ModSecurity ignores a range for single fields: give one rule id, or a rule family such as attack-sqli.';
+            $errors['target'] = 'Up to 8 fields, separated by spaces, such as ARGS:body, ARGS:user[bio], ARGS:json.html, REQUEST_COOKIES:session or REQUEST_HEADERS:x-signature.';
+        } elseif ($target !== '' && Waf::hasRange($ruleIds)) {
+            $errors['target'] = 'ModSecurity ignores a range for single fields: give rule ids, or rule families such as attack-sqli.';
         }
         if ($target !== '') {
             $target = implode(' ', (array) Waf::targets($target));
@@ -78,6 +79,34 @@ final class WafService
         ]);
         $this->apply($site, $actor);
         return (int) $id;
+    }
+
+    /**
+     * The WAF exclusions an application preset needs: added if missing, and those an earlier version of the
+     * preset added (and no longer wants) removed. Returns [added, removed]. The caller re-renders the site.
+     * @param array<string, mixed> $site
+     * @return array{int, int}
+     */
+    public function applyPreset(array $site, string $preset): array
+    {
+        $removed = 0;
+        foreach (AppPresets::retiredWafExclusions($preset) as [$path, $ids]) {
+            $removed += $this->db->query('DELETE FROM waf_exclusions WHERE site_id = ? AND rule_ids = ? AND path_prefix = ? AND target IS NULL', [$site['id'], $ids, $path])->rowCount();
+        }
+        $added = 0;
+        foreach (AppPresets::wafExclusions($preset) as [$path, $ids, $fields, $note]) {
+            $target = $fields === '' ? null : implode(' ', (array) Waf::targets($fields));
+            $exists = $this->db->scalar(
+                'SELECT 1 FROM waf_exclusions WHERE site_id = ? AND rule_ids = ? AND COALESCE(path_prefix, \'\') = ? AND COALESCE(target, \'\') = ?',
+                [$site['id'], $ids, $path, (string) $target],
+            );
+            if (!$exists) {
+                $this->db->insert('waf_exclusions', ['site_id' => $site['id'], 'rule_ids' => $ids, 'path_prefix' => $path ?: null, 'target' => $target,
+                    'note' => $note, 'created_by' => null, 'created_at' => gmdate('Y-m-d H:i:s')]);
+                $added++;
+            }
+        }
+        return [$added, $removed];
     }
 
     /** @param array<string, mixed> $site */
