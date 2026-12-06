@@ -60,7 +60,25 @@ final class WordPressService
      */
     public function install(array $site, array $in, int $actor): string
     {
-        $this->requireClassic($site);
+        $this->requireClassic($site, true);
+        $title = trim((string) ($in['title'] ?? ''));
+        $locale = (string) ($in['locale'] ?? 'en_GB');
+        $errors = self::installErrors($in);
+        if ($this->db->scalar("SELECT core_version FROM wordpress_sites WHERE site_id = ?", [$site['id']])) {
+            $errors['title'] = 'WordPress is already installed on this site.';
+        }
+        if ($errors) {
+            throw new ValidationException($errors);
+        }
+        return $this->dispatchInstall($site, $title, $locale, $in, $actor);
+    }
+
+    /**
+     * What's wrong with an install form, before anything is created (the New site form checks it first).
+     * @param array<string, mixed> $in @return array<string, string>
+     */
+    public static function installErrors(array $in): array
+    {
         $title = trim((string) ($in['title'] ?? ''));
         $errors = [];
         if ($title === '' || mb_strlen($title) > 100 || preg_match('/[\x00-\x1f\x7f]/', $title)) {
@@ -76,16 +94,15 @@ final class WordPressService
         if (in_array(strtolower(trim((string) ($in['admin_user'] ?? ''))), ['admin', 'administrator', 'root', 'wordpress'], true)) {
             $errors['admin_user'] = 'Choose a username that isn\'t easy to guess (not admin).';
         }
-        $locale = (string) ($in['locale'] ?? 'en_GB');
-        if (!preg_match('/^[a-z]{2,3}(?:_[A-Z]{2})?$/', $locale)) {
+        if (!preg_match('/^[a-z]{2,3}(?:_[A-Z]{2})?$/', (string) ($in['locale'] ?? 'en_GB'))) {
             $errors['locale'] = 'A language code such as en_GB.';
         }
-        if ($this->db->scalar("SELECT core_version FROM wordpress_sites WHERE site_id = ?", [$site['id']])) {
-            $errors['title'] = 'WordPress is already installed on this site.';
-        }
-        if ($errors) {
-            throw new ValidationException($errors);
-        }
+        return $errors;
+    }
+
+    /** @param array<string, mixed> $site @param array<string, mixed> $in */
+    private function dispatchInstall(array $site, string $title, string $locale, array $in, int $actor): string
+    {
         $db = $this->prepare($site, $actor, 'wp_');
         $password = random_password(24);
         $serverId = (new Placements($this->db))->primaryServerId((int) $site['id']);
@@ -143,7 +160,7 @@ final class WordPressService
      */
     public function prepare(array $site, int $actor, string $prefix = 'wp_'): string
     {
-        if (!in_array($site['status'], ['active', 'suspended'], true)) {
+        if (!in_array($site['status'], ['active', 'suspended', 'pending'], true)) {
             throw new ValidationException(['wordpress' => 'The site must finish provisioning first.']);
         }
         $existing = (string) ($this->db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'DB_NAME' AND managed = 1", [$site['id']]) ?? '');
@@ -241,8 +258,11 @@ final class WordPressService
             (new AppConfigService($this->db, $this->jobs))->setScheduler($fresh, AppPresets::deploy($p)['scheduler'], $actor);
         }
         (new WafService($this->db, $this->jobs))->applyPreset($fresh, $p);
-        (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.vhost', ['php_refresh' => true], $actor);
-        if (isset($changes['egress_services'])) {
+        // A site still being set up gets its vhost (with WordPress's rules) from its own setup.
+        if ($fresh['status'] !== 'pending') {
+            (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.vhost', ['php_refresh' => true], $actor);
+        }
+        if (isset($changes['egress_services']) && $fresh['status'] !== 'pending') {
             (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.egress', [], $actor);
         }
     }
@@ -410,7 +430,7 @@ final class WordPressService
     }
 
     /** @param array<string, mixed> $site */
-    private function requireClassic(array $site): void
+    private function requireClassic(array $site, bool $allowPending = false): void
     {
         if (!empty($site['deploy_repo'])) {
             throw new ValidationException(['wordpress' => 'This site deploys from git: its WordPress comes from the repository. Choose WordPress or WordPress (Bedrock) on its Deployments tab.']);
@@ -418,7 +438,8 @@ final class WordPressService
         if (AppPresets::of($site) !== null && AppPresets::of($site) !== AppPresets::WORDPRESS) {
             throw new ValidationException(['wordpress' => 'This site is set up for ' . AppPresets::LABELS[AppPresets::of($site)] . '.']);
         }
-        if ($site['status'] !== 'active') {
+        // A brand-new site (the New site form) can be given WordPress at once: its jobs queue behind the site's own.
+        if ($site['status'] !== 'active' && !($allowPending && $site['status'] === 'pending')) {
             throw new ValidationException(['wordpress' => "The site is {$site['status']}."]);
         }
         if ($this->busy($site)) {

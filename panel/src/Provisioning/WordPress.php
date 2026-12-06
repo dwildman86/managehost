@@ -91,12 +91,19 @@ final class WordPress
             return;
         }
         $user = (string) $site['system_user'];
+        $group = posix_getgrnam($user);
+        if ($group === false) {
+            return; // the site isn't set up yet: its own setup writes this, with its group
+        }
         $path = self::configFile(Paths::siteHome($user));
         $content = (string) file_get_contents(self::resource('wp-config.php'));
         if (is_link($path)) {
             $system->removeFile($path);
         }
-        if (!is_file($path) || (string) file_get_contents($path) !== $content) {
+        clearstatcache(true, $path);
+        // Root's, readable by the site's group only: rewritten when the content, owner, group or mode is off.
+        if (!is_file($path) || (string) file_get_contents($path) !== $content
+            || fileowner($path) !== 0 || filegroup($path) !== $group['gid'] || (fileperms($path) & 0777) !== 0640) {
             $system->writeFile($path, $content, 0640, 'root', $user);
         }
     }
@@ -523,6 +530,11 @@ final class WordPress
     {
         if ($dbName === '') {
             return;
+        }
+        // A new site (WordPress chosen on the New site form) finishes its own setup first: home, PHP pool, vhost.
+        $status = (string) ($this->db->scalar('SELECT status FROM sites WHERE id = ?', [$this->site['id']]) ?? '');
+        if ($status === 'pending') {
+            throw new DeferJob(10, 'waiting for the site to be set up');
         }
         $database = $this->db->first('SELECT id, status FROM `databases` WHERE name = ?', [$dbName]);
         $status = $database['status'] ?? null;

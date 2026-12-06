@@ -16,10 +16,28 @@ $selected = (int) ($old['user_id'] ?? $preselect);
       <span>Application</span>
       <div class="segmented">
         <label><input type="radio" name="app_type" value="website" <?= ($old['app_type'] ?? 'website') === 'website' ? 'checked' : '' ?>><span>Website</span></label>
+        <label><input type="radio" name="app_type" value="wordpress" <?= ($old['app_type'] ?? '') === 'wordpress' ? 'checked' : '' ?>><span><?= icon('wordpress', 14) ?> WordPress</span></label>
         <label><input type="radio" name="app_type" value="api" <?= ($old['app_type'] ?? '') === 'api' ? 'checked' : '' ?>><span>API or app backend</span></label>
       </div>
       <small class="hint">Sets the Cloudflare protection for a new zone. APIs get no browser challenges (servers, mobile apps and webhooks can't solve them) and an API rate limit instead.</small>
       <?= field_error($errors, 'app_type') ?>
+    </fieldset>
+    <fieldset class="field wp-new">
+      <span>WordPress</span>
+      <div class="segmented">
+        <label><input type="radio" name="wp_mode" value="new" <?= ($old['wp_mode'] ?? 'new') === 'new' ? 'checked' : '' ?>><span>Install a new WordPress</span></label>
+        <label><input type="radio" name="wp_mode" value="existing" <?= ($old['wp_mode'] ?? '') === 'existing' ? 'checked' : '' ?>><span>Move an existing site in</span></label>
+      </div>
+      <div class="stack wp-new-fields">
+        <label class="field"><span>Site name</span><input name="title" value="<?= e($old['title'] ?? '') ?>" maxlength="100"><?= field_error($errors, 'title') ?></label>
+        <div class="grid-2 tight">
+          <label class="field"><span>Administrator username</span><input name="admin_user" value="<?= e($old['admin_user'] ?? '') ?>" maxlength="60" autocomplete="off" spellcheck="false"><?= field_error($errors, 'admin_user') ?></label>
+          <label class="field"><span>Administrator email</span><input name="admin_email" type="email" value="<?= e($old['admin_email'] ?? '') ?>" maxlength="100"><?= field_error($errors, 'admin_email') ?></label>
+        </div>
+        <label class="check"><input type="checkbox" name="woocommerce" value="1" <?= !empty($old['woocommerce']) ? 'checked' : '' ?>> Add WooCommerce (an online shop)</label>
+        <small class="hint">WordPress is installed as soon as the site is ready. The administrator's password is shown once, on the next page.</small>
+      </div>
+      <small class="hint wp-existing-hint">The site is created empty, then its WordPress tab shows the steps: copy the files in, import the database, adopt.</small>
     </fieldset>
     <label class="check">
       <input type="checkbox" name="include_www" value="1" <?= ($old === [] || !empty($old['include_www'])) ? 'checked' : '' ?>>

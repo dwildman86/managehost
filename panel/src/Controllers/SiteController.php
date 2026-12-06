@@ -51,9 +51,28 @@ final class SiteController extends Controller
         if (Auth::isAdmin() && $request->bool('prepare_first')) {
             $extra += ['dns_state' => 'pending', 'dns_message' => 'Held back on purpose: the site is made ready first.'];
         }
-        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id(), $request->string('app_type', 'website'), [], $extra);
+        $appType = $request->string('app_type', 'website');
+        $wordpress = $appType === 'wordpress';
+        $wpNew = $wordpress && $request->string('wp_mode', 'new') !== 'existing';
+        $wpIn = ['title' => $request->string('title'), 'admin_user' => $request->string('admin_user'), 'admin_email' => $request->string('admin_email'),
+            'locale' => 'en_GB', 'woocommerce' => $request->bool('woocommerce')];
+        // Check WordPress's fields before creating anything, so a typo doesn't leave a half-made site.
+        if ($wpNew && ($errors = \ManageHost\Services\WordPressService::installErrors($wpIn))) {
+            throw new \ManageHost\Core\ValidationException($errors);
+        }
+        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id(), $wordpress ? 'website' : $appType, [], $extra);
         Auth::audit('site.create', $request->string('domain'));
-        return $this->redirect("/sites/{$id}", 'Site queued. Provisioning usually takes under a minute.');
+        if (!$wordpress) {
+            return $this->redirect("/sites/{$id}", 'Site queued. Provisioning usually takes under a minute.');
+        }
+        if (!$wpNew) {
+            return $this->redirect("/sites/{$id}/wordpress", 'Site queued. Once it\'s ready, copy the WordPress files in, import the database, then adopt it below.');
+        }
+        $site = $this->db()->first('SELECT * FROM sites WHERE id = ?', [$id]);
+        $password = (new \ManageHost\Services\WordPressService($this->db(), $this->jobs()))->install($site, $wpIn, (int) Auth::id());
+        \ManageHost\Core\Session::put('_wp_secret', ['user' => $wpIn['admin_user'], 'password' => $password, 'url' => "https://{$site['domain']}/wp-admin/"]);
+        Auth::audit('site.wordpress_install', $site['domain']);
+        return $this->redirect("/sites/{$id}/wordpress", 'Site queued, with WordPress' . ($wpIn['woocommerce'] ? ' and WooCommerce' : '') . ': the site, its database, then WordPress. This takes a minute or two.');
     }
 
     public function show(Request $request): Response
