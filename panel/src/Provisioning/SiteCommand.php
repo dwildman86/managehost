@@ -6,14 +6,15 @@ namespace ManageHost\Provisioning;
 use ManageHost\Core\Config;
 
 /**
- * Runs a PHP, Composer or Artisan command for a site, as the site's own user,
+ * Runs a PHP, Composer, Artisan or WP-CLI command for a site, as the site's own user,
  * with the site's PHP version, in the site's directory. No shell is involved:
  * the command line is split into arguments here, and pipes, redirects and
  * chaining are refused rather than passed on as literal text.
  */
 final class SiteCommand
 {
-    public const PROGRAMS = ['php', 'composer', 'artisan'];
+    public const PROGRAMS = ['php', 'composer', 'artisan', 'wp'];
+    public const WP_CLI = '/usr/local/bin/wp';
     public const DEFAULT_TIMEOUT = 600;
     public const MAX_TIMEOUT = 1800;
     /** Output kept in the job log (the end of it, when longer). */
@@ -125,7 +126,8 @@ final class SiteCommand
             'php', 'php' . $phpVersion => [$php, ...$args],
             'composer' => [$php, '/usr/local/bin/composer', ...$args],
             'artisan' => [$php, 'artisan', ...$args],
-            default => throw new ProvisioningException("Only php, composer and artisan commands can be run (not '{$program}')"),
+            'wp' => [$php, self::WP_CLI, ...$args],
+            default => throw new ProvisioningException("Only php, composer, artisan and wp commands can be run (not '{$program}')"),
         };
     }
 
@@ -182,32 +184,9 @@ final class SiteCommand
         if (!is_executable($argv[0])) {
             throw new ProvisioningException("PHP {$version} isn't installed on this server");
         }
-        if (($argv[1] ?? '') === '/usr/local/bin/composer' && !is_file('/usr/local/bin/composer')) {
-            throw new ProvisioningException("Composer isn't installed on this server");
-        }
         $cwd = self::directory($site, $dir);
         $timeout = $timeout > 0 ? self::clampTimeout($timeout) : self::defaultTimeout();
-        $home = Paths::siteHome($user);
-        $phpDir = Paths::phpBinDir($version);
-        $this->system->ensureDir($phpDir, 0755, 'root', 'root');
-        if (!is_link("{$phpDir}/php")) {
-            @symlink("/usr/bin/php{$version}", "{$phpDir}/php");
-        }
-        $this->system->ensureDir("{$home}/tmp/.cache", 0700, $user, $user);
-
-        $command = [
-            'timeout', '--kill-after=15', (string) $timeout,
-            'runuser', '-u', $user, ...Egress::exemptRunuserArgs($user), '--',  // composer works under an outbound allowlist
-            'env', '-i', '-C', $cwd,
-            "HOME={$home}/tmp",
-            "PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin",
-            "COMPOSER_HOME={$home}/tmp/.cache/composer",
-            'COMPOSER_NO_INTERACTION=1',
-            'LANG=C.UTF-8',
-            'TERM=dumb',
-            ...array_map(static fn ($k, $v) => "{$k}={$v}", array_keys(AppPresets::phpEnv($site, $home)), AppPresets::phpEnv($site, $home)),
-            ...$argv,
-        ];
+        $command = $this->command($site, $argv, $cwd, $timeout);
         $header = '$ ' . $line . "\n" . sprintf('# as %s, PHP %s, in %s (time limit %ds)', $user, $version, $cwd, $timeout) . "\n\n";
         $started = microtime(true);
         [$code, $output] = $this->stream($command, $header);
@@ -219,6 +198,82 @@ final class SiteCommand
         $output = $header . self::tail($output) . (str_ends_with($output, "\n") || $output === '' ? '' : "\n") . $footer;
         $this->emit($output);
         return [$code, $output];
+    }
+
+    /**
+     * The full command line: as the site user, with a clean environment, in $cwd, under a time limit.
+     * @param array<string, mixed> $site
+     * @param list<string> $argv from resolve()
+     * @return list<string>
+     */
+    private function command(array $site, array $argv, string $cwd, int $timeout): array
+    {
+        $user = (string) $site['system_user'];
+        $version = (string) $site['php_version'];
+        if (!is_executable($argv[0])) {
+            throw new ProvisioningException("PHP {$version} isn't installed on this server");
+        }
+        if (($argv[1] ?? '') === '/usr/local/bin/composer' && !is_file('/usr/local/bin/composer')) {
+            throw new ProvisioningException("Composer isn't installed on this server");
+        }
+        if (($argv[1] ?? '') === self::WP_CLI && !is_file(self::WP_CLI)) {
+            throw new ProvisioningException("WP-CLI isn't installed on this server: run the ManageHost updater on it");
+        }
+        $home = Paths::siteHome($user);
+        $phpDir = Paths::phpBinDir($version);
+        $this->system->ensureDir($phpDir, 0755, 'root', 'root');
+        if (!is_link("{$phpDir}/php")) {
+            @symlink("/usr/bin/php{$version}", "{$phpDir}/php");
+        }
+        $this->system->ensureDir("{$home}/tmp/.cache", 0700, $user, $user);
+        return [
+            'timeout', '--kill-after=15', (string) $timeout,
+            'runuser', '-u', $user, ...Egress::exemptRunuserArgs($user), '--',  // composer and WP-CLI work under an outbound allowlist
+            'env', '-i', '-C', $cwd,
+            "HOME={$home}/tmp",
+            "PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin",
+            "COMPOSER_HOME={$home}/tmp/.cache/composer",
+            'COMPOSER_NO_INTERACTION=1',
+            "WP_CLI_CACHE_DIR={$home}/tmp/.cache/wp-cli",
+            'WP_CLI_DISABLE_AUTO_CHECK_UPDATE=1',
+            'LANG=C.UTF-8',
+            'TERM=dumb',
+            ...array_map(static fn ($k, $v) => "{$k}={$v}", array_keys(AppPresets::phpEnv($site, $home)), AppPresets::phpEnv($site, $home)),
+            ...$argv,
+        ];
+    }
+
+    /**
+     * Run a program with arguments given one by one (no parsing) and capture its output and errors
+     * separately: for ManageHost's own WP-CLI calls, whose output it reads.
+     * @param array<string, mixed> $site
+     * @param list<string> $args program first, e.g. ['wp', 'plugin', 'list', '--format=json']
+     * @return array{int, string, string} exit code, stdout, stderr
+     */
+    public function capture(array $site, array $args, string $cwd, int $timeout = self::DEFAULT_TIMEOUT): array
+    {
+        $line = implode(' ', array_map(self::quote(...), $args));
+        $argv = self::resolve($line, (string) $site['php_version']);
+        $command = $this->command($site, $argv, $cwd, self::clampTimeout($timeout));
+        $errFile = (string) tempnam(sys_get_temp_dir(), 'mh-cmd-'); // a file, so a chatty stderr can't block stdout
+        try {
+            $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $errFile, 'w']], $pipes);
+            if (!is_resource($process)) {
+                throw new ProvisioningException('Could not start the command');
+            }
+            $out = (string) stream_get_contents($pipes[1]);
+            fclose($pipes[1]);
+            $code = proc_close($process);
+            return [$code, $out, (string) file_get_contents($errFile)];
+        } finally {
+            @unlink($errFile);
+        }
+    }
+
+    /** One argument, quoted so parse() gives it back unchanged. */
+    public static function quote(string $arg): string
+    {
+        return "'" . str_replace("'", "'\\''", $arg) . "'";
     }
 
     /** @param list<string> $command @return array{int, string} */

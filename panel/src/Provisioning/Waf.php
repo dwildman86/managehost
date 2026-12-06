@@ -193,6 +193,11 @@ final class Waf
                 . "setvar:tx.inbound_anomaly_score_threshold={$threshold},setvar:tx.outbound_anomaly_score_threshold=4,"
                 . "setvar:'tx.allowed_methods=" . self::ALLOWED_METHODS . "'\"",
         ];
+        if (AppPresets::isWordPress($site)) {
+            // The Core Rule Set's own WordPress exclusions (REQUEST-903.9002): passwords at wp-login.php,
+            // posts and settings saved from wp-admin, the editor's autosave and similar.
+            $out[] = 'SecAction "id:10002,phase:1,pass,nolog,t:none,setvar:tx.crs_exclusions_wordpress=1"';
+        }
         $id = 11000;
         foreach ($exclusions as $ex) {
             $ids = (string) $ex['rule_ids'];

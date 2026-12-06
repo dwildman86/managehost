@@ -197,6 +197,7 @@ step "Updating v${OLD_VERSION} → v${NEW_VERSION}"
 ensure_packages supervisor redis-server acl python3 nftables dnsmasq-base
 install_waf_packages
 ensure_composer
+ensure_wpcli
 ensure_runtime_dirs
 printf '{"since":"%s","from":"%s","to":"%s"}\n' "$(date -u +%FT%TZ)" "${OLD_VERSION}" "${NEW_VERSION}" > "${MH_STATE}/maintenance"
 chmod 0644 "${MH_STATE}/maintenance"

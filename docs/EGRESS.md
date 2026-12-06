@@ -17,6 +17,9 @@ With the allowlist on, the site's PHP, queue workers, scheduler and SSH sessions
   | GhostParse | `ghostparse.com` |
   | Anthropic (Claude) | `anthropic.com` |
   | Cloudflare Turnstile | `challenges.cloudflare.com` |
+  | WordPress.org | `wordpress.org`, `w.org` (added by the WordPress presets: update checks, translations) |
+  | WooCommerce | `woocommerce.com`, `wordpress.com`, `wp.com` |
+  | PayPal | `paypal.com`, `braintreegateway.com` (PayPal and Braintree) |
   | Web push (VAPID) | `fcm.googleapis.com` (Chrome, Edge on Android), `push.services.mozilla.com` (Firefox), `push.apple.com` (Safari), `notify.windows.com` (Edge on Windows) |
 
 - **Other hosts** you type in (one per line; `api.example.com` also allows `eu.api.example.com`). Up to 100.

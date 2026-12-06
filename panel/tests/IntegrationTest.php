@@ -3281,3 +3281,119 @@ test('integration: the GhostParse Desk preset serves the repository with its pri
     exec("rm -rf {$in}");
     posix_kill((int) file_get_contents("{$fpmDir}/fpm.pid"), SIGTERM);
 });
+
+test('integration: a WordPress site gets a database, settings from its environment, a root-owned wp-config.php and WordPress rules in nginx and the WAF', function () {
+    $db = Itest::$db;
+    $id = Itest::sites()->create(Itest::$bob, 'bob-wp.test', Itest::$php, false, (int) Itest::$admin['id']);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    $db->update('zones', ['aop_enabled' => 0], 'id = ?', [$site['zone_id']]);
+    $db->update('sites', ['waf_mode' => 'block'], 'id = ?', [$id]);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    $user = (string) $site['system_user'];
+
+    // Stand-ins for WordPress's loader: wp-load.php finds wp-config.php one folder up, as WordPress does.
+    $files = [
+        'index.php' => "<?php define('ABSPATH', __DIR__ . '/'); require dirname(ABSPATH) . '/wp-config.php';",
+        'wp-settings.php' => "<?php \$m = @new mysqli(DB_HOST, DB_USER, DB_PASSWORD, DB_NAME); header('Content-Type: application/json');"
+            . " echo json_encode(['db' => DB_NAME, 'connected' => !\$m->connect_errno, 'prefix' => \$table_prefix, 'home' => WP_HOME, 'mods' => DISALLOW_FILE_MODS, 'salt' => strlen(AUTH_KEY)]);",
+        'xmlrpc.php' => '<?php echo "xmlrpc";', 'readme.html' => 'WordPress 6.9', 'wp-includes/version.php' => '<?php echo "v";',
+        'wp-content/plugins/shop/shop.php' => '<?php echo "plugin";', 'wp-content/uploads/2026/12/photo.jpg' => 'jpg',
+    ];
+    foreach ($files as $path => $content) {
+        @mkdir(dirname("{$home}/public/{$path}"), 0755, true);
+        file_put_contents("{$home}/public/{$path}", $content);
+    }
+    exec('chown -R ' . escapeshellarg($user) . ' ' . escapeshellarg("{$home}/public"));
+
+    $wp = new \ManageHost\Services\WordPressService($db, Itest::$queue);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $wp->action($site, 'plugin', ['action' => 'install', 'slug' => 'x'], null), 'not a WordPress site yet');
+    $dbName = $wp->prepare($site, (int) Itest::$admin['id']);
+    assert_same('u' . Itest::$bob['id'] . '_wp', $dbName);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same(['wordpress', 1, 'wp cron event run --due-now --quiet'], [$site['app_preset'], (int) $site['php_lock'], $site['scheduler_command']]);
+    assert_same('active', $db->scalar('SELECT status FROM `databases` WHERE name = ?', [$dbName]));
+    $managed = array_column($db->all('SELECT name FROM site_env WHERE site_id = ? AND managed = 1 ORDER BY name', [$id]), 'name');
+    foreach (['DB_NAME', 'DB_PASSWORD', 'WP_HOME', 'AUTH_KEY', 'NONCE_SALT', 'MH_PANEL_URL'] as $name) {
+        assert_true(in_array($name, $managed, true), $name);
+    }
+    assert_same(1, (int) $db->scalar("SELECT is_secret FROM site_env WHERE site_id = ? AND name = 'DB_PASSWORD'", [$id]));
+    $env = (string) file_get_contents("{$home}/shared/.env");
+    assert_true(str_contains($env, 'DB_NAME="' . $dbName . '"') && str_contains($env, 'WP_HOME="https://bob-wp.test"'), $env);
+    // The settings file: outside the web root, root's, readable by the site only.
+    clearstatcache();
+    assert_same(['root', $user, 0640], [posix_getpwuid(fileowner("{$home}/wp-config.php"))['name'], posix_getgrgid(filegroup("{$home}/wp-config.php"))['name'], fileperms("{$home}/wp-config.php") & 0777]);
+    assert_same(file_get_contents(\ManageHost\Provisioning\WordPress::resource('wp-config.php')), file_get_contents("{$home}/wp-config.php"));
+    $cron = (string) file_get_contents(\ManageHost\Provisioning\Paths::cronFile($user));
+    assert_true(str_contains($cron, "{$home}/public") && str_contains($cron, 'exec wp cron event run --due-now --quiet'), $cron);
+    $notes = array_column($db->all('SELECT note FROM waf_exclusions WHERE site_id = ?', [$id]), 'note');
+    assert_same(count(\ManageHost\Provisioning\AppPresets::wafExclusions('wordpress')), count($notes));
+    assert_true(str_contains((string) file_get_contents(\ManageHost\Provisioning\Waf::siteFile('bob-wp.test')), 'setvar:tx.crs_exclusions_wordpress=1'));
+    // Preparing again changes nothing.
+    assert_same($dbName, $wp->prepare($db->first('SELECT * FROM sites WHERE id = ?', [$id]), (int) Itest::$admin['id']));
+    assert_same(1, (int) $db->scalar('SELECT COUNT(*) FROM `databases` WHERE site_id = ?', [$id]));
+    try {
+        Itest::work();
+    } catch (TestFailure) {
+        // Nothing to do the second time.
+    }
+
+    exec('nginx -t -q 2>&1', $o, $code);
+    assert_same(0, $code, implode("\n", $o));
+    exec('(pgrep -x nginx >/dev/null && nginx -s reload || nginx) 2>&1');
+    usleep(800000);
+    $fpmDir = '/srv/mh-test/wp-fpm';
+    @mkdir($fpmDir, 0755, true);
+    file_put_contents("{$fpmDir}/fpm.conf", "[global]\npid = {$fpmDir}/fpm.pid\nerror_log = {$fpmDir}/fpm.log\ndaemonize = yes\ninclude = " . \ManageHost\Provisioning\Paths::fpmPool(Itest::$php, $user) . "\n");
+    exec('php-fpm' . Itest::$php . " -y {$fpmDir}/fpm.conf 2>&1", $o, $code);
+    assert_same(0, $code, implode("\n", $o));
+    for ($i = 0; $i < 40 && !file_exists(\ManageHost\Provisioning\Paths::fpmSocket($user)); $i++) {
+        usleep(100000);
+    }
+    register_shutdown_function(static fn () => is_file("{$fpmDir}/fpm.pid") && posix_kill((int) file_get_contents("{$fpmDir}/fpm.pid"), SIGTERM));
+    $req = static function (string $path): array {
+        $ch = curl_init('https://bob-wp.test' . $path);
+        curl_setopt_array($ch, [CURLOPT_RESOLVE => ['bob-wp.test:443:127.0.0.1'], CURLOPT_NOPROXY => '*', CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10]);
+        $body = (string) curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        return [$code, $body];
+    };
+    [$code, $body] = $req('/');
+    assert_same(200, $code, $body);
+    $state = json_decode($body, true);
+    assert_same([$dbName, true, 'wp_', 'https://bob-wp.test', true, 64], [$state['db'], $state['connected'], $state['prefix'], $state['home'], $state['mods'], $state['salt']], $body);
+    assert_same(200, $req('/wp-content/plugins/shop/shop.php')[0], 'plugins run');
+    foreach (['/xmlrpc.php' => 403, '/readme.html' => 403, '/wp-config.php' => 403, '/wp-includes/version.php' => 404, '/?author=1' => 403] as $path => $want) {
+        assert_same($want, $req($path)[0], $path);
+    }
+    // The PHP lock: a file planted after the list was taken doesn't run, in plugins or uploads.
+    file_put_contents("{$home}/public/wp-content/plugins/shop/backdoor.php", '<?php echo "pwned";');
+    file_put_contents("{$home}/public/wp-content/uploads/2026/12/shell.php", '<?php echo "pwned";');
+    assert_same(404, $req('/wp-content/plugins/shop/backdoor.php')[0]);
+    assert_same(404, $req('/wp-content/uploads/2026/12/shell.php')[0]);
+    // The WAF still blocks attacks, and the WordPress exclusions are in place.
+    assert_same(403, $req('/?s=1%27%20UNION%20SELECT%20user_pass%20FROM%20wp_users--')[0]);
+
+    // WordPress jobs: code changes are refused for git sites; WP-CLI missing is reported, not hidden.
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    $jobId = $wp->action($site, 'refresh', [], (int) Itest::$admin['id']);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $wp->action($site, 'verify', [], null), 'one change at a time');
+    Itest::work();
+    $job = $db->first('SELECT * FROM jobs WHERE id = ?', [$jobId]);
+    if (!is_file(\ManageHost\Provisioning\SiteCommand::WP_CLI)) {
+        assert_same('failed', $job['status']);
+        assert_true(str_contains((string) $job['log'], "WP-CLI isn't installed"), (string) $job['log']);
+        assert_true(str_contains((string) $db->scalar('SELECT last_error FROM wordpress_sites WHERE site_id = ?', [$id]), "WP-CLI isn't installed"));
+    }
+    $gitSite = $site + [];
+    $gitSite['deploy_repo'] = 'git@example.test:x.git';
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $wp->action($gitSite, 'plugin', ['action' => 'install', 'slug' => 'woocommerce'], null));
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $wp->install($site, ['title' => 'x', 'admin_user' => 'admin', 'admin_email' => 'a@b.test'], (int) Itest::$admin['id']), 'admin is refused as a username');
+    // A managed setting can't be overwritten from the Environment tab.
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => (new \ManageHost\Services\EnvironmentService($db, Itest::$queue))->set($site, 'DB_PASSWORD', 'x', true, null));
+    posix_kill((int) file_get_contents("{$fpmDir}/fpm.pid"), SIGTERM);
+});

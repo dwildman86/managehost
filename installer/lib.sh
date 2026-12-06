@@ -194,6 +194,24 @@ ensure_composer() {
     rm -f "${tmp}"
 }
 
+# WP-CLI for WordPress sites: the panel installs and updates plugins, themes and core with it, as each
+# site's own user. The phar from the official builds, checked against its published SHA-512; refreshed on
+# every update so it stays current.
+ensure_wpcli() {
+    local bin=/usr/local/bin/wp tmp sum
+    tmp="$(mktemp)"
+    if curl -fsSL --retry 2 -o "${tmp}" https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar \
+        && sum="$(curl -fsSL --retry 2 https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar.sha512 | awk '{print $1}')" \
+        && [[ -n "${sum}" && "$(sha512sum "${tmp}" | awk '{print $1}')" == "${sum}" ]]; then
+        if ! cmp -s "${tmp}" "${bin}"; then
+            install -m 0755 -o root -g root "${tmp}" "${bin}"
+        fi
+    elif [[ ! -x "${bin}" ]]; then
+        warn "couldn't download WP-CLI (raw.githubusercontent.com); WordPress sites can't be managed from the panel until it's installed"
+    fi
+    rm -f "${tmp}"
+}
+
 # Directories, groups and log files the panel and worker expect. Idempotent.
 ensure_runtime_dirs() {
     id managehost > /dev/null 2>&1 || useradd --system --home-dir /var/lib/managehost --shell /usr/sbin/nologin managehost

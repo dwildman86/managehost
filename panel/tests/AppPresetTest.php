@@ -33,7 +33,7 @@ test('presets: Desk gets its settings path and git updates in PHP-FPM, outside e
     assert_same([], AppPresets::phpEnv(['app_preset' => 'unknown'], '/h'));
     assert_same(['shared/desk'], AppPresets::privateDirs(['app_preset' => AppPresets::DESK]));
     assert_same(['docroot' => '.', 'shared_paths' => ['storage'], 'scheduler' => 'php due.php'], AppPresets::deploy(AppPresets::DESK));
-    assert_true(AppPresets::valid('') && AppPresets::valid(AppPresets::DESK) && !AppPresets::valid('wordpress'));
+    assert_true(AppPresets::valid('') && AppPresets::valid(AppPresets::DESK) && !AppPresets::valid('drupal'));
     foreach (AppPresets::wafExclusions(AppPresets::DESK) as [$path, $ids, $fields, $note]) {
         assert_true(\ManageHost\Provisioning\Waf::validPath($path) && \ManageHost\Provisioning\Waf::validRules($ids), "{$path} {$ids}");
         assert_true($fields === '' || (\ManageHost\Provisioning\Waf::targets($fields) !== null && !\ManageHost\Provisioning\Waf::hasRange($ids)), "{$path} {$fields}");

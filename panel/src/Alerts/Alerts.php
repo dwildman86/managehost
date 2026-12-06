@@ -164,6 +164,12 @@ final class Alerts
             $add("billing.overdue:{$u['id']}", 'billing', 'warning', "{$who} has an unpaid invoice ({$days} days)", 'Payment has failed since ' . $u['billing_past_due_since'] . ' UTC.' . ($u['billing_paused_at'] ? ' Their optional add-ons are paused.' : ' Optional add-ons are paused at 14 days.') . ' Suspending sites is your decision; nothing else happens automatically.', "/customers/{$u['id']}#billing");
         }
 
+        foreach ($this->db->all("SELECT w.site_id, w.integrity_detail, w.checked_at, s.domain FROM wordpress_sites w JOIN sites s ON s.id = w.site_id WHERE w.integrity = 'changed' AND s.status IN ('active','suspended')") as $w) {
+            $lines = array_slice(array_filter(explode("\n", (string) $w['integrity_detail'])), 0, 5);
+            $add("wordpress.integrity:{$w['site_id']}", 'wordpress', 'critical', "WordPress files don't match on {$w['domain']}",
+                'Checked ' . $w['checked_at'] . ' UTC: ' . implode('; ', $lines) . '. Files that differ from wordpress.org can be a break-in: look before reinstalling the plugin or core.', "/sites/{$w['site_id']}/wordpress");
+        }
+
         $stuck = $this->db->first(
             "SELECT COUNT(*) AS n, MIN(type) AS type, MIN(COALESCE(run_after, created_at)) AS since FROM jobs
               WHERE status = 'queued' AND COALESCE(run_after, created_at) < ?

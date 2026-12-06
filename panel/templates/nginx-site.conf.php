@@ -15,13 +15,17 @@
  * @var string $basicAuthFile
  * @var string $wafRules
  * @var string $probeLog
- * @var array{deny_dirs: list<string>, deny_files: list<string>, nocache_static: list<string>, nocache_php: list<string>} $preset
+ * @var array{deny_dirs: list<string>, deny_files: list<string>, nocache_static: list<string>, nocache_php: list<string>, wordpress?: array{core: string, content: string}|null} $preset
  * @var list<string>|null $phpAllow  the only PHP files that run (null: any)
  * @var string $phpMapVar
  */
 $preset ??= ['deny_dirs' => [], 'deny_files' => [], 'nocache_static' => [], 'nocache_php' => []];
 $lit = static fn (string $name): string => preg_match('/^[A-Za-z0-9._-]+$/', $name) ? $name : throw new \InvalidArgumentException('bad preset path');
 $q = static fn (string $name): string => str_replace('.', '\\.', $lit($name)); // for regex locations
+$wp = $preset['wordpress'] ?? null;
+if ($wp !== null && (!preg_match('#^(?:[a-z]+/)?$#', $wp['core']) || !preg_match('#^[a-z][a-z-]*$#', $wp['content']))) {
+    throw new \InvalidArgumentException('bad WordPress layout');
+}
 $http2Directive ??= true;
 $ipv6 ??= true;
 $basicAuthFile ??= '';
@@ -133,6 +137,18 @@ server {
 <?php if ($preset['deny_files'] !== []): ?>
     location ~ ^/(?:<?= implode('|', array_map($q, $preset['deny_files'])) ?>)$ { deny all; }
 <?php endif; ?>
+<?php endif; ?>
+<?php if ($wp !== null): $core = $wp['core']; $content = $wp['content']; ?>
+
+    # WordPress. Front-end user enumeration (?author=N): wp-admin's own lists are under /wp-admin/.
+    if ($request_uri ~* "^/(?:index\.php)?\?(?:.*&)?author=\d") { return 403; }
+    # Version giveaways, and the installer (WordPress is installed from the panel).
+    location ~ ^/<?= $core ?>(?:xmlrpc\.php|readme\.html|license\.txt|wp-admin/install\.php|wp-admin/setup-config\.php)$ { deny all; }
+    # wp-includes is code WordPress loads, never a page (except the editor's TinyMCE loader).
+    location ~* ^/<?= $core ?>wp-includes/(?!js/tinymce/wp-tinymce\.php$).+\.php$ { return 404; }
+    # Folders plugins write to never run PHP; logs, dumps and backups there are never served.
+    location ~* ^/<?= $content ?>/(?:upgrade|upgrade-temp-backup|cache|backups?|languages|wflogs|uploads)/.*\.(?:php\d?|phtml|phar)$ { return 404; }
+    location ~* ^/<?= $content ?>/.*\.(?:log|sql|sql\.gz|bak|old|orig|swp|zip|tar|tgz|gz|7z|wpress)$ { deny all; }
 <?php endif; ?>
 <?php foreach ($preset['nocache_static'] as $f): ?>
 

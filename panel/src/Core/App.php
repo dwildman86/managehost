@@ -89,6 +89,11 @@ final class App
         $r->get('/sites/{id}/logs', [Controllers\ObserveController::class, 'logs']);
         $r->get('/sites/{id}/console', [Controllers\ConsoleController::class, 'show'], $admin);
         $r->post('/sites/{id}/console', [Controllers\ConsoleController::class, 'run'], $admin);
+        $r->get('/sites/{id}/wordpress', [Controllers\WordPressController::class, 'show']);
+        $r->post('/sites/{id}/wordpress/install', [Controllers\WordPressController::class, 'install']);
+        $r->post('/sites/{id}/wordpress/adopt', [Controllers\WordPressController::class, 'adopt']);
+        $r->post('/sites/{id}/wordpress/prepare', [Controllers\WordPressController::class, 'prepare']);
+        $r->post('/sites/{id}/wordpress/action', [Controllers\WordPressController::class, 'action']);
         $r->get('/sites/{id}/waf', [Controllers\WafController::class, 'show']);
         $r->post('/sites/{id}/waf', [Controllers\WafController::class, 'settings'], $admin);
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);

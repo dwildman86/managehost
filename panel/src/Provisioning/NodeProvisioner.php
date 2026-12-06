@@ -605,6 +605,8 @@ final class NodeProvisioner
             $probeLog = ProbeMonitor::requestsLog();
         }
 
+        WordPress::writeConfig($this->system, $site);
+
         $config = Templates::render('nginx-site.conf', [
             'domain' => $site['domain'],
             'serverNames' => $names,

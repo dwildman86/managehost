@@ -5,10 +5,14 @@ $tabs = [
     'deploy' => ["{$base}/deploy", 'git', 'Deployments'],
     'app' => ["{$base}/app", 'layers', 'Application'],
     'environment' => ["{$base}/environment", 'key', 'Environment'],
+    'wordpress' => ["{$base}/wordpress", 'wordpress', 'WordPress'],
     'waf' => ["{$base}/waf", 'shield', 'Firewall'],
     'metrics' => ["{$base}/metrics", 'chart', 'Metrics'],
     'logs' => ["{$base}/logs", 'file', 'Logs'],
 ];
+if (!\ManageHost\Provisioning\AppPresets::isWordPress($site) && (!empty($site['deploy_repo']) || \ManageHost\Provisioning\AppPresets::of($site) !== null)) {
+    unset($tabs['wordpress']); // offered on sites that can become WordPress sites
+}
 if (\ManageHost\Core\Auth::isAdmin()) {
     $tabs['console'] = ["{$base}/console", 'terminal', 'Console'];
 }
