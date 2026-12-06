@@ -390,6 +390,13 @@ final class Worker
                     throw new ProvisioningException($code === 124 || $code === 137 ? 'The command ran out of time' : "The command exited with code {$code}");
                 }
                 break;
+            case 'site.wordpress':
+                // Never run twice: an install or update left behind by a stopped worker is not repeated blindly.
+                if ((int) $job['attempts'] > 1 && in_array((string) ($payload['op'] ?? ''), ['install', 'adopt', 'core'], true)) {
+                    throw new ProvisioningException('Not run again: the worker stopped while it was running. Check the site, then try again.');
+                }
+                (new WordPress($this->db, $this->system, $this->queue))->run($site, (string) ($payload['op'] ?? ''), (array) ($payload['params'] ?? []));
+                break;
             case 'site.backup':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite($site, 'manual');
                 break;
@@ -543,6 +550,16 @@ final class Worker
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
             \ManageHost\Services\ImportService::prune($this->db);
+            if ((int) gmdate('i') % 10 === 3) {
+                try {
+                    $queued = \ManageHost\Services\WordPressService::scheduleChecks($this->db, $this->queue);
+                    if ($queued > 0) {
+                        fwrite(STDOUT, "WordPress: checking the files of {$queued} site(s)\n");
+                    }
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "wordpress checks: {$e->getMessage()}\n");
+                }
+            }
             try {
                 \ManageHost\Billing\Billing::maintain($this->db);
             } catch (\Throwable $e) {

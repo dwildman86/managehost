@@ -187,6 +187,7 @@ final class Releases
             // The preset's private folder (e.g. Desk's settings and key): the site's own, outside every release.
             $script .= 'mkdir -p ' . escapeshellarg($private) . ' && chmod 750 ' . escapeshellarg($private) . "\n";
         }
+        $script .= WordPress::releaseScript($site, $rel);
         if (($site['shared_storage'] ?? 'local') === 'network') {
             $script .= $this->networkScript($site, array_values(array_filter($paths, static fn ($p) => $p !== '.env')), $rel);
         }

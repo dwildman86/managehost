@@ -252,6 +252,7 @@ for v in "${PHP_LIST[@]}"; do
     ok "PHP ${v}"
 done
 ensure_composer
+ensure_wpcli
 [[ -x /usr/local/bin/composer ]] && ok "$(/usr/local/bin/composer --version 2>/dev/null | head -1)"
 
 # ------------------------------------------------------------------- Percona

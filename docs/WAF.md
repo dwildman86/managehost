@@ -77,6 +77,8 @@ mh waf mode example.org block
 
 **Tuning an application before blocking.** Exclusions don't need to wait for real traffic to show up false positives: replay the application's own legitimate requests (its forms, editors, uploads, webhooks, sign-in) against ModSecurity with the CRS in detect mode, read which rules fire on which fields, and exclude those. Then check that attacks on the same pages are still blocked, and switch to block.
 
+WordPress sites have their own set of exclusions, tested against WordPress and WooCommerce: see [WORDPRESS.md](WORDPRESS.md#firewall-waf).
+
 ### Paranoia levels
 
 | Level | Use |

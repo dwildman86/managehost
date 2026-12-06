@@ -24,6 +24,8 @@ declare(strict_types=1);
  *   mh health                          Post-update health check (exit 1 on failure)
  *   mh desk import <site> --config= [--dump=] [--storage=] [--force]
  *                                      Bring a live GhostParse Desk (database, settings, files) into a Desk site (root)
+ *   mh wp status|install|adopt|plugin|theme|user|core|verify|refresh <site> …
+ *                                      WordPress with WP-CLI as the site's user (see mh wp for the forms)
  *   mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rules> [--path=] [--fields=] [--note=] | preset <site>
  *           | unexclude <site> <exclusion id>
  *                                      A site's web application firewall: mode and rule exclusions
@@ -812,6 +814,85 @@ try {
                 out("✓ {$line}");
             }
             out("Open https://{$site['domain']}/ and sign in with your usual account; check Settings → Status.");
+            break;
+        case 'wp':
+            // mh wp status <site> | install <site> --title= --user= --email= [--locale=] [--woocommerce]
+            //   | adopt <site> --database= [--prefix=wp_] [--old-url=] | plugin|theme <site> <install|update|delete|activate|deactivate> <slug|url|--all> [--activate]
+            //   | user <site> create <login> <email> <role> | user <site> role|reset|delete <id> [role] [--reassign=] | core <site> update|update-db | verify|refresh <site>
+            requireConfig();
+            requireControl();
+            $sub = $args[0] ?? '';
+            $target = $args[1] ?? '';
+            $usage = 'usage: mh wp status <site> | install <site> --title="…" --user=<login> --email=<address> [--locale=en_GB] [--woocommerce]'
+                . ' | adopt <site> --database=<name> [--prefix=wp_] [--old-url=https://old.example]'
+                . ' | plugin <site> install|update|delete|activate|deactivate <slug, https://….zip or --all> [--activate]'
+                . ' | theme <site> install|update|delete|activate <slug> [--activate]'
+                . ' | user <site> create <login> <email> <role> | user <site> role <id> <role> | user <site> reset <id> | user <site> delete <id> --reassign=<id>'
+                . ' | core <site> update|update-db | verify <site> | refresh <site>';
+            if (!in_array($sub, ['status', 'install', 'adopt', 'plugin', 'theme', 'user', 'core', 'verify', 'refresh'], true) || $target === '') {
+                fail($usage);
+            }
+            $db = Database::connection();
+            $site = ctype_digit($target) ? $db->first('SELECT * FROM sites WHERE id = ?', [(int) $target]) : $db->first('SELECT * FROM sites WHERE domain = ?', [strtolower($target)]);
+            $site ?? fail("no site {$target}");
+            $wp = new \ManageHost\Services\WordPressService($db, new JobQueue($db));
+            $actor = (int) ($db->scalar("SELECT id FROM users WHERE role = 'admin' AND is_active = 1 ORDER BY id LIMIT 1") ?? 0);
+            $opt = static fn (string $k): string => is_string($opts[$k] ?? null) ? (string) $opts[$k] : '';
+            try {
+                if ($sub === 'status') {
+                    $state = $wp->state($site);
+                    if ($state === null) {
+                        out("{$site['domain']}: " . (\ManageHost\Provisioning\AppPresets::isWordPress($site) ? 'WordPress, not checked yet (mh wp refresh)' : 'not a WordPress site'));
+                        break;
+                    }
+                    out(sprintf('%s: WordPress %s%s · %s · files %s (checked %s)', $site['domain'], $state['core_version'] ?? '?', $state['core_update'] ? " ({$state['core_update']} available)" : '', $state['status'], $state['integrity'], $state['checked_at'] ?? 'never'));
+                    foreach ($state['problems'] as $p) {
+                        out("  ! {$p}");
+                    }
+                    foreach ($state['plugins'] as $p) {
+                        out(sprintf('  plugin %-40s %-10s %s%s', $p['name'], $p['status'], $p['version'], ($p['update'] ?? '') === 'available' ? " → {$p['update_version']}" : ''));
+                    }
+                    foreach ($state['themes'] as $t) {
+                        out(sprintf('  theme  %-40s %-10s %s', $t['name'], $t['status'], $t['version']));
+                    }
+                    foreach ($state['users'] as $u) {
+                        out(sprintf('  user   #%-5s %-30s %-35s %s', $u['ID'], $u['user_login'], $u['user_email'], $u['roles']));
+                    }
+                    if ($state['last_error']) {
+                        out("  last error: {$state['last_error']}");
+                    }
+                    break;
+                }
+                if ($sub === 'install') {
+                    $password = $wp->install($site, ['title' => $opt('title'), 'admin_user' => $opt('user'), 'admin_email' => $opt('email'), 'locale' => $opt('locale') ?: 'en_GB', 'woocommerce' => isset($opts['woocommerce'])], $actor);
+                    out("Installing WordPress on {$site['domain']}. Administrator: " . $opt('user') . " / {$password}  (shown once)");
+                    out('Follow it with: mh wp status ' . $site['domain']);
+                    break;
+                }
+                if ($sub === 'adopt') {
+                    $database = $db->first('SELECT id FROM `databases` WHERE name = ? AND site_id = ?', [$opt('database'), $site['id']]) ?? fail('no database ' . $opt('database') . " on {$site['domain']}");
+                    $wp->adopt($site, ['database_id' => (int) $database['id'], 'table_prefix' => $opt('prefix') ?: 'wp_', 'old_url' => $opt('old-url')], $actor);
+                    out("Adopting WordPress on {$site['domain']}: follow it with mh wp status {$site['domain']}");
+                    break;
+                }
+                $params = ['action' => (string) ($args[2] ?? '')];
+                if (in_array($sub, ['plugin', 'theme'], true)) {
+                    $params += ['slug' => (string) ($args[3] ?? ''), 'activate' => isset($opts['activate'])];
+                    if (isset($opts['all'])) {
+                        $params['slug'] = '--all';
+                    }
+                } elseif ($sub === 'user') {
+                    $params += $params['action'] === 'create'
+                        ? ['login' => (string) ($args[3] ?? ''), 'email' => (string) ($args[4] ?? ''), 'role' => (string) ($args[5] ?? '')]
+                        : ['id' => (int) ($args[3] ?? 0), 'role' => (string) ($args[4] ?? ''), 'reassign' => (int) $opt('reassign')];
+                } elseif ($sub === 'core') {
+                    $params['minor'] = isset($opts['minor']);
+                }
+                $id = $wp->action($site, $sub, $params, $actor ?: null);
+                out("{$site['domain']}: " . \ManageHost\Services\WordPressService::describe($sub, $params) . " queued as job #{$id}");
+            } catch (\ManageHost\Core\ValidationException $e) {
+                fail(implode(' ', $e->errors));
+            }
             break;
         case 'waf':
             // mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rules> [--path=] [--fields=] [--note=] | unexclude <site> <id> | preset <site>
