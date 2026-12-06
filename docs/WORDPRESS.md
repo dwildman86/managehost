@@ -63,11 +63,13 @@ Adopting a site:
 
 - Gives the database a new password, and writes the settings and fresh salts into the site's environment. Everyone has to sign in again.
 - Moves the old `wp-config.php` out of the web root, to `tmp/wp-config.original.php` (readable by the site only). Check it for any custom settings worth keeping, then delete it.
-- Replaces the old address with `https://{domain}` throughout the database (`wp search-replace`, leaving post GUIDs alone), including `http://` links to the same host.
+- Replaces the old address with `https://{domain}` throughout the database (`wp search-replace`, leaving post GUIDs alone), including both `http://` and `https://` links to the old host. Without an old address it uses the `home` and `siteurl` stored in the database.
 - Turns on the PHP lock, the WordPress firewall exclusions, the scheduler and the outbound allowlist for WordPress.org.
 - Runs an integrity check. On an old site this is the useful part: it lists every core file and WordPress.org plugin file that doesn't match the published original. See [Integrity checks](#integrity-checks).
 
 If the prefix is wrong, or the tables aren't there yet, the job stops and says so. Nothing is changed until it can find WordPress's tables.
+
+**Install** does the opposite check: it refuses a database that already has WordPress tables (it would keep that site's administrator), and points to Adopt.
 
 **Plugins to review after adopting**:
 
@@ -85,7 +87,7 @@ wp-admin can't install, update or delete code: the **Plugins → Add New** and *
 | Plugins | Install by WordPress.org slug (`woocommerce`) or an `https://` link to a zip (premium plugins), update one or all, activate, deactivate, delete |
 | Themes | Install, update, activate, delete |
 | People | Add (WordPress emails them a link to set a password), change role, send a password reset, remove (their posts are given to another user) |
-| WordPress | Update to the latest release (or only the latest minor release), then update the database |
+| WordPress | Update to the latest release (or only the latest minor release), then update the database; reinstall the current version's core files |
 
 Each change:
 
@@ -106,7 +108,10 @@ Once a day, and after each change, ManageHost compares WordPress's files with th
 - ManageHost's own must-use plugin.
 - That there's no `wp-config.php` in the web root.
 
-Anything changed, or added where it shouldn't be, marks the site **changed**, lists the files on the WordPress tab, and raises a critical alert. To fix a changed core file, update WordPress again. To fix a changed plugin, reinstall it.
+Anything changed, or added where it shouldn't be, marks the site **changed**, lists the files on the WordPress tab, and raises a critical alert. Look at the files first (SFTP): they may show how someone got in. Then:
+
+- **Core files:** **Reinstall core files** on the WordPress tab (`mh wp core <site> reinstall`) puts back clean copies of the same version. Plugins, themes and uploads are left alone.
+- **A plugin or theme:** install it again. Reinstalling goes into an empty folder, so files someone added to the old copy are removed. The old copy is kept aside until the new one is in, and put back if the install fails.
 
 ## Security
 
@@ -214,6 +219,7 @@ mh wp user example.org role 12 editor
 mh wp user example.org reset 12
 mh wp user example.org delete 12 --reassign=1
 mh wp core example.org update [--minor]
+mh wp core example.org reinstall                            # clean copies of the core files
 mh wp verify example.org                                    # the integrity check, now
 mh wp refresh example.org                                   # re-read plugins, themes and users
 ```
@@ -222,6 +228,27 @@ Changes are queued as jobs, one at a time per site. The WordPress tab shows thei
 
 ## Installation and updates
 
+The installer's nginx settings (`conf.d/managehost.conf`) allow large PHP lock lists: a WordPress shop has thousands of PHP files with long paths (WooCommerce alone has over 5,000). The lock lists up to 60,000 files per site.
+
 The installer and updater install WP-CLI (`/usr/local/bin/wp`) on every server. They download it from `raw.githubusercontent.com` (the `wp-cli/builds` repository) and check it against the published SHA-512 before installing. The PHP extensions WordPress recommends (`mysqli`, `gd`, `intl`, `zip`, `mbstring`, and `imagick` where available) are already part of every server's PHP.
 
 If a server can't reach GitHub, WordPress jobs on it fail with "WP-CLI isn't installed on this server". Allow the host, then run the updater.
+
+## Tests
+
+`tests/IntegrationTest.php` has a live test that downloads WordPress and WooCommerce from WordPress.org with WP-CLI. It installs and manages them through the panel's own jobs, then serves them with nginx, ModSecurity (Core Rule Set, blocking) and PHP-FPM. Run it on a test machine with WP-CLI installed and access to wordpress.org:
+
+```
+MH_TEST_INTEGRATION=1 MH_TEST_WP_LIVE=1 MH_TEST_FILTER='WooCommerce installs' php tests/run.php
+```
+
+It checks:
+
+- **Install:** WordPress with WooCommerce. The home and shop pages are served.
+- **Blocked paths and hidden usernames:** xmlrpc, readme, author scans and `wp-includes` are refused. The REST users list is hidden from visitors.
+- **Sign-in:** generic sign-in errors, and signing in with the shown password.
+- **wp-admin:** shows the ManageHost notice, and has no plugin installer and no file editors.
+- **Through the WAF:** a block-editor post with HTML, scripts and SQL-like text is saved, and so is a WooCommerce product with a rich description. Visitor attacks (SQL injection in search, path traversal, a script in a checkout note) are still blocked.
+- **Plugins, themes and people from the panel:** installing a plugin makes its code runnable. Also deactivate, delete, theme install and activate, and adding a person, changing their role and removing them.
+- **Tampering:** a changed core file and a planted plugin file are found. The planted file doesn't run, an alert is raised, and reinstalling repairs both.
+- **Adopting an old site:** a site built elsewhere, with its own `wp-config.php`, `old_` tables, an `http://` address and an SMTP plugin. A wrong prefix is refused. The addresses are replaced, and the old administrator can still sign in.

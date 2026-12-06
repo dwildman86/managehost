@@ -164,6 +164,10 @@ final class WordPress
         $this->asSite('rm -f ' . escapeshellarg("{$dir}/index.html") . ' ' . escapeshellarg("{$dir}/index.php"));
         $locale = (string) ($p['locale'] ?? 'en_GB');
         $this->wp(['core', 'download', '--locale=' . (preg_match('/^[a-z]{2,3}(?:_[A-Z]{2})?$/', $locale) ? $locale : 'en_GB')]);
+        // A database that already holds WordPress would keep its own administrator: "core install" skips it.
+        if ($this->ok($this->wp(['core', 'is-installed'], false, false))) {
+            throw new ProvisioningException('The site\'s database already has WordPress tables in it. Use "Adopt existing WordPress" for that site, or empty the database first.');
+        }
         $password = Sealer::fromNode((string) $p['password']);
         try {
             $this->wp(['core', 'install', '--url=https://' . $this->site['domain'], '--title=' . (string) $p['title'],
@@ -212,18 +216,29 @@ final class WordPress
             throw new ProvisioningException('WordPress can\'t find its tables in the site\'s database' . ($err !== '' ? ': ' . self::firstLine($err) : '') . '. Import the database (Databases → Import), check the table prefix, then adopt again.');
         }
         $new = 'https://' . $this->site['domain'];
-        $old = rtrim((string) ($p['old_url'] ?? ''), '/');
-        if ($old === '') {
-            [, $out] = $this->wp(['option', 'get', 'home'], false);
-            $old = rtrim(trim($out), '/');
+        $olds = array_filter([rtrim((string) ($p['old_url'] ?? ''), '/')]);
+        if ($olds === []) {
+            // The addresses stored in the database: "option get home" would give WP_HOME, which is already the new one.
+            [, $out] = $this->wp(['eval', 'global $wpdb; echo implode("\n", $wpdb->get_col("SELECT option_value FROM {$wpdb->options} WHERE option_name IN (\'home\', \'siteurl\')"));'], false);
+            $olds = array_map(static fn ($u) => rtrim(trim($u), '/'), preg_split('/\R/', trim($out)) ?: []);
         }
-        if ($old !== '' && $old !== $new && preg_match('#^https?://[^\s/]+(?:/[^\s]*)?$#', $old)) {
+        $replace = [];
+        foreach ($olds as $old) {
+            if ($old === '' || !preg_match('#^https?://[^\s/]+(?:/[^\s]*)?$#', $old)) {
+                continue;
+            }
+            $replace[] = $old;
+            $host = (string) parse_url($old, PHP_URL_HOST) . (parse_url($old, PHP_URL_PATH) ?? '');
+            $replace[] = 'https://' . rtrim($host, '/');   // http:// sites often have https:// links too
+            $replace[] = 'http://' . rtrim($host, '/');
+        }
+        // Longest first, so https://old.example/blog is replaced before https://old.example.
+        // Never an address the new one contains (https://shop.example in https://shop.example.co.uk): it would replace the new links too.
+        $replace = array_values(array_unique(array_filter($replace, static fn ($u) => !str_contains($new, $u))));
+        usort($replace, static fn ($a, $b) => strlen($b) <=> strlen($a));
+        foreach ($replace as $old) {
             $this->system->log("replacing {$old} with {$new} in the database");
             $this->wp(['search-replace', $old, $new, '--all-tables-with-prefix', '--skip-columns=guid', '--report-changed-only']);
-            $oldHost = (string) parse_url($old, PHP_URL_HOST);
-            if (str_starts_with($old, 'http://') && $oldHost !== '' && "https://{$oldHost}" !== $new) {
-                $this->wp(['search-replace', "https://{$oldHost}", $new, '--all-tables-with-prefix', '--skip-columns=guid', '--report-changed-only']);
-            }
         }
         $this->wp(['rewrite', 'flush'], false);
         $this->wp(['cache', 'flush'], false);
@@ -241,13 +256,43 @@ final class WordPress
             $this->requireClassicPanel('install or update plugins');
         }
         return match ($action) {
-            'install' => $this->ok($this->wp(['plugin', 'install', self::package($slug), ...(!empty($p['activate']) ? ['--activate'] : []), '--force'])),
+            'install' => $this->installClean('plugin', $slug, !empty($p['activate'])),
             'update' => $this->ok($this->wp($slug === '--all' ? ['plugin', 'update', '--all'] : ['plugin', 'update', self::slug($slug)])),
-            'delete' => $this->ok($this->wp(['plugin', 'delete', self::slug($slug), '--deactivate'])),
+            'delete' => $this->ok($this->wp(['plugin', 'uninstall', self::slug($slug), '--deactivate'])),  // as deleting in wp-admin: its uninstall routine runs
             'activate' => $this->noCode($this->wp(['plugin', 'activate', self::slug($slug)])),
             'deactivate' => $this->noCode($this->wp(['plugin', 'deactivate', self::slug($slug)])),
             default => throw new ProvisioningException("Unknown plugin action {$action}"),
         };
+    }
+
+    /**
+     * Install a plugin or theme, or reinstall one that's there: into an empty folder, so files someone added to the
+     * old copy (a web shell) don't survive. The old folder is kept aside until the new copy is in, and put back if
+     * the install fails.
+     */
+    private function installClean(string $kind, string $slug, bool $activate): bool
+    {
+        $package = self::package($slug);
+        $folder = $kind === 'plugin' ? 'plugins' : 'themes';
+        $existing = preg_match('/^[a-z0-9][a-z0-9-]*$/', $package) ? $this->dir() . "/wp-content/{$folder}/{$package}" : null;
+        $aside = null;
+        if ($existing !== null && is_dir($existing) && !is_link($existing)) {
+            $aside = $this->dir() . "/wp-content/upgrade/mh-reinstall-{$package}-" . bin2hex(random_bytes(4));
+            $this->asSite('mkdir -p ' . escapeshellarg(dirname($aside)) . ' && mv ' . escapeshellarg($existing) . ' ' . escapeshellarg($aside));
+            $this->system->log("reinstalling {$package}: the old copy is set aside until the new one is in");
+        }
+        try {
+            $this->wp([$kind, 'install', $package, ...($activate ? ['--activate'] : []), '--force']);
+        } catch (ProvisioningException $e) {
+            if ($aside !== null) {
+                $this->asSite('rm -rf ' . escapeshellarg((string) $existing) . ' && mv ' . escapeshellarg($aside) . ' ' . escapeshellarg((string) $existing));
+            }
+            throw $e;
+        }
+        if ($aside !== null) {
+            $this->asSite('rm -rf ' . escapeshellarg($aside));
+        }
+        return true;
     }
 
     /** @param array<string, mixed> $p */
@@ -259,7 +304,7 @@ final class WordPress
             $this->requireClassicPanel('install or update themes');
         }
         return match ($action) {
-            'install' => $this->ok($this->wp(['theme', 'install', self::package($slug), ...(!empty($p['activate']) ? ['--activate'] : []), '--force'])),
+            'install' => $this->installClean('theme', $slug, !empty($p['activate'])),
             'update' => $this->ok($this->wp($slug === '--all' ? ['theme', 'update', '--all'] : ['theme', 'update', self::slug($slug)])),
             'delete' => $this->ok($this->wp(['theme', 'delete', self::slug($slug)])),
             'activate' => $this->noCode($this->wp(['theme', 'activate', self::slug($slug)])),
@@ -300,6 +345,15 @@ final class WordPress
             $this->wp(['core', 'update-db']);
             return false;
         }
+        if ($action === 'reinstall') {
+            // Clean copies of this version's core files over any that were changed (wp-content is left alone).
+            [, $version] = $this->wp(['core', 'version'], false, false);
+            [, $locale] = $this->wp(['option', 'get', 'WPLANG'], false, false);
+            $version = self::version($version) ?? throw new ProvisioningException('Couldn\'t read the WordPress version');
+            $locale = preg_match('/^[a-z]{2,3}(?:_[A-Z]{2})?(?:_[a-z]+)?$/', trim($locale)) ? trim($locale) : 'en_US';
+            $this->wp(['core', 'download', "--version={$version}", "--locale={$locale}", '--skip-content', '--force']);
+            return true;
+        }
         throw new ProvisioningException("Unknown core action {$action}");
     }
 
@@ -310,7 +364,14 @@ final class WordPress
     {
         [, $version] = $this->wp(['core', 'version'], false);
         [, $updates] = $this->wp(['core', 'check-update', '--format=json'], false);
-        [, $plugins] = $this->wp(['plugin', 'list', '--format=json', '--fields=name,title,status,version,update,update_version'], false);
+        // A plugin's one-time setup on its first load after activation (WooCommerce's) can swallow WP-CLI's output: ask again.
+        for ($try = 0; $try < 2; $try++) {
+            [$pc, $plugins, $pe] = $this->wp(['plugin', 'list', '--format=json', '--fields=name,title,status,version,update,update_version'], false);
+            if (self::json($plugins) !== null) {
+                break;
+            }
+            $this->system->log("couldn't read the plugin list (exit {$pc})" . (trim($plugins . $pe) !== '' ? ': ' . mb_substr(trim($plugins . "\n" . $pe), 0, 1000) : ''));
+        }
         [, $themes] = $this->wp(['theme', 'list', '--format=json', '--fields=name,title,status,version,update,update_version'], false);
         [, $users] = $this->wp(['user', 'list', '--format=json', '--fields=ID,user_login,user_email,display_name,roles,user_registered'], false);
         [, $home] = $this->wp(['option', 'get', 'home'], false);
@@ -438,16 +499,17 @@ final class WordPress
             return false;
         }
         $dir = dirname($path);
-        $this->asSite('mkdir -p ' . escapeshellarg($dir) . ' && rm -f ' . escapeshellarg($path) . ' && printf %s ' . escapeshellarg(base64_encode((string) file_get_contents($source))) . ' | base64 -d > ' . escapeshellarg($path));
+        // Written by the site user (it owns wp-content), from ManageHost's copy on stdin.
+        $this->asSite('mkdir -p ' . escapeshellarg($dir) . ' && rm -f ' . escapeshellarg($path) . ' && cat > ' . escapeshellarg($path), $source);
         $this->system->log('installed the ManageHost must-use plugin (GhostParse mail, hardening)');
         return true;
     }
 
     /** A short shell script as the site user (root never writes inside the customer's folders). */
-    private function asSite(string $script): void
+    private function asSite(string $script, ?string $stdinFile = null): void
     {
         $user = (string) $this->site['system_user'];
-        [$code, $out] = $this->system->run(['runuser', '-u', $user, '--', 'env', '-i', 'PATH=/usr/bin:/bin', '/bin/bash', '-c', "set -e\numask 027\n{$script}"], false);
+        [$code, $out] = $this->system->run(['runuser', '-u', $user, '--', 'env', '-i', 'PATH=/usr/bin:/bin', '/bin/bash', '-c', "set -e\numask 027\n{$script}"], false, $stdinFile);
         if ($code !== 0) {
             throw new ProvisioningException('Failed: ' . trim($out));
         }
@@ -467,6 +529,10 @@ final class WordPress
         // A new password (adopting) must be set in MySQL before WordPress connects with it.
         if ($database !== null && $this->db->scalar("SELECT 1 FROM jobs WHERE database_id = ? AND type IN ('database.create','database.password') AND status IN ('queued','running') LIMIT 1", [$database['id']])) {
             throw new DeferJob(10, "waiting for the database {$dbName} to be set up");
+        }
+        // ...and the site's .env rewritten with it: publishing queues env_sync, which queues write_env after this job.
+        if ($this->db->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type IN ('site.env_sync','site.write_env') AND status IN ('queued','running') LIMIT 1", [$this->site['id']])) {
+            throw new DeferJob(10, 'waiting for the site\'s settings (shared/.env) to be written');
         }
         $env = Paths::siteHome((string) $this->site['system_user']) . '/shared/.env';
         $named = is_file($env) && str_contains((string) file_get_contents($env), 'DB_NAME=' . Environments::quote($dbName));
@@ -550,10 +616,23 @@ final class WordPress
         return preg_match('/^\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9.]+)?$/', $v) ? $v : null;
     }
 
+    /** WP-CLI's JSON is one line; plugins can print notices (database errors, deprecations) before or after it. */
     private static function json(string $out): mixed
     {
-        $start = strpos($out, '[');
-        return $start === false ? null : json_decode(substr($out, $start), true);
+        // A notice printed without a newline (WooCommerce's database errors) can share the JSON's line.
+        foreach (preg_split('/\R/', $out) ?: [] as $line) {
+            $line = rtrim($line);
+            if (!preg_match_all('/\[\{|\[\]|\{"/', $line, $m, PREG_OFFSET_CAPTURE)) {
+                continue;
+            }
+            foreach ($m[0] as [, $offset]) {
+                $data = json_decode(substr($line, $offset), true);
+                if (is_array($data)) {
+                    return $data;
+                }
+            }
+        }
+        return null;
     }
 
     /** @param list<string> $keys */
