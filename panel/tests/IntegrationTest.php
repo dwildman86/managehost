@@ -3169,7 +3169,12 @@ test('integration: the GhostParse Desk preset serves the repository with its pri
     $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/desk.git', 'deploy_branch' => 'main', 'app_preset' => 'ghostparse-desk', 'shared_paths' => 'exports', 'keep_releases' => '3']);
     $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
     assert_same(['ghostparse-desk', '.', "storage\nexports", 'php due.php'], [$site['app_preset'], $site['docroot'], $site['shared_paths'], $site['scheduler_command']]);
-    assert_same(2, (int) $db->scalar("SELECT COUNT(*) FROM waf_exclusions WHERE site_id = ? AND note LIKE 'GhostParse Desk:%'", [$id]));
+    $presetCount = count(\ManageHost\Provisioning\AppPresets::wafExclusions('ghostparse-desk'));
+    assert_same($presetCount, (int) $db->scalar("SELECT COUNT(*) FROM waf_exclusions WHERE site_id = ? AND note LIKE 'GhostParse Desk:%'", [$id]));
+    // A Desk from before 0.32 had the API's attack rules switched off as a whole: applying the preset again replaces it.
+    $db->insert('waf_exclusions', ['site_id' => $id, 'rule_ids' => '930000-944999', 'path_prefix' => '/api.php', 'target' => null, 'note' => 'GhostParse Desk: old', 'created_by' => null, 'created_at' => gmdate('Y-m-d H:i:s')]);
+    assert_same([0, 1], (new \ManageHost\Services\WafService($db, Itest::$queue))->applyPreset($site, 'ghostparse-desk'));
+    assert_same($presetCount, (int) $db->scalar("SELECT COUNT(*) FROM waf_exclusions WHERE site_id = ? AND note LIKE 'GhostParse Desk:%'", [$id]));
     Itest::work();
     $deploys->deploy($site, null);
     Itest::work();
