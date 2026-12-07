@@ -1,6 +1,6 @@
 # WILDYE marketing website
 
-Positioning: fully managed infrastructure for **bespoke PHP applications and APIs** (Laravel, Symfony, Slim, Laminas, API Platform, custom PHP). WordPress and Magento are deliberately out of scope.
+Positioning: fully managed infrastructure for **bespoke PHP applications and APIs** (Laravel, Symfony, Slim, Laminas, API Platform, custom PHP), and **locked-down WordPress and WooCommerce** (wordpress-hosting.html, priced per site). Magento is out of scope.
 
 A static site (HTML, CSS, a little JavaScript) plus one PHP file for the contact form.
 No build step, no frameworks, no third-party requests: fonts (Space Grotesk, Inter, JetBrains Mono) are self-hosted, and there
@@ -16,6 +16,7 @@ pricing.html          Plans, comparison, add-ons                     │ tools/b
 laravel-hosting.html  ┐                                              │
 symfony-hosting.html  │ solution pages (SEO landing pages)           │
 api-hosting.html      │                                              │
+wordpress-hosting.html│                                              │
 agencies.html         ┘                                              │
 moving.html           How we migrate customers                       │
 contact.html          Quote form → contact.php                       │

@@ -208,6 +208,9 @@
       var radio = form.querySelector('input[name="type"][value="' + type.replace(/[^a-z]/g, '') + '"]');
       if (radio) radio.checked = true;
     }
+    var tier = (params.get('tier') || '').replace(/[^a-z]/g, '');
+    var tierSelect = form.querySelector('select[name="tier"]');
+    if (tier && tierSelect && tierSelect.querySelector('option[value="' + tier + '"]')) tierSelect.value = tier;
     var mail = params.get('mail') || (type === 'email' ? 'desk' : '');
     var mailSelect = form.querySelector('select[name="mail"]');
     if (mail && mailSelect && mailSelect.querySelector('option[value="' + mail.replace(/[^a-z]/g, '') + '"]')) {
