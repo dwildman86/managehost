@@ -85,11 +85,8 @@ final class NodeProvisioner
             (new NetworkBind($this->system))->release($user); // never archive or delete through the storage mount
             $home = Paths::siteHome($user);
             if ($archive && is_dir($home) && Config::get('sites.backup_on_delete', true)) {
-                $this->system->ensureDir(Paths::backups(), 0700, 'root', 'root');
-                $archive = Paths::backups() . "/{$domain}-" . gmdate('Ymd-His') . '.tar.gz';
-                $this->system->run(['tar', '--one-file-system', '-czf', $archive, '-C', Paths::sitesRoot(), $user]);
-                chmod($archive, 0600);
-                $this->system->log("archived site files to {$archive}");
+                $archive = $this->archiveEncrypted(['tar', '--one-file-system', '-czf', '-', '-C', Paths::sitesRoot(), $user], "{$domain}-" . gmdate('Ymd-His'));
+                $this->system->log("archived site files, encrypted, to {$archive}");
             }
             if ($purgeStorage) { // also cleans up after a move to the storage that didn't finish
                 $this->purgeNetworkStorage($site); // needs the user: the share refuses root
@@ -405,15 +402,105 @@ final class NodeProvisioner
         }
         $as = 'runuser -u ' . escapeshellarg($user) . ' -- ';
         if (Config::get('sites.backup_on_delete', true)) {
-            $archive = Paths::backups() . "/{$site['domain']}-shared-" . gmdate('Ymd-His') . '.tar.gz';
-            [$code] = $this->system->run(['bash', '-o', 'pipefail', '-c', $as . 'tar -czf - -C ' . escapeshellarg($mount) . ' ' . escapeshellarg($user) . ' > ' . escapeshellarg($archive)], false);
-            if ($code === 0) {
-                chmod($archive, 0600);
-                $this->system->log("archived network storage to {$archive}");
-            }
+            $archive = $this->archiveEncrypted(['runuser', '-u', $user, '--', 'tar', '-czf', '-', '-C', $mount, $user], "{$site['domain']}-shared-" . gmdate('Ymd-His'));
+            $this->system->log("archived network storage, encrypted, to {$archive}");
         }
         $this->system->run(['bash', '-c', $as . 'rm -rf --one-file-system -- ' . escapeshellarg("{$mount}/{$user}")], false);
         $this->system->log('removed the site from network storage');
+    }
+
+    /**
+     * Archive a deleted site: the command's tar output is encrypted with the
+     * backup key as it streams, so no plain copy is ever written to disk. A
+     * missing key stops the deletion rather than keep the files in plain;
+     * archives are removed after sites.delete_archive_days (pruneArchives).
+     * @param list<string> $command
+     */
+    private function archiveEncrypted(array $command, string $name): string
+    {
+        $key = (string) Config::get('backups.encryption_key', '');
+        if ($key === '') {
+            throw new ProvisioningException('Not deleting: there is no backups.encryption_key in /etc/managehost/secrets.php to encrypt the archive with. Add one (mh backup key), or set sites.backup_on_delete to false to delete without an archive.');
+        }
+        $encryptor = new \ManageHost\Backup\Encryptor($key);
+        $this->system->ensureDir(Paths::backups(), 0700, 'root', 'root');
+        $final = Paths::backups() . "/{$name}.tar.gz.mhenc";
+        $partial = "{$final}.partial";
+        $old = umask(077);
+        try {
+            $this->system->runStream($command, static fn ($out) => $encryptor->encryptStream($out, $partial));
+            chmod($partial, 0600);
+            rename($partial, $final);
+        } catch (\Throwable $e) {
+            @unlink($partial);
+            throw $e;
+        } finally {
+            umask($old);
+        }
+        return $final;
+    }
+
+    /**
+     * Deleted-site archives on this server: encrypt any plain ones left by
+     * older versions, and remove them after sites.delete_archive_days (30;
+     * 0 keeps them). Returns what was done, for the worker's log.
+     * @return list<string>
+     */
+    public static function pruneArchives(?int $now = null): array
+    {
+        $now ??= time();
+        $dir = Paths::backups();
+        $days = (int) Config::get('sites.delete_archive_days', 30);
+        $key = (string) Config::get('backups.encryption_key', '');
+        $done = [];
+        foreach (glob("{$dir}/*.tar.gz") ?: [] as $plain) {
+            if ($key === '' || !is_file($plain) || is_link($plain)) {
+                continue;
+            }
+            $enc = "{$plain}.mhenc";
+            $old = umask(077);
+            try {
+                (new \ManageHost\Backup\Encryptor($key))->encryptFile($plain, "{$enc}.partial");
+                touch("{$enc}.partial", (int) filemtime($plain));
+                rename("{$enc}.partial", $enc);
+                self::shred($plain);
+                $done[] = 'encrypted ' . basename($plain);
+            } catch (\Throwable $e) {
+                @unlink("{$enc}.partial");
+                $done[] = 'could not encrypt ' . basename($plain) . ": {$e->getMessage()}";
+            } finally {
+                umask($old);
+            }
+        }
+        foreach (glob("{$dir}/*.mhenc.partial") ?: [] as $partial) {
+            if (filemtime($partial) < $now - 86400) {
+                @unlink($partial);
+            }
+        }
+        if ($days > 0) {
+            foreach (glob("{$dir}/*.tar.gz.mhenc") ?: [] as $archive) {
+                if (filemtime($archive) < $now - $days * 86400) {
+                    unlink($archive);
+                    $done[] = 'removed ' . basename($archive) . " (older than {$days} days)";
+                }
+            }
+        }
+        return $done;
+    }
+
+    /** Overwrite a plain file before removing it (best effort: SSDs and journals may keep copies). */
+    private static function shred(string $file): void
+    {
+        $size = (int) filesize($file);
+        $fh = fopen($file, 'r+b');
+        if ($fh) {
+            for ($done = 0; $done < $size; $done += 1048576) {
+                fwrite($fh, random_bytes(min(1048576, $size - $done)));
+            }
+            fflush($fh);
+            fclose($fh);
+        }
+        unlink($file);
     }
 
     /** The fixed numeric user and group ID of a site's Linux user. */

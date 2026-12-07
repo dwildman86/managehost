@@ -52,6 +52,33 @@ class System
         return [$code, $output];
     }
 
+    /**
+     * Run a command and hand its standard output, as a stream, to $consume
+     * (for output too large, or too sensitive, to hold or write in plain).
+     * Standard error is kept for the error message.
+     * @param list<string> $command
+     * @param \Closure(resource): void $consume
+     */
+    public function runStream(array $command, \Closure $consume): void
+    {
+        $this->log('$ ' . implode(' ', array_map(static fn ($a) => preg_match('/^[\w.\/:=@,+-]+$/', $a) ? $a : escapeshellarg($a), $command)) . ' | (stream)');
+        $err = tmpfile();
+        $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => $err], $pipes);
+        if (!is_resource($process)) {
+            throw new ProvisioningException('Could not start ' . $command[0]);
+        }
+        try {
+            $consume($pipes[1]);
+        } finally {
+            fclose($pipes[1]);
+            $code = proc_close($process);
+        }
+        if ($code !== 0) {
+            rewind($err);
+            throw new ProvisioningException(sprintf('%s exited with code %d: %s', $command[0], $code, mb_substr(trim((string) stream_get_contents($err)), 0, 2000)));
+        }
+    }
+
     public function userExists(string $user): bool
     {
         return function_exists('posix_getpwnam') ? posix_getpwnam($user) !== false : $this->run(['id', '-u', $user], false)[0] === 0;

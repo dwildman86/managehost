@@ -49,8 +49,9 @@ final class AccountController extends Controller
         }
         $this->db()->update('users', ['password_hash' => Auth::hash($new)], 'id = ?', [Auth::id()]);
         Session::regenerate();
+        Auth::endOtherSessions(Auth::id());
         Auth::audit('account.password');
-        return $this->redirect('/account', 'Password changed.');
+        return $this->redirect('/account', 'Password changed. Any other sessions on this account have been signed out.');
     }
 
     /** Administrators choose whether platform alerts are emailed to them. */
@@ -71,7 +72,8 @@ final class AccountController extends Controller
         if (!is_string($secret) || !Totp::verify($secret, $request->string('code'))) {
             throw new ValidationException(['code' => 'That code did not match. Make sure your device clock is correct.']);
         }
-        $this->db()->update('users', ['totp_secret' => $secret], 'id = ?', [Auth::id()]);
+        $this->db()->update('users', ['totp_secret' => $secret, 'totp_last_step' => null], 'id = ?', [Auth::id()]);
+        Auth::endOtherSessions(Auth::id());
         Session::forget('_totp_pending');
         Auth::forget();
         Auth::audit('account.2fa_enabled');
@@ -88,7 +90,8 @@ final class AccountController extends Controller
         if (Auth::requires2fa($user) && (int) $user['passkey_count'] === 0) {
             throw new ValidationException(['disable_password' => 'Two-factor authentication is required for your account. Add a passkey before removing the authenticator app.']);
         }
-        $this->db()->update('users', ['totp_secret' => null], 'id = ?', [Auth::id()]);
+        $this->db()->update('users', ['totp_secret' => null, 'totp_last_step' => null], 'id = ?', [Auth::id()]);
+        Auth::endOtherSessions(Auth::id());
         Auth::audit('account.2fa_disabled');
         return $this->redirect('/account', 'Two-factor authentication is off.', 'warning');
     }

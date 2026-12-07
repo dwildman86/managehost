@@ -83,6 +83,7 @@ final class PasskeyController extends Controller
             return $this->redirect('/account#security', 'This is your only second factor and two-factor authentication is required for your account. Add another passkey or an authenticator app first.', 'error');
         }
         $this->db()->query('DELETE FROM passkeys WHERE id = ?', [$passkey['id']]);
+        Auth::endOtherSessions((int) $user['id']);
         Auth::audit('account.passkey_removed', $passkey['name']);
         return $this->redirect('/account#security', "Passkey “{$passkey['name']}” removed.");
     }

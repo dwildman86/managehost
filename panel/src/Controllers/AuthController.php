@@ -8,7 +8,6 @@ use ManageHost\Core\HttpException;
 use ManageHost\Core\Request;
 use ManageHost\Core\Response;
 use ManageHost\Core\Session;
-use ManageHost\Core\Totp;
 use ManageHost\Core\ValidationException;
 use ManageHost\Core\View;
 
@@ -67,10 +66,10 @@ final class AuthController extends Controller
             throw new HttpException(429);
         }
         $secret = (string) $this->db()->scalar('SELECT totp_secret FROM users WHERE id = ?', [$userId]);
-        if ($secret === '' || !Totp::verify($secret, $request->string('code'))) {
+        if ($secret === '' || !Auth::useTotp($userId, $secret, $request->string('code'))) {
             $this->db()->insert('login_attempts', ['email' => '2fa:' . $userId, 'ip' => $request->ip(), 'attempted_at' => gmdate('Y-m-d H:i:s')]);
             Auth::logFailure($request->ip(), '2fa', 'user' . $userId);
-            throw new ValidationException(['code' => 'That code is not valid. Check your authenticator app and try again.']);
+            throw new ValidationException(['code' => 'That code is not valid, or was already used. Wait for the next code in your authenticator app and try again.']);
         }
         Auth::complete2fa();
         Auth::audit('auth.login', 'with 2FA', $request->ip());

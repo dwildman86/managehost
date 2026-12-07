@@ -35,27 +35,59 @@ final class Encryptor
     public function encryptFile(string $in, string $out): void
     {
         $src = fopen($in, 'rb');
+        if (!$src) {
+            throw new \RuntimeException('Cannot open files for encryption');
+        }
+        try {
+            $this->encryptStream($src, $out);
+        } finally {
+            fclose($src);
+        }
+    }
+
+    /**
+     * Encrypt everything read from $src (a file or a pipe) into $out, so
+     * plain data never has to be written to disk. Reads one chunk ahead to
+     * know which chunk is the last.
+     * @param resource $src
+     */
+    public function encryptStream($src, string $out): void
+    {
         $dst = fopen($out, 'wb');
-        if (!$src || !$dst) {
+        if (!$dst) {
             throw new \RuntimeException('Cannot open files for encryption');
         }
         try {
             [$state, $header] = sodium_crypto_secretstream_xchacha20poly1305_init_push($this->key);
             fwrite($dst, self::MAGIC . $header);
-            $size = filesize($in);
-            $done = 0;
+            $chunk = self::read($src);
             do {
-                $chunk = (string) fread($src, self::CHUNK);
-                $done += strlen($chunk);
-                $final = $done >= $size;
+                $next = $chunk === '' ? '' : self::read($src);
+                $final = $next === '';
                 $tag = $final ? SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL : SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE;
                 $cipher = sodium_crypto_secretstream_xchacha20poly1305_push($state, $chunk, '', $tag);
-                fwrite($dst, pack('N', strlen($cipher)) . $cipher);
+                if (fwrite($dst, pack('N', strlen($cipher)) . $cipher) === false) {
+                    throw new \RuntimeException('Could not write the encrypted file');
+                }
+                $chunk = $next;
             } while (!$final);
         } finally {
-            fclose($src);
             fclose($dst);
         }
+    }
+
+    /** Up to one chunk; pipes return short reads, so keep reading until full or the end. */
+    private static function read($src): string
+    {
+        $buf = '';
+        while (strlen($buf) < self::CHUNK && !feof($src)) {
+            $part = fread($src, self::CHUNK - strlen($buf));
+            if ($part === false || ($part === '' && feof($src))) {
+                break;
+            }
+            $buf .= $part;
+        }
+        return $buf;
     }
 
     public function decryptFile(string $in, string $out): void

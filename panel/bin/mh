@@ -783,7 +783,8 @@ try {
             $email = Validator::email((string) ($args[0] ?? '')) ?? fail('usage: mh reset-2fa <email>');
             $target = $db->first('SELECT id, role FROM users WHERE email = ?', [$email]) ?? fail("no account with email {$email}");
             $removed = $db->query('DELETE FROM passkeys WHERE user_id = ?', [$target['id']])->rowCount();
-            $db->update('users', ['totp_secret' => null], 'id = ?', [$target['id']]);
+            $db->update('users', ['totp_secret' => null, 'totp_last_step' => null], 'id = ?', [$target['id']]);
+            $db->query('UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ?', [$target['id']]); // sign them out everywhere
             $db->insert('audit_log', ['user_id' => null, 'action' => 'account.2fa_reset', 'details' => "{$email} via CLI ({$removed} passkey(s))", 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
             out("two-factor authentication reset for {$email}: authenticator app removed, {$removed} passkey(s) removed");
             if ($target['role'] === 'admin') {

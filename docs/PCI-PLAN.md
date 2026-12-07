@@ -6,25 +6,40 @@ the requirement numbers with a QSA before relying on them.
 
 ## 1. What we'd offer
 
-**Card data only ever touches Stripe, PayPal or another PCI-certified processor.** We host
-the site that sends customers to them. We don't host applications that store, process or
-transmit card numbers (the merchant's SAQ D), because then every server, database and
-backup would hold card data.
+**Decided: we only host merchants whose card details are taken entirely by the processor**:
+a hosted payment page or the processor's iframe (Stripe Checkout, Stripe Payment Links,
+Stripe Elements, PayPal's hosted buttons). Card numbers never reach a server we run. That
+keeps the merchant on **SAQ A**, the shortest self-assessment, and keeps card data, and the
+liability for it, with the processor.
 
-| Merchant's payment setup | Their SAQ | What it means for us |
+| Merchant's payment setup | Their SAQ | Do we host it? |
 |---|---|---|
-| Hosted payment page or iframe (Stripe Checkout, Stripe Elements, PayPal buttons) | SAQ A | Their site isn't in scope as such, but they must confirm it can't be used to tamper with the payment page. The things that stop that are a hardened dedicated server, a firewall in blocking mode, and checks for changed files and scripts. |
-| The page loads the processor's JavaScript, or posts card data straight to the processor | SAQ A-EP | The web server is in scope. Nearly all of section 3 applies to us. |
-| Card numbers pass through or are stored by their app | SAQ D | **Not offered.** |
+| Hosted payment page or iframe | SAQ A | **Yes** |
+| A page that posts card data or serves its own payment form script (direct post) | SAQ A-EP | No: move them to a hosted page or iframe first |
+| Card numbers pass through or are stored by their app | SAQ D | No |
 
-In both cases we are their **third-party service provider** (requirements 12.8 and 12.9). They
+**What SAQ A still asks of the site.** Since January 2025 a merchant on SAQ A has to
+confirm their site isn't open to script attacks that could affect the payment page. The
+link or iframe to the payment page has to be the one the merchant meant, not one an
+attacker swapped in. That's where we come in. We provide:
+
+- a dedicated server;
+- the firewall in blocking mode;
+- PHP that only runs the files that were deployed;
+- file checksums;
+- monitoring of the checkout page (section 3).
+
+**Our role.** We're their **third-party service provider** (requirements 12.8 and 12.9). They
 will ask for:
 
 - **Our Attestation of Compliance (AOC).** We'd fill in SAQ D for Service Providers each year.
-  A QSA is recommended for the first year, and needed if large merchants ask for a Report on
-  Compliance.
+  A QSA is recommended for the first year.
 - **A responsibility matrix (12.9.2).** For each requirement it says who does it: us, the
   merchant, or both.
+
+**Onboarding check.** We record the merchant's processor and payment-page URLs. We check that
+the checkout redirects to the processor, or loads its iframe. If it doesn't, we turn them
+away or help them move to a hosted checkout before going live.
 
 ## 2. The decision: a node of their own isn't enough on its own
 
@@ -73,7 +88,7 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 |---|---|
 | Nodes connect to the control database with `ssl_verify => false` | Verify the certificate against the platform CA. Consider X.509 client certificates (`REQUIRE X509`) instead of passwords. |
 | One global backup key and one set of S3 credentials, copied to every node | A key and bucket prefix (or bucket) for each customer, sealed to that customer's nodes only. The S3 credentials can only write under that prefix. |
-| Deleting a site leaves an unencrypted tar in `/var/backups/managehost` | Encrypt it, or delete it once it has been uploaded. |
+| ~~Deleting a site leaves an unencrypted tar in `/var/backups/managehost`~~ | **Done:** encrypted as it's written, and expires after 30 days (docs/OPERATIONS.md). |
 | The `egress_peers` view shows every node every server's IP | Limit it to the node's own customer and the control server. |
 | Katapult nodes approve themselves with a single-use token | In PCI mode, an admin approves every node. |
 
@@ -99,7 +114,7 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 |---|---|---|
 | 5.2 / 5.3: anti-malware | None | ClamAV scanning site homes and uploads on a schedule, with alerts, or an EDR agent |
 | 6.4.1 / 6.4.2: protect public web apps | ModSecurity, defaulting to detect | Blocking mode, always, in PCI mode |
-| 6.4.3 and 11.6.1: control and watch payment-page scripts | Nothing | **New feature:** for each site, list its payment-page URLs. A check fetches each page weekly or more often, records every script, its hash and the security headers, and alerts on any change. It also sends a Content-Security-Policy with a report endpoint. This is the part merchants struggle with most, and it's worth selling. |
+| SAQ A eligibility: the site can't be used to attack the payment page (6.4.3 and 11.6.1 are the model for this) | Nothing | **New feature: checkout monitoring.** For each site, list the pages that link to or frame the payment page. A check fetches them at least weekly, records every script, its hash, the security headers and where the payment link or iframe points, and alerts if any of these change or the payment target isn't the processor. It also sends a Content-Security-Policy with a report endpoint. This is the evidence an SAQ A merchant needs, and it's worth selling. |
 | 11.5.2: detect changes to critical files | PhpLock and WordPress checksums, both optional | Both always on in PCI mode, plus AIDE for system files |
 | 1.2 / 1.4: firewall and network | ufw default deny; outbound allowlist optional and doesn't cover DNS | Outbound allowlist always on; DNS restricted to the platform resolver; network and data-flow diagrams written up (1.2.3, 1.2.4) |
 | 2.2: hardening standards | The installer does it, but it isn't written down | A written hardening standard, checked against CIS Ubuntu Level 1 |
@@ -135,7 +150,7 @@ choices:
 - MFA for everyone;
 - no SSH passwords;
 - per-customer backup keys;
-- payment-page monitoring available;
+- checkout monitoring available;
 - a **Compliance** page that shows each control's state and exports evidence: settings,
   scan results, patch history, audit log extracts.
 
@@ -144,7 +159,7 @@ choices:
 1. **Check the blockers (a week):**
    - Does the server provider have an AOC?
    - Choose a QSA, or decide to self-assess.
-   - Confirm that only SAQ A and A-EP merchants are offered.
+   - ~~Confirm the merchants offered~~ **decided: SAQ A only (hosted or iframe checkouts)**.
    - Agree option B.
 2. **Platform code (about 3–4 weeks):**
    - PCI mode and the placement rules;
@@ -157,7 +172,7 @@ choices:
    - chrony, auditd, AIDE and ClamAV in the installer;
    - log shipping to write-once storage and the SIEM;
    - internal scanning.
-4. **Payment-page monitoring (about 2 weeks):** the script and header watcher, and CSP
+4. **Checkout monitoring (about 2 weeks):** the script, header and payment-target watcher, and CSP
    reporting.
 5. **Paperwork (alongside the above):**
    - policies;
@@ -171,4 +186,4 @@ choices:
    - assessment, then our AOC.
 7. **Launch:**
    - the PCI plan on the website;
-   - onboarding includes the merchant's SAQ type and payment-page URLs.
+   - onboarding records the merchant's processor and checkout pages, and checks the checkout is hosted or an iframe.

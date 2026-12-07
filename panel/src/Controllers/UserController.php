@@ -94,9 +94,13 @@ final class UserController extends Controller
         }
         if ($request->bool('reset_2fa')) {
             $data['totp_secret'] = null;
+            $data['totp_last_step'] = null;
             $this->db()->query('DELETE FROM passkeys WHERE user_id = ?', [$id]);
         }
         $this->db()->update('users', $data, 'id = ?', [$id]);
+        if (isset($data['password_hash']) || array_key_exists('totp_secret', $data)) {
+            Auth::endOtherSessions($id); // a reset password or second factor signs them out everywhere
+        }
         Auth::audit('user.update', "#{$id}");
         return $data['role'] === 'admin' ? $this->redirect('/users', 'Account updated.') : $this->redirect("/customers/{$id}", 'Customer updated.');
     }
