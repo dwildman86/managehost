@@ -24,7 +24,7 @@ final class SiteController extends Controller
         $sites = $this->db()->all(
             "SELECT s.*, u.email AS owner_email, u.role AS owner_role, COALESCE(u.company, u.name) AS owner_name, z.status AS zone_status
                FROM sites s JOIN users u ON u.id = s.user_id LEFT JOIN zones z ON z.id = s.zone_id
-              WHERE {$scope} ORDER BY s.domain",
+              WHERE {$scope} AND s.environment <> 'restore_test' ORDER BY s.domain",
             $p,
         );
         return $this->view('sites/index', ['title' => 'Sites', 'sites' => $sites]);
@@ -91,6 +91,7 @@ final class SiteController extends Controller
             'backups' => $this->db()->all("SELECT * FROM backups WHERE site_id = ? ORDER BY id DESC LIMIT 10", [$site['id']]),
             'downloads' => $this->db()->all("SELECT d.*, u.name AS requested_name FROM backup_downloads d LEFT JOIN users u ON u.id = d.requested_by WHERE d.site_id = ? AND (d.status IN ('preparing','ready') OR d.created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) ORDER BY d.id DESC LIMIT 10", [$site['id']]),
             'backupsEnabled' => (bool) config('backups.enabled', false),
+            'restoreTests' => $this->db()->all('SELECT t.*, u.name AS verdict_name FROM restore_tests t LEFT JOIN users u ON u.id = t.verdict_by WHERE t.site_id = ? ORDER BY t.id DESC LIMIT 6', [$site['id']]),
             'title' => $site['domain'],
             'site' => $site,
             'zone' => $zone,

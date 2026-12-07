@@ -94,7 +94,7 @@ final class Checkup
         $checks = [self::check('backups_enabled', 'ok', 'Off-site backups are on', 'Encrypted backups go to S3-compatible storage.', [], '/backups')];
 
         $missing = array_column($this->db->all(
-            "SELECT s.domain FROM sites s WHERE s.status = 'active'
+            "SELECT s.domain FROM sites s WHERE s.status = 'active' AND s.environment <> 'restore_test'
                 AND NOT EXISTS (SELECT 1 FROM backups b WHERE b.site_id = s.id AND b.status = 'done' AND b.finished_at > UTC_TIMESTAMP() - INTERVAL 26 HOUR)
               ORDER BY s.domain",
         ), 'domain');
@@ -111,6 +111,16 @@ final class Checkup
         $checks[] = $plain
             ? self::check('backups_encrypted', 'fail', 'Unencrypted backups', 'These were uploaded without encryption, so the storage provider can read them. Set backups.encryption_key in /etc/managehost/secrets.php on every server (mh backup key).', $plain, '/backups')
             : self::check('backups_encrypted', 'ok', 'Backups are encrypted before upload', 'The storage provider only ever sees ciphertext.');
+
+        // A backup is only as good as a restore: has each live site been test-restored lately?
+        $untested = array_column($this->db->all(
+            "SELECT s.domain FROM sites s WHERE s.status = 'active' AND s.environment = 'production'
+                AND NOT EXISTS (SELECT 1 FROM restore_tests t WHERE t.site_id = s.id AND t.verdict = 'works' AND t.verdict_at > UTC_TIMESTAMP() - INTERVAL 90 DAY)
+              ORDER BY s.domain",
+        ), 'domain');
+        $checks[] = $untested
+            ? self::check('restore_tested', 'warn', 'Sites without a working restore test in 90 days', 'Choose Test restore next to a backup on the site\'s page: it builds a private copy from the backup and leaves the live site alone.', $untested)
+            : self::check('restore_tested', 'ok', 'Every site has passed a restore test in the last 90 days', '');
         return $checks;
     }
 

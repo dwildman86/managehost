@@ -69,7 +69,7 @@ Options: `--port`, `--key FILE` (your own SSH key), `--new-ipv4` / `--new-ipv6` 
 | Generated service files | PHP-FPM pools, Supervisor programs, cron entries, Redis configs, SSH keys, WAF rules, htpasswd files |
 | State | panel sessions and imports, agent state (git mirrors), local backup archives |
 | Rebuilt on the new server | nginx config (vhosts re-rendered), fail2ban, sshd, systemd units, firewall, TLS groups |
-| Not copied | prepared backup downloads (decrypted copies that expire within a day): ask again on the new server. Team members of customers, backup history and download records are in the panel database, so they move with it |
+| Not copied | prepared backup downloads (decrypted copies that expire within a day): ask again on the new server. Team members of customers, backup history, download records and restore test results are in the panel database, so they move with it. Remove any open restore test copy before migrating, or it moves like any other site |
 
 The new server's address replaces the old one in `server.ipv4`/`ipv6` (and `ssh_host` when it was the IP address) and on the control server's row. PHP 8.6 is added to `php.versions`; the first entry, the default for new sites, stays as it was.
 

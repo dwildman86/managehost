@@ -784,6 +784,98 @@ test('integration: encrypted S3 backup and restore of site files and databases',
     Itest::$db->update('sites', ['backup_frequency' => 'daily'], 'id = ?', [$site['id']]);
 });
 
+test('integration: a restore test builds a private copy from a backup, checks it, and never touches the live site', function () {
+    if (!getenv('MH_TEST_S3')) {
+        echo "    (skipped: set MH_TEST_S3 to an S3 endpoint, e.g. moto_server)\n";
+        return;
+    }
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $home = "/srv/mh-test/sites/{$site['system_user']}";
+    $live = (string) $db->scalar("SELECT name FROM `databases` WHERE site_id = ? AND status = 'active' ORDER BY id LIMIT 1", [$site['id']]);
+    assert_true($live !== '', 'the shop has a database from the backup test');
+    $pdo = new PDO('mysql:unix_socket=/var/run/mysqld/mysqld.sock', 'root', '');
+    $env = new \ManageHost\Services\EnvironmentService($db, Itest::$queue);
+    $env->set($site, 'DB_DATABASE', $live, false, 2, false);
+    $env->set($site, 'DB_PASSWORD', 'the-live-password', true, 2, false);
+    file_put_contents("{$home}/public/page.html", 'original');
+    file_put_contents("{$home}/public/config.php", "<?php return ['database' => '{$live}', 'other' => '{$live}2'];");
+    file_put_contents("{$home}/public/index.php", '<?php echo "shop ok";');
+    $backupId = \ManageHost\Backup\BackupManager::fromConfig($db, new TestSystem())->backupSite((int) $site['id']);
+    $backup = $db->first('SELECT * FROM backups WHERE id = ?', [$backupId]);
+
+    // The live site moves on after the backup.
+    file_put_contents("{$home}/public/page.html", 'changed live');
+    $pdo->exec("INSERT INTO `{$live}`.orders VALUES (3, 1.00)");
+
+    $tests = new \ManageHost\Backup\RestoreTests($db, Itest::$queue);
+    $test = $tests->start($site, $backup, (int) Itest::$alice['id']);
+    assert_same(['preparing', 'restore-test.alice-shop.test'], [$test['status'], $test['domain']]);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $tests->start($site, $backup, (int) Itest::$alice['id']));
+    $copy = (string) (json_decode((string) $test['copies'], true)[$live] ?? '');
+    assert_true($copy !== '' && $copy !== $live, 'a database copy is planned');
+    Itest::work();
+
+    $test = $db->first('SELECT * FROM restore_tests WHERE id = ?', [$test['id']]);
+    assert_same('ready', $test['status'], (string) $test['error'] . ' ' . (string) $db->scalar("SELECT log FROM jobs WHERE type = 'backup.restore_test' ORDER BY id DESC LIMIT 1"));
+    $checks = \ManageHost\Backup\RestoreTests::checks($test);
+    $byCheck = [];
+    foreach ($checks as $c) {
+        $byCheck[$c['check']][] = $c;
+    }
+    assert_true($byCheck['backup'][0]['ok'] && $byCheck['files'][0]['ok'], json_encode($checks));
+    assert_true($byCheck['database'][0]['ok'] && str_contains($byCheck['database'][0]['detail'], '1 tables'), json_encode($checks));
+    assert_true(str_contains($byCheck['config'][0]['detail'], '1 file(s)'), json_encode($checks));
+    assert_true(isset($byCheck['home']), 'the home page was asked for');
+
+    // The copy has the backup's files and data; the live site keeps its own.
+    $testSite = $db->first('SELECT * FROM sites WHERE id = ?', [$test['test_site_id']]);
+    assert_same(['restore_test', (int) $site['id'], 1], [$testSite['environment'], (int) $testSite['parent_site_id'], (int) ($testSite['basic_auth_hash'] !== null)]);
+    $copyHome = "/srv/mh-test/sites/{$testSite['system_user']}";
+    assert_same('original', file_get_contents("{$copyHome}/public/page.html"));
+    assert_same('changed live', file_get_contents("{$home}/public/page.html"), 'live files untouched');
+    assert_same("<?php return ['database' => '{$copy}', 'other' => '{$live}2'];", file_get_contents("{$copyHome}/public/config.php"), 'the copy names its own database');
+    assert_true(str_contains((string) file_get_contents("{$home}/public/config.php"), "'{$live}'"), 'live config untouched');
+    assert_same($testSite['system_user'], posix_getpwuid(fileowner("{$copyHome}/public/config.php"))['name']);
+    assert_same('2', (string) $pdo->query("SELECT COUNT(*) FROM `{$copy}`.orders")->fetchColumn(), 'the copy has the backup\'s data');
+    assert_same('3', (string) $pdo->query("SELECT COUNT(*) FROM `{$live}`.orders")->fetchColumn(), 'live data untouched');
+    assert_same($copy, $db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'DB_DATABASE'", [$testSite['id']]));
+    $sealed = [$db->scalar("SELECT sealed FROM site_env WHERE site_id = ? AND name = 'DB_PASSWORD'", [$site['id']]), $db->scalar("SELECT sealed FROM site_env WHERE site_id = ? AND name = 'DB_PASSWORD'", [$testSite['id']])];
+    assert_true($sealed[1] !== null && $sealed[0] !== $sealed[1], 'the copy has its own database password');
+    assert_true(!in_array($testSite['domain'], array_column((new \ManageHost\Billing\Billing($db))->sites((int) Itest::$alice['id']), 'domain'), true), 'not billed');
+
+    // It works: recorded, and the copy and its database go.
+    $tests->verdict($test, true, '', (int) Itest::$alice['id']);
+    $tests->remove($test, (int) Itest::$alice['id']);
+    Itest::work();
+    $test = $db->first('SELECT * FROM restore_tests WHERE id = ?', [$test['id']]);
+    assert_same(['removed', 'works', null], [$test['status'], $test['verdict'], $test['auth_password']]);
+    assert_same(null, $db->first('SELECT id FROM sites WHERE id = ?', [$test['test_site_id'] ?? $testSite['id']]), 'copy removed');
+    assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM `databases` WHERE name = ?', [$copy]), 'database copy removed');
+    assert_same(0, (int) $pdo->query("SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '{$copy}'")->fetchColumn());
+    clearstatcache(true);
+    assert_true(!is_dir($copyHome), 'copy files removed');
+    assert_same([], glob('/srv/mh-test/backups/restore-test.alice-shop.test-*') ?: [], 'a removed copy is not archived');
+
+    // A problem is reported to admins; an expired copy is removed on its own.
+    $test2 = $tests->start($site, $backup, (int) Itest::$alice['id']);
+    Itest::work();
+    $test2 = $db->first('SELECT * FROM restore_tests WHERE id = ?', [$test2['id']]);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $tests->verdict($test2, false, '  ', (int) Itest::$alice['id']));
+    $tests->verdict($test2, false, 'Images from last week are missing', (int) Itest::$alice['id']);
+    $alerts = (new \ManageHost\Alerts\Alerts($db))->events(time());
+    assert_true(in_array("restore_test.problem:{$test2['id']}", array_column($alerts, 'key'), true), 'admins alerted');
+    $db->update('restore_tests', ['expires_at' => '2020-01-01 00:00:00'], 'id = ?', [$test2['id']]);
+    assert_same(1, $tests->expire());
+    Itest::work();
+    assert_same('removed', $db->scalar('SELECT status FROM restore_tests WHERE id = ?', [$test2['id']]));
+    assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM sites WHERE environment = 'restore_test'"));
+    $env->delete($site, (int) $db->scalar("SELECT id FROM site_env WHERE site_id = ? AND name = 'DB_DATABASE'", [$site['id']]), 2);
+    $env->delete($site, (int) $db->scalar("SELECT id FROM site_env WHERE site_id = ? AND name = 'DB_PASSWORD'", [$site['id']]), 2);
+    @unlink("{$home}/public/config.php");
+    $pdo->exec("DELETE FROM `{$live}`.orders WHERE id = 3");
+});
+
 test('integration: site.delete removes everything and archives files', function () {
     $site = Itest::$db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
     $zone = Itest::$db->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]);

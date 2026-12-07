@@ -219,6 +219,13 @@ final class Alerts
             $what = ['failover' => 'failed over', 'fenced' => 'fenced a primary', 'degraded' => 'is degraded', 'error' => 'reported an error'][$e['kind']];
             $add("db.event:{$e['id']}", 'database', $e['kind'] === 'fenced' ? 'warning' : 'critical', "Database cluster {$e['name']} {$what}", (string) $e['message'], "/db-clusters/{$e['cluster_id']}");
         }
+        foreach ($this->db->all(
+            "SELECT t.id, t.site_id, t.verdict_note, s.domain FROM restore_tests t JOIN sites s ON s.id = t.site_id
+              WHERE t.verdict = 'problem' AND t.verdict_at >= ? ORDER BY t.id",
+            [$since],
+        ) as $t) {
+            $add("restore_test.problem:{$t['id']}", 'backup', 'critical', "A restore test of {$t['domain']} doesn't work", (string) $t['verdict_note'], "/sites/{$t['site_id']}#restore-test");
+        }
         foreach ($this->db->all("SELECT id, domain, redis_failover_at FROM sites WHERE redis_failover_at >= ?", [$since]) as $r) {
             $add("redis.failover:{$r['id']}:" . strtotime((string) $r['redis_failover_at'] . ' UTC'), 'redis', 'warning', "Redis for {$r['domain']} failed over", "A replica was promoted at {$r['redis_failover_at']} UTC.", "/sites/{$r['id']}/app");
         }

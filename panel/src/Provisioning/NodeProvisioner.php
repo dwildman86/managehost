@@ -84,7 +84,8 @@ final class NodeProvisioner
             $this->system->run(['pkill', '-KILL', '-u', $user], false); // end SFTP/SSH sessions
             (new NetworkBind($this->system))->release($user); // never archive or delete through the storage mount
             $home = Paths::siteHome($user);
-            if ($archive && is_dir($home) && Config::get('sites.backup_on_delete', true)) {
+            // A restore test's copy came from a backup that still exists: nothing to keep.
+            if ($archive && is_dir($home) && Config::get('sites.backup_on_delete', true) && ($site['environment'] ?? '') !== 'restore_test') {
                 $archive = $this->archiveEncrypted(['tar', '--one-file-system', '-czf', '-', '-C', Paths::sitesRoot(), $user], "{$domain}-" . gmdate('Ymd-His'));
                 $this->system->log("archived site files, encrypted, to {$archive}");
             }
@@ -708,7 +709,7 @@ final class NodeProvisioner
             'http2Directive' => $this->system->nginxHasHttp2Directive(),
             'ipv6' => $this->system->ipv6Available(),
             'basicAuthFile' => $site['basic_auth_user'] && is_file($htpasswd) ? $htpasswd : '',
-            'noindex' => ($site['environment'] ?? 'production') === 'staging',
+            'noindex' => ($site['environment'] ?? 'production') !== 'production',
             'wafRules' => $wafFile,
             'probeLog' => $probeLog,
             'preset' => AppPresets::nginx($site),

@@ -115,6 +115,8 @@ return [
         'schedule' => '*-*-* 03:30:00',
         'retention_days' => 14,
         'prefix' => 'managehost',
+        'download_hours' => 24,       // prepared downloads are deleted after this
+        'restore_test_hours' => 48,   // restore test copies are removed after this
     ],
     // Customer billing through Stripe (docs/BILLING.md). The restricted key and
     // webhook signing secret go in config.php under billing.stripe.

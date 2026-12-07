@@ -205,7 +205,7 @@ final class Billing
     /** @return list<array<string, mixed>> */
     public function sites(int $userId): array
     {
-        return $this->db->all('SELECT * FROM sites WHERE user_id = ? ORDER BY domain', [$userId]);
+        return $this->db->all("SELECT * FROM sites WHERE user_id = ? AND environment <> 'restore_test' ORDER BY domain", [$userId]);
     }
 
     /** @return array<string, int> */

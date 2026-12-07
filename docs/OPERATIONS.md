@@ -114,6 +114,30 @@ On a site's page, **Backups → Download** next to a finished backup prepares a 
 - **Audit log:** asking (`backup.download_request`) and each download (`backup.download`) are recorded.
 - **Moving the platform:** `installer/migrate.sh` doesn't copy prepared downloads, so ask again after a move. The backups themselves stay in storage and are listed as before.
 
+### Testing a restore
+
+A backup is only worth something if it restores. **Backups → Test restore** next to a full backup builds a private copy of the site from it and leaves the live site alone. Customers can do this themselves.
+
+1. **The copy.** It's a temporary site at `restore-test.<domain>` on the same server. It's password-protected (the username and password are shown on the site page) and not indexed. It gets its own empty copy of each of the site's databases, and the site's settings with the database names and passwords pointing at those copies. A site deployed from git also gets the live site's release, deployed from the same commit. Scheduled tasks and queue workers don't run on the copy.
+2. **The restore.** The server fetches and decrypts the backup, restores its files into the copy, and imports each database dump into its copy. Restored config files (`.php`, `.env`, `.ini`, `.json`, `.yml` and similar) that name a live database are rewritten to name the copy. A site that keeps its database password in its own files therefore can't connect on the copy, rather than reaching live data. The check list says when this happened.
+3. **Automatic checks.** These appear on the site page:
+   - the backup downloaded and decrypted;
+   - how many files were restored;
+   - each database's tables and approximate rows;
+   - databases missing from the backup;
+   - the copy's home page answer, asked straight from PHP-FPM.
+4. **The customer checks it.** They open the link, look at pages they know, find something recent from before the backup and sign in if the site has a login. Then they choose one of:
+   - **It works – remove the copy**: recorded, and the copy and its databases are removed.
+   - **Something's wrong**: they say what. Admins get a critical alert and the copy stays up until it expires, so you can see what they saw.
+
+Details:
+
+- **Who can:** admins, the customer, and their people who aren't view-only. There's one open test per site at a time.
+- **Limits and billing:** the copy doesn't count towards the account's site or database limits, isn't billed, isn't backed up, and isn't archived when it's removed.
+- **Expiry:** `backups.restore_test_hours`, 48 hours by default after the copy is ready. The control worker then removes it.
+- **History:** the site page lists earlier tests and their results. The Security checkup warns about sites without a working restore test in the last 90 days.
+- **Audit log:** `backup.restore_test`, `backup.restore_test_verdict`, `backup.restore_test_remove`.
+
 ### Restoring by hand (for example, onto a new server)
 
 ```bash

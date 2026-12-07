@@ -39,8 +39,9 @@ final class SiteService
         if (Validator::phpVersion($phpVersion) === null) {
             $errors['php_version'] = 'Choose one of the installed PHP versions.';
         }
-        $count = (int) $this->db->scalar("SELECT COUNT(*) FROM sites WHERE user_id = ? AND status <> 'deleting'", [$owner['id']]);
-        if (!$this->actorIsAdmin($actorId) && $count >= (int) $owner['max_sites']) {
+        // Restore tests are temporary copies: they neither count nor need room under the limit.
+        $count = (int) $this->db->scalar("SELECT COUNT(*) FROM sites WHERE user_id = ? AND status <> 'deleting' AND environment <> 'restore_test'", [$owner['id']]);
+        if (!$this->actorIsAdmin($actorId) && ($extra['environment'] ?? '') !== 'restore_test' && $count >= (int) $owner['max_sites']) {
             $errors['domain'] = "This account has reached its limit of {$owner['max_sites']} sites.";
         }
         if ($errors) {

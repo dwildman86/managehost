@@ -160,7 +160,7 @@ final class BackupManager
         $local = \ManageHost\Services\Placements::localServerId();
         $placements = new \ManageHost\Services\Placements($this->db);
         $ok = $failed = $skipped = 0;
-        foreach ($this->db->all("SELECT * FROM sites WHERE status IN ('active','suspended') ORDER BY id") as $site) {
+        foreach ($this->db->all("SELECT * FROM sites WHERE status IN ('active','suspended') AND environment <> 'restore_test' ORDER BY id") as $site) {
             if ($placements->primaryServerId((int) $site['id']) !== $local) {
                 continue;
             }
@@ -325,28 +325,8 @@ final class BackupManager
             }
 
             // Files: extract beside the live docroot, then swap (a database-only backup has none).
-            $home = Paths::siteHome($site['system_user']);
             if (($manifest['scope'] ?? 'full') === 'full') {
-            $this->system->ensureDir("{$stage}/files", 0700, 'root', 'root');
-            $this->system->run(['tar', '-xzf', "{$stage}/bundle/files.tar.gz", '-C', "{$stage}/files", '--no-same-owner']);
-            if (!is_dir("{$stage}/files/public")) {
-                throw new ProvisioningException('Backup does not contain a public/ directory');
-            }
-            // On network storage the swap happens there, keeping the public -> network/public link.
-            $parent = self::publicParent($home);
-            $incoming = "{$parent}/.restore-incoming";
-            $previous = "{$parent}/.restore-previous";
-            $this->system->run(['rm', '-rf', '--one-file-system', $incoming, $previous]);
-            $this->system->run(['mv', "{$stage}/files/public", $incoming]);
-            $this->system->run(['chown', '-R', '-h', "{$site['system_user']}:www-data", $incoming]);
-            $this->system->run(['chmod', '2750', $incoming]);
-            $this->system->run(['mv', "{$parent}/public", $previous]);
-            $this->system->run(['mv', $incoming, "{$parent}/public"]);
-            $this->system->run(['rm', '-rf', '--one-file-system', $previous]);
-            $this->system->log('files restored to public/');
-            if (is_file("{$stage}/bundle/shared.tar.gz")) {
-                $this->restoreShared($site, "{$stage}/bundle/shared.tar.gz");
-            }
+                $this->restoreFiles($site, $stage);
             }
 
             // Databases: only ones that still exist and belong to the site's owner.
@@ -365,6 +345,231 @@ final class BackupManager
         } finally {
             $this->system->run(['rm', '-rf', '--one-file-system', $stage], false);
         }
+    }
+
+    /**
+     * Swap the backup's public/ in for the site's, then its shared files.
+     * @param array<string, mixed> $site
+     */
+    private function restoreFiles(array $site, string $stage): void
+    {
+        $home = Paths::siteHome($site['system_user']);
+        $this->system->ensureDir("{$stage}/files", 0700, 'root', 'root');
+        $this->system->run(['tar', '-xzf', "{$stage}/bundle/files.tar.gz", '-C', "{$stage}/files", '--no-same-owner']);
+        if (!is_dir("{$stage}/files/public")) {
+            throw new ProvisioningException('Backup does not contain a public/ directory');
+        }
+        // On network storage the swap happens there, keeping the public -> network/public link.
+        $parent = self::publicParent($home);
+        $incoming = "{$parent}/.restore-incoming";
+        $previous = "{$parent}/.restore-previous";
+        $this->system->run(['rm', '-rf', '--one-file-system', $incoming, $previous]);
+        $this->system->run(['mv', "{$stage}/files/public", $incoming]);
+        $this->system->run(['chown', '-R', '-h', "{$site['system_user']}:www-data", $incoming]);
+        $this->system->run(['chmod', '2750', $incoming]);
+        $this->system->run(['mv', "{$parent}/public", $previous]);
+        $this->system->run(['mv', $incoming, "{$parent}/public"]);
+        $this->system->run(['rm', '-rf', '--one-file-system', $previous]);
+        $this->system->log('files restored to public/');
+        if (is_file("{$stage}/bundle/shared.tar.gz")) {
+            $this->restoreShared($site, "{$stage}/bundle/shared.tar.gz");
+        }
+    }
+
+    /**
+     * Restore test (on the copy's server): the backup goes into the temporary
+     * copy of its site and that copy's own databases, never the live ones.
+     * Restored files that name a live database are rewritten to name the copy.
+     * Returns the checks people see.
+     * @param array<string, mixed> $payload storage_key, encrypted, domain (the live site's), copies (live name => copy name)
+     * @return list<array{check: string, ok: bool|null, detail: string}>
+     */
+    public function restoreTest(int $testSiteId, array $payload): array
+    {
+        $site = $this->db->first("SELECT * FROM sites WHERE id = ? AND environment = 'restore_test'", [$testSiteId])
+            ?? throw new ProvisioningException("Site {$testSiteId} is not a restore test");
+        if (!Validator::systemUser((string) $site['system_user'])) {
+            throw new ProvisioningException('Site has invalid stored values');
+        }
+        $copies = [];
+        foreach ((array) ($payload['copies'] ?? []) as $live => $copy) {
+            if (!Validator::dbIdentifier((string) $live) || !Validator::dbIdentifier((string) $copy) || $live === $copy) {
+                throw new ProvisioningException('Invalid database names for the restore test');
+            }
+            $copies[(string) $live] = (string) $copy;
+        }
+        // The copies must exist first (created on this server just before).
+        foreach ($copies as $copy) {
+            $status = $this->db->scalar('SELECT status FROM `databases` WHERE name = ? AND site_id = ?', [$copy, $testSiteId]);
+            if ($status !== 'active') {
+                throw new ProvisioningException("The database copy {$copy} is not ready yet ({$status})");
+            }
+        }
+
+        $checks = [];
+        $stage = $this->stage("restore-test-{$testSiteId}");
+        try {
+            $bundle = $this->fetch(['storage_key' => (string) $payload['storage_key'], 'encrypted' => (int) $payload['encrypted']], $stage);
+            $checks[] = ['check' => 'backup', 'ok' => true, 'detail' => 'The backup was downloaded and ' . ((int) $payload['encrypted'] ? 'decrypted' : 'opened') . ' (' . self::bytes((int) filesize($bundle)) . ').'];
+            $this->system->ensureDir("{$stage}/bundle", 0700, 'root', 'root');
+            $this->system->run(['tar', '-xf', $bundle, '-C', "{$stage}/bundle", '--no-same-owner']);
+            $manifest = json_decode((string) @file_get_contents("{$stage}/bundle/manifest.json"), true);
+            if (!is_array($manifest) || ($manifest['kind'] ?? '') !== 'site' || ($manifest['domain'] ?? '') !== (string) $payload['domain']) {
+                throw new ProvisioningException('Backup manifest does not match the site');
+            }
+            if (($manifest['scope'] ?? 'full') !== 'full') {
+                throw new ProvisioningException('This is a database-only backup: test a full one');
+            }
+
+            $this->restoreFiles($site, $stage);
+            $home = Paths::siteHome($site['system_user']);
+            $public = self::publicParent($home) . '/public';
+            [$files, $bytes] = self::tally($public);
+            $hasShared = is_file("{$stage}/bundle/shared.tar.gz");
+            if ($hasShared) {
+                [$sharedFiles, $sharedBytes] = self::tally("{$home}/shared");
+                $files += $sharedFiles;
+                $bytes += $sharedBytes;
+            }
+            $checks[] = ['check' => 'files', 'ok' => $files > 0 || !empty($site['deploy_repo']), 'detail' => number_format($files) . ' files restored (' . self::bytes($bytes) . ')' . ($hasShared ? ', including shared files such as uploads.' : '.')];
+
+            // Files that name a live database (config written into the code) now name the copy.
+            $rewritten = $copies ? $this->rewriteDatabaseNames([$public, "{$home}/shared"], $copies) : 0;
+            if ($rewritten > 0) {
+                $checks[] = ['check' => 'config', 'ok' => null, 'detail' => "{$rewritten} file(s) named a live database; on the copy they name its own copy instead. If the site keeps a database password in its files, it can't connect on the copy: move the settings into the panel's variables (Environment tab)."];
+            }
+
+            foreach ((array) ($manifest['databases'] ?? []) as $name) {
+                $name = (string) $name;
+                $dump = "{$stage}/bundle/db-{$name}.sql.gz";
+                if (!isset($copies[$name])) {
+                    $checks[] = ['check' => 'database', 'ok' => null, 'detail' => "Database {$name} is in the backup but no longer belongs to the site: not tested."];
+                    continue;
+                }
+                if (!is_file($dump)) {
+                    $checks[] = ['check' => 'database', 'ok' => false, 'detail' => "Database {$name} is missing from the backup."];
+                    continue;
+                }
+                $this->system->run(['gzip', '-d', $dump]);
+                $this->system->run(['mysql', ...$this->mysqlArgs(), $copies[$name]], true, substr($dump, 0, -3));
+                [, $out] = $this->system->run(['mysql', ...$this->mysqlArgs(), '-N', '-B', '-e',
+                    "SELECT COUNT(*), COALESCE(SUM(table_rows), 0) FROM information_schema.tables WHERE table_schema = '{$copies[$name]}' AND table_type = 'BASE TABLE'"]);
+                [$tables, $rows] = array_map('intval', preg_split('/\s+/', trim($out)) ?: [0, 0]) + [0, 0];
+                $checks[] = ['check' => 'database', 'ok' => $tables > 0, 'detail' => "Database {$name}: {$tables} tables, about " . number_format($rows) . " rows, restored into its copy {$copies[$name]}."];
+                $this->system->log("database {$name} restored into {$copies[$name]}");
+            }
+            foreach (array_diff(array_keys($copies), (array) ($manifest['databases'] ?? [])) as $missing) {
+                $checks[] = ['check' => 'database', 'ok' => false, 'detail' => "Database {$missing} belongs to the site but isn't in this backup."];
+            }
+
+            if (empty($site['deploy_repo'])) {
+                $checks[] = $this->homePage($site);
+            }
+        } finally {
+            $this->system->run(['rm', '-rf', '--one-file-system', $stage], false);
+        }
+        return $checks;
+    }
+
+    /**
+     * Ask the copy for its home page straight from PHP-FPM, as nginx would
+     * (the copy is password-protected at nginx).
+     * @param array<string, mixed> $site
+     * @return array{check: string, ok: bool|null, detail: string}
+     */
+    private function homePage(array $site): array
+    {
+        $root = \ManageHost\Provisioning\NodeProvisioner::documentRoot($site);
+        $real = realpath($root) ?: $root;
+        if (!is_file("{$real}/index.php")) {
+            return is_file("{$real}/index.html")
+                ? ['check' => 'home', 'ok' => true, 'detail' => 'The home page is a static index.html.']
+                : ['check' => 'home', 'ok' => false, 'detail' => 'There is no index.php or index.html in the restored files.'];
+        }
+        try {
+            $out = \ManageHost\Provisioning\Migration::fastcgi(Paths::fpmSocket((string) $site['system_user']), [
+                'GATEWAY_INTERFACE' => 'CGI/1.1', 'SERVER_SOFTWARE' => 'nginx', 'REQUEST_METHOD' => 'GET',
+                'REQUEST_URI' => '/', 'QUERY_STRING' => '', 'DOCUMENT_URI' => '/index.php', 'SCRIPT_NAME' => '/index.php',
+                'SCRIPT_FILENAME' => "{$real}/index.php", 'DOCUMENT_ROOT' => $real, 'SERVER_PROTOCOL' => 'HTTP/1.1',
+                'SERVER_NAME' => (string) $site['domain'], 'SERVER_PORT' => '443', 'SERVER_ADDR' => '127.0.0.1',
+                'REMOTE_ADDR' => '127.0.0.1', 'REMOTE_PORT' => '40000', 'HTTPS' => 'on', 'HTTP_HOST' => (string) $site['domain'],
+                'HTTP_USER_AGENT' => 'ManageHost-restore-test', 'HTTP_ACCEPT' => 'text/html',
+            ], 30.0);
+        } catch (\Throwable $e) {
+            return ['check' => 'home', 'ok' => false, 'detail' => 'The home page did not answer: ' . $e->getMessage()];
+        }
+        [$head, $body] = array_pad(preg_split("/\r?\n\r?\n/", $out, 2) ?: [], 2, '');
+        $status = preg_match('/^Status:\s*(\d{3})/mi', $head, $m) ? (int) $m[1] : 200;
+        $size = self::bytes(strlen($body));
+        return match (true) {
+            $status < 300 => ['check' => 'home', 'ok' => true, 'detail' => "The home page answered {$status} ({$size})."],
+            $status < 400 => ['check' => 'home', 'ok' => true, 'detail' => "The home page answered {$status}, a redirect" . (preg_match('/^Location:\s*(\S+)/mi', $head, $l) ? " to {$l[1]}" : '') . '.'],
+            $status < 500 => ['check' => 'home', 'ok' => null, 'detail' => "The home page answered {$status}. Open the copy to see whether that's expected."],
+            default => ['check' => 'home', 'ok' => false, 'detail' => "The home page answered {$status}: the site errors on the copy."],
+        };
+    }
+
+    /**
+     * Rewrite live database names to their copies in the copy's text files
+     * (config, .env…). Returns how many files changed.
+     * @param list<string> $roots
+     * @param array<string, string> $copies
+     */
+    private function rewriteDatabaseNames(array $roots, array $copies): int
+    {
+        $pattern = '/\b(' . implode('|', array_map(static fn ($n) => preg_quote($n, '/'), array_keys($copies))) . ')\b/';
+        $changed = 0;
+        foreach ($roots as $root) {
+            if (!is_dir($root)) {
+                continue;
+            }
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+            foreach ($it as $file) {
+                /** @var \SplFileInfo $file */
+                if ($file->isLink() || !$file->isFile() || $file->getSize() > 2_000_000
+                    || !preg_match('/(\.(php|inc|env|ini|json|ya?ml|xml|conf|cnf|neon|config)|^\.env.*)$/i', $file->getFilename())) {
+                    continue;
+                }
+                $text = (string) file_get_contents($file->getPathname());
+                $new = preg_replace_callback($pattern, static fn ($m) => $copies[$m[1]], $text);
+                if ($new !== null && $new !== $text) {
+                    file_put_contents($file->getPathname(), $new); // in place: owner and mode stay
+                    $changed++;
+                }
+            }
+        }
+        if ($changed) {
+            $this->system->log("{$changed} file(s) now name the database copies");
+        }
+        return $changed;
+    }
+
+    /** @return array{int, int} files, bytes (links not followed) */
+    private static function tally(string $dir): array
+    {
+        if (!is_dir($dir)) {
+            return [0, 0];
+        }
+        $files = $bytes = 0;
+        $real = realpath($dir) ?: $dir;
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($real, \FilesystemIterator::SKIP_DOTS)) as $f) {
+            /** @var \SplFileInfo $f */
+            if ($f->isFile() && !$f->isLink()) {
+                $files++;
+                $bytes += $f->getSize();
+            }
+        }
+        return [$files, $bytes];
+    }
+
+    private static function bytes(int $n): string
+    {
+        foreach (['bytes', 'KB', 'MB', 'GB'] as $i => $unit) {
+            if ($n < 1024 ** ($i + 1) || $unit === 'GB') {
+                return $i === 0 ? "{$n} bytes" : sprintf('%.1f %s', $n / 1024 ** $i, $unit);
+            }
+        }
+        return "{$n} bytes";
     }
 
     // ------------------------------------------------------------- internals
