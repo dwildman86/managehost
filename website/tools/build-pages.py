@@ -286,6 +286,7 @@ page("contact.html",
           <div class="choices">
             <label><input type="radio" name="type" value="product"> A product or SaaS</label>
             <label><input type="radio" name="type" value="api"> An API or app backend</label>
+            <label><input type="radio" name="type" value="wordpress"> WordPress or WooCommerce</label>
             <label><input type="radio" name="type" value="agency"> Client builds (agency)</label>
             <label><input type="radio" name="type" value="email"> Business email (Desk)</label>
             <label><input type="radio" name="type" value="other"> Something else</label>
@@ -307,6 +308,9 @@ page("contact.html",
             <option value="essential">Essential</option>
             <option value="production">Production</option>
             <option value="critical">Critical</option>
+            <option value="wpsite">WordPress Site</option>
+            <option value="wpshop">WordPress Shop</option>
+            <option value="wpagency">WordPress for agencies</option>
           </select>
         </div>
         <div class="field">
@@ -594,6 +598,35 @@ from      Amira Rahman</pre>
 """ + cta('Ready for email that’s <span class="hl">actually private</span>?', "Tell us how many people and mailboxes you need, and where your email lives today. We'll move it for you.", "Get a quote for email", "contact.html?type=email"),
      current="email.html", crumb="Email", service="Encrypted business email (GhostParse Desk)", priority="0.9")
 
+
+# WordPress plans: on the WordPress page and the pricing page.
+WP_PRICES = {"site": "£49", "shop": "£99", "agency": "£29", "move_site": "£150", "move_shop": "£295"}
+WP_PLANS = f"""
+      <div class="plans">
+        <article class="plan reveal" data-spotlight>
+          <div class="tier"><h3>WordPress Site</h3><span>One site</span></div>
+          <p class="for">For a business website, brochure site or blog that has to stay up and stay clean.</p>
+          <p class="price">from<strong>{WP_PRICES["site"]}</strong>/ month + VAT</p>
+          <ul><li>One WordPress site on our hardened shared platform</li><li>Plugins, themes, people and updates from your panel</li><li>Code that can't be changed from wp-admin</li><li>A daily check of every file against WordPress.org</li><li>A firewall tuned for WordPress</li><li>Nightly encrypted off-site backups</li><li>Business-hours support from an engineer</li></ul>
+          <a class="btn btn-ghost" href="contact.html?type=wordpress&amp;tier=wpsite">Get started</a>
+        </article>
+        <article class="plan featured reveal reveal-d1" data-spotlight>
+          <div class="tier"><h3>WordPress Shop</h3><span>WooCommerce</span></div>
+          <p class="for">For WooCommerce shops, where every order and payment matters.</p>
+          <p class="price">from<strong>{WP_PRICES["shop"]}</strong>/ month + VAT</p>
+          <ul><li>Everything in WordPress Site, with WooCommerce</li><li>Your database backed up every hour</li><li>Checkout, orders and products cleared through the firewall</li><li>Stripe and PayPal allowed out, everything else blocked</li><li>Plugin and WordPress updates applied for you each month, after a backup</li><li>4-hour response in business hours</li></ul>
+          <a class="btn btn-solid btn-glow" href="contact.html?type=wordpress&amp;tier=wpshop">Get a quote</a>
+        </article>
+        <article class="plan reveal reveal-d2" data-spotlight>
+          <div class="tier"><h3>For agencies</h3><span>Five sites or more</span></div>
+          <p class="for">For agencies looking after their clients' WordPress sites.</p>
+          <p class="price">from<strong>{WP_PRICES["agency"]}</strong>/ site / month + VAT</p>
+          <ul><li>Every client site isolated, with its own user and PHP</li><li>Your team manages plugins and updates in one panel</li><li>Each client sees only their own sites, if you want them to</li><li>Shops priced as WordPress Shop</li><li>Business-hours support from an engineer</li></ul>
+          <a class="btn btn-ghost" href="contact.html?type=wordpress&amp;tier=wpagency">Talk to us</a>
+        </article>
+      </div>
+      <p class="pricing-note">Moving a WordPress site in: {WP_PRICES["move_site"]} + VAT one-off, {WP_PRICES["move_shop"]} for a shop. Monthly, with 30 days' notice; a discount if you pay annually.</p>"""
+
 # ---------------------------------------------------------------- pricing
 page("pricing.html",
      "Pricing · Managed PHP hosting from £195 · WILDYE",
@@ -633,6 +666,13 @@ page("pricing.html",
         </article>
       </div>
       <p class="pricing-note">Prices exclude VAT. Your quote depends on what your application needs; these are where most teams land.</p>
+    </div>
+  </section>
+
+  <section class="band tint" id="wordpress" aria-labelledby="wpp-title">
+    <div class="wrap">
+      <div class="section-head center"><p class="label">WordPress</p><h2 id="wpp-title" class="reveal">WordPress and WooCommerce, <span class="hl">locked down</span>.</h2><p class="reveal">The same platform, for WordPress: plugins and updates from your panel, code wp-admin can't change, and a daily check against WordPress.org. <a href="wordpress-hosting.html">How it works</a>.</p></div>
+""" + WP_PLANS + """
     </div>
   </section>
 
@@ -703,8 +743,15 @@ page("pricing.html",
      current="pricing.html", crumb="Pricing", priority="0.9")
 
 
+DEFAULT_KPIS = [("8.6", "Newest PHP, with 8.5, 8.4 and 8.3 alongside"), ("ML-KEM", "Post-quantum TLS on every connection"),
+                ("~1s", "Rollback to the previous release"), ("2→8", "Servers your app can grow to by itself")]
+
+
 def solution(filename: str, crumb: str, title: str, desc: str, label: str, h1: str, lede: str, chips: list[str],
-             code_title: str, code: str, cards: list[tuple[str, str]], faq: list[tuple[str, str]], service: str) -> None:
+             code_title: str, code: str, cards: list[tuple[str, str]], faq: list[tuple[str, str]], service: str,
+             kpis: list[tuple[str, str]] = DEFAULT_KPIS, quote: str = "contact.html", extra: str = "",
+             cards_heading: str = 'Built around how you <span class="hl">actually ship</span>.') -> None:
+    kpis_html = "\n".join(f"        <div><strong>{k}</strong><span>{v}</span></div>" for k, v in kpis)
     chips_html = "".join(f"<span{' class=\"on\"' if i < 2 else ''}>{c}</span>" for i, c in enumerate(chips))
     cards_html = "\n".join(
         f'        <article class="card reveal{" reveal-d" + str(i % 3) if i % 3 else ""}" data-spotlight><h3>{t}</h3><p>{b}</p></article>'
@@ -718,7 +765,7 @@ def solution(filename: str, crumb: str, title: str, desc: str, label: str, h1: s
         <h1 class="reveal">{h1}</h1>
         <p class="lede reveal reveal-d1">{lede}</p>
         <div class="chips reveal reveal-d2">{chips_html}</div>
-        <div class="actions reveal reveal-d2"><a class="btn btn-solid btn-glow" href="contact.html">Get a quote <span class="arrow" aria-hidden="true">→</span></a><a class="btn btn-ghost" href="platform.html">How the platform works</a></div>
+        <div class="actions reveal reveal-d2"><a class="btn btn-solid btn-glow" href="{quote}">Get a quote <span class="arrow" aria-hidden="true">→</span></a><a class="btn btn-ghost" href="platform.html">How the platform works</a></div>
       </div>
       <div class="visual reveal reveal-d2">
         <figure class="inspector" style="margin: 0;">
@@ -731,7 +778,7 @@ def solution(filename: str, crumb: str, title: str, desc: str, label: str, h1: s
 
   <section class="band" aria-labelledby="sol-title">
     <div class="wrap">
-      <div class="section-head center"><p class="label">What you get</p><h2 id="sol-title" class="reveal">Built around how you <span class="hl">actually ship</span>.</h2></div>
+      <div class="section-head center"><p class="label">What you get</p><h2 id="sol-title" class="reveal">{cards_heading}</h2></div>
       <div class="grid-3">
 {cards_html}
       </div>
@@ -741,14 +788,11 @@ def solution(filename: str, crumb: str, title: str, desc: str, label: str, h1: s
   <section class="band tint">
     <div class="wrap">
       <div class="kpis reveal">
-        <div><strong>8.6</strong><span>Newest PHP, with 8.5, 8.4 and 8.3 alongside</span></div>
-        <div><strong>ML-KEM</strong><span>Post-quantum TLS on every connection</span></div>
-        <div><strong>~1s</strong><span>Rollback to the previous release</span></div>
-        <div><strong>2→8</strong><span>Servers your app can grow to by itself</span></div>
+{kpis_html}
       </div>
     </div>
   </section>
-
+{extra}
   <section class="band" aria-labelledby="solfaq-title">
     <div class="wrap narrow">
       <div class="section-head center"><p class="label">Questions</p><h2 id="solfaq-title" class="reveal">{crumb} <span class="hl">questions</span>.</h2></div>
@@ -840,10 +884,47 @@ solution(
      ("Different PHP per client", "An old client on 8.3 and a new build on 8.6, on the same platform, no compromises."),
      ("Clear ownership", "Sites, databases and DNS zones are held against each of your clients, so it's always clear what belongs to whom."),
      ("Moves handled", "We move each client's existing site across, test it with you, and switch at a quiet time.")],
-    [("Can we host WordPress for clients?", "Only as part of a bespoke build, such as a headless front end. For off-the-shelf WordPress, a specialist host will suit your clients better."),
+    [("Can we host WordPress for clients?", "Yes. Client WordPress and WooCommerce sites get the same isolation, plus plugins, themes, users and updates managed from the panel, and code that can't be changed from wp-admin. See <a href=\"wordpress-hosting.html\">WordPress hosting</a> for agency pricing."),
      ("Can clients see their own logs?", "Customer access to the panel can be switched on per customer, showing only their own sites, logs and metrics."),
      ("Do you work under our brand?", "We work behind you. Talk to us about how you'd like support and introductions to work.")],
     "Managed hosting for agencies")
+
+
+solution(
+    "wordpress-hosting.html", "WordPress hosting",
+    "Managed WordPress & WooCommerce hosting, UK · WILDYE",
+    "Managed WordPress and WooCommerce hosting from £49 a month: plugins and updates from your panel, code wp-admin can't change, daily integrity checks, a tuned firewall and post-quantum TLS.",
+    "WordPress hosting",
+    'WordPress hosting where <em>a bad plugin can’t plant a backdoor</em>.',
+    "Most hacked WordPress sites are hacked the same way: a vulnerable plugin or a stolen password is used to write PHP onto the server. We shut that door: code changes only from your panel, any PHP file that appears afterwards never runs, and every file is checked against WordPress.org each day.",
+    ["WordPress", "WooCommerce", "PHP 8.6", "WP-CLI", "ML-KEM-768"],
+    "bob-shop.co.uk · WordPress",
+    '<span class="t"># from your panel, not wp-admin</span>\nwordpress           <span class="ok">7.1 · up to date</span>\nwoocommerce         <span class="ok">active · 11.3</span>\nfiles               <span class="ok">match wordpress.org</span>\nphp added later     <span class="ok">never runs</span>\nwp-config.php       <span class="ok">outside the web root</span>\nxmlrpc, author scans <span class="ok">blocked</span>\nemail               <span class="ok">GhostParse API · no SMTP</span>',
+    [("Plugins and updates from your panel", "Install, update, activate and remove plugins and themes, add people and change their roles, and update WordPress, all from the panel. Every change is recorded."),
+     ("wp-admin can't change code", "The plugin and theme installers and file editors are switched off in wp-admin, so a stolen administrator password can't be used to upload a backdoor."),
+     ("Planted files never run", "Only the PHP files your site had at the last panel change can run. A web shell dropped by a vulnerable plugin gets a 404, and PHP never runs from uploads."),
+     ("Checked against WordPress.org daily", "Every core file and every plugin from WordPress.org is compared with its published checksum each day. Anything changed raises an alert, and one click puts back a clean copy."),
+     ("A firewall tuned for WordPress", "ModSecurity with the OWASP rules and WordPress's own exclusions, tested against the block editor, WooCommerce products, orders and checkout, so editing works and attacks don't."),
+     ("Email without SMTP", "Password resets, order receipts and contact forms go out through GhostParse's API, from your own domain, with replies going back to the person who filled in the form.")],
+    [("Can we move our existing WordPress site to you?", "Yes. We copy the files and database across, take its settings out of the web root, give it fresh keys and a new database password, update its address throughout the database, and check every file against WordPress.org before it goes live. Shops are moved at a quiet time."),
+     ("Do you support WooCommerce?", "Yes. The firewall is tuned for product editing, orders and both checkouts, Stripe and PayPal are allowed out, and on WordPress Shop the database is backed up every hour so no order is lost."),
+     ("Why can't we install plugins from wp-admin?", "Because that's how most WordPress sites get broken into. You still choose your plugins: install them from the panel, by name or from a premium plugin's zip file, and they're live within a minute."),
+     ("Who applies updates?", "You can, from the panel, whenever you like. On WordPress Shop we apply plugin and WordPress updates for you each month, after taking a backup and checking the shop afterwards."),
+     ("Do page builders work?", "Yes. Most work as they are. A few, such as Elementor, save whole page layouts in a way the firewall needs to be told about; we set that up when we move your site."),
+     ("Can we use Bedrock and Composer?", "Yes. WordPress kept in git with Bedrock deploys like any of our PHP applications, with the same hardening.")],
+    "Managed WordPress hosting",
+    kpis=[("404", "For any PHP file planted after the last panel change"), ("Daily", "Integrity check against WordPress.org"),
+          ("ML-KEM", "Post-quantum TLS on every connection"), ("8.6", "Newest PHP, with 8.5, 8.4 and 8.3 alongside")],
+    quote="contact.html?type=wordpress",
+    cards_heading='Locked down, <span class="hl">without getting in your way</span>.',
+    extra="""
+  <section class="band" id="plans" aria-labelledby="wpplans-title">
+    <div class="wrap">
+      <div class="section-head center"><p class="label">Pricing</p><h2 id="wpplans-title" class="reveal">Simple, <span class="hl">per site</span>.</h2></div>
+""" + WP_PLANS + """
+    </div>
+  </section>
+""")
 
 # ---------------------------------------------------------------- moving
 page("moving.html",
