@@ -367,7 +367,7 @@ test('integration: a backup can be prepared, downloaded by its account until it 
         // A backup that has gone: preparing fails cleanly.
         $id3 = $downloads->request($backupRow, $siteRow, $member, $jobs);
         $db->query('DELETE FROM backups WHERE id = ?', [$backup]);
-        $s3 = \ManageHost\Backup\S3Client::fromConfig(['endpoint' => 'http://127.0.0.1:9', 'bucket' => 'b', 'access_key' => 'a', 'secret_key' => 's']);
+        $s3 = \ManageHost\Backup\S3Client::fromConfig(['endpoint' => 'http://127.0.0.1:9', 'bucket' => 'mh-test', 'access_key' => 'a', 'secret_key' => 's']);
         (new \ManageHost\Backup\BackupManager($db, new TestSystem(), $s3, null))->prepareDownload($id3);
         assert_same(['failed', 'The backup no longer exists.'], array_values($db->first('SELECT status, error FROM backup_downloads WHERE id = ?', [$id3])));
     } finally {
@@ -658,7 +658,8 @@ test('integration: SFTP chroot, SSH keys, passwords and shell access via a real 
     // Shell access (admin only), still unable to read other sites.
     $access->setMode($site, 'ssh', true, 1);
     assert_same('done', Itest::work()['status']);
-    [$code, $out] = $ssh('id -un; ls /srv/mh-test/sites/ 2>&1; cat /srv/mh-test/sites/mh_site2/public/index.php 2>&1 | head -1');
+    $other = $user === 'mh_site2' ? 'mh_site3' : 'mh_site2';
+    [$code, $out] = $ssh("id -un; ls /srv/mh-test/sites/ 2>&1; cat /srv/mh-test/sites/{$other}/public/index.php 2>&1 | head -1");
     assert_true(str_starts_with($out, $user), $out);
     assert_true(str_contains($out, 'Permission denied'), 'other sites unreadable: ' . $out);
 
