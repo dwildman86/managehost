@@ -15,6 +15,7 @@ $adminNav = [
     ['/db-clusters', 'Database HA', 'database'],
     ['/users', 'Team', 'shield'],
     ['/backups', 'Backups', 'cloud'],
+    ['/security', 'Security checkup', 'shield'],
     ['/firewall', 'Firewall', 'lock'],
     ['/settings', 'Settings', 'settings'],
     ['/audit', 'Audit log', 'list'],

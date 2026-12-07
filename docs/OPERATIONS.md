@@ -186,6 +186,19 @@ Portal access ("Can sign in") must also be on for a customer to sign in at all.
 - **Each authenticator code works once.** The panel remembers the last code it accepted for each account. A code that has been seen, for example on a phishing page or over someone's shoulder, can't be used again, even within its 30 seconds.
 - **Other sessions are signed out** when someone changes their password, adds or removes their authenticator app, or removes a passkey. The same happens when an admin sets a new password for them or resets their two-factor (in the panel or with `mh reset-2fa`). The session that made the change stays signed in.
 
+## Security checkup
+
+**Security checkup** in the admin menu (`/security`) lists the platform's security gaps, most urgent first. It's worked out each time you open it, from what the panel already knows plus what each server reports.
+
+| Area | What it checks |
+|---|---|
+| People and sign-in | <ul><li>Administrators with no second factor, or only one device</li><li>Administrator accounts unused for 90 days</li><li>Customers who can sign in</li><li>How long idle sessions last</li></ul> |
+| Backups | <ul><li>Off-site backups switched on</li><li>Sites without a successful backup in the last 26 hours</li><li>Backups that failed in the last day</li><li>Backups uploaded without encryption</li></ul> |
+| Sites | <ul><li>The web application firewall only detecting instead of blocking</li><li>The PHP lock off</li><li>No outbound allowlist being enforced</li><li>SFTP passwords</li><li>PHP versions near or past the end of security fixes</li><li>WordPress files that don't match WordPress.org</li><li>WordPress updates waiting</li></ul> |
+| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li></ul> |
+
+Each server reports the SSH, clock, firewall and fail2ban settings with its update check, every six hours. Until a server has reported, those checks show as *Consider* with "Not reported yet". Site SFTP accounts are set separately from the main SSH settings: they show under *Sites*.
+
 ## SFTP / SSH
 
 - Access is set per site on its page (*Off*, *SFTP only*, or *SFTP + shell*). Only admins can choose shell.

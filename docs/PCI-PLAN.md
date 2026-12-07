@@ -141,6 +141,9 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 
 ## 4. "PCI mode" in the panel
 
+The **Security checkup** page (`/security`, docs/OPERATIONS.md) is the start of this: it
+already shows most of these gaps live. In PCI mode it becomes the Compliance page.
+
 A setting on the install (`pci.enabled`) that turns the above into rules rather than
 choices:
 
