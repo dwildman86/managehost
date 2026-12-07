@@ -28,6 +28,7 @@ final class Worker
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
         'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
+        'backup.restore_test_done', 'backup.restore_test_failed',
     ];
 
     private bool $stop = false;
@@ -153,7 +154,13 @@ final class Worker
                 break;
             case 'site.activated':
                 $this->controlPlane()->activateSite($site);
-                $row = $this->db->first('SELECT id, deploy_repo, shared_storage, network_requested, copy_from_parent FROM sites WHERE id = ?', [$site]);
+                $row = $this->db->first('SELECT id, deploy_repo, shared_storage, network_requested, copy_from_parent, restore_test_id FROM sites WHERE id = ?', [$site]);
+                if ($row !== null && $row['restore_test_id'] !== null) {
+                    // A restore test's copy: the backup goes in now.
+                    (new \ManageHost\Backup\RestoreTests($this->db, $this->queue))->restore($row, $actor);
+                    $this->system->log('restoring the backup into the restore test copy');
+                    break;
+                }
                 if ($row !== null && (int) $row['copy_from_parent'] === 1) {
                     // A staging copy of a site without git: production's files go in now.
                     $this->db->update('sites', ['copy_from_parent' => 0], 'id = ?', [$site]);
@@ -403,6 +410,27 @@ final class Worker
             case 'backup.prepare_download':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->prepareDownload((int) $payload['download_id']);
                 break;
+            case 'backup.restore_test':
+                // Its database copies are created on this server just before; wait for them.
+                $states = array_column($this->db->all('SELECT status FROM `databases` WHERE site_id = ?', [$site]), 'status');
+                if (in_array('error', $states, true)) {
+                    throw new ProvisioningException('A database copy could not be created');
+                }
+                if (array_diff($states, ['active']) !== []) {
+                    if (strtotime((string) $job['created_at'] . ' UTC') < time() - 1800) {
+                        throw new ProvisioningException('The database copies were not ready within 30 minutes');
+                    }
+                    throw new DeferJob(15, 'waiting for the database copies');
+                }
+                $checks = \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->restoreTest($site, $payload);
+                $this->db->update('jobs', ['payload' => json_encode($payload + ['checks' => $checks], JSON_THROW_ON_ERROR)], 'id = ?', [(int) $job['id']]);
+                break;
+            case 'backup.restore_test_done':
+                (new \ManageHost\Backup\RestoreTests($this->db, $this->queue))->finish((int) $payload['test_id'], $actor);
+                break;
+            case 'backup.restore_test_failed':
+                (new \ManageHost\Backup\RestoreTests($this->db, $this->queue))->failed((int) $payload['test_id'], $actor);
+                break;
             case 'site.restore':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->restoreSite((int) $payload['backup_id']);
                 break;
@@ -568,6 +596,14 @@ final class Worker
                 }
             } catch (\Throwable $e) {
                 fwrite(STDERR, "backup downloads: {$e->getMessage()}\n");
+            }
+            try {
+                $gone = (new \ManageHost\Backup\RestoreTests($this->db, $this->queue))->expire();
+                if ($gone > 0) {
+                    fwrite(STDOUT, "restore tests: removed {$gone} expired copy(ies)\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "restore tests: {$e->getMessage()}\n");
             }
             \ManageHost\Services\ImportService::prune($this->db);
             if ((int) gmdate('i') % 10 === 3) {

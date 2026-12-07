@@ -203,7 +203,7 @@ final class WordPressService
             'DB_PREFIX' => [$prefix, false],
             'WP_HOME' => [$home, false],
             'WP_SITEURL' => [$bedrock ? "{$home}/wp" : $home, false],
-            'WP_ENV' => [($site['environment'] ?? 'production') === 'staging' ? 'staging' : 'production', false],
+            'WP_ENV' => [($site['environment'] ?? 'production') !== 'production' ? 'staging' : 'production', false],
         ];
         if ($panel !== '') {
             $values['MH_PANEL_URL'] = ["https://{$panel}/sites/{$site['id']}/wordpress", false];

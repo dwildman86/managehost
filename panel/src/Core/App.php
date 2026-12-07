@@ -58,6 +58,9 @@ final class App
         $r->post('/sites/{id}/backup-schedule', [Controllers\BackupController::class, 'schedule'], $admin);
         $r->post('/backups/{id}/restore', [Controllers\BackupController::class, 'restore']);
         $r->post('/backups/{id}/download', [Controllers\BackupController::class, 'requestDownload']);
+        $r->post('/backups/{id}/test', [Controllers\BackupController::class, 'testRestore']);
+        $r->post('/restore-tests/{id}/verdict', [Controllers\BackupController::class, 'restoreTestVerdict']);
+        $r->post('/restore-tests/{id}/remove', [Controllers\BackupController::class, 'restoreTestRemove']);
         $r->get('/backups/downloads/{id}', [Controllers\BackupController::class, 'download']);
         $r->get('/backups', [Controllers\BackupController::class, 'index'], $admin);
         $r->post('/backups/server', [Controllers\BackupController::class, 'backupServer'], $admin);

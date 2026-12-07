@@ -17,11 +17,12 @@ final class DatabaseService
      * Queue creation of a Percona database and user. Returns [id, name, user, password];
      * the password is only ever shown once. When linked to a site, the database
      * belongs to the site's owner (so admins can create databases for customers).
-     * Plan limits only apply when a customer acts on their own account.
+     * Plan limits only apply when a customer acts on their own account, and not to
+     * the platform's own temporary copies ($internal: restore tests).
      * @param array<string, mixed> $owner
      * @return array{int, string, string, string}
      */
-    public function create(array $owner, string $suffix, ?int $siteId, int $actorId): array
+    public function create(array $owner, string $suffix, ?int $siteId, int $actorId, bool $internal = false): array
     {
         $clean = Validator::dbSuffix($suffix);
         if ($clean === null) {
@@ -45,7 +46,7 @@ final class DatabaseService
             throw new ValidationException(['name' => "A database named {$name} already exists."]);
         }
         $count = (int) $this->db->scalar("SELECT COUNT(*) FROM `databases` WHERE user_id = ?", [$owner['id']]);
-        if (!$actorIsAdmin && $count >= (int) $owner['max_databases']) {
+        if (!$actorIsAdmin && !$internal && $count >= (int) $owner['max_databases']) {
             throw new ValidationException(['name' => "This account has reached its limit of {$owner['max_databases']} databases."]);
         }
 

@@ -1,4 +1,4 @@
-<?php /** @var array $autoscaleEvents @var int $poolServers @var array $placements @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var array $downloads @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
+<?php /** @var array $autoscaleEvents @var int $poolServers @var array $placements @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var array $downloads @var array $restoreTests @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
 $isAdmin = $user['role'] === 'admin';
 ?>
 <section class="site-head card">
@@ -279,6 +279,11 @@ $isAdmin = $user['role'] === 'admin';
       </form>
     <?php endif; ?>
   <?php endif; ?>
+  <?php
+    $openTest = null;
+    foreach ($restoreTests as $t) { if (in_array($t['status'], ['preparing', 'ready'], true)) { $openTest = $t; break; } }
+    $canTest = $backupsEnabled && ($site['environment'] ?? 'production') === 'production' && $site['status'] === 'active' && !\ManageHost\Core\Auth::viewOnly();
+  ?>
   <?php if ($backupsEnabled && $downloads): ?>
     <h4 class="mt">Downloads</h4>
     <ul class="list" id="backup-downloads">
@@ -312,6 +317,7 @@ $isAdmin = $user['role'] === 'admin';
           <td><?= status_badge($b['status']) ?></td>
           <td class="right"><?php if ($b['status'] === 'done'): ?>
             <?php if (!\ManageHost\Core\Auth::viewOnly()): ?><form method="post" action="/backups/<?= (int) $b['id'] ?>/download"><?= csrf_field() ?><button class="btn btn-sm" title="Prepare a copy you can download: a .tar with the files and database dumps"><?= icon('download', 14) ?> Download</button></form><?php endif; ?>
+            <?php if ($canTest && ($b['scope'] ?? 'full') === 'full'): ?><form method="post" action="/backups/<?= (int) $b['id'] ?>/test"><?= csrf_field() ?><button class="btn btn-sm" <?= $openTest ? 'disabled title="A restore test is already open: remove it first"' : 'title="Restore this backup into a temporary copy of the site, to check it works. Your live site is not touched."' ?>><?= icon('shield', 14) ?> Test restore</button></form><?php endif; ?>
             <form method="post" action="/backups/<?= (int) $b['id'] ?>/restore" data-confirm="<?= ($b['scope'] ?? 'full') === 'database' ? 'Restore the linked databases from this backup? Their current contents will be replaced.' : 'Restore this backup? Current files in /public and the linked databases will be replaced.' ?>"><?= csrf_field() ?><button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>>Restore</button></form>
           <?php endif; ?></td>
         </tr>
@@ -320,6 +326,75 @@ $isAdmin = $user['role'] === 'admin';
     </table></div>
   <?php endif; ?>
 </section>
+
+<?php if ($backupsEnabled && ($site['environment'] ?? 'production') === 'production'): ?>
+<section class="card" id="restore-test">
+  <header class="card-head"><h3><?= icon('shield') ?> Restore test</h3></header>
+  <?php if ($openTest === null): ?>
+    <p class="muted">Check that a backup really brings your site back, without touching the live site: choose <strong>Test restore</strong> next to a backup above. We build a private copy of the site from that backup, with its own copies of your databases, check it, and give you a link to look round it.</p>
+  <?php elseif ($openTest['status'] === 'preparing'): ?>
+    <p><?= status_badge('running', 'Building the copy') ?> From the backup of <?= e(date('M j, H:i', strtotime((string) $openTest['backup_taken_at']))) ?> UTC, at <span class="mono"><?= e($openTest['domain']) ?></span>. This usually takes a few minutes: refresh to see progress. Your live site is not touched.</p>
+    <?php if (!\ManageHost\Core\Auth::viewOnly()): ?><form method="post" action="/restore-tests/<?= (int) $openTest['id'] ?>/remove" data-confirm="Stop this restore test and remove the copy?"><?= csrf_field() ?><button class="btn btn-sm">Cancel</button></form><?php endif; ?>
+  <?php else: $checks = \ManageHost\Backup\RestoreTests::checks($openTest); ?>
+    <p><?= status_badge('active', 'Ready to check') ?> The backup of <strong><?= e(date('M j, H:i', strtotime((string) $openTest['backup_taken_at']))) ?> UTC</strong> is restored into a private copy. It stays up until <?= e(date('M j, H:i', strtotime((string) $openTest['expires_at']))) ?> UTC, then is removed.</p>
+    <dl class="kv">
+      <dt>Open the copy</dt><dd><a class="btn btn-sm btn-primary" href="https://<?= e($openTest['domain']) ?>/" target="_blank" rel="noopener"><?= e($openTest['domain']) ?></a></dd>
+      <?php if (!\ManageHost\Core\Auth::viewOnly() && $openTest['auth_password'] !== null): ?>
+      <dt>Username</dt><dd class="inline-form"><code class="copyable" data-copy="<?= e($openTest['auth_user']) ?>"><?= e($openTest['auth_user']) ?></code></dd>
+      <dt>Password</dt><dd class="inline-form"><code class="copyable" data-copy="<?= e((string) $openTest['auth_password']) ?>"><?= e((string) $openTest['auth_password']) ?></code> <button type="button" class="btn btn-sm" data-copy="<?= e((string) $openTest['auth_password']) ?>" data-copy-label>Copy</button></dd>
+      <?php endif; ?>
+    </dl>
+    <h4 class="mt">What we checked</h4>
+    <ul class="list">
+      <?php foreach ($checks as $c): ?>
+        <li class="list-row checkup-row"><?= $c['ok'] === true ? status_badge('done', 'OK') : ($c['ok'] === false ? status_badge('failed', 'Problem') : status_badge('suspended', 'Note')) ?><span class="grow"><?= e((string) $c['detail']) ?></span></li>
+      <?php endforeach; ?>
+    </ul>
+    <h4 class="mt">Now check it yourself</h4>
+    <ol class="small">
+      <li>Open the copy and sign in with the username and password above (your browser asks for them).</li>
+      <li>Look at the home page and two or three pages you know well.</li>
+      <li>Find something recent from before <?= e(date('M j', strtotime((string) $openTest['backup_taken_at']))) ?>: an order, a post, a form entry or an uploaded image.</li>
+      <li>If the site has a login, sign in to it as you normally do.</li>
+    </ol>
+    <p class="hint">The copy uses its own copies of your databases, so anything you change there stays there. Scheduled tasks and queue workers don't run on it, and search engines are told not to index it. Links written into your content may still point at your live domain: that's expected.</p>
+    <?php if (!\ManageHost\Core\Auth::viewOnly()): ?>
+      <div class="inline-form mt">
+        <form method="post" action="/restore-tests/<?= (int) $openTest['id'] ?>/verdict"><?= csrf_field() ?><input type="hidden" name="verdict" value="works"><button class="btn btn-primary"><?= icon('check', 15) ?> It works – remove the copy</button></form>
+        <form method="post" action="/restore-tests/<?= (int) $openTest['id'] ?>/remove" data-confirm="Remove the copy without recording a result?"><?= csrf_field() ?><button class="btn">Remove without answering</button></form>
+      </div>
+      <details class="mt"><summary>Something's wrong</summary>
+        <form method="post" action="/restore-tests/<?= (int) $openTest['id'] ?>/verdict" class="stack mt">
+          <?= csrf_field() ?><input type="hidden" name="verdict" value="problem">
+          <label class="field"><span>What's wrong?</span><textarea name="note" rows="3" maxlength="1000" required placeholder="e.g. the shop page shows an error; images from last week are missing"></textarea><?= field_error($errors, 'verdict_note') ?></label>
+          <div><button class="btn btn-danger">Report the problem</button></div>
+          <p class="hint">We're alerted straight away, and the copy stays up until it expires so we can see what you saw.</p>
+        </form>
+      </details>
+    <?php endif; ?>
+  <?php endif; ?>
+  <?php $past = array_values(array_filter($restoreTests, static fn ($t) => $openTest === null || (int) $t['id'] !== (int) $openTest['id'])); ?>
+  <?php if ($past): ?>
+    <h4 class="mt">Earlier tests</h4>
+    <ul class="list">
+      <?php foreach ($past as $t): ?>
+        <li class="list-row checkup-row">
+          <?= match (true) {
+              $t['verdict'] === 'works' => status_badge('done', 'Worked'),
+              $t['verdict'] === 'problem' => status_badge('failed', 'Problem reported'),
+              $t['status'] === 'failed' => status_badge('failed', 'Restore failed'),
+              default => status_badge('off', 'Not checked'),
+          } ?>
+          <span class="grow">Backup of <?= e($t['backup_taken_at'] ? date('M j, H:i', strtotime((string) $t['backup_taken_at'])) : '?') ?> UTC, tested <?= e(time_ago((string) $t['created_at'])) ?><?= $t['verdict_name'] ? ' · answered by ' . e($t['verdict_name']) : '' ?>
+            <?php if ($t['status'] === 'failed' && $t['error']): ?><small class="muted"><?= e((string) $t['error']) ?></small><?php endif; ?>
+            <?php if ($t['verdict_note']): ?><small class="muted">“<?= e((string) $t['verdict_note']) ?>”</small><?php endif; ?>
+          </span>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
 
 <section class="card">
   <header class="card-head"><h3><?= icon('database') ?> Databases</h3><a class="link" href="/databases">Manage</a></header>

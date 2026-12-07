@@ -64,6 +64,58 @@ final class BackupController extends Controller
     }
 
     /**
+     * Restore a backup into a temporary copy of the site, to check it works.
+     * The live site isn't touched.
+     */
+    public function testRestore(Request $request): Response
+    {
+        $this->requireEnabled();
+        $backup = $this->db()->first("SELECT * FROM backups WHERE id = ? AND kind = 'site'", [(int) $request->param('id')]) ?? throw new HttpException(404);
+        $site = Access::site((int) $backup['site_id']);
+        $test = $this->restoreTests()->start($site, $backup, (int) Auth::id());
+        Auth::audit('backup.restore_test', "{$site['domain']} from backup #{$backup['id']} into {$test['domain']}");
+        return $this->redirect("/sites/{$site['id']}#restore-test", 'Building a test copy from the backup. Your live site is not touched. This page shows the copy\'s link and checks when it is ready, usually within a few minutes.');
+    }
+
+    /** The answer after opening the copy: it works, or something is wrong. */
+    public function restoreTestVerdict(Request $request): Response
+    {
+        [$test, $site] = $this->restoreTest($request);
+        $works = $request->string('verdict') === 'works';
+        $tests = $this->restoreTests();
+        $tests->verdict($test, $works, $request->string('note'), (int) Auth::id());
+        Auth::audit('backup.restore_test_verdict', "{$site['domain']}: " . ($works ? 'works' : 'problem'));
+        if ($works && $test['status'] === 'ready') {
+            $tests->remove($test, Auth::id());
+            return $this->redirect("/sites/{$site['id']}#restore-test", 'Thanks: the restore test is recorded as working, and the test copy is being removed.');
+        }
+        return $this->redirect("/sites/{$site['id']}#restore-test", $works ? 'Recorded as working.' : 'Thanks. We have been alerted and will look into it. The copy stays up until it expires so we can see what you saw.');
+    }
+
+    public function restoreTestRemove(Request $request): Response
+    {
+        [$test, $site] = $this->restoreTest($request);
+        if (in_array($test['status'], ['preparing', 'ready'], true)) {
+            $this->restoreTests()->remove($test, Auth::id());
+            Auth::audit('backup.restore_test_remove', "{$site['domain']} {$test['domain']}");
+        }
+        return $this->redirect("/sites/{$site['id']}#restore-test", 'The test copy is being removed.');
+    }
+
+    /** @return array{array<string, mixed>, array<string, mixed>} */
+    private function restoreTest(Request $request): array
+    {
+        $test = $this->db()->first('SELECT * FROM restore_tests WHERE id = ?', [(int) $request->param('id')]) ?? throw new HttpException(404);
+        $site = Access::site((int) $test['site_id']); // 404 for anyone else's
+        return [$test, $site];
+    }
+
+    private function restoreTests(): \ManageHost\Backup\RestoreTests
+    {
+        return new \ManageHost\Backup\RestoreTests($this->db(), $this->jobs());
+    }
+
+    /**
      * Prepare a site backup to download. People who can make changes on the
      * site's account, and admins; view-only logins can't (it holds the
      * site's files and database contents).
