@@ -22,11 +22,15 @@ final class Auth
             return null;
         }
         $row = Database::connection()->first(
-            "SELECT id, name, email, role, view_only, max_sites, max_databases, alert_emails, billing_past_due_since, totp_secret IS NOT NULL AS has_totp,
+            "SELECT id, name, email, role, view_only, session_epoch, max_sites, max_databases, alert_emails, billing_past_due_since, totp_secret IS NOT NULL AS has_totp,
                     (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) AS passkey_count
                FROM users WHERE id = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)",
             [$id],
         );
+        // A password or second-factor change elsewhere ends this session.
+        if ($row !== null && (int) $row['session_epoch'] !== (int) (Session::get('epoch') ?? 0)) {
+            $row = null;
+        }
         if ($row !== null) {
             $row['has_2fa'] = (bool) $row['has_totp'] || (int) $row['passkey_count'] > 0;
         }
@@ -121,6 +125,7 @@ final class Auth
     {
         Session::regenerate();
         Session::put('user_id', (int) $user['id']);
+        Session::put('epoch', (int) ($user['session_epoch'] ?? 0));
         Session::put('2fa_pending', $needs2fa);
         self::$user = null;
         if (!$needs2fa) {
@@ -134,6 +139,36 @@ final class Auth
         Session::put('2fa_pending', false);
         self::$user = null;
         Database::connection()->update('users', ['last_login_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [Session::get('user_id')]);
+    }
+
+    /**
+     * Sign out every other session of this account (after a password or
+     * second-factor change); the current session, if it's theirs, carries on.
+     */
+    public static function endOtherSessions(int $userId): void
+    {
+        $db = Database::connection();
+        $db->query('UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ?', [$userId]);
+        if ((int) Session::get('user_id') === $userId) {
+            Session::put('epoch', (int) $db->scalar('SELECT session_epoch FROM users WHERE id = ?', [$userId]));
+        }
+        self::$user = null;
+    }
+
+    /**
+     * Accept an authenticator code once: the step must be newer than the last
+     * one accepted, claimed atomically so two requests can't both use it.
+     */
+    public static function useTotp(int $userId, string $secret, string $code): bool
+    {
+        $step = Totp::match($secret, $code);
+        if ($step === null) {
+            return false;
+        }
+        return Database::connection()->query(
+            'UPDATE users SET totp_last_step = ? WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)',
+            [$step, $userId, $step],
+        )->rowCount() === 1;
     }
 
     public static function logout(): void

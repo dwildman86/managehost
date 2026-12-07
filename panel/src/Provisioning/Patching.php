@@ -49,6 +49,12 @@ final class Patching
             'updates_checked_at' => gmdate('Y-m-d H:i:s'),
         ], 'id = ?', [Placements::localServerId()]);
         $this->system->log(sprintf('%d update(s) pending, %d security%s', count($pending), count($security), $reboot ? ', reboot required' : ''));
+        try {
+            $checks = (new \ManageHost\Security\HostChecks($this->system))->collect();
+            $this->db->update('servers', ['host_checks' => json_encode($checks), 'host_checked_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [Placements::localServerId()]);
+        } catch (\Throwable $e) {
+            $this->system->log("host checks: {$e->getMessage()}");
+        }
     }
 
     public function apply(int $runId, string $mode, bool $reboot): void

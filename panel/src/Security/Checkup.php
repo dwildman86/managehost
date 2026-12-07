@@ -1,0 +1,246 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Security;
+
+use ManageHost\Core\Config;
+use ManageHost\Core\Database;
+
+/**
+ * The security checkup: the platform's hygiene, worked out from what the
+ * panel already knows (accounts, backups, sites, and what each server
+ * reports). Each check is ok, warn (worth fixing), fail (fix now) or info.
+ */
+final class Checkup
+{
+    /** When each PHP version stops getting security fixes (php.net/supported-versions). */
+    public const PHP_SECURITY_END = [
+        '8.1' => '2025-12-31', '8.2' => '2026-12-31', '8.3' => '2027-12-31',
+        '8.4' => '2028-12-31', '8.5' => '2029-12-31', '8.6' => '2030-12-31',
+    ];
+    private const STALE_ADMIN_DAYS = 90;
+    private const SESSION_IDLE_MAX = 1800;
+
+    public function __construct(private readonly Database $db, private readonly ?int $now = null)
+    {
+    }
+
+    /**
+     * @return array{sections: list<array{title: string, checks: list<array{key: string, status: string, title: string, detail: string, items: list<string>, link: ?string}>}>, counts: array{fail: int, warn: int, ok: int, info: int}}
+     */
+    public function run(): array
+    {
+        $sections = [
+            ['title' => 'People and sign-in', 'checks' => $this->accounts()],
+            ['title' => 'Backups', 'checks' => $this->backups()],
+            ['title' => 'Sites', 'checks' => $this->sites()],
+            ['title' => 'Servers', 'checks' => $this->servers()],
+        ];
+        $counts = ['fail' => 0, 'warn' => 0, 'ok' => 0, 'info' => 0];
+        foreach ($sections as $s) {
+            foreach ($s['checks'] as $c) {
+                $counts[$c['status']]++;
+            }
+        }
+        return ['sections' => $sections, 'counts' => $counts];
+    }
+
+    // ------------------------------------------------------------ people
+
+    /** @return list<array<string, mixed>> */
+    private function accounts(): array
+    {
+        $admins = $this->db->all(
+            "SELECT u.id, u.email, u.last_login_at, u.totp_secret IS NOT NULL AS totp, (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) AS passkeys
+               FROM users u WHERE u.role = 'admin' AND u.is_active = 1 ORDER BY u.email",
+        );
+        $checks = [];
+        $none = array_filter($admins, static fn ($a) => !$a['totp'] && (int) $a['passkeys'] === 0);
+        $checks[] = $none
+            ? self::check('admin_2fa', 'fail', 'Administrators without two-factor', 'They will be made to set one up at their next sign-in, but until then a stolen password is enough. Reset their password or deactivate accounts that aren\'t used.', array_column($none, 'email'), '/users')
+            : self::check('admin_2fa', 'ok', 'Every administrator has two-factor', 'Each has a passkey or an authenticator app.');
+
+        $single = array_filter($admins, static fn ($a) => ((int) $a['totp'] + (int) $a['passkeys']) === 1);
+        $checks[] = $single
+            ? self::check('admin_backup_factor', 'warn', 'Administrators with only one second factor', 'Losing that one device locks them out. Suggest a second passkey (laptop and phone).', array_column($single, 'email'), '/account#security')
+            : self::check('admin_backup_factor', 'ok', 'Administrators have a spare second factor', 'Nobody depends on a single device.');
+
+        $cutoff = ($this->now ?? time()) - self::STALE_ADMIN_DAYS * 86400;
+        $stale = array_filter($admins, static fn ($a) => $a['last_login_at'] === null || strtotime($a['last_login_at'] . ' UTC') < $cutoff);
+        $checks[] = $stale
+            ? self::check('stale_admins', 'warn', 'Administrator accounts not used for ' . self::STALE_ADMIN_DAYS . ' days', 'Unused accounts are easy to take over without anyone noticing. Deactivate the ones nobody needs.', array_column($stale, 'email'), '/users')
+            : self::check('stale_admins', 'ok', 'No unused administrator accounts', 'Every administrator has signed in within ' . self::STALE_ADMIN_DAYS . ' days.');
+
+        $customers = array_column($this->db->all("SELECT email FROM users WHERE role = 'customer' AND is_active = 1 AND portal_access = 1 ORDER BY email"), 'email');
+        $checks[] = $customers
+            ? self::check('customer_logins', 'warn', 'Customers who can sign in', 'Customer sign-in is switched on for these accounts. Switch it off unless they really need it.', $customers, '/customers')
+            : self::check('customer_logins', 'ok', 'Only your team can sign in', 'No customer has a panel login.');
+
+        $idle = (int) Config::get('app.session_lifetime', 7200);
+        $checks[] = $idle > self::SESSION_IDLE_MAX
+            ? self::check('session_idle', 'warn', 'Idle sessions last ' . self::minutes($idle), 'An unattended browser stays signed in that long. 30 minutes or less is safer (15 for PCI): set app.session_lifetime in /etc/managehost/config.php.')
+            : self::check('session_idle', 'ok', 'Idle sessions end after ' . self::minutes($idle), 'An unattended browser is signed out quickly.');
+        return $checks;
+    }
+
+    // ------------------------------------------------------------ backups
+
+    /** @return list<array<string, mixed>> */
+    private function backups(): array
+    {
+        if (!Config::get('backups.enabled', false)) {
+            return [self::check('backups_enabled', 'fail', 'Off-site backups are off', 'Nothing is copied off the servers. Turn on encrypted backups to S3-compatible storage (docs/OPERATIONS.md, Backups).', [], '/backups')];
+        }
+        $checks = [self::check('backups_enabled', 'ok', 'Off-site backups are on', 'Encrypted backups go to S3-compatible storage.', [], '/backups')];
+
+        $missing = array_column($this->db->all(
+            "SELECT s.domain FROM sites s WHERE s.status = 'active'
+                AND NOT EXISTS (SELECT 1 FROM backups b WHERE b.site_id = s.id AND b.status = 'done' AND b.finished_at > UTC_TIMESTAMP() - INTERVAL 26 HOUR)
+              ORDER BY s.domain",
+        ), 'domain');
+        $checks[] = $missing
+            ? self::check('site_backups_recent', 'fail', 'Sites without a backup in the last day', 'The nightly backup didn\'t finish for these. Check the Backups page for the error.', $missing, '/backups')
+            : self::check('site_backups_recent', 'ok', 'Every site was backed up in the last day', '');
+
+        $failed = (int) $this->db->scalar("SELECT COUNT(*) FROM backups WHERE status = 'failed' AND started_at > UTC_TIMESTAMP() - INTERVAL 1 DAY");
+        $checks[] = $failed
+            ? self::check('backup_failures', 'warn', "{$failed} backup(s) failed in the last day", 'A later run may have succeeded; the Backups page shows why each one failed.', [], '/backups')
+            : self::check('backup_failures', 'ok', 'No failed backups in the last day', '');
+
+        $plain = array_column($this->db->all("SELECT DISTINCT label FROM backups WHERE status = 'done' AND encrypted = 0 AND finished_at > UTC_TIMESTAMP() - INTERVAL 7 DAY ORDER BY label"), 'label');
+        $checks[] = $plain
+            ? self::check('backups_encrypted', 'fail', 'Unencrypted backups', 'These were uploaded without encryption, so the storage provider can read them. Set backups.encryption_key in /etc/managehost/secrets.php on every server (mh backup key).', $plain, '/backups')
+            : self::check('backups_encrypted', 'ok', 'Backups are encrypted before upload', 'The storage provider only ever sees ciphertext.');
+        return $checks;
+    }
+
+    // ------------------------------------------------------------ sites
+
+    /** @return list<array<string, mixed>> */
+    private function sites(): array
+    {
+        $sites = $this->db->all("SELECT id, domain, php_version, waf_mode, php_lock, egress_mode, probe_mode, ssh_password_set FROM sites WHERE status IN ('active','suspended') ORDER BY domain");
+        if ($sites === []) {
+            return [self::check('sites_none', 'info', 'No sites yet', 'Site checks appear once there are sites.')];
+        }
+        $checks = [];
+        $list = static fn (array $rows, ?callable $label = null) => array_map($label ?? static fn ($s) => $s['domain'], array_values($rows));
+
+        $waf = array_filter($sites, static fn ($s) => $s['waf_mode'] !== 'block');
+        $checks[] = $waf
+            ? self::check('waf_block', 'warn', 'Sites where the firewall only watches', 'In detect mode the web application firewall logs attacks but lets them through. Once a site has run for a while without false alarms, switch it to block.', $list($waf, static fn ($s) => "{$s['domain']} ({$s['waf_mode']})"))
+            : self::check('waf_block', 'ok', 'The firewall blocks attacks on every site', '');
+
+        $lock = array_filter($sites, static fn ($s) => !(int) $s['php_lock']);
+        $checks[] = $lock
+            ? self::check('php_lock', 'warn', 'Sites that will run any PHP file', 'With the PHP lock on, a file planted through an upload or a vulnerable plugin can\'t run. Switch it on under each site\'s Security tab.', $list($lock))
+            : self::check('php_lock', 'ok', 'Only deployed PHP files run', 'Every site has the PHP lock on.');
+
+        $egress = array_filter($sites, static fn ($s) => $s['egress_mode'] !== 'enforce');
+        $checks[] = $egress
+            ? self::check('egress', 'info', 'Sites that can connect anywhere', 'An outbound allowlist stops stolen data or a planted script from reaching the attacker\'s servers. Observe first, then enforce.', $list($egress, static fn ($s) => "{$s['domain']} ({$s['egress_mode']})"))
+            : self::check('egress', 'ok', 'Every site has an outbound allowlist', '');
+
+        $sftp = array_filter($sites, static fn ($s) => (int) $s['ssh_password_set']);
+        $checks[] = $sftp
+            ? self::check('sftp_passwords', 'warn', 'Sites with an SFTP password', 'Passwords can be guessed or reused; SSH keys can\'t. Add a key and remove the password under each site\'s Access tab.', $list($sftp))
+            : self::check('sftp_passwords', 'ok', 'SFTP uses keys only', 'No site accepts an SFTP password.');
+
+        $now = $this->now ?? time();
+        $php = [];
+        $phpFail = false;
+        foreach ($sites as $s) {
+            $end = self::PHP_SECURITY_END[$s['php_version']] ?? null;
+            if ($end !== null && strtotime("{$end} 23:59:59 UTC") < $now + 90 * 86400) {
+                $over = strtotime("{$end} 23:59:59 UTC") < $now;
+                $phpFail = $phpFail || $over;
+                $php[] = "{$s['domain']} (PHP {$s['php_version']}, " . ($over ? 'no fixes since ' : 'fixes end ') . date('j M Y', (int) strtotime($end)) . ')';
+            }
+        }
+        $checks[] = $php
+            ? self::check('php_versions', $phpFail ? 'fail' : 'warn', 'Sites on a PHP version near or past its end of security fixes', 'Move them to a newer version, trying it on staging first.', $php)
+            : self::check('php_versions', 'ok', 'Every site\'s PHP version gets security fixes', 'None ends within 90 days.');
+
+        $wp = $this->db->all("SELECT s.domain, w.integrity, w.core_update, w.plugins FROM wordpress_sites w JOIN sites s ON s.id = w.site_id ORDER BY s.domain");
+        if ($wp !== []) {
+            $changed = array_filter($wp, static fn ($w) => $w['integrity'] === 'changed');
+            $checks[] = $changed
+                ? self::check('wp_integrity', 'fail', 'WordPress files that don\'t match WordPress.org', 'Someone or something changed core or plugin files. Look at what changed on the site\'s WordPress tab, then repair.', $list($changed))
+                : self::check('wp_integrity', 'ok', 'WordPress files match WordPress.org', '');
+            $updates = [];
+            foreach ($wp as $w) {
+                $n = count(array_filter((array) json_decode((string) $w['plugins'], true), static fn ($p) => is_array($p) && ($p['update'] ?? 'none') === 'available'));
+                if ($w['core_update'] || $n) {
+                    $updates[] = $w['domain'] . ' (' . implode(', ', array_filter([$w['core_update'] ? "WordPress {$w['core_update']}" : null, $n ? "{$n} plugin(s)" : null])) . ')';
+                }
+            }
+            $checks[] = $updates
+                ? self::check('wp_updates', 'warn', 'WordPress updates waiting', 'Most WordPress break-ins use a plugin with a known, already-fixed hole.', $updates)
+                : self::check('wp_updates', 'ok', 'WordPress and plugins are up to date', '');
+        }
+        return $checks;
+    }
+
+    // ------------------------------------------------------------ servers
+
+    /** @return list<array<string, mixed>> */
+    private function servers(): array
+    {
+        $servers = $this->db->all("SELECT id, name, status, security_updates, reboot_required, auto_patch, updates_checked_at, host_checks, host_checked_at FROM servers WHERE status IN ('active','offline') ORDER BY id");
+        $checks = [];
+        $offline = array_filter($servers, static fn ($s) => $s['status'] === 'offline');
+        $checks[] = $offline
+            ? self::check('servers_offline', 'fail', 'Servers not reporting in', 'They haven\'t sent a heartbeat for over five minutes, so nothing below is current for them.', array_column($offline, 'name'), '/servers')
+            : self::check('servers_offline', 'ok', 'Every server is reporting in', '', [], '/servers');
+
+        $security = array_filter($servers, static fn ($s) => (int) $s['security_updates'] > 0);
+        $checks[] = $security
+            ? self::check('security_updates', 'warn', 'Security updates waiting', 'They\'re installed in each server\'s patch window, or now from its page.', array_map(static fn ($s) => "{$s['name']} ({$s['security_updates']})", array_values($security)), '/servers')
+            : self::check('security_updates', 'ok', 'No security updates waiting', '', [], '/servers');
+
+        $reboot = array_filter($servers, static fn ($s) => (int) $s['reboot_required']);
+        $checks[] = $reboot
+            ? self::check('reboot', 'warn', 'Servers waiting for a reboot', 'A kernel or library update only protects the server once it restarts.', array_column($reboot, 'name'), '/servers')
+            : self::check('reboot', 'ok', 'No server is waiting for a reboot', '', [], '/servers');
+
+        $manual = array_filter($servers, static fn ($s) => $s['auto_patch'] === 'off');
+        $checks[] = $manual
+            ? self::check('auto_patch', 'warn', 'Servers without automatic patching', 'Someone has to remember to install their security updates.', array_column($manual, 'name'), '/servers')
+            : self::check('auto_patch', 'ok', 'Every server is patched automatically', '', [], '/servers');
+
+        $host = [];
+        foreach ($servers as $s) {
+            $host[$s['name']] = $s['host_checks'] ? (array) json_decode((string) $s['host_checks'], true) : null;
+        }
+        $unknown = array_keys(array_filter($host, static fn ($h) => $h === null));
+        $reported = array_filter($host, static fn ($h) => $h !== null);
+        $hostCheck = static function (string $key, string $setting, string $bad, string $status, string $badTitle, string $detail, string $okTitle) use ($reported, $unknown): array {
+            $hits = array_keys(array_filter($reported, static fn ($h) => ($h[$setting] ?? 'unknown') === $bad));
+            if ($hits) {
+                return self::check($key, $status, $badTitle, $detail, $hits, '/servers');
+            }
+            return $reported === []
+                ? self::check($key, 'info', $okTitle, 'Not reported yet: servers report this with their update check, every six hours.', $unknown, '/servers')
+                : self::check($key, 'ok', $okTitle, $unknown ? 'Not reported yet by: ' . implode(', ', $unknown) . '.' : '', [], '/servers');
+        };
+        $checks[] = $hostCheck('firewall', 'firewall', 'no', 'fail', 'Servers with the firewall off', 'ufw is inactive, so every listening port is open to the internet. Run: ufw enable', 'The firewall is on everywhere');
+        $checks[] = $hostCheck('fail2ban', 'fail2ban', 'no', 'fail', 'Servers without fail2ban running', 'Brute-force and scanner bans aren\'t being made. Run: systemctl restart fail2ban', 'fail2ban is running everywhere');
+        $checks[] = $hostCheck('ssh_password', 'ssh_password', 'yes', 'warn', 'Servers that accept SSH passwords for your team', 'Administrator and root SSH should use keys only. Add "PasswordAuthentication no" before the Match blocks in /etc/ssh/sshd_config (site SFTP accounts are set separately).', 'SSH for your team is keys only');
+        $checks[] = $hostCheck('ssh_root', 'ssh_root', 'yes', 'warn', 'Servers that let root sign in with a password', 'Set "PermitRootLogin prohibit-password" (or "no") in /etc/ssh/sshd_config.', 'Root can\'t sign in with a password');
+        $checks[] = $hostCheck('time_sync', 'time_sync', 'no', 'warn', 'Servers whose clock isn\'t synchronised', 'Log times, two-factor codes and certificates depend on the right time. Install chrony or turn on systemd-timesyncd.', 'Clocks are synchronised');
+        return $checks;
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    /** @param list<string> $items */
+    private static function check(string $key, string $status, string $title, string $detail, array $items = [], ?string $link = null): array
+    {
+        return ['key' => $key, 'status' => $status, 'title' => $title, 'detail' => $detail, 'items' => array_values($items), 'link' => $link];
+    }
+
+    private static function minutes(int $seconds): string
+    {
+        return $seconds % 3600 === 0 ? ($seconds / 3600) . ' hour' . ($seconds === 3600 ? '' : 's') : round($seconds / 60) . ' minutes';
+    }
+}

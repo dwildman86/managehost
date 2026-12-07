@@ -133,6 +133,7 @@ return [
     ],
     'sites' => [
         'backup_on_delete' => true,
+        'delete_archive_days' => 30,   // encrypted archives of deleted sites are removed after this (0: keep)
     ],
     'paths' => [
         'sites_root' => '/home/sites',

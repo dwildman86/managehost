@@ -149,6 +149,10 @@ final class Itest
             self::$root->exec("DROP DATABASE IF EXISTS `{$leftover}`");
             self::$root->exec("DROP USER IF EXISTS '{$leftover}'@'localhost', '{$leftover}'@'127.0.0.1'");
         }
+        // Temporary import users left by an interrupted run.
+        foreach (self::$root->query("SELECT user, host FROM mysql.user WHERE user LIKE 'mh\\_imp\\_%'")->fetchAll(\PDO::FETCH_NUM) as [$u, $h]) {
+            self::$root->exec("DROP USER IF EXISTS '{$u}'@'{$h}'");
+        }
         self::$db = Database::connect('', 0, 'managehost_itest', 'root', '', '/var/run/mysqld/mysqld.sock');
         Database::setConnection(self::$db);
         self::$db->pdo()->exec('CREATE TABLE migrations (name VARCHAR(190) PRIMARY KEY, applied_at DATETIME NOT NULL) ENGINE=InnoDB');
@@ -214,6 +218,73 @@ final class Itest
 }
 
 test('integration: setup', fn () => Itest::setUp());
+
+test('integration: the security checkup reports what needs fixing', function () {
+    $db = Itest::$db;
+    $now = time();
+    $saved = \ManageHost\Core\Config::all();
+    $admin = $db->insert('users', ['name' => 'No 2FA', 'email' => 'no2fa@example.test', 'password_hash' => 'x', 'role' => 'admin', 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $customer = $db->insert('users', ['name' => 'Cust', 'email' => 'cust-login@example.test', 'password_hash' => 'x', 'role' => 'customer', 'portal_access' => 1, 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $db->update('servers', ['host_checks' => json_encode(['ssh_password' => 'yes', 'ssh_root' => 'prohibit-password', 'time_sync' => 'yes', 'firewall' => 'no', 'fail2ban' => 'yes']), 'host_checked_at' => gmdate('Y-m-d H:i:s')], 'id = 1');
+    try {
+        \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, ['backups' => ['enabled' => false], 'app' => ['session_lifetime' => 7200]]));
+        $result = (new \ManageHost\Security\Checkup($db, $now))->run();
+        $by = [];
+        foreach ($result['sections'] as $section) {
+            foreach ($section['checks'] as $c) {
+                $by[$c['key']] = $c;
+            }
+        }
+        assert_same('fail', $by['admin_2fa']['status']);
+        assert_true(in_array('no2fa@example.test', $by['admin_2fa']['items'], true), 'names the admin');
+        assert_same('warn', $by['customer_logins']['status']);
+        assert_true(in_array('cust-login@example.test', $by['customer_logins']['items'], true));
+        assert_same('warn', $by['session_idle']['status']);
+        assert_same('fail', $by['backups_enabled']['status']);
+        assert_same('fail', $by['firewall']['status']);
+        assert_same('warn', $by['ssh_password']['status']);
+        assert_same('ok', $by['ssh_root']['status']);
+        assert_same('ok', $by['fail2ban']['status']);
+        assert_same($result['counts']['fail'] + $result['counts']['warn'] + $result['counts']['ok'] + $result['counts']['info'], count($by));
+
+        \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, ['backups' => ['enabled' => true], 'app' => ['session_lifetime' => 900]]));
+        $by = [];
+        foreach ((new \ManageHost\Security\Checkup($db, $now))->run()['sections'] as $section) {
+            foreach ($section['checks'] as $c) {
+                $by[$c['key']] = $c;
+            }
+        }
+        assert_same('ok', $by['session_idle']['status']);
+        assert_true(isset($by['site_backups_recent'], $by['backups_encrypted']), 'backup checks run once backups are on');
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+        $db->query('DELETE FROM users WHERE id IN (?, ?)', [$admin, $customer]);
+        $db->update('servers', ['host_checks' => null, 'host_checked_at' => null], 'id = 1');
+    }
+});
+
+test('integration: an authenticator code works once, and a password change signs out other sessions', function () {
+    $db = Itest::$db;
+    $secret = \ManageHost\Core\Totp::generateSecret();
+    $id = $db->insert('users', ['name' => 'Hygiene', 'email' => 'hygiene@example.test', 'password_hash' => 'x', 'role' => 'admin', 'totp_secret' => $secret, 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $code = \ManageHost\Core\Totp::code($secret);
+    assert_true(\ManageHost\Core\Auth::useTotp($id, $secret, $code), 'first use accepted');
+    assert_true(!\ManageHost\Core\Auth::useTotp($id, $secret, $code), 'the same code is refused the second time');
+    assert_true(!\ManageHost\Core\Auth::useTotp($id, $secret, \ManageHost\Core\Totp::code($secret, time() - 30)), 'an older code is refused too');
+
+    $_SESSION = [];
+    \ManageHost\Core\Auth::login($db->first('SELECT * FROM users WHERE id = ?', [$id]), false);
+    assert_same($id, \ManageHost\Core\Auth::user()['id'] ?? null, 'signed in');
+    $other = $_SESSION; // another browser, same account
+    \ManageHost\Core\Auth::endOtherSessions($id); // e.g. the password changed in this one
+    assert_same($id, \ManageHost\Core\Auth::user()['id'] ?? null, 'the session that made the change carries on');
+    $_SESSION = $other;
+    \ManageHost\Core\Auth::forget();
+    assert_same(null, \ManageHost\Core\Auth::user(), 'the other session is signed out');
+    $_SESSION = [];
+    \ManageHost\Core\Auth::forget();
+    $db->query('DELETE FROM users WHERE id = ?', [$id]);
+});
 
 test('integration: site.create provisions user, pool, zone, DNS, Origin cert and vhost', function () {
     $id = Itest::sites()->create(Itest::$alice, 'alice-shop.test', Itest::$php, true, (int) Itest::$alice['id']);
@@ -607,7 +678,25 @@ test('integration: site.delete removes everything and archives files', function 
     assert_same(true, Itest::$cf->certificates[$site['cf_cert_id']]['revoked']);
     $remaining = array_column(Itest::$cf->records[$zone['cf_zone_id']], 'name');
     assert_true(!in_array('alice-shop.test', $remaining, true) && !in_array('www.alice-shop.test', $remaining, true), 'site DNS records removed');
-    assert_same(1, count(glob('/srv/mh-test/backups/alice-shop.test-*.tar.gz') ?: []), 'files archived');
+    $archives = glob('/srv/mh-test/backups/alice-shop.test-*.tar.gz.mhenc') ?: [];
+    assert_same(1, count($archives), 'files archived, encrypted');
+    assert_same([], glob('/srv/mh-test/backups/alice-shop.test-*.tar.gz') ?: [], 'no plain archive');
+    assert_same('600', sprintf('%o', fileperms($archives[0]) & 0777), 'archive is root-only');
+    $plainTar = '/srv/mh-test/deleted-check.tar.gz';
+    (new \ManageHost\Backup\Encryptor((string) Config::get('backups.encryption_key')))->decryptFile($archives[0], $plainTar);
+    exec('tar -tzf ' . escapeshellarg($plainTar) . ' 2>&1', $listing, $tarCode);
+    assert_same(0, $tarCode, 'archive decrypts to a readable tar');
+    assert_true(in_array($site['system_user'] . '/public/', $listing, true), 'archive holds the site home');
+    unlink($plainTar);
+    // A plain archive from an older version is encrypted in place; old ones expire.
+    file_put_contents('/srv/mh-test/backups/old-site.test-20200101-000000.tar.gz', 'legacy');
+    $pruned = \ManageHost\Provisioning\NodeProvisioner::pruneArchives();
+    assert_true(in_array('encrypted old-site.test-20200101-000000.tar.gz', $pruned, true), implode('; ', $pruned));
+    assert_true(!is_file('/srv/mh-test/backups/old-site.test-20200101-000000.tar.gz'), 'legacy plain archive gone');
+    touch('/srv/mh-test/backups/old-site.test-20200101-000000.tar.gz.mhenc', time() - 31 * 86400);
+    $pruned = \ManageHost\Provisioning\NodeProvisioner::pruneArchives();
+    assert_true(in_array('removed old-site.test-20200101-000000.tar.gz.mhenc (older than 30 days)', $pruned, true), implode('; ', $pruned));
+    assert_same(1, count(glob('/srv/mh-test/backups/*.mhenc') ?: []), 'recent archive kept');
     exec('nginx -t 2>&1', $out, $code);
     assert_same(0, $code, implode("\n", $out));
 

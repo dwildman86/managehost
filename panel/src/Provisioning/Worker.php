@@ -514,6 +514,15 @@ final class Worker
             } catch (\Throwable $e) {
                 fwrite(STDERR, "egress: {$e->getMessage()}\n");
             }
+            if ((int) gmdate('i') === 17) {
+                try {
+                    foreach (NodeProvisioner::pruneArchives() as $line) {
+                        fwrite(STDOUT, "deleted-site archives: {$line}\n");
+                    }
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "deleted-site archives: {$e->getMessage()}\n");
+                }
+            }
             if (ProbeMonitor::enabled()) {
                 try {
                     (new ProbeMonitor($this->db, $this->system))->collect($this->serverId);

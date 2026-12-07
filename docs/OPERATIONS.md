@@ -116,7 +116,11 @@ Site archives contain `files.tar.gz` (the `public/` folder) plus `db-<name>.sql.
 
 ### Local copies
 
-- **Deleted sites** are archived to `/var/backups/managehost/<domain>-<timestamp>.tar.gz` before removal.
+- **Deleted sites** are archived, on each server the site was on, to `/var/backups/managehost/<domain>-<timestamp>.tar.gz.mhenc` before removal. A site on network storage also gets a `<domain>-shared-<timestamp>.tar.gz.mhenc`. The archive holds the site's whole home folder (code, `.env`, logs). It's encrypted with the backup key (`backups.encryption_key`) as it's written, so no plain copy ever reaches the disk, and it's root-only.
+  - **Expiry:** archives are removed after `sites.delete_archive_days` (30 by default; `0` keeps them).
+  - **Older plain archives:** any plain `.tar.gz` archives left by older versions are encrypted in place on the next hourly check, and the plain copy is overwritten before removal. On SSDs and journalled file systems the old blocks may survive until they're reused.
+  - **No key:** without an encryption key, deleting a site stops with an error rather than keep a plain copy. Add a key, or set `sites.backup_on_delete` to `false`.
+  - **To open one:** `mh backup decrypt <file>.tar.gz.mhenc /root/site.tar.gz`, then `tar -xzf`. Delete the plain copy when you're done.
 - **Databases.** Percona XtraBackup is installed for hot physical backups:
 
   ```bash
@@ -179,6 +183,21 @@ Portal access ("Can sign in") must also be on for a customer to sign in at all.
 - Passkeys are tied to the panel's domain (`app.panel_domain`). If you move the panel to a new domain, admins sign in with password + authenticator app (or after `mh reset-2fa`) and register new passkeys. To keep the old ones working, list the old origin in `security.webauthn_origins` and keep `security.webauthn_rp_id` at the old registrable domain.
 - **Locked out** (lost every device): from SSH, `sudo mh reset-2fa admin@example.com` removes their authenticator app and passkeys. They can then sign in with their password and must set up a new second factor straight away. Another admin can do the same from *Team → Edit → Reset two-factor authentication*.
 - Failed passkey and 2FA attempts are written to the panel auth log, so fail2ban bans repeat offenders at Cloudflare.
+- **Each authenticator code works once.** The panel remembers the last code it accepted for each account. A code that has been seen, for example on a phishing page or over someone's shoulder, can't be used again, even within its 30 seconds.
+- **Other sessions are signed out** when someone changes their password, adds or removes their authenticator app, or removes a passkey. The same happens when an admin sets a new password for them or resets their two-factor (in the panel or with `mh reset-2fa`). The session that made the change stays signed in.
+
+## Security checkup
+
+**Security checkup** in the admin menu (`/security`) lists the platform's security gaps, most urgent first. It's worked out each time you open it, from what the panel already knows plus what each server reports.
+
+| Area | What it checks |
+|---|---|
+| People and sign-in | <ul><li>Administrators with no second factor, or only one device</li><li>Administrator accounts unused for 90 days</li><li>Customers who can sign in</li><li>How long idle sessions last</li></ul> |
+| Backups | <ul><li>Off-site backups switched on</li><li>Sites without a successful backup in the last 26 hours</li><li>Backups that failed in the last day</li><li>Backups uploaded without encryption</li></ul> |
+| Sites | <ul><li>The web application firewall only detecting instead of blocking</li><li>The PHP lock off</li><li>No outbound allowlist being enforced</li><li>SFTP passwords</li><li>PHP versions near or past the end of security fixes</li><li>WordPress files that don't match WordPress.org</li><li>WordPress updates waiting</li></ul> |
+| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li></ul> |
+
+Each server reports the SSH, clock, firewall and fail2ban settings with its update check, every six hours. Until a server has reported, those checks show as *Consider* with "Not reported yet". Site SFTP accounts are set separately from the main SSH settings: they show under *Sites*.
 
 ## SFTP / SSH
 

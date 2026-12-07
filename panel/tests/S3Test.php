@@ -46,6 +46,21 @@ test('backup encryption: round trip, wrong key and tampering are detected', func
     exec('rm -rf ' . escapeshellarg($dir));
 });
 
+test('backup: streams from a pipe, at every size, without writing plain data', function () {
+    $dir = sys_get_temp_dir() . '/mh-stream-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    $enc = new Encryptor(Encryptor::generateKey());
+    $system = new \ManageHost\Provisioning\System();
+    foreach ([0, 1, 1024 * 1024, 1024 * 1024 + 1, 3 * 1024 * 1024 - 7] as $size) {
+        file_put_contents("{$dir}/in", $size > 0 ? random_bytes($size) : "");
+        $system->runStream(['cat', "{$dir}/in"], fn ($out) => $enc->encryptStream($out, "{$dir}/enc"));
+        $enc->decryptFile("{$dir}/enc", "{$dir}/out");
+        assert_same(hash_file('sha256', "{$dir}/in"), hash_file('sha256', "{$dir}/out"), "size {$size}");
+    }
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $system->runStream(['tar', '-czf', '-', '-C', $dir, 'missing'], fn ($out) => $enc->encryptStream($out, "{$dir}/enc")));
+    exec('rm -rf ' . escapeshellarg($dir));
+});
+
 // Opt-in: MH_TEST_S3=http://127.0.0.1:9000 (e.g. `moto_server -p 9000` or MinIO).
 test('s3: put (single + multipart), list, get, delete against a live S3 endpoint', function () {
     $endpoint = getenv('MH_TEST_S3');

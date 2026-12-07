@@ -483,3 +483,10 @@ form:has(input[name="app_type"][value="wordpress"]:checked) .wp-new { display: f
 .wp-new .wp-existing-hint { display: none; }
 .wp-new:has(input[name="wp_mode"][value="existing"]:checked) .wp-new-fields { display: none; }
 .wp-new:has(input[name="wp_mode"][value="existing"]:checked) .wp-existing-hint { display: block; }
+
+/* Security checkup */
+.checkup-row { align-items: flex-start; }
+.checkup-row .badge { margin-top: 2px; min-width: 104px; justify-content: flex-start; }
+.checkup-row small { margin-top: 2px; }
+.checkup-items { color: var(--text); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .checkup-row { flex-direction: column; gap: 6px; } }
