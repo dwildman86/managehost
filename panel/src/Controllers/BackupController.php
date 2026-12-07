@@ -63,6 +63,53 @@ final class BackupController extends Controller
         return $this->redirect("/sites/{$site['id']}", 'Restore started. Your files and databases will be replaced shortly.');
     }
 
+    /**
+     * Prepare a site backup to download. People who can make changes on the
+     * site's account, and admins; view-only logins can't (it holds the
+     * site's files and database contents).
+     */
+    public function requestDownload(Request $request): Response
+    {
+        $this->requireEnabled();
+        $backup = $this->db()->first("SELECT * FROM backups WHERE id = ? AND kind = 'site'", [(int) $request->param('id')]) ?? throw new HttpException(404);
+        $site = Access::site((int) $backup['site_id']);
+        $id = (new \ManageHost\Backup\BackupDownloads($this->db()))->request($backup, $site, Auth::id(), $this->jobs());
+        Auth::audit('backup.download_request', "{$site['domain']} backup #{$backup['id']} (download #{$id})");
+        return $this->redirect("/sites/{$site['id']}#backups", 'Preparing the download. It appears under Downloads below in a minute or two, and stays available for ' . \ManageHost\Backup\BackupDownloads::hours() . ' hours.');
+    }
+
+    public function download(Request $request): Response
+    {
+        if (Auth::viewOnly()) {
+            throw new HttpException(403, 'View-only logins can\'t download backups.');
+        }
+        $downloads = new \ManageHost\Backup\BackupDownloads($this->db());
+        $row = $this->db()->first('SELECT * FROM backup_downloads WHERE id = ?', [(int) $request->param('id')]) ?? throw new HttpException(404);
+        $site = Access::site((int) $row['site_id']); // 404 for anyone else's
+        $row = $downloads->available((int) $row['id']) ?? throw new HttpException(410, 'This download has expired. Ask for it again from the site\'s Backups section.');
+        $path = \ManageHost\Backup\BackupDownloads::path((int) $row['id']);
+        $this->db()->query('UPDATE backup_downloads SET downloads = downloads + 1 WHERE id = ?', [$row['id']]);
+        Auth::audit('backup.download', "{$site['domain']} {$row['filename']}");
+        set_time_limit(0);
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Content-Type: application/x-tar');
+        header('Content-Disposition: attachment; filename="' . preg_replace('/[^A-Za-z0-9._-]/', '_', (string) $row['filename']) . '"');
+        header('Content-Length: ' . filesize($path));
+        header('Cache-Control: no-store');
+        header('X-Accel-Buffering: no');
+        $fh = fopen($path, 'rb');
+        while ($fh && !feof($fh) && !connection_aborted()) {
+            echo fread($fh, 1024 * 1024);
+            flush();
+        }
+        if ($fh) {
+            fclose($fh);
+        }
+        exit;
+    }
+
     public function backupServer(Request $request): Response
     {
         $this->requireEnabled();

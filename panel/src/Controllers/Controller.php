@@ -36,6 +36,12 @@ abstract class Controller
         return Response::redirect($to);
     }
 
+    /** The customer account the signed-in person works on (theirs, or a member's account). @return array<string, mixed> */
+    protected function account(): array
+    {
+        return $this->db()->first('SELECT * FROM users WHERE id = ?', [Auth::accountId()]) ?? [];
+    }
+
     /** @return array<string, mixed> */
     protected function user(): array
     {

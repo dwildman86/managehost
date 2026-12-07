@@ -57,6 +57,8 @@ final class App
         $r->post('/sites/{id}/backups', [Controllers\BackupController::class, 'backupSite']);
         $r->post('/sites/{id}/backup-schedule', [Controllers\BackupController::class, 'schedule'], $admin);
         $r->post('/backups/{id}/restore', [Controllers\BackupController::class, 'restore']);
+        $r->post('/backups/{id}/download', [Controllers\BackupController::class, 'requestDownload']);
+        $r->get('/backups/downloads/{id}', [Controllers\BackupController::class, 'download']);
         $r->get('/backups', [Controllers\BackupController::class, 'index'], $admin);
         $r->post('/backups/server', [Controllers\BackupController::class, 'backupServer'], $admin);
 
@@ -145,6 +147,8 @@ final class App
 
         $r->get('/customers', [Controllers\UserController::class, 'customers'], $admin);
         $r->get('/customers/{id}', [Controllers\UserController::class, 'customer'], $admin);
+        $r->post('/customers/{id}/members', [Controllers\UserController::class, 'addMember'], $admin);
+        $r->post('/customers/{id}/members/{member}/remove', [Controllers\UserController::class, 'removeMember'], $admin);
         $r->get('/users', [Controllers\UserController::class, 'index'], $admin);
         $r->post('/users', [Controllers\UserController::class, 'store'], $admin);
         $r->get('/users/{id}', [Controllers\UserController::class, 'edit'], $admin);

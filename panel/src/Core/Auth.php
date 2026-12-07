@@ -22,7 +22,7 @@ final class Auth
             return null;
         }
         $row = Database::connection()->first(
-            "SELECT id, name, email, role, view_only, session_epoch, max_sites, max_databases, alert_emails, billing_past_due_since, totp_secret IS NOT NULL AS has_totp,
+            "SELECT id, name, email, role, account_id, view_only, session_epoch, max_sites, max_databases, alert_emails, billing_past_due_since, totp_secret IS NOT NULL AS has_totp,
                     (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) AS passkey_count
                FROM users WHERE id = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)",
             [$id],
@@ -31,11 +31,55 @@ final class Auth
         if ($row !== null && (int) $row['session_epoch'] !== (int) (Session::get('epoch') ?? 0)) {
             $row = null;
         }
+        if ($row !== null && $row['role'] === 'member') {
+            $row = self::asMember($row);
+        }
         if ($row !== null) {
             $row['has_2fa'] = (bool) $row['has_totp'] || (int) $row['passkey_count'] > 0;
         }
         self::$user = $row;
         return self::$user;
+    }
+
+    /**
+     * A member signs in as themselves but works as their customer account:
+     * the account's limits and billing state apply, and the member is
+     * treated as a customer everywhere. An inactive account signs them out.
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>|null
+     */
+    private static function asMember(array $row): ?array
+    {
+        $account = Database::connection()->first(
+            "SELECT id, company, name, max_sites, max_databases, billing_past_due_since FROM users WHERE id = ? AND role = 'customer' AND is_active = 1",
+            [(int) $row['account_id']],
+        );
+        if ($account === null) {
+            return null;
+        }
+        return [
+            ...$row,
+            'role' => 'customer',
+            'member' => true,
+            'account_name' => $account['company'] ?: $account['name'],
+            'max_sites' => $account['max_sites'],
+            'max_databases' => $account['max_databases'],
+            'billing_past_due_since' => $account['billing_past_due_since'],
+        ];
+    }
+
+    /**
+     * The customer account whose sites, databases and DNS the signed-in
+     * person works on: their own for a customer, their account's for a
+     * member. Admins: their own id (they see everything anyway).
+     */
+    public static function accountId(): int
+    {
+        $u = self::user();
+        if ($u === null) {
+            return 0;
+        }
+        return (int) ($u['account_id'] ?? 0) ?: (int) $u['id'];
     }
 
     /** Does policy require this account to have a second factor? */
@@ -101,7 +145,12 @@ final class Auth
     {
         $db = Database::connection();
         // Admins always sign in; customers only when portal access is switched on for them.
-        $user = $db->first("SELECT * FROM users WHERE email = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)", [strtolower($email)]);
+        // Members only while their customer account is active.
+        $user = $db->first(
+            "SELECT * FROM users WHERE email = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)
+                AND (account_id IS NULL OR EXISTS (SELECT 1 FROM users a WHERE a.id = users.account_id AND a.is_active = 1))",
+            [strtolower($email)],
+        );
 
         // Always run a hash verification to keep timing consistent.
         $hash = $user['password_hash'] ?? '$argon2id$v=19$m=65536,t=4,p=1$c29tZXNhbHRzb21lc2FsdA$Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFy';

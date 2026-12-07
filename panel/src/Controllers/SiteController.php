@@ -43,7 +43,7 @@ final class SiteController extends Controller
 
     public function store(Request $request): Response
     {
-        $owner = $this->user();
+        $owner = $this->account();
         if (Auth::isAdmin() && $request->int('user_id') > 0) {
             $owner = $this->db()->first('SELECT * FROM users WHERE id = ? AND is_active = 1', [$request->int('user_id')]) ?? throw new HttpException(422, 'Unknown owner');
         }
@@ -89,6 +89,7 @@ final class SiteController extends Controller
             'sshHost' => (string) (config('server.ssh_host') ?: config('server.ipv4', '')),
             'sshPort' => (int) config('server.ssh_port', 22),
             'backups' => $this->db()->all("SELECT * FROM backups WHERE site_id = ? ORDER BY id DESC LIMIT 10", [$site['id']]),
+            'downloads' => $this->db()->all("SELECT d.*, u.name AS requested_name FROM backup_downloads d LEFT JOIN users u ON u.id = d.requested_by WHERE d.site_id = ? AND (d.status IN ('preparing','ready') OR d.created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) ORDER BY d.id DESC LIMIT 10", [$site['id']]),
             'backupsEnabled' => (bool) config('backups.enabled', false),
             'title' => $site['domain'],
             'site' => $site,

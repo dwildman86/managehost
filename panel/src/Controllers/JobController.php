@@ -48,6 +48,6 @@ final class JobController extends Controller
         if (Auth::isAdmin()) {
             return ['1 = 1', []];
         }
-        return ['(j.created_by = ? OR s.user_id = ?)', [Auth::id(), Auth::id()]];
+        return ['(j.created_by = ? OR s.user_id = ?)', [Auth::id(), Auth::accountId()]];
     }
 }

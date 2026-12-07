@@ -27,7 +27,7 @@ final class Worker
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
-        'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live',
+        'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
     ];
 
     private bool $stop = false;
@@ -400,6 +400,9 @@ final class Worker
             case 'site.backup':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite($site, 'manual');
                 break;
+            case 'backup.prepare_download':
+                \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->prepareDownload((int) $payload['download_id']);
+                break;
             case 'site.restore':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->restoreSite((int) $payload['backup_id']);
                 break;
@@ -558,6 +561,14 @@ final class Worker
                 }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
+            try {
+                $gone = (new \ManageHost\Backup\BackupDownloads($this->db))->expire();
+                if ($gone > 0) {
+                    fwrite(STDOUT, "backup downloads: removed {$gone} expired file(s)\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "backup downloads: {$e->getMessage()}\n");
+            }
             \ManageHost\Services\ImportService::prune($this->db);
             if ((int) gmdate('i') % 10 === 3) {
                 try {

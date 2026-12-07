@@ -29,7 +29,7 @@ final class BillingController extends Controller
         if (!Billing::enabled()) {
             throw new HttpException(404);
         }
-        $user = $this->db()->first('SELECT * FROM users WHERE id = ?', [Auth::id()]) ?? throw new HttpException(403);
+        $user = $this->db()->first('SELECT * FROM users WHERE id = ?', [Auth::accountId()]) ?? throw new HttpException(403);
         if ($user['role'] !== 'customer') {
             throw new HttpException(404, 'Billing is per customer: open a customer to see theirs.');
         }

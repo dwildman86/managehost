@@ -71,7 +71,7 @@ final class Checkup
             ? self::check('stale_admins', 'warn', 'Administrator accounts not used for ' . self::STALE_ADMIN_DAYS . ' days', 'Unused accounts are easy to take over without anyone noticing. Deactivate the ones nobody needs.', array_column($stale, 'email'), '/users')
             : self::check('stale_admins', 'ok', 'No unused administrator accounts', 'Every administrator has signed in within ' . self::STALE_ADMIN_DAYS . ' days.');
 
-        $customers = array_column($this->db->all("SELECT email FROM users WHERE role = 'customer' AND is_active = 1 AND portal_access = 1 ORDER BY email"), 'email');
+        $customers = array_column($this->db->all("SELECT email FROM users WHERE role IN ('customer','member') AND is_active = 1 AND portal_access = 1 ORDER BY email"), 'email');
         $checks[] = $customers
             ? self::check('customer_logins', 'warn', 'Customers who can sign in', 'Customer sign-in is switched on for these accounts. Switch it off unless they really need it.', $customers, '/customers')
             : self::check('customer_logins', 'ok', 'Only your team can sign in', 'No customer has a panel login.');
