@@ -119,7 +119,7 @@ final class PasskeyController extends Controller
                 throw new WebAuthnException('This passkey is not registered with this panel.');
             }
             $result = WebAuthn::fromConfig()->verifyAssertion($credential, $challenge, $passkey['public_key'], (int) $passkey['algorithm'], (int) $passkey['sign_count']);
-            $user = $this->db()->first("SELECT * FROM users WHERE id = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)", [$passkey['user_id']]);
+            $user = $this->db()->first("SELECT * FROM users WHERE id = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1) AND (account_id IS NULL OR EXISTS (SELECT 1 FROM users a WHERE a.id = users.account_id AND a.is_active = 1))", [$passkey['user_id']]);
             if ($user === null) {
                 throw new WebAuthnException('This account cannot sign in.');
             }

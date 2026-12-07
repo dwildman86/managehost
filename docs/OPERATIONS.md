@@ -103,6 +103,17 @@ Frequent backups and extended retention use more storage: roughly 4× the full b
 
 **Keep the encryption key offline.** If the server is lost, the key is the only way to read the backups.
 
+### Downloading a backup
+
+On a site's page, **Backups → Download** next to a finished backup prepares a copy someone can keep.
+
+- **Who can:** admins, the customer, and their people who aren't view-only. View-only logins can't, because a download holds the site's files and database contents.
+- **How it's prepared:** the control server fetches the backup from storage and decrypts it into `/var/lib/managehost/downloads/` (private to the panel). It then appears under **Downloads** on the site page.
+- **How long it's kept:** `backups.download_hours`, 24 hours by default. The file is then removed. Asking again for the same backup while one is being prepared, or is still ready, reuses it.
+- **What's in it:** a `.tar` holding `files.tar.gz` (the `public/` folder), `shared.tar.gz` when the site has shared files, a `.sql` dump of each linked database, and `manifest.json`.
+- **Audit log:** asking (`backup.download_request`) and each download (`backup.download`) are recorded.
+- **Moving the platform:** `installer/migrate.sh` doesn't copy prepared downloads, so ask again after a move. The backups themselves stay in storage and are listed as before.
+
 ### Restoring by hand (for example, onto a new server)
 
 ```bash
@@ -176,6 +187,19 @@ Every site belongs to an account: a customer, or WILDYE itself ("Internal"). Adm
   - Values marked secret stay sealed, as for every customer.
 
 Portal access ("Can sign in") must also be on for a customer to sign in at all.
+
+### More than one person per customer
+
+A customer can have several people who sign in. Add them under **People who can sign in** on the customer's page (**Customers → the customer → Add a person**).
+
+- **Their own login:** each person has their own email, password, two-factor and passkeys. They work on the customer's sites, databases, DNS and backups, within the customer's site and database limits.
+- **Audit log:** what each person does is recorded under their own name.
+- **View only:** tick it per person. For example, a scout group's treasurer can look while the leaders make changes.
+- **Edit** sets a new password, view-only, active, or resets their two-factor. Their other sessions end, as for anyone.
+- **Remove** signs them out straight away.
+- **Deactivating the customer** signs out every person on it, and deleting the customer removes them.
+- **Who they are:** people are never customers in their own right, so they don't appear in customer lists, billing or site owner choices. On the Security checkup they count as customer logins.
+- **Moving the platform:** they live in the panel database, so `installer/migrate.sh` carries them across with everything else.
 
 ## Sign-in security and lockouts
 

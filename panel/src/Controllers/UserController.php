@@ -50,7 +50,26 @@ final class UserController extends Controller
             'zones' => $this->db()->all('SELECT * FROM zones WHERE user_id = ? ORDER BY name', [$id]),
             'activity' => $this->db()->all("SELECT j.*, s.domain FROM jobs j JOIN sites s ON s.id = j.site_id WHERE s.user_id = ? AND j.type <> 'site.log_tail' ORDER BY j.id DESC LIMIT 10", [$id]),
             'billing' => $this->billingSummary($customer),
+            'members' => $this->db()->all("SELECT u.*, u.totp_secret IS NOT NULL AS has_totp, (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) AS passkey_count FROM users u WHERE u.account_id = ? AND u.role = 'member' ORDER BY u.name", [$id]),
         ]);
+    }
+
+    /** Add a person who signs in to work on this customer's sites (their own email, password and two-factor). */
+    public function addMember(Request $request): Response
+    {
+        $customer = $this->db()->first("SELECT * FROM users WHERE id = ? AND role = 'customer'", [(int) $request->param('id')]) ?? throw new HttpException(404);
+        $data = $this->validated($request, true, null, true);
+        $id = $this->db()->insert('users', [...$data, 'company' => null, 'notes' => null, 'account_id' => (int) $customer['id'], 'created_at' => gmdate('Y-m-d H:i:s')]);
+        Auth::audit('customer.member_add', "{$data['email']} → " . ($customer['company'] ?: $customer['name']) . " (#{$id})");
+        return $this->redirect("/customers/{$customer['id']}#people", "{$data['name']} can now sign in. Send them the panel address; they'll be asked to set up two-factor if that's required for customers.");
+    }
+
+    public function removeMember(Request $request): Response
+    {
+        $member = $this->db()->first("SELECT * FROM users WHERE id = ? AND account_id = ? AND role = 'member'", [(int) $request->param('member'), (int) $request->param('id')]) ?? throw new HttpException(404);
+        $this->db()->query('DELETE FROM users WHERE id = ?', [$member['id']]); // their sessions end with the row
+        Auth::audit('customer.member_remove', "{$member['email']} (account #{$member['account_id']})");
+        return $this->redirect("/customers/{$member['account_id']}#people", "{$member['name']} can no longer sign in.");
     }
 
     /** @param array<string, mixed> $customer @return array<string, mixed> */
@@ -102,6 +121,9 @@ final class UserController extends Controller
             Auth::endOtherSessions($id); // a reset password or second factor signs them out everywhere
         }
         Auth::audit('user.update', "#{$id}");
+        if ($data['role'] === 'member') {
+            return $this->redirect("/customers/{$existing['account_id']}#people", "{$data['name']} updated.");
+        }
         return $data['role'] === 'admin' ? $this->redirect('/users', 'Account updated.') : $this->redirect("/customers/{$id}", 'Customer updated.');
     }
 
@@ -109,7 +131,7 @@ final class UserController extends Controller
      * @param array<string, mixed>|null $existing
      * @return array<string, mixed>
      */
-    private function validated(Request $request, bool $creating, ?array $existing = null): array
+    private function validated(Request $request, bool $creating, ?array $existing = null, bool $asMember = false): array
     {
         $errors = [];
         $email = Validator::email($request->string('email'));
@@ -122,12 +144,13 @@ final class UserController extends Controller
         if ($name === '' || mb_strlen($name) > 120) {
             $errors['name'] = 'Enter a name.';
         }
-        $role = $request->string('role', 'customer');
-        if (!in_array($role, ['admin', 'customer'], true)) {
+        $member = ($existing['role'] ?? null) === 'member' || $asMember;
+        $role = $member ? 'member' : $request->string('role', 'customer');
+        if (!in_array($role, ['admin', 'customer', 'member'], true)) {
             $errors['role'] = 'Choose a role.';
         }
-        // Admins always sign in; customers only with portal access.
-        $portal = $role === 'admin' || $request->bool('portal_access');
+        // Admins and members always sign in (that's what a member is for); customers only with portal access.
+        $portal = $role === 'admin' || $role === 'member' || $request->bool('portal_access');
         $password = (string) ($request->post['password'] ?? '');
         $hasLogin = $existing !== null && (int) $existing['portal_access'] === 1 && !str_starts_with((string) $existing['password_hash'], '!');
         if ($portal && !$hasLogin && $password === '') {
@@ -146,9 +169,10 @@ final class UserController extends Controller
             'notes' => mb_substr($request->string('notes'), 0, 5000) ?: null,
             'role' => $role,
             'portal_access' => $portal ? 1 : 0,
-            'view_only' => $role === 'customer' && $request->bool('view_only') ? 1 : 0,
-            'max_sites' => max(0, min(1000, $request->int('max_sites', 5))),
-            'max_databases' => max(0, min(1000, $request->int('max_databases', 10))),
+            'view_only' => $role !== 'admin' && $request->bool('view_only') ? 1 : 0,
+            // A member works within their account's limits.
+            'max_sites' => $member ? 0 : max(0, min(1000, $request->int('max_sites', 5))),
+            'max_databases' => $member ? 0 : max(0, min(1000, $request->int('max_databases', 10))),
             'is_active' => $creating ? 1 : ($request->bool('is_active') ? 1 : 0),
         ];
         if ($password !== '') {

@@ -1,4 +1,4 @@
-<?php /** @var array $autoscaleEvents @var int $poolServers @var array $placements @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
+<?php /** @var array $autoscaleEvents @var int $poolServers @var array $placements @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var array $downloads @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
 $isAdmin = $user['role'] === 'admin';
 ?>
 <section class="site-head card">
@@ -269,7 +269,7 @@ $isAdmin = $user['role'] === 'admin';
     <p class="muted">No backups yet. Files and linked databases are backed up daily, encrypted, to S3.</p>
   <?php endif; ?>
   <?php if ($backupsEnabled): ?>
-    <p class="small muted">Schedule: <?= ($site['backup_frequency'] ?? 'daily') === 'frequent' ? '<strong>frequent</strong> – databases every hour (kept 48 hours), files and databases every 6 hours (kept 7 days)' : 'daily' ?>; <?= ($site['backup_retention'] ?? 'standard') === 'extended' ? '<strong>extended retention</strong> – 14 daily, 12 weekly and 12 monthly copies' : 'daily copies kept ' . (int) config('backups.retention_days', 14) . ' days' ?>.</p>
+    <p class="small muted">Schedule: <?= ($site['backup_frequency'] ?? 'daily') === 'frequent' ? '<strong>frequent</strong> – databases every two hours (kept 48 hours), files and databases every 6 hours (kept 7 days)' : 'daily' ?>; <?= ($site['backup_retention'] ?? 'standard') === 'extended' ? '<strong>extended retention</strong> – 14 daily, 12 weekly and 12 monthly copies' : 'daily copies kept ' . (int) config('backups.retention_days', 14) . ' days' ?>.</p>
     <?php if ($user['role'] === 'admin'): ?>
       <form method="post" action="/sites/<?= (int) $site['id'] ?>/backup-schedule" class="inline-form small">
         <?= csrf_field() ?>
@@ -278,6 +278,27 @@ $isAdmin = $user['role'] === 'admin';
         <button class="btn btn-sm">Save</button>
       </form>
     <?php endif; ?>
+  <?php endif; ?>
+  <?php if ($backupsEnabled && $downloads): ?>
+    <h4 class="mt">Downloads</h4>
+    <ul class="list" id="backup-downloads">
+      <?php foreach ($downloads as $d): ?>
+        <li class="list-row">
+          <div class="grow">
+            <strong class="mono small"><?= e($d['filename']) ?></strong>
+            <small class="muted">
+              <?php if ($d['status'] === 'ready'): ?>Ready<?= $d['size_bytes'] ? ' · ' . format_bytes((int) $d['size_bytes']) : '' ?> · available until <?= e(date('M j, H:i', strtotime($d['expires_at']))) ?> UTC
+              <?php elseif ($d['status'] === 'preparing'): ?>Preparing… refresh in a minute
+              <?php elseif ($d['status'] === 'failed'): ?>Couldn't be prepared: <?= e((string) $d['error']) ?>
+              <?php else: ?>Expired<?php endif; ?>
+              <?= $d['requested_name'] ? ' · asked for by ' . e($d['requested_name']) : '' ?>
+            </small>
+          </div>
+          <?php if ($d['status'] === 'ready' && !\ManageHost\Core\Auth::viewOnly()): ?><a class="btn btn-sm btn-primary" href="/backups/downloads/<?= (int) $d['id'] ?>"><?= icon('download', 14) ?> Download</a><?php endif; ?>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+    <p class="hint">A download is a .tar holding <code>files.tar.gz</code> (the public folder), <code>shared.tar.gz</code> when the site has shared files, a <code>.sql</code> dump of each linked database, and <code>manifest.json</code>. It's decrypted for you, so keep it somewhere safe.</p>
   <?php endif; ?>
   <?php if ($backupsEnabled && $backups): ?>
     <div class="table-wrap"><table class="table">
@@ -290,6 +311,7 @@ $isAdmin = $user['role'] === 'admin';
           <td class="muted"><?= $b['size_bytes'] ? format_bytes((int) $b['size_bytes']) : '—' ?></td>
           <td><?= status_badge($b['status']) ?></td>
           <td class="right"><?php if ($b['status'] === 'done'): ?>
+            <?php if (!\ManageHost\Core\Auth::viewOnly()): ?><form method="post" action="/backups/<?= (int) $b['id'] ?>/download"><?= csrf_field() ?><button class="btn btn-sm" title="Prepare a copy you can download: a .tar with the files and database dumps"><?= icon('download', 14) ?> Download</button></form><?php endif; ?>
             <form method="post" action="/backups/<?= (int) $b['id'] ?>/restore" data-confirm="<?= ($b['scope'] ?? 'full') === 'database' ? 'Restore the linked databases from this backup? Their current contents will be replaced.' : 'Restore this backup? Current files in /public and the linked databases will be replaced.' ?>"><?= csrf_field() ?><button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>>Restore</button></form>
           <?php endif; ?></td>
         </tr>

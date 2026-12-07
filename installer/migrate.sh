@@ -420,7 +420,8 @@ sync_files() {
         [[ -d "${d}" ]] || continue
         # By name, not number: system users and groups (managehost, redis…) get different IDs on a
         # new release, and a numeric copy left /etc/managehost unreadable by the panel.
-        rcopy -aHAX --delete --exclude=/install.env --exclude=/migration-target "${d}/" "${TARGET}:${d}/"
+        # Decrypted backup downloads stay behind (they expire anyway): ask again after the move.
+        rcopy -aHAX --delete --exclude=/install.env --exclude=/migration-target --exclude=/downloads/ "${d}/" "${TARGET}:${d}/"
     done
     rcopy -aHAX --exclude='/staging/' --exclude='/.lock' /var/backups/managehost/ "${TARGET}:/var/backups/managehost/"
     if [[ "${final}" == "yes" ]]; then

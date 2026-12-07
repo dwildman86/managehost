@@ -428,6 +428,32 @@ final class BackupManager
         return $dir;
     }
 
+    /**
+     * Prepare a backup for someone to download (control plane): fetch and
+     * decrypt it, then hand the tar to the panel (BackupDownloads).
+     */
+    public function prepareDownload(int $downloadId): void
+    {
+        $downloads = new BackupDownloads($this->db);
+        $row = $this->db->first('SELECT * FROM backup_downloads WHERE id = ?', [$downloadId]) ?? throw new ProvisioningException("Download {$downloadId} not found");
+        $backup = $this->db->first("SELECT * FROM backups WHERE id = ? AND status = 'done'", [(int) $row['backup_id']]);
+        if ($backup === null) {
+            $downloads->failed($downloadId, 'The backup no longer exists.');
+            return;
+        }
+        $stage = $this->stage("download-{$downloadId}");
+        try {
+            $tar = $this->fetch($backup, $stage);
+            $downloads->ready($downloadId, $tar);
+            $this->system->log(sprintf('%s is ready to download (%s bytes)', $row['filename'], number_format((int) filesize(BackupDownloads::path($downloadId)))));
+        } catch (\Throwable $e) {
+            $downloads->failed($downloadId, $e->getMessage());
+            throw $e;
+        } finally {
+            $this->system->run(['rm', '-rf', '--one-file-system', $stage], false);
+        }
+    }
+
     /** Download (and decrypt) a backup into the stage dir; returns the tar path. */
     private function fetch(array $backup, string $stage): string
     {

@@ -221,7 +221,7 @@ ensure_runtime_dirs() {
     install -d -m 0700 -o root -g root "${MH_ETC}/ssl"
     install -d -m 0755 /etc/nginx/managehost /etc/nginx/managehost/sites /etc/nginx/managehost/snippets
     install -d -m 0750 -o managehost -g adm /var/log/managehost
-    install -d -m 0700 -o managehost -g managehost /var/lib/managehost /var/lib/managehost/sessions /var/lib/managehost/imports
+    install -d -m 0700 -o managehost -g managehost /var/lib/managehost /var/lib/managehost/sessions /var/lib/managehost/imports /var/lib/managehost/downloads
     install -d -m 0750 -o root -g managehost "${MH_STATE}"
     install -d -m 0755 /home/sites
     install -d -m 0700 /var/backups/managehost

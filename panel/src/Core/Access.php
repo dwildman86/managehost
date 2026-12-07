@@ -33,7 +33,7 @@ final class Access
         $params = [$id];
         if (!Auth::isAdmin()) {
             $sql .= " AND {$ownerColumn} = ?";
-            $params[] = Auth::id();
+            $params[] = Auth::accountId();
         }
         $row = Database::connection()->first($sql, $params);
         if ($row === null) {
@@ -45,6 +45,6 @@ final class Access
     /** SQL fragment + params restricting a query to the current user's rows. @return array{string, list<int>} */
     public static function scope(string $column): array
     {
-        return Auth::isAdmin() ? ['1 = 1', []] : ["{$column} = ?", [Auth::id()]];
+        return Auth::isAdmin() ? ['1 = 1', []] : ["{$column} = ?", [Auth::accountId()]];
     }
 }

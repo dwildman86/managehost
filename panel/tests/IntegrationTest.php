@@ -91,6 +91,7 @@ final class Itest
                 'nginx_sites' => '/etc/nginx/managehost/sites',
                 'ssl' => "{$base}/ssl",
                 'backups' => "{$base}/backups",
+                'downloads' => "{$base}/downloads",
                 'htpasswd' => "{$base}/htpasswd",
                 'node_key' => "{$base}/keys/node.key",
                 'vault_key' => "{$base}/keys/vault.key",
@@ -260,6 +261,123 @@ test('integration: the security checkup reports what needs fixing', function () 
         \ManageHost\Core\Config::set($saved);
         $db->query('DELETE FROM users WHERE id IN (?, ?)', [$admin, $customer]);
         $db->update('servers', ['host_checks' => null, 'host_checked_at' => null], 'id = 1');
+    }
+});
+
+test('integration: a customer can have several people, each signing in as themselves', function () {
+    $db = Itest::$db;
+    $now = gmdate('Y-m-d H:i:s');
+    $scouts = $db->insert('users', ['name' => 'Group Leader', 'company' => '1st Test Scouts', 'email' => 'leader@scouts.test', 'password_hash' => \ManageHost\Core\Auth::hash('correct horse battery'), 'role' => 'customer', 'portal_access' => 1, 'max_sites' => 3, 'created_at' => $now]);
+    $other = $db->insert('users', ['name' => 'Other', 'email' => 'other@cust.test', 'password_hash' => 'x', 'role' => 'customer', 'created_at' => $now]);
+    $member = $db->insert('users', ['name' => 'Assistant Leader', 'email' => 'assistant@scouts.test', 'password_hash' => \ManageHost\Core\Auth::hash('another long password'), 'role' => 'member', 'account_id' => $scouts, 'portal_access' => 1, 'view_only' => 1, 'created_at' => $now]);
+    $own = $db->insert('zones', ['name' => 'scouts-members.test', 'cf_zone_id' => 'cf-scouts-members', 'user_id' => $scouts, 'status' => 'active', 'created_at' => $now]);
+    $theirs = $db->insert('zones', ['name' => 'other-members.test', 'cf_zone_id' => 'cf-other-members', 'user_id' => $other, 'status' => 'active', 'created_at' => $now]);
+    try {
+        $_SESSION = [];
+        $row = \ManageHost\Core\Auth::attempt('assistant@scouts.test', 'another long password', '127.0.0.1');
+        assert_true($row !== null, 'the member signs in with their own password');
+        \ManageHost\Core\Auth::login($row, false);
+        $u = \ManageHost\Core\Auth::user();
+        assert_same('customer', $u['role'], 'treated as a customer');
+        assert_same(true, $u['member'] ?? false);
+        assert_same($member, $u['id'], 'audit and sessions are theirs');
+        assert_same($scouts, \ManageHost\Core\Auth::accountId(), 'works on the account');
+        assert_same(3, (int) $u['max_sites'], 'the account\'s limits apply');
+        assert_same(true, \ManageHost\Core\Auth::viewOnly(), 'their own view-only setting');
+        assert_same($own, (int) \ManageHost\Core\Access::zone($own)['id'], 'sees the account\'s zone');
+        assert_throws(\ManageHost\Core\HttpException::class, fn () => \ManageHost\Core\Access::zone($theirs));
+        [$where, $params] = \ManageHost\Core\Access::scope('z.user_id');
+        assert_same([$own], array_map('intval', array_column($db->all("SELECT z.id FROM zones z WHERE {$where} AND z.name LIKE '%-members.test'", $params), 'id')), 'lists are the account\'s');
+
+        // The members never show up as customers of their own.
+        assert_true(!$db->scalar("SELECT 1 FROM users WHERE role = 'customer' AND id = ?", [$member]));
+
+        // Deactivating the customer signs every member out and stops new sign-ins.
+        $db->update('users', ['is_active' => 0], 'id = ?', [$scouts]);
+        \ManageHost\Core\Auth::forget();
+        assert_same(null, \ManageHost\Core\Auth::user(), 'signed out with the account');
+        assert_same(null, \ManageHost\Core\Auth::attempt('assistant@scouts.test', 'another long password', '127.0.0.1'), 'cannot sign in while the account is inactive');
+        $db->update('users', ['is_active' => 1], 'id = ?', [$scouts]);
+
+        // Removing the customer removes its people.
+        $db->query('DELETE FROM zones WHERE id IN (?, ?)', [$own, $theirs]);
+        $db->query('DELETE FROM users WHERE id = ?', [$scouts]);
+        assert_same(false, (bool) $db->scalar('SELECT 1 FROM users WHERE id = ?', [$member]), 'members go with the account');
+    } finally {
+        $_SESSION = [];
+        \ManageHost\Core\Auth::forget();
+        $db->query('DELETE FROM login_attempts WHERE email LIKE ?', ['%@scouts.test']);
+        $db->query('DELETE FROM zones WHERE id IN (?, ?)', [$own, $theirs]);
+        $db->query('DELETE FROM users WHERE id IN (?, ?, ?)', [$member, $scouts, $other]);
+    }
+});
+
+test('integration: a backup can be prepared, downloaded by its account until it expires, and never by others', function () {
+    $db = Itest::$db;
+    $now = gmdate('Y-m-d H:i:s');
+    $owner = $db->insert('users', ['name' => 'Owner', 'company' => 'Download Scouts', 'email' => 'owner@dl.test', 'password_hash' => 'x', 'role' => 'customer', 'portal_access' => 1, 'created_at' => $now]);
+    $member = $db->insert('users', ['name' => 'Helper', 'email' => 'helper@dl.test', 'password_hash' => 'x', 'role' => 'member', 'account_id' => $owner, 'portal_access' => 1, 'created_at' => $now]);
+    $stranger = $db->insert('users', ['name' => 'Stranger', 'email' => 'stranger@dl.test', 'password_hash' => 'x', 'role' => 'customer', 'portal_access' => 1, 'created_at' => $now]);
+    $site = $db->insert('sites', ['user_id' => $owner, 'domain' => 'download-scouts.test', 'php_version' => '8.4', 'status' => 'active', 'created_at' => $now]);
+    $backup = $db->insert('backups', ['site_id' => $site, 'kind' => 'site', 'label' => 'download-scouts.test', 'status' => 'done', 'scope' => 'full', 'encrypted' => 1, 'storage_key' => 'x/y.tar.mhenc', 'started_at' => '2026-12-01 03:30:00', 'finished_at' => $now]);
+    $downloads = new \ManageHost\Backup\BackupDownloads($db);
+    $jobs = new JobQueue($db);
+    try {
+        $siteRow = $db->first('SELECT * FROM sites WHERE id = ?', [$site]);
+        $backupRow = $db->first('SELECT * FROM backups WHERE id = ?', [$backup]);
+        $id = $downloads->request($backupRow, $siteRow, $member, $jobs);
+        assert_same($id, $downloads->request($backupRow, $siteRow, $member, $jobs), 'asking twice reuses the one being prepared');
+        $job = $db->first("SELECT * FROM jobs WHERE type = 'backup.prepare_download' ORDER BY id DESC LIMIT 1");
+        assert_same(null, $job['server_id'], 'prepared on the control server (it holds the key)');
+        assert_same('download-scouts.test-backup-20261201-033000.tar', $db->scalar('SELECT filename FROM backup_downloads WHERE id = ?', [$id]));
+        $db->query('DELETE FROM jobs WHERE id = ?', [$job['id']]);
+
+        $tar = sys_get_temp_dir() . '/mh-dl-' . bin2hex(random_bytes(4)) . '.tar';
+        file_put_contents($tar, 'backup bytes');
+        $downloads->ready($id, $tar);
+        $path = \ManageHost\Backup\BackupDownloads::path($id);
+        assert_same('backup bytes', file_get_contents($path));
+        assert_same('600', sprintf('%o', fileperms($path) & 0777), 'private to the panel');
+        assert_true($downloads->available($id) !== null, 'ready to download');
+
+        // Who may fetch it: the account's people, not another customer.
+        $_SESSION = [];
+        \ManageHost\Core\Auth::login($db->first('SELECT * FROM users WHERE id = ?', [$member]), false);
+        assert_same($site, (int) \ManageHost\Core\Access::site($site)['id'], 'a member of the account can reach it');
+        $_SESSION = [];
+        \ManageHost\Core\Auth::forget();
+        \ManageHost\Core\Auth::login($db->first('SELECT * FROM users WHERE id = ?', [$stranger]), false);
+        assert_throws(\ManageHost\Core\HttpException::class, fn () => \ManageHost\Core\Access::site($site));
+
+        // A file that is gone (e.g. after moving the platform) reads as expired.
+        unlink($path);
+        assert_same(null, $downloads->available($id));
+        assert_same('expired', $db->scalar('SELECT status FROM backup_downloads WHERE id = ?', [$id]));
+
+        // Expiry removes the file.
+        $id2 = $downloads->request($backupRow, $siteRow, $member, $jobs);
+        assert_true($id2 !== $id, 'a fresh request after expiry');
+        file_put_contents($tar, 'again');
+        $downloads->ready($id2, $tar);
+        $db->update('backup_downloads', ['expires_at' => gmdate('Y-m-d H:i:s', time() - 60)], 'id = ?', [$id2]);
+        assert_true($downloads->expire() >= 1);
+        assert_true(!is_file(\ManageHost\Backup\BackupDownloads::path($id2)), 'expired file removed');
+        assert_same('expired', $db->scalar('SELECT status FROM backup_downloads WHERE id = ?', [$id2]));
+
+        // A backup that has gone: preparing fails cleanly.
+        $id3 = $downloads->request($backupRow, $siteRow, $member, $jobs);
+        $db->query('DELETE FROM backups WHERE id = ?', [$backup]);
+        $s3 = \ManageHost\Backup\S3Client::fromConfig(['endpoint' => 'http://127.0.0.1:9', 'bucket' => 'b', 'access_key' => 'a', 'secret_key' => 's']);
+        (new \ManageHost\Backup\BackupManager($db, new TestSystem(), $s3, null))->prepareDownload($id3);
+        assert_same(['failed', 'The backup no longer exists.'], array_values($db->first('SELECT status, error FROM backup_downloads WHERE id = ?', [$id3])));
+    } finally {
+        $_SESSION = [];
+        \ManageHost\Core\Auth::forget();
+        $db->query("DELETE FROM jobs WHERE type = 'backup.prepare_download'");
+        $db->query('DELETE FROM backup_downloads WHERE site_id = ?', [$site]);
+        $db->query('DELETE FROM backups WHERE site_id = ?', [$site]);
+        $db->query('DELETE FROM sites WHERE id = ?', [$site]);
+        $db->query('DELETE FROM users WHERE id IN (?, ?, ?)', [$member, $owner, $stranger]);
     }
 });
 

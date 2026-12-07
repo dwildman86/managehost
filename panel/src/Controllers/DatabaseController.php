@@ -33,7 +33,7 @@ final class DatabaseController extends Controller
             ),
             'sites' => $this->db()->all("SELECT s.id, s.domain, COALESCE(u.company, u.name) AS owner_name, u.role AS owner_role FROM sites s JOIN users u ON u.id = s.user_id WHERE {$siteScope} ORDER BY s.domain", $sp),
             'customers' => Auth::isAdmin() ? $this->db()->all("SELECT id, name, company FROM users WHERE role = 'customer' AND is_active = 1 ORDER BY COALESCE(company, name)") : [],
-            'prefix' => 'u' . Auth::id() . '_',
+            'prefix' => 'u' . Auth::accountId() . '_',
             'secret' => is_array($secret) ? $secret : null,
             'host' => 'localhost',
         ]);
@@ -42,7 +42,7 @@ final class DatabaseController extends Controller
     public function store(Request $request): Response
     {
         $siteId = $request->int('site_id') ?: null;
-        $owner = $this->user();
+        $owner = $this->account();
         if (Auth::isAdmin() && $siteId === null && $request->int('owner_id') > 0) {
             $owner = $this->db()->first("SELECT * FROM users WHERE id = ? AND is_active = 1", [$request->int('owner_id')]) ?? $owner;
         }
