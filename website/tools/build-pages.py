@@ -614,14 +614,14 @@ WP_PLANS = f"""
           <div class="tier"><h3>WordPress Shop</h3><span>WooCommerce</span></div>
           <p class="for">For WooCommerce shops, where every order and payment matters.</p>
           <p class="price">from<strong>{WP_PRICES["shop"]}</strong>/ month + VAT</p>
-          <ul><li>Everything in WordPress Site, with WooCommerce</li><li>Your database backed up every hour</li><li>Checkout, orders and products cleared through the firewall</li><li>Stripe and PayPal allowed out, everything else blocked</li><li>Plugin and WordPress updates applied for you each month, after a backup</li><li>4-hour response in business hours</li></ul>
+          <ul><li>Everything in WordPress Site, with WooCommerce</li><li>Your database backed up every two hours, the whole site every six</li><li>Checkout, orders and products cleared through the firewall</li><li>Stripe and PayPal allowed out, everything else blocked</li><li>Plugin and WordPress updates applied for you each month, after a backup</li><li>4-hour response in business hours</li></ul>
           <a class="btn btn-solid btn-glow" href="contact.html?type=wordpress&amp;tier=wpshop">Get a quote</a>
         </article>
         <article class="plan reveal reveal-d2" data-spotlight>
           <div class="tier"><h3>For agencies</h3><span>Five sites or more</span></div>
           <p class="for">For agencies looking after their clients' WordPress sites.</p>
           <p class="price">from<strong>{WP_PRICES["agency"]}</strong>/ site / month + VAT</p>
-          <ul><li>Every client site isolated, with its own user and PHP</li><li>Your team manages plugins and updates in one panel</li><li>Each client sees only their own sites, if you want them to</li><li>Shops priced as WordPress Shop</li><li>Business-hours support from an engineer</li></ul>
+          <ul><li>Every client site isolated, with its own user and PHP</li><li>Your team manages plugins and updates in one panel</li><li>Only your team signs in: your clients never get a login</li><li>Shops priced as WordPress Shop</li><li>Business-hours support from an engineer</li></ul>
           <a class="btn btn-ghost" href="contact.html?type=wordpress&amp;tier=wpagency">Talk to us</a>
         </article>
       </div>
@@ -716,7 +716,7 @@ page("pricing.html",
       <div class="grid-2">
         <article class="card reveal" data-spotlight><h3>Autoscaling</h3><p>Busy sites spread onto shared pool servers and come back when quiet. Burst server-hours are measured and shown to you.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><h3>Warm standby</h3><p>Your site kept deployed on one more server, out of rotation, so scaling out takes seconds.</p></article>
-        <article class="card reveal" data-spotlight><h3>Frequent backups</h3><p>Files every six hours and databases every hour, instead of nightly.</p></article>
+        <article class="card reveal" data-spotlight><h3>Frequent backups</h3><p>Files every six hours and databases every two hours, instead of nightly.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><h3>Extended retention</h3><p>Keep 12 weekly and 12 monthly backups, as well as the last 14 days.</p></article>
       </div>
       <div class="extras">
@@ -885,7 +885,7 @@ solution(
      ("Clear ownership", "Sites, databases and DNS zones are held against each of your clients, so it's always clear what belongs to whom."),
      ("Moves handled", "We move each client's existing site across, test it with you, and switch at a quiet time.")],
     [("Can we host WordPress for clients?", "Yes. Client WordPress and WooCommerce sites get the same isolation, plus plugins, themes, users and updates managed from the panel, and code that can't be changed from wp-admin. See <a href=\"wordpress-hosting.html\">WordPress hosting</a> for agency pricing."),
-     ("Can clients see their own logs?", "Customer access to the panel can be switched on per customer, showing only their own sites, logs and metrics."),
+     ("Do our clients get a login?", "No. Only your team signs in to the panel, so nobody changes a setting behind your back. If a client needs logs or figures, you can share them, or ask us to."),
      ("Do you work under our brand?", "We work behind you. Talk to us about how you'd like support and introductions to work.")],
     "Managed hosting for agencies")
 
@@ -907,7 +907,7 @@ solution(
      ("A firewall tuned for WordPress", "ModSecurity with the OWASP rules and WordPress's own exclusions, tested against the block editor, WooCommerce products, orders and checkout, so editing works and attacks don't."),
      ("Email without SMTP", "Password resets, order receipts and contact forms go out through GhostParse's API, from your own domain, with replies going back to the person who filled in the form.")],
     [("Can we move our existing WordPress site to you?", "Yes. We copy the files and database across, take its settings out of the web root, give it fresh keys and a new database password, update its address throughout the database, and check every file against WordPress.org before it goes live. Shops are moved at a quiet time."),
-     ("Do you support WooCommerce?", "Yes. The firewall is tuned for product editing, orders and both checkouts, Stripe and PayPal are allowed out, and on WordPress Shop the database is backed up every hour so no order is lost."),
+     ("Do you support WooCommerce?", "Yes. The firewall is tuned for product editing, orders and both checkouts, Stripe and PayPal are allowed out, and on WordPress Shop the database is backed up every two hours as well as nightly."),
      ("Why can't we install plugins from wp-admin?", "Because that's how most WordPress sites get broken into. You still choose your plugins: install them from the panel, by name or from a premium plugin's zip file, and they're live within a minute."),
      ("Who applies updates?", "You can, from the panel, whenever you like. On WordPress Shop we apply plugin and WordPress updates for you each month, after taking a backup and checking the shop afterwards."),
      ("Do page builders work?", "Yes. Most work as they are. A few, such as Elementor, save whole page layouts in a way the firewall needs to be told about; we set that up when we move your site."),
