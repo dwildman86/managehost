@@ -302,7 +302,10 @@ start_security_tools() {
     if command -v suricata > /dev/null && [[ -f /etc/managehost/suricata.yaml ]]; then
         svc daemon-reload > /dev/null 2>&1 || true
         svc enable suricata > /dev/null 2>&1 || true
-        svc restart suricata > /dev/null 2>&1 || warn "the network IDS (suricata) did not start"
+        if ! svc restart suricata > /dev/null 2>&1; then
+            warn "the network IDS (suricata) did not start. Its last messages:"
+            journalctl -u suricata -n 8 --no-pager -o cat 2> /dev/null | sed 's/^/      /' || true
+        fi
     fi
     svc enable --now managehost-host-scan.timer > /dev/null 2>&1 || true
     svc enable managehost-sentinel.service > /dev/null 2>&1 || true

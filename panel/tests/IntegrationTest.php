@@ -2046,6 +2046,15 @@ test('integration: an app\'s database user works with rows only; tables change i
         assert_throws(PDOException::class, fn () => $connect()->exec('DROP TABLE migrated'));
         assert_true(str_contains(implode("\n", array_column(Itest::$root->query("SHOW GRANTS FOR '{$user}'@'localhost'")->fetchAll(PDO::FETCH_NUM), 0)), 'GRANT SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW ON'), 'rows only');
 
+        // After an update every database's rights are applied again, on every host the user has,
+        // and rights a user never had are no reason to stop.
+        Itest::$root->exec("CREATE USER IF NOT EXISTS '{$user}'@'127.0.0.1' IDENTIFIED BY " . Itest::$root->quote($pw));
+        $result = $provisioner->applyAll(1);
+        assert_same([], $result['failed']);
+        assert_true($result['applied'] >= 1);
+        assert_true(str_contains(implode("\n", array_column(Itest::$root->query("SHOW GRANTS FOR '{$user}'@'127.0.0.1'")->fetchAll(PDO::FETCH_NUM), 0)), 'GRANT SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW ON'), 'the other host too');
+        Itest::$root->exec("DROP USER '{$user}'@'127.0.0.1'");
+
         // The checkup names databases left open where nothing needs it.
         $db->update('databases', ['schema_changes' => 'always'], 'id = ?', [$dbId]);
         $by = [];

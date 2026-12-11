@@ -461,7 +461,14 @@ try {
             requireRoot();
             requireConfig();
             $provisioner = new \ManageHost\Provisioning\DatabaseProvisioner(Database::connection(), adminPdo(), new System(static fn (string $l) => out("  {$l}")));
-            out('rights applied to ' . $provisioner->applyAll(\ManageHost\Services\Placements::localServerId()) . ' database(s)');
+            $result = $provisioner->applyAll(\ManageHost\Services\Placements::localServerId());
+            out("rights applied to {$result['applied']} database(s)");
+            foreach ($result['failed'] as $line) {
+                out("  not applied: {$line}");
+            }
+            if ($result['failed'] !== []) {
+                exit(1);
+            }
             break;
 
         case 'sentinel':

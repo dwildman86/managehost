@@ -33,6 +33,10 @@ logging:
   outputs:
     - console:
         enabled: yes
+    - file:
+        enabled: yes
+        level: notice
+        filename: suricata.log
 
 af-packet:
   - interface: {{INTERFACE}}
