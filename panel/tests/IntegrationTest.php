@@ -264,6 +264,111 @@ test('integration: the security checkup reports what needs fixing', function () 
     }
 });
 
+test('integration: AIDE reports unexpected file changes until accepted, and ClamAV finds malware in sites\' files', function () {
+    $saved = \ManageHost\Core\Config::all();
+    $base = '/srv/mh-test/hostscan-' . bin2hex(random_bytes(3));
+    mkdir("{$base}/watched/bin", 0755, true);
+    mkdir("{$base}/sites/shop_a1/current", 0755, true);
+    mkdir("{$base}/sites/blog_b2/shared", 0755, true);
+    mkdir("{$base}/clamav", 0755, true);
+    file_put_contents("{$base}/watched/bin/tool", "#!/bin/sh\necho ok\n");
+    file_put_contents("{$base}/watched/app.conf", "a = 1\n");
+    $conf = str_replace(['{{STATE}}', '{{INSTALL_DIR}}'], ["{$base}/integrity", "{$base}/watched"], (string) file_get_contents(dirname(__DIR__, 2) . '/installer/templates/security/aide.conf'));
+    // Watch only the scratch directory here (the real config covers the whole system).
+    $conf = preg_replace('#^/(boot|etc|usr/bin|usr/sbin|usr/lib|usr/libexec|usr/local|root/\.ssh) MH$#m', '', $conf);
+    file_put_contents("{$base}/aide.conf", $conf);
+    $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
+    file_put_contents("{$base}/clamav/test.hdb", md5($eicar) . ':' . strlen($eicar) . ":Eicar-Test-Signature\n");
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, [
+        'paths' => ['integrity' => "{$base}/integrity", 'aide_conf' => "{$base}/aide.conf", 'malware' => "{$base}/malware", 'clamav_db' => "{$base}/clamav"],
+        'security' => ['malware_min_memory_mb' => 1],
+    ]));
+    $system = new \ManageHost\Provisioning\System();
+    try {
+        assert_true(\ManageHost\Security\Integrity::available(), 'AIDE is installed in the test container');
+        $integrity = new \ManageHost\Security\Integrity($system);
+        $first = $integrity->check();
+        assert_same('clean', $first['status'], 'the first check takes the baseline');
+        assert_same('first baseline', $first['baseline_reason']);
+        assert_true(is_file("{$base}/integrity/aide.db") && is_file("{$base}/integrity/dpkg-baseline.json"));
+
+        file_put_contents("{$base}/watched/app.conf", "a = 2\n");
+        file_put_contents("{$base}/watched/bin/dropper", "#!/bin/sh\n");
+        $r = $integrity->check();
+        assert_same('changed', $r['status']);
+        assert_same(["{$base}/watched/app.conf"], $r['changed']);
+        assert_same(["{$base}/watched/bin/dropper"], $r['added']);
+        assert_same([], $r['packages'], 'packaged files that already differed at the baseline aren\'t reported');
+        $checks = \ManageHost\Security\HostChecks::integrity(\ManageHost\Security\Integrity::status());
+        assert_same('changed', $checks['integrity']);
+        assert_true(str_contains($checks['integrity_detail'], 'dropper'));
+
+        // apt running since the baseline doesn't excuse files no package owns.
+        touch('/var/log/dpkg.log');
+        assert_same(["{$base}/watched/bin/dropper"], $integrity->check()['added'], 'still reported after package activity');
+
+        $integrity->accept('test: expected change');
+        assert_same('clean', \ManageHost\Security\Integrity::status()['status']);
+        assert_true(str_contains((string) file_get_contents("{$base}/integrity/history.log"), 'test: expected change'));
+
+        // ClamAV over the sites' files.
+        assert_true(\ManageHost\Security\Malware::available(), 'ClamAV is installed in the test container');
+        assert_same('current', \ManageHost\Security\Malware::signatures());
+        file_put_contents("{$base}/sites/shop_a1/current/index.php", "<?php echo 'hello';\n");
+        file_put_contents("{$base}/sites/blog_b2/shared/upload.txt", $eicar);
+        touch("{$base}/sites/shop_a1/current/index.php", time() - 7200);
+        touch("{$base}/sites/blog_b2/shared/upload.txt", time() - 7200);
+        $malware = new \ManageHost\Security\Malware($system);
+        $scan = $malware->scan(false, "{$base}/sites");
+        assert_true($scan['full'], 'the first scan is a full one');
+        assert_same('found', $scan['status']);
+        assert_same([['path' => "{$base}/sites/blog_b2/shared/upload.txt", 'signature' => 'Eicar-Test-Signature.UNOFFICIAL']], $scan['found']);
+        assert_same('blog_b2', \ManageHost\Security\Malware::siteOf($scan['found'][0]['path'], "{$base}/sites"));
+        assert_true(is_file("{$base}/sites/blog_b2/shared/upload.txt"), 'nothing is deleted');
+
+        // The next daily scan only reads changed files, but keeps reporting the finding.
+        $again = $malware->scan(false, "{$base}/sites");
+        assert_true(!$again['full']);
+        assert_same(0, $again['files'], 'nothing changed since');
+        assert_same('found', $again['status'], 'the earlier finding is still reported');
+
+        // A false positive, once checked, is ignored while the file stays the same.
+        $malware->ignore("{$base}/sites/blog_b2/shared/upload.txt", 'itest');
+        assert_same('clean', \ManageHost\Security\Malware::status()['status']);
+        file_put_contents("{$base}/sites/blog_b2/shared/upload.txt", $eicar . "\n");
+        touch("{$base}/sites/blog_b2/shared/upload.txt", time() + 5);
+        assert_same([], $malware->scan(false, "{$base}/sites")['found'], 'a changed file no longer matches the hash signature');
+        file_put_contents("{$base}/sites/shop_a1/current/shell.txt", $eicar);
+        assert_same('found', $malware->scan(true, "{$base}/sites")['status'], 'a new copy elsewhere is reported');
+
+        // Not enough memory: skipped, and said so.
+        \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge(\ManageHost\Core\Config::all(), ['security' => ['malware_min_memory_mb' => 10_000_000]]));
+        $skipped = $malware->scan(false, "{$base}/sites");
+        assert_same('skipped', $skipped['status']);
+        assert_same('found', \ManageHost\Security\HostChecks::malware($skipped, 'current')['malware'], 'a skipped scan still reports what was found before');
+
+        // The checkup and the alerts read what servers report.
+        $host = ['malware' => 'found', 'malware_detail' => "1 file(s): {$base}/sites/shop_a1/current/shell.txt (Eicar)", 'integrity' => 'changed', 'integrity_detail' => '1 added: /usr/local/bin/x', 'auditd' => 'yes', 'audit_rules' => 'yes', 'av_signatures' => 'current'];
+        $old = Itest::$db->scalar('SELECT host_checks FROM servers WHERE id = 1');
+        Itest::$db->update('servers', ['host_checks' => json_encode($host)], 'id = 1');
+        $alerts = (new \ManageHost\Alerts\Alerts(Itest::$db))->conditions(time());
+        $keys = array_column($alerts, 'severity', 'key');
+        assert_same('critical', $keys['server.malware:1'] ?? null);
+        assert_same('warning', $keys['server.integrity:1'] ?? null);
+        $checkup = (new \ManageHost\Security\Checkup(Itest::$db))->run();
+        $all = array_merge(...array_column($checkup['sections'], 'checks'));
+        $byKey = array_column($all, null, 'key');
+        assert_same('fail', $byKey['malware']['status']);
+        assert_true(str_contains(implode(' ', $byKey['malware']['items']), 'shell.txt'), 'the finding is listed');
+        assert_same('warn', $byKey['integrity']['status']);
+        assert_same('ok', $byKey['auditd']['status']);
+        Itest::$db->update('servers', ['host_checks' => $old], 'id = 1');
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+        exec('rm -rf ' . escapeshellarg($base));
+    }
+});
+
 test('integration: a customer can have several people, each signing in as themselves', function () {
     $db = Itest::$db;
     $now = gmdate('Y-m-d H:i:s');

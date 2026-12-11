@@ -196,6 +196,7 @@ fail_point() { [[ "${MH_UPDATE_SIMULATE_FAILURE:-}" == "$1" ]] && rollback "simu
 step "Updating v${OLD_VERSION} → v${NEW_VERSION}"
 ensure_packages supervisor redis-server acl python3 nftables dnsmasq-base
 install_waf_packages
+install_security_tools
 ensure_composer
 ensure_wpcli
 ensure_runtime_dirs
@@ -247,6 +248,11 @@ rm -f "${MH_STATE}/maintenance"
 write_install_env
 "${INSTALLED_MH[@]}" audit panel.update "v${OLD_VERSION} -> v${NEW_VERSION}" > /dev/null
 "${INSTALLED_MH[@]}" update-check > /dev/null 2>&1 || true
+# The update changed the panel's code and configuration: that's the new integrity baseline.
+if command -v aide > /dev/null; then
+    echo "  taking a new file integrity baseline (a minute or two)"
+    "${INSTALLED_MH[@]}" integrity accept --reason="update to v${NEW_VERSION}" > /dev/null 2>&1 || warn "could not take a new integrity baseline: run 'mh integrity accept' before the daily check"
+fi
 # Keep the five most recent snapshots.
 find /var/backups/managehost/updates -mindepth 1 -maxdepth 1 -type d | sort | head -n -5 | xargs -r rm -rf
 

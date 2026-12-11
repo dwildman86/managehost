@@ -1,0 +1,45 @@
+## ManageHost audit rules (managed by ManageHost; edits are overwritten).
+## What PCI DSS 10.2 asks to be recorded. Search with: ausearch -k <key>
+
+# Accounts, groups and sudo (10.2.1.5, 10.2.2)
+-w /etc/passwd -p wa -k mh-identity
+-w /etc/group -p wa -k mh-identity
+-w /etc/shadow -p wa -k mh-identity
+-w /etc/gshadow -p wa -k mh-identity
+-w /etc/sudoers -p wa -k mh-identity
+-w /etc/sudoers.d/ -p wa -k mh-identity
+
+# Sign-in and SSH configuration (10.2.1.4)
+-w /etc/ssh/sshd_config -p wa -k mh-sshd
+-w /etc/ssh/sshd_config.d/ -p wa -k mh-sshd
+-w /root/.ssh/ -p wa -k mh-sshd
+-w /var/log/lastlog -p wa -k mh-logins
+-w /var/log/btmp -p wa -k mh-logins
+-w /var/log/wtmp -p wa -k mh-logins
+
+# Everything a person runs as root (10.2.1.2): sudo/su sessions keep the person's login id
+-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=unset -k mh-root-commands
+-a always,exit -F arch=b32 -S execve -F euid=0 -F auid>=1000 -F auid!=unset -k mh-root-commands
+
+# The audit trail itself and its settings (10.2.1.3, 10.2.1.6)
+-w /var/log/audit/ -p wa -k mh-audit-log
+-w /etc/audit/ -p wa -k mh-audit-config
+-w /sbin/auditctl -p x -k mh-audit-tools
+-w /sbin/auditd -p x -k mh-audit-tools
+
+# ManageHost's configuration, keys and certificates (10.2.1.7)
+-w /etc/managehost/config.php -p wa -k mh-config
+-w /etc/managehost/vault.key -p rwa -k mh-keys
+-w /etc/managehost/node.key -p rwa -k mh-keys
+-w /etc/managehost/db-tls/ -p wa -k mh-keys
+
+# Clock changes (10.6)
+-a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -F key=mh-time
+-w /etc/localtime -p wa -k mh-time
+
+# Kernel modules
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k mh-modules
+
+# Failed attempts to open files (10.2.1.4)
+-a always,exit -F arch=b64 -S open,openat,openat2 -F exit=-EACCES -F auid>=1000 -F auid!=unset -k mh-access-denied
+-a always,exit -F arch=b64 -S open,openat,openat2 -F exit=-EPERM -F auid>=1000 -F auid!=unset -k mh-access-denied

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily file integrity check and malware scan
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+RandomizedDelaySec=3h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

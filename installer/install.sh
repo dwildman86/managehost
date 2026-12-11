@@ -214,6 +214,7 @@ step "Installing Nginx"
 apt-get install -y -qq nginx > /dev/null
 ok "$(nginx -v 2>&1)"
 install_waf_packages
+install_security_tools
 
 # ----------------------------------------------------------------------- PHP
 # A version missing from the PHP repository for this release (say, a brand-new one) is
@@ -466,6 +467,12 @@ if [[ "${FIREWALL}" == "yes" ]]; then
     ufw --force enable > /dev/null
     systemctl enable --now fail2ban > /dev/null
     ok "SSH open; HTTP/HTTPS accept Cloudflare's edge only; fail2ban on"
+fi
+
+# ------------------------------------------------------- integrity baseline
+if command -v aide > /dev/null; then
+    step "Taking the file integrity baseline (a minute or two)"
+    ${MH} integrity accept --reason="installed" 2>&1 | sed 's/^/  /' || warn "could not take the baseline now: the daily check takes one"
 fi
 
 # ------------------------------------------------------------------- done

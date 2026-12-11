@@ -274,9 +274,53 @@ A customer can have several people who sign in. Add them under **People who can 
 | People and sign-in | <ul><li>Administrators with no second factor, or only one device</li><li>Administrator accounts unused for 90 days</li><li>Customers who can sign in</li><li>How long idle sessions last</li></ul> |
 | Backups | <ul><li>Off-site backups switched on</li><li>Sites without a successful backup in the last 26 hours</li><li>Backups that failed in the last day</li><li>Backups uploaded without encryption</li></ul> |
 | Sites | <ul><li>The web application firewall only detecting instead of blocking</li><li>The PHP lock off</li><li>No outbound allowlist being enforced</li><li>SFTP passwords</li><li>PHP versions near or past the end of security fixes</li><li>WordPress files that don't match WordPress.org</li><li>WordPress updates waiting</li></ul> |
-| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li></ul> |
+| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li><li>Malware found in sites' files, scans not running, or old virus signatures</li><li>Files changed outside an update, or integrity checks not running</li><li>auditd or its rules not running</li><li>Nodes not verifying the control database's certificate, and that certificate expiring</li></ul> |
 
-Each server reports the SSH, clock, firewall and fail2ban settings with its update check, every six hours. Until a server has reported, those checks show as *Consider* with "Not reported yet". Site SFTP accounts are set separately from the main SSH settings: they show under *Sites*.
+Each server reports the SSH, clock, firewall and fail2ban settings with its update check, every six hours, and again after its daily scan. Until a server has reported, those checks show as *Consider* with "Not reported yet". Site SFTP accounts are set separately from the main SSH settings: they show under *Sites*.
+
+## Host security tools: chrony, auditd, AIDE and ClamAV
+
+The installer and `update.sh` put these on every server (without recommended packages, so no mail server comes with them). To leave them out, set `MH_SECURITY_TOOLS=no`.
+
+| Tool | What it does | Where |
+|---|---|---|
+| chrony | Keeps the clock right: log times, two-factor codes and certificates depend on it | `chronyc tracking` |
+| auditd | Records changes to accounts, sudo and SSH settings, sign-ins, every command a person runs as root, changes to ManageHost's keys and config, clock changes, kernel modules, and denied file access | Rules: `/etc/audit/rules.d/managehost.rules`. Search with `ausearch -k mh-root-commands` (keys all start `mh-`) |
+| AIDE | File integrity: programs, libraries, `/boot`, `/etc` and the panel's code, compared every day with a baseline | Config: `/etc/managehost/aide.conf`. State: `/var/lib/managehost-state/integrity/` |
+| ClamAV | Malware in the sites' files. freshclam updates the signatures | State: `/var/lib/managehost-state/malware/` |
+
+`managehost-host-scan.timer` runs the integrity check and the malware scan once a day, between 02:00 and 05:00, at idle priority. Each server then reports to the panel. Findings show in the security checkup and are emailed to administrators: malware as critical, file changes as a warning.
+
+```bash
+mh integrity status                   # last check, baseline and what changed
+mh integrity check                    # check now
+mh integrity accept --reason="…"      # you made the change: take a new baseline (recorded in history.log and the audit log)
+mh malware status                     # signatures, last scan, findings
+mh malware scan [--full]              # scan now (normally only files changed since the last scan; a full scan once a week)
+mh malware ignore <path>              # a checked false positive; reported again if the file changes
+mh host-scan                          # both, then report to the panel (what the timer runs)
+```
+
+**What counts as a change.** Some files are left out of the integrity check because ManageHost changes them in normal work:
+- site users in `/etc/passwd` and `/etc/group` (auditd records who changed them instead);
+- site vhosts, PHP pools, Supervisor programs and SSH keys;
+- firewall rules and certificates.
+
+Updates and patching don't need accepting by hand:
+- `update.sh` takes a new baseline when it finishes.
+- After apt has run, a changed file is accepted only if a package owns it **and** `dpkg --verify` still matches it to that package.
+- A new file in `/usr/local/bin`, or an edited config file, is still reported.
+
+Every check also runs `dpkg --verify`. So a packaged program changed behind apt's back is reported, unless it already differed when the baseline was taken.
+
+**Malware findings are never deleted automatically.** A false positive mustn't take a customer's site down. For each file:
+1. Look at it.
+2. Clean the site, or restore a backup.
+3. Rotate the site's secrets.
+
+`clamscan` loads the whole signature database, about 1.2 GB of memory. A server with less than `security.malware_min_memory_mb` free (default 1500) skips the scan, and the checkup says so. Files larger than `security.malware_max_file_mb` (default 25) aren't scanned.
+
+**Keeping the logs.** auditd keeps its own logs on the server (`/var/log/audit/`, rotated). PCI needs 12 months of logs held off the server; that comes with log shipping (docs/PCI-PLAN.md).
 
 ## SFTP / SSH
 

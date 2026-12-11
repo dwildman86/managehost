@@ -134,6 +134,15 @@ final class Alerts
             if ($s['status'] !== 'active') {
                 continue;
             }
+            $host = json_decode((string) ($s['host_checks'] ?? ''), true);
+            if (is_array($host)) {
+                if (($host['malware'] ?? '') === 'found') {
+                    $add("server.malware:{$id}", 'security', 'critical', "Malware found on {$name}", ($host['malware_detail'] ?? '') . '. Nothing was deleted: look at each file, clean or restore the site, and rotate its secrets (or, for a false positive, run `mh malware ignore <path>` on that server).', '/security');
+                }
+                if (($host['integrity'] ?? '') === 'changed') {
+                    $add("server.integrity:{$id}", 'security', 'warning', "Files changed on {$name}", ($host['integrity_detail'] ?? '') . '. If you made the change, run `mh integrity accept --reason="…"` on that server; if not, treat it as an incident.', '/security');
+                }
+            }
             if ((float) $s['disk_total_gb'] > 0 && (float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100 >= $percent) {
                 $used = (int) round((float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100);
                 $add("server.disk:{$id}", 'server', $used >= 97 ? 'critical' : 'warning', "{$name} disk is {$used}% full", "{$s['disk_used_gb']} GB of {$s['disk_total_gb']} GB used.", $url);

@@ -42,6 +42,9 @@ declare(strict_types=1);
  *   mh version | mh config-get <key>   Version / read one config value
  *   mh reset-2fa <email>               Lockout recovery: remove a user's authenticator app and passkeys
  *   mh vault --ensure                  Create the control vault and node keys (root)
+ *   mh integrity check | accept [--reason=] | status   File integrity monitoring with AIDE (root)
+ *   mh malware scan [--full] | status | ignore <path>   ClamAV scan of the sites' files (root)
+ *   mh host-scan                       Both of the above, then report to the panel (daily timer, root)
  *   mh db-tls status | setup [--renew] The control database's certificate from the platform CA; nodes verify it (root)
  *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
  *                                      Network file storage (NFS, e.g. Krystal File Storage) for shared paths (root)
@@ -315,6 +318,92 @@ try {
                     fail('usage: mh billing sync-catalogue | sync <customer id|all> | report-usage | status');
             }
             break;
+
+        case 'integrity':
+        case 'malware':
+        case 'host-scan':
+            requireRoot();
+            requireConfig();
+            $system = new System(static fn (string $l) => out("  {$l}"));
+            $report = static function () use ($system): void {
+                try {
+                    \ManageHost\Security\HostChecks::store(Database::connection(), $system);
+                } catch (\Throwable $e) {
+                    out("  (could not report to the panel: {$e->getMessage()})");
+                }
+            };
+            $sub = $command === 'host-scan' ? 'scan' : ($args[0] ?? 'status');
+            $failed = false;
+            if ($command === 'integrity' || $command === 'host-scan') {
+                $integrity = new \ManageHost\Security\Integrity($system);
+                try {
+                    if ($sub === 'accept') {
+                        $reason = (string) ($opts['reason'] ?? 'accepted by an administrator');
+                        $integrity->accept($reason);
+                        try {
+                            Database::connection()->insert('audit_log', ['user_id' => null, 'action' => 'integrity.accept', 'details' => mb_substr(gethostname() . ": {$reason}", 0, 255), 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                        } catch (\Throwable) {
+                            // nodes can't write the audit log; history.log on the server keeps it
+                        }
+                        out('new baseline taken');
+                    } elseif ($sub === 'check' || $sub === 'scan') {
+                        $r = $integrity->check();
+                        out('integrity: ' . $r['status'] . (($d = \ManageHost\Security\Integrity::summary($r)) !== '' ? " ({$d})" : '') . (!empty($r['accepted_after_updates']) ? "; {$r['accepted_after_updates']} file(s) from package updates accepted" : ''));
+                        foreach (['changed', 'added', 'removed', 'packages'] as $k) {
+                            foreach ((array) ($r[$k] ?? []) as $p) {
+                                out("  {$k}: {$p}");
+                            }
+                        }
+                    } elseif ($sub === 'status') {
+                        $r = \ManageHost\Security\Integrity::status();
+                        out($r === null ? 'no check yet' : "{$r['status']} (checked {$r['checked_at']}, baseline {$r['baseline_at']}" . (!empty($r['baseline_reason']) ? ": {$r['baseline_reason']}" : '') . ')');
+                        if ($r !== null && ($d = \ManageHost\Security\Integrity::summary($r)) !== '') {
+                            out("  {$d}");
+                        }
+                    } else {
+                        fail('usage: mh integrity check | accept [--reason=] | status');
+                    }
+                } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+                    out('integrity: ' . $e->getMessage());
+                    $failed = true;
+                }
+            }
+            if ($command === 'malware' || $command === 'host-scan') {
+                $malware = new \ManageHost\Security\Malware($system);
+                try {
+                    if ($sub === 'scan') {
+                        $r = $malware->scan(isset($opts['full']));
+                        out(sprintf('malware: %s (%s scan, %d file(s))', $r['status'], $r['full'] ? 'full' : 'changed files', $r['files']) . (!empty($r['error']) ? ": {$r['error']}" : ''));
+                        foreach ((array) $r['found'] as $f) {
+                            out("  {$f['path']}: {$f['signature']}");
+                        }
+                    } elseif ($sub === 'ignore') {
+                        $path = (string) ($args[1] ?? '') ?: fail('usage: mh malware ignore <path>');
+                        $malware->ignore($path, 'cli');
+                        try {
+                            Database::connection()->insert('audit_log', ['user_id' => null, 'action' => 'malware.ignore', 'details' => mb_substr($path, 0, 255), 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                        } catch (\Throwable) {
+                        }
+                        out("ignored while the file stays unchanged: {$path}");
+                    } elseif ($sub === 'status') {
+                        $r = \ManageHost\Security\Malware::status();
+                        out('signatures: ' . \ManageHost\Security\Malware::signatures());
+                        out($r === null ? 'no scan yet' : "{$r['status']} (scanned {$r['checked_at']}, last full scan " . ($r['last_full_at'] ?? 'never') . ')' . (!empty($r['error']) ? ": {$r['error']}" : ''));
+                        foreach ((array) ($r['found'] ?? []) as $f) {
+                            out("  {$f['path']}: {$f['signature']}");
+                        }
+                    } else {
+                        fail('usage: mh malware scan [--full] | status | ignore <path>');
+                    }
+                } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+                    out('malware: ' . $e->getMessage());
+                    $failed = true;
+                }
+            }
+            if ($sub !== 'status') {
+                $report();
+            }
+            exit($failed ? 1 : 0);
 
         case 'db-tls':
             requireRoot();
