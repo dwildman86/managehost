@@ -45,7 +45,7 @@ final class ObserveController extends Controller
 
         $job = null;
         if ($request->int('job') > 0) {
-            $job = $this->db()->first("SELECT * FROM jobs WHERE id = ? AND site_id = ? AND type = 'site.log_tail'", [$request->int('job'), $site['id']]);
+            $job = \ManageHost\Services\JobQueue::withLog($this->db(), $this->db()->first("SELECT * FROM jobs WHERE id = ? AND site_id = ? AND type = 'site.log_tail'", [$request->int('job'), $site['id']]));
         }
         if ($job === null) {
             $id = $this->jobs()->dispatch('site.log_tail', ['site_id' => (int) $site['id'], 'file' => $file, 'lines' => $lines, 'filter' => $filter], null, (int) $site['id'], null, $serverId);

@@ -39,7 +39,7 @@ final class JobController extends Controller
     {
         [$where, $params] = $this->scope();
         $job = $this->db()->first("SELECT j.*, s.domain FROM jobs j LEFT JOIN sites s ON s.id = j.site_id WHERE j.id = ? AND {$where}", [$id, ...$params]);
-        return $job ?? throw new HttpException(404);
+        return \ManageHost\Services\JobQueue::withLog($this->db(), $job) ?? throw new HttpException(404);
     }
 
     /** Customers see jobs they started and jobs on their own sites. @return array{string, list<int>} */

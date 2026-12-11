@@ -60,6 +60,8 @@ final class NodeAccess
 
         return [
             'jobs' => ["SELECT * FROM {$m}.`jobs` WHERE server_id = {$n}", 'SELECT, UPDATE (status, attempts, started_at, finished_at, log, payload, run_after)'],
+            // Its jobs' output, a line at a time (JobQueue::log), folded into jobs.log when a job stops.
+            'job_log_lines' => ["SELECT * FROM {$m}.`job_log_lines` WHERE job_id IN (SELECT id FROM {$m}.`jobs` WHERE server_id = {$n})", 'SELECT, INSERT (job_id, line), DELETE'],
             'migrations' => ["SELECT * FROM {$m}.`migrations`", 'SELECT'],
             'servers' => ["SELECT * FROM {$m}.`servers` WHERE id = {$n}", "SELECT, UPDATE ({$heartbeat})"],
             'sites' => ["SELECT {$siteCols} FROM {$m}.`sites` WHERE id IN ({$placed})", 'SELECT, UPDATE (status, status_message, php_version, current_release)'],

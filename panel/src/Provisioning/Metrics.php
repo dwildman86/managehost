@@ -200,6 +200,8 @@ final class Metrics
         $db->query('DELETE FROM site_metrics WHERE minute < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 50000', [$days]);
         $db->query('DELETE FROM server_metrics WHERE minute < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 50000', [$days]);
         $db->query("DELETE FROM jobs WHERE type IN ('site.log_tail', 'autoscale.evaluate') AND status IN ('done','failed') AND created_at < UTC_TIMESTAMP() - INTERVAL 1 HOUR");
+        // Lines of jobs that are gone, or that stopped without folding them (a crashed worker).
+        $db->query('DELETE l FROM job_log_lines l LEFT JOIN jobs j ON j.id = l.job_id WHERE j.id IS NULL');
         $db->query('DELETE FROM autoscale_events WHERE created_at < UTC_TIMESTAMP() - INTERVAL 90 DAY');
     }
 }

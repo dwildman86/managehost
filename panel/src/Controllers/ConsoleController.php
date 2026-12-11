@@ -23,6 +23,7 @@ final class ConsoleController extends Controller
         if ($request->int('job') > 0) {
             $job = $this->db()->first("SELECT * FROM jobs WHERE id = ? AND site_id = ? AND type = 'site.command'", [$request->int('job'), $site['id']]);
         }
+        $job = \ManageHost\Services\JobQueue::withLog($this->db(), $job);
         $payload = $job !== null ? (json_decode((string) $job['payload'], true) ?: []) : [];
         return $this->view('sites/console', [
             'title' => "{$site['domain']} · Console",

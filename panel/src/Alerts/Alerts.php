@@ -208,11 +208,12 @@ final class Alerts
         };
         $quiet = implode(',', array_map(static fn ($t) => "'{$t}'", self::QUIET_JOBS));
         foreach ($this->db->all(
-            "SELECT j.id, j.type, j.log, j.site_id, s.domain, v.name AS server_name FROM jobs j
+            "SELECT j.id, j.type, j.status, j.log, j.site_id, s.domain, v.name AS server_name FROM jobs j
                LEFT JOIN sites s ON s.id = j.site_id LEFT JOIN servers v ON v.id = j.server_id
               WHERE j.status = 'failed' AND j.finished_at >= ? AND j.type NOT IN ({$quiet}) ORDER BY j.id LIMIT 200",
             [$since],
         ) as $j) {
+            $j = (array) \ManageHost\Services\JobQueue::withLog($this->db, $j);
             $where = $j['domain'] ?? $j['server_name'] ?? 'the platform';
             $label = function_exists('job_label') ? job_label((string) $j['type']) : (string) $j['type'];
             $add("job.failed:{$j['id']}", 'job', 'warning', "Failed: {$label} ({$where})", self::lastLines((string) $j['log']), "/jobs/{$j['id']}");

@@ -92,7 +92,7 @@ final class DeployController extends Controller
             'site' => $site,
             'd' => $d,
             'nodes' => $nodes,
-            'jobs' => $this->db()->all("SELECT * FROM jobs WHERE site_id = ? AND created_at >= ? AND (type LIKE 'release.%' OR type LIKE 'site.deploy%' OR type = 'site.rollback') ORDER BY id LIMIT 50", [$site['id'], $d['started_at']]),
+            'jobs' => \ManageHost\Services\JobQueue::withLogs($this->db(), $this->db()->all("SELECT * FROM jobs WHERE site_id = ? AND created_at >= ? AND (type LIKE 'release.%' OR type LIKE 'site.deploy%' OR type = 'site.rollback') ORDER BY id LIMIT 50", [$site['id'], $d['started_at']])),
         ]);
     }
 
