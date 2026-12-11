@@ -103,10 +103,10 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 ### Logging (requirement 10)
 | Requirement | Today | Change |
 |---|---|---|
-| 10.2: log admin actions, logins and changes on every system | `audit_log` table, nginx and PHP logs. **auditd on every server (done):** accounts, sudo, SSH, root commands, keys, time (docs/OPERATIONS.md) | Panel audit events in a structured log, shipped with the rest |
-| 10.3: protect logs from changes | Logs are local; `audit_log` can be edited | Send all logs off the server to write-once storage (S3 Object Lock, or a SIEM such as Wazuh or a hosted one) |
+| 10.2: log admin actions, logins and changes on every system | `audit_log` table, nginx and PHP logs. **auditd on every server (done):** accounts, sudo, SSH, root commands, keys, time, programs started by sites, destructive commands (docs/OPERATIONS.md) | **Done:** the panel's audit trail is shipped as JSON lines with the rest |
+| 10.3: protect logs from changes | **Done:** every server sends its logs to the control server within seconds; its database account can only add them. Hourly encrypted archives in the backup bucket, which servers can't delete; each chunk is hashed (docs/OPERATIONS.md, *Logs off the server*) | The storage provider doesn't offer write-once (Object Lock); a SIEM could add a second copy |
 | 10.4.1: review logs daily (automation is allowed) | Alerts cover WAF, probes and egress only | Alert rules in the SIEM, plus a daily summary to admins |
-| 10.5.1: keep 12 months, with 3 months immediately available | About 8 weeks; 30 days in the database | 12 months in the archive |
+| 10.5.1: keep 12 months, with 3 months immediately available | **Done:** 12 months in the archive (`logs.retention_days`), read back with `mh logs fetch` | |
 | 10.6: synchronised time | **Done:** chrony on every server; the checkup flags a clock that isn't synchronised | Point chrony at set time sources in the hardening standard |
 
 ### Malware, integrity and the firewall (requirements 5, 6 and 11)

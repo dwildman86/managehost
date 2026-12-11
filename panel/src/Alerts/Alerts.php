@@ -143,6 +143,10 @@ final class Alerts
                     $add("server.integrity:{$id}", 'security', 'warning', "Files changed on {$name}", ($host['integrity_detail'] ?? '') . '. If you made the change, run `mh integrity accept --reason="…"` on that server; if not, treat it as an incident.', '/security');
                 }
             }
+            if (\ManageHost\Security\LogShipper::enabled() && ($sent = \ManageHost\Security\LogArchive::lastSeen($this->db, $id)) !== null && strtotime("{$sent} UTC") < $now - 900) {
+                // Heartbeats come every five minutes: the sentinel is stopped, or someone stopped it.
+                $add("server.logs:{$id}", 'security', 'critical', "{$name} has stopped sending its logs", "Nothing since {$sent} UTC. Its logs and its watch for shells, destructive commands and decoy credentials both run in managehost-sentinel: check `systemctl status managehost-sentinel` on it. If nobody stopped it, treat it as an incident.", '/security');
+            }
             if ((float) $s['disk_total_gb'] > 0 && (float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100 >= $percent) {
                 $used = (int) round((float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100);
                 $add("server.disk:{$id}", 'server', $used >= 97 ? 'critical' : 'warning', "{$name} disk is {$used}% full", "{$s['disk_used_gb']} GB of {$s['disk_total_gb']} GB used.", $url);
@@ -257,6 +261,13 @@ final class Alerts
                 $detail .= ' Every visitor now passes Cloudflare\'s browser check first. Webhook senders (payments, email) are challenged too and retry later.';
             }
             $add("attack.{$e['action']}:{$e['id']}", 'attack', $severity, $subject, $detail, "/dns/{$e['zone_id']}#security");
+        }
+        foreach ($this->db->all(
+            "SELECT e.id, e.kind, e.severity, e.summary, e.detail, e.site_id, v.name AS server_name FROM security_events e LEFT JOIN servers v ON v.id = e.server_id
+              WHERE e.occurred_at >= ? ORDER BY e.id LIMIT 100",
+            [$since],
+        ) as $e) {
+            $add("security:{$e['id']}", 'security', (string) $e['severity'], (string) $e['summary'] . ($e['server_name'] ? " ({$e['server_name']})" : ''), (string) $e['detail'], $e['site_id'] ? "/sites/{$e['site_id']}" : '/security');
         }
         foreach ($this->db->all("SELECT id, name, provider_message FROM servers WHERE provider = 'katapult' AND provider_state = 'failed' AND provider_created_at >= ?", [gmdate('Y-m-d H:i:s', $now - 86400)]) as $c) {
             $add("cloud.failed:{$c['id']}", 'cloud', 'warning', "Cloud server {$c['name']} failed to set up", (string) $c['provider_message'], '/servers');

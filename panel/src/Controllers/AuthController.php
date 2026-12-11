@@ -25,6 +25,10 @@ final class AuthController extends Controller
     {
         $email = strtolower($request->string('email'));
         $password = (string) ($request->post['password'] ?? '');
+        // A decoy sign-in planted beside a site's files: report it, then fail like any wrong password.
+        if (str_starts_with($email, 'ops-') && (new \ManageHost\Security\Canaries($this->db()))->trip('panel', $email, $request->ip(), 'a panel sign-in')) {
+            throw new ValidationException(['email' => 'Those credentials do not match an active account.']);
+        }
         if (Auth::tooManyAttempts($email, $request->ip())) {
             throw new HttpException(429);
         }

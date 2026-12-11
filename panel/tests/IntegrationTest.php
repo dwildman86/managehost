@@ -2044,6 +2044,168 @@ test('integration: an app\'s database user works with rows only; tables change i
     }
 });
 
+test('integration: decoy credentials are planted and their use, a shell from site PHP and a node\'s reports reach the control server', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $home = \ManageHost\Provisioning\Paths::siteHome((string) $site['system_user']);
+    $file = "{$home}/" . \ManageHost\Security\Canaries::FILE;
+    @unlink($file);
+    $canaries = new \ManageHost\Security\Canaries($db);
+    $canaries->ensure();
+    $c = [];
+    foreach ($db->all('SELECT kind, value FROM canaries WHERE site_id = ?', [$site['id']]) as $row) {
+        $c[$row['kind']] = $row['value'];
+    }
+    ksort($c);
+    assert_same(['db', 'http', 'panel'], array_keys($c));
+    $state = sys_get_temp_dir() . '/mh-itest-sentinel-' . bin2hex(random_bytes(3)) . '.json';
+    try {
+        @mkdir("{$home}/shared", 02750, true);
+        assert_same(1, $canaries->plant(1, Itest::$root, new \ManageHost\Provisioning\System()) >= 1 ? 1 : 0, 'planted');
+        assert_same('0640', substr(sprintf('%o', fileperms($file)), -4));
+        $text = (string) file_get_contents($file);
+        assert_true(str_contains($text, "DB_USERNAME={$c['db']}") && str_contains($text, "/c/{$c['http']}") && str_contains($text, "ADMIN_EMAIL={$c['panel']}"));
+        assert_same(0, $canaries->plant(1, Itest::$root, new \ManageHost\Provisioning\System()), 'once only');
+
+        // Someone signs in to MySQL with the decoy password.
+        $sentinel = new \ManageHost\Security\SecuritySentinel($db, 1, $state);
+        assert_same(0, $sentinel->watchCanaries(Itest::$root), 'a baseline first');
+        preg_match('/^DB_PASSWORD=(.+)$/m', $text, $m);
+        $pdo = new PDO('mysql:host=127.0.0.1', $c['db'], $m[1]);
+        assert_same('1', (string) $pdo->query('SELECT 1')->fetchColumn());
+        assert_throws(PDOException::class, fn () => $pdo->query('SELECT * FROM mysql.user')->fetchAll(), 'it can do nothing');
+        $pdo = null;
+        assert_same(1, $sentinel->watchCanaries(Itest::$root));
+        $event = $db->first("SELECT * FROM security_events WHERE kind = 'canary_db' ORDER BY id DESC");
+        assert_same((int) $site['id'], (int) $event['site_id']);
+
+        // The decoy storage endpoint and panel sign-in.
+        assert_true($canaries->trip('http', $c['http'], '203.0.113.77', 'GET /c/…/backups-archive'));
+        assert_true(!$canaries->trip('http', str_repeat('0', 24), '203.0.113.77', 'GET'), 'an unknown token is just a missing page');
+        assert_true($canaries->trip('panel', $c['panel'], '203.0.113.78', 'a panel sign-in'));
+        assert_true($db->scalar("SELECT triggered_at FROM canaries WHERE kind = 'http' AND site_id = ?", [$site['id']]) !== null);
+
+        // A shell started by the site's PHP-FPM, from the audit log.
+        $log = sys_get_temp_dir() . '/mh-itest-audit-' . bin2hex(random_bytes(3)) . '.log';
+        file_put_contents($log, "type=DAEMON_START msg=audit(1796992800.000:1): op=start\n");
+        $uid = \ManageHost\Provisioning\NodeProvisioner::siteUid($site);
+        $fake = new \ManageHost\Security\SecuritySentinel($db, 1, $state, fn (int $pid) => $pid === 4321 ? ['exe' => '/usr/sbin/php-fpm8.3', 'comm' => 'php-fpm8.3'] : null);
+        assert_same(0, $fake->follow($log), 'starts at the end of the log');
+        file_put_contents($log, str_replace('1796992900', (string) time(), implode("\n", [
+            "type=SYSCALL msg=audit(1796992900.100:900): arch=c000003e syscall=59 success=yes exit=0 ppid=4321 pid=4400 auid=4294967295 uid={$uid} euid={$uid} comm=\"sh\" exe=\"/usr/bin/dash\" key=\"mh-site-exec\"",
+            'type=EXECVE msg=audit(1796992900.100:900): argc=3 a0="sh" a1="-c" a2="whoami"',
+            'type=PROCTITLE msg=audit(1796992900.100:900): proctitle=7368',
+            "type=SYSCALL msg=audit(1796992900.200:901): arch=c000003e syscall=59 success=yes exit=0 ppid=4321 pid=4401 auid=4294967295 uid={$uid} euid={$uid} comm=\"sh\" exe=\"/usr/bin/dash\" key=\"mh-site-exec\"",
+            'type=EXECVE msg=audit(1796992900.200:901): argc=3 a0="sh" a1="-c" a2="/usr/sbin/sendmail -t -i"',
+            'type=PROCTITLE msg=audit(1796992900.200:901): proctitle=7368',
+            "type=SYSCALL msg=audit(1796992900.300:902): arch=c000003e syscall=59 success=yes exit=0 ppid=1 pid=4402 auid=0 uid=0 euid=0 comm=\"wipefs\" exe=\"/usr/sbin/wipefs\" key=\"mh-destructive\"",
+            'type=EXECVE msg=audit(1796992900.300:902): argc=3 a0="wipefs" a1="-a" a2="/dev/vdb"',
+            'type=PROCTITLE msg=audit(1796992900.300:902): proctitle=7769706566',
+        ])) . "\n", FILE_APPEND);
+        assert_same(2, $fake->follow($log), 'the shell and the wipefs; mail() is fine');
+        assert_same(0, $fake->follow($log), 'each once');
+        unlink($log);
+        $shell = $db->first("SELECT * FROM security_events WHERE kind = 'site_shell' ORDER BY id DESC");
+        assert_true(str_contains((string) $shell['detail'], 'whoami') && (int) $shell['site_id'] === (int) $site['id'], (string) $shell['detail']);
+        assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM security_events WHERE kind = 'destructive' AND summary LIKE '%formatting a disk%'"));
+
+        // A node reports its own events only, and can't mark them handled.
+        [$nodeDb] = itest_agent();
+        (new \ManageHost\Security\SecurityEvents($nodeDb))->record(2, null, 'attack_tool', 'critical', 'Attack tooling found on this server', 'port 8787', 'attack_tool:test');
+        assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM security_events WHERE server_id = 2 AND event_key = 'attack_tool:test'"));
+        // INSERT IGNORE turns the view's check into a warning: the row still isn't written.
+        assert_true(!(new \ManageHost\Security\SecurityEvents($nodeDb))->record(1, null, 'x', 'warning', 'x', null, 'forged'), 'not as another server');
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM security_events WHERE event_key = 'forged'"));
+        assert_throws(PDOException::class, fn () => $nodeDb->query("UPDATE security_events SET action = 'protected' WHERE server_id = 2"));
+        assert_throws(PDOException::class, fn () => $nodeDb->query('DELETE FROM security_events WHERE server_id = 2'));
+        assert_same([], $nodeDb->all('SELECT * FROM canaries WHERE site_id = ?', [$site['id']]), 'only the canaries of its own sites');
+
+        // The control server marks the site compromised, emails, and lists it.
+        (new \ManageHost\Security\SecurityEvents($db))->enforce(null);
+        $marked = $db->first('SELECT compromised_at, compromised_reason FROM sites WHERE id = ?', [$site['id']]);
+        assert_true($marked['compromised_at'] !== null, 'compromised');
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM security_events WHERE action = 'none'"));
+        $keys = array_column((new \ManageHost\Alerts\Alerts($db))->events(time()), 'key');
+        assert_true(in_array("security:{$shell['id']}", $keys, true));
+        $by = [];
+        foreach ((new \ManageHost\Security\Checkup($db))->run()['sections'] as $section) {
+            foreach ($section['checks'] as $chk) {
+                $by[$chk['key']] = $chk;
+            }
+        }
+        assert_same('fail', $by['sites_compromised']['status']);
+        assert_same('fail', $by['security_events']['status']);
+    } finally {
+        @unlink($file);
+        @unlink($state);
+        $db->query('UPDATE sites SET compromised_at = NULL, compromised_reason = NULL');
+        $db->query('DELETE FROM security_events');
+        foreach (['localhost', '127.0.0.1'] as $h) {
+            Itest::$root->exec("DROP USER IF EXISTS '" . \ManageHost\Security\Canaries::dbUser((int) $site['id']) . "'@'{$h}'");
+        }
+    }
+});
+
+test('integration: a server\'s logs reach the control server as written, where it can\'t touch them, and are archived to the bucket', function () {
+    $db = Itest::$db;
+    $dir = sys_get_temp_dir() . '/mh-itest-logs-' . bin2hex(random_bytes(3));
+    mkdir($dir);
+    $db->query('DELETE FROM log_chunks');
+    try {
+        [$nodeDb] = itest_agent();
+        $shipper = new \ManageHost\Security\LogShipper($nodeDb, 2, false, "{$dir}/state.json", fn () => ['auth' => "{$dir}/auth.log"]);
+        file_put_contents("{$dir}/auth.log", "Dec 11 10:00:00 n2 sshd[1]: before\n");
+        $t = time();
+        assert_same(1, $shipper->ship($t), 'a heartbeat first');
+        file_put_contents("{$dir}/auth.log", "Dec 11 10:01:00 n2 sshd[2]: Accepted publickey for root from 203.0.113.5\n", FILE_APPEND);
+        assert_same(1, $shipper->ship($t + 1));
+        $row = $db->first("SELECT * FROM log_chunks WHERE server_id = 2 AND source = 'auth'");
+        assert_true(str_contains((string) gzdecode((string) $row['gz']), 'Accepted publickey'));
+
+        // What a server sent is out of its reach.
+        assert_throws(PDOException::class, fn () => $nodeDb->query('SELECT * FROM log_chunks'));
+        assert_throws(PDOException::class, fn () => $nodeDb->query('DELETE FROM log_chunks WHERE server_id = 2'));
+        assert_throws(PDOException::class, fn () => $nodeDb->query("UPDATE log_chunks SET gz = '' WHERE server_id = 2"));
+        assert_throws(PDOException::class, fn () => $nodeDb->insert('log_chunks', ['server_id' => 1, 'source' => 'auth', 'line_count' => 1, 'bytes' => 1, 'gz' => gzencode("x\n"), 'sha256' => hash('sha256', "x\n"), 'first_at' => gmdate('Y-m-d H:i:s')]), 'nor can it pose as another server');
+
+        assert_true(strtotime(\ManageHost\Security\LogArchive::lastSeen($db, 2) . ' UTC') >= $t, 'server 2 is sending');
+        if (!getenv('MH_TEST_S3')) {
+            echo "    (archive skipped: set MH_TEST_S3)\n";
+            return;
+        }
+        $s3 = \ManageHost\Backup\S3Client::fromConfig((array) Config::get('backups.s3'));
+        $archive = \ManageHost\Security\LogArchive::fromConfig($db, $s3);
+        assert_same(0, $archive->run(), 'not an hour old yet');
+        assert_true($archive->run(null, true) >= 1);
+        $a = $db->first("SELECT * FROM log_archives WHERE server_id = 2 ORDER BY id DESC");
+        assert_same(['done', '1', 2], [$a['status'], (string) $a['encrypted'], (int) $a['chunks']], (string) $a['error']);
+        assert_true(str_contains((string) $a['storage_key'], '/logs/server-2/'), (string) $a['storage_key']);
+        assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM log_chunks WHERE server_id = 2'), 'cleared once in the bucket');
+        assert_same((int) $a['size_bytes'], $s3->head((string) $a['storage_key']));
+
+        // More arrives; fetch reads the archive and what's waiting, in order.
+        file_put_contents("{$dir}/auth.log", "Dec 11 10:02:00 n2 sudo: deploy : COMMAND=/bin/ls\n", FILE_APPEND);
+        assert_same(1, $shipper->ship($t + 2));
+        $got = [];
+        $n = $archive->fetch(2, $t - 60, $t + 60, null, function (string $source, string $line) use (&$got) {
+            $got[] = "{$source}: {$line}";
+        });
+        assert_same(2, $n);
+        assert_true(str_contains($got[0], 'Accepted publickey') && str_contains($got[1], 'COMMAND=/bin/ls'), implode(' | ', $got));
+        assert_same(0, $archive->fetch(2, $t - 60, $t + 60, 'site:*', fn () => null), 'filtered by source');
+        assert_true(\ManageHost\Security\LogArchive::lastSeen($db, 2) !== null);
+
+        // Past retention the archive goes from the bucket too.
+        $db->query('UPDATE log_archives SET last_at = ? WHERE id = ?', [gmdate('Y-m-d H:i:s', time() - 400 * 86400), $a['id']]);
+        assert_same(1, $archive->prune());
+        assert_same(null, $s3->head((string) $a['storage_key']));
+    } finally {
+        array_map('unlink', glob("{$dir}/*") ?: []);
+        rmdir($dir);
+        $db->query('DELETE FROM log_chunks');
+    }
+});
+
 /** Server 2's agent (same machine, its own restricted database account). */
 function itest_agent(): array
 {

@@ -112,6 +112,8 @@ managed_paths() {
         /etc/systemd/system/managehost-host-scan.service \
         /etc/systemd/system/managehost-host-scan.timer \
         /etc/audit/rules.d/managehost.rules \
+        /etc/audit/rules.d/managehost-destructive.rules \
+        /etc/systemd/system/managehost-sentinel.service \
         /etc/managehost/aide.conf \
         /etc/logrotate.d/managehost
     for v in "${PHP_LIST[@]}"; do
@@ -204,7 +206,9 @@ configure_security_tools() {
     if [[ -d /etc/audit/rules.d ]]; then
         render security/audit-managehost.rules /etc/audit/rules.d/managehost.rules
         chmod 0640 /etc/audit/rules.d/managehost.rules
+        write_destructive_audit_rules /etc/audit/rules.d/managehost-destructive.rules
     fi
+    render managehost-sentinel.service /etc/systemd/system/managehost-sentinel.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     install -d -m 0750 "${MH_STATE}/integrity" "${MH_STATE}/malware"
     render security/aide.conf /etc/managehost/aide.conf "STATE=${MH_STATE}/integrity" "INSTALL_DIR=${INSTALL_DIR}"
     chmod 0640 /etc/managehost/aide.conf
@@ -213,6 +217,24 @@ configure_security_tools() {
     fi
     render managehost-host-scan.service /etc/systemd/system/managehost-host-scan.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-host-scan.timer /etc/systemd/system/managehost-host-scan.timer
+}
+
+# Destructive programs, whoever runs them (mh-sentinel judges the arguments). Paths differ
+# between releases and a rule for a missing file stops the rest loading, so only those present.
+write_destructive_audit_rules() {
+    local out=$1 tmp p real seen=" "
+    tmp=$(mktemp)
+    printf '%s\n' '## ManageHost: destructive programs (managed by ManageHost; edits are overwritten).' > "$tmp"
+    for p in mkfs mkfs.ext4 mkfs.xfs mkfs.btrfs mke2fs wipefs shred dd iptables ip6tables nft kill; do
+        real=$(command -v "$p" 2> /dev/null) || continue
+        [[ "$real" == /* ]] || continue
+        real=$(readlink -f "$real") || continue
+        [[ "$seen" == *" ${real} "* ]] && continue
+        seen+="${real} "
+        printf -- '-a always,exit -F arch=b64 -S execve -F exe=%s -k mh-destructive\n' "$real" >> "$tmp"
+    done
+    install -m 0640 "$tmp" "$out"
+    rm -f "$tmp"
 }
 
 # Start them (called from reload_services). Each may be unavailable (containers): never fatal.
@@ -230,6 +252,8 @@ start_security_tools() {
     # Our own daily check replaces the distribution's (which would mail root).
     svc disable --now dailyaidecheck.timer > /dev/null 2>&1 || true
     svc enable --now managehost-host-scan.timer > /dev/null 2>&1 || true
+    svc enable managehost-sentinel.service > /dev/null 2>&1 || true
+    svc restart managehost-sentinel.service > /dev/null 2>&1 || true
 }
 
 # Composer for site builds (composer install in a site's build commands). The official

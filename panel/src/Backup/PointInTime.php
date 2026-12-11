@@ -97,7 +97,7 @@ final class PointInTime
         $state = $this->loadState();
         $shipped = 0;
         $rows = $this->db->all(
-            "SELECT d.id, d.name, d.site_id, s.user_id, s.domain FROM `databases` d JOIN sites s ON s.id = d.site_id WHERE d.server_id = ? AND d.status = 'active' ORDER BY d.id",
+            "SELECT d.id, d.name, d.site_id, d.schema_changes, d.schema_open_until, s.user_id, s.domain FROM `databases` d JOIN sites s ON s.id = d.site_id WHERE d.server_id = ? AND d.status = 'active' ORDER BY d.id",
             [$serverId],
         );
         foreach ($rows as $d) {
@@ -132,6 +132,7 @@ final class PointInTime
                     }
                 }
                 if ($sections !== []) {
+                    $this->reportDrops($d, $serverId, implode("\n", $sections));
                     $this->store($d, $serverId, implode("\n", $sections), $st['anchor'], [$curFile, $curPos]);
                     $shipped++;
                     $state[$name] = ['anchor' => [$curFile, $curPos], 'scanned' => [$curFile, $curPos]];
@@ -147,6 +148,47 @@ final class PointInTime
             }
         }
         return $shipped;
+    }
+
+    /**
+     * Tables dropped or emptied: routine in a deploy's window or for apps that change their own
+     * tables (a warning), never otherwise (critical). Restores and imports are left out.
+     * @param array<string, mixed> $d
+     */
+    private function reportDrops(array $d, int $serverId, string $text): void
+    {
+        $found = self::drops($text);
+        if ($found === []) {
+            return;
+        }
+        if ($this->db->scalar(
+            "SELECT 1 FROM jobs WHERE (site_id = ? OR database_id = ?) AND type IN ('site.restore','database.rewind','database.import','site.restore_test') AND (status = 'running' OR finished_at >= UTC_TIMESTAMP() - INTERVAL 1 HOUR) LIMIT 1",
+            [(int) $d['site_id'], (int) $d['id']],
+        )) {
+            return;
+        }
+        $open = $d['schema_open_until'] !== null && strtotime($d['schema_open_until'] . ' UTC') > time() - 600;
+        $routine = $open || $d['schema_changes'] === 'always';
+        (new \ManageHost\Security\SecurityEvents($this->db))->record(
+            $serverId,
+            (int) $d['site_id'],
+            'table_dropped',
+            $routine ? 'warning' : 'critical',
+            "Tables dropped or emptied in {$d['name']} ({$d['domain']})",
+            ($routine ? ($open ? 'During a deploy or console window. ' : 'The app may change its own tables. ') : 'Outside any deploy or console window, so not by the app: by someone with administrator access to MySQL. ')
+                . 'Point-in-time recovery can put the database back as it was before (Databases → Restore to a moment): ' . implode('; ', array_slice($found, 0, 10)),
+            'drop:' . $d['name'] . ':' . md5(implode("\n", $found)) . ':' . intdiv(time(), 300),
+        );
+    }
+
+    /**
+     * DROP TABLE / DROP DATABASE / TRUNCATE statements in mysqlbinlog output (pure; unit-tested).
+     * @return list<string>
+     */
+    public static function drops(string $text): array
+    {
+        preg_match_all('/^\s*((?:DROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|SCHEMA)|TRUNCATE)\b[^\n]{0,200})/mi', $text, $m);
+        return array_values(array_filter(array_map(static fn ($s) => trim(preg_replace('#/\*.*?\*/#', '', $s) ?? $s), $m[1]), static fn ($s) => !preg_match('/^DROP\s+TEMPORARY/i', $s)));
     }
 
     /** Start a new chain for one database (after it was rewound: older backups can't chain across that). */

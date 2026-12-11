@@ -20,6 +20,14 @@ final class Router
         $this->add('POST', $pattern, $handler, $opts);
     }
 
+    /** Every method (decoys answer whatever a tool sends). @param array<string, mixed> $opts */
+    public function any(string $pattern, array $handler, array $opts = []): void
+    {
+        foreach (['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'PATCH', 'OPTIONS'] as $method) {
+            $this->add($method, $pattern, $handler, $opts);
+        }
+    }
+
     /** @param array<string, mixed> $opts */
     private function add(string $method, string $pattern, array $handler, array $opts): void
     {
