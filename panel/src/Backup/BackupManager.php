@@ -702,6 +702,11 @@ final class BackupManager
     {
         $user = (string) $site['system_user'];
         $home = Paths::siteHome($user);
+        // The home is root's (SFTP chroot), so shared/ must exist before the site user can fill it:
+        // a new site (a restore test's copy) has none until its settings are first written.
+        if (!is_dir("{$home}/shared") && !is_link("{$home}/shared")) {
+            $this->system->ensureDir("{$home}/shared", 02750, $user, 'www-data');
+        }
         // Extracted by the site user, through existing links (network storage), never as root.
         $cmd = 'runuser -u ' . escapeshellarg($user) . ' -- tar -xzf - -C ' . escapeshellarg($home)
             . ' --keep-directory-symlink --no-same-owner --no-overwrite-dir < ' . escapeshellarg($file);

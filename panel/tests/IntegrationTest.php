@@ -801,6 +801,15 @@ test('integration: a restore test builds a private copy from a backup, checks it
     file_put_contents("{$home}/public/page.html", 'original');
     file_put_contents("{$home}/public/config.php", "<?php return ['database' => '{$live}', 'other' => '{$live}2'];");
     file_put_contents("{$home}/public/index.php", '<?php echo "shop ok";');
+    // Shared files (a Laravel storage folder): the copy must get them even before it has a shared/ folder.
+    if (!is_dir("{$home}/shared")) {
+        mkdir("{$home}/shared", 02750);
+        exec('chown ' . escapeshellarg($site['system_user']) . ':www-data ' . escapeshellarg("{$home}/shared"));
+    }
+    @mkdir("{$home}/shared/storage/backups", 0750, true);
+    file_put_contents("{$home}/shared/storage/backups/.gitkeep", '');
+    file_put_contents("{$home}/shared/storage/note.txt", 'kept');
+    exec('chown -R ' . escapeshellarg($site['system_user']) . ':www-data ' . escapeshellarg("{$home}/shared/storage"));
     $backupId = \ManageHost\Backup\BackupManager::fromConfig($db, new TestSystem())->backupSite((int) $site['id']);
     $backup = $db->first('SELECT * FROM backups WHERE id = ?', [$backupId]);
 
@@ -857,10 +866,19 @@ test('integration: a restore test builds a private copy from a backup, checks it
     assert_true(!is_dir($copyHome), 'copy files removed');
     assert_same([], glob('/srv/mh-test/backups/restore-test.alice-shop.test-*') ?: [], 'a removed copy is not archived');
 
-    // A problem is reported to admins; an expired copy is removed on its own.
+    // Without settings the copy starts with no shared/ folder: the restore makes it. A problem is
+    // reported to admins; an expired copy is removed on its own.
+    $env->delete($site, (int) $db->scalar("SELECT id FROM site_env WHERE site_id = ? AND name = 'DB_DATABASE'", [$site['id']]), 2);
+    $env->delete($site, (int) $db->scalar("SELECT id FROM site_env WHERE site_id = ? AND name = 'DB_PASSWORD'", [$site['id']]), 2);
     $test2 = $tests->start($site, $backup, (int) Itest::$alice['id']);
     Itest::work();
     $test2 = $db->first('SELECT * FROM restore_tests WHERE id = ?', [$test2['id']]);
+    assert_same('ready', $test2['status'], (string) $test2['error']);
+    $copy2 = $db->first('SELECT system_user FROM sites WHERE id = ?', [$test2['test_site_id']]);
+    $copy2Home = "/srv/mh-test/sites/{$copy2['system_user']}";
+    assert_same('kept', @file_get_contents("{$copy2Home}/shared/storage/note.txt"), 'shared files restored into a copy that had no shared/ folder');
+    assert_true(is_file("{$copy2Home}/shared/storage/backups/.gitkeep"));
+    assert_same($copy2['system_user'], posix_getpwuid(fileowner("{$copy2Home}/shared"))['name']);
     assert_throws(\ManageHost\Core\ValidationException::class, fn () => $tests->verdict($test2, false, '  ', (int) Itest::$alice['id']));
     $tests->verdict($test2, false, 'Images from last week are missing', (int) Itest::$alice['id']);
     $alerts = (new \ManageHost\Alerts\Alerts($db))->events(time());
@@ -870,9 +888,8 @@ test('integration: a restore test builds a private copy from a backup, checks it
     Itest::work();
     assert_same('removed', $db->scalar('SELECT status FROM restore_tests WHERE id = ?', [$test2['id']]));
     assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM sites WHERE environment = 'restore_test'"));
-    $env->delete($site, (int) $db->scalar("SELECT id FROM site_env WHERE site_id = ? AND name = 'DB_DATABASE'", [$site['id']]), 2);
-    $env->delete($site, (int) $db->scalar("SELECT id FROM site_env WHERE site_id = ? AND name = 'DB_PASSWORD'", [$site['id']]), 2);
     @unlink("{$home}/public/config.php");
+    exec('rm -rf ' . escapeshellarg("{$home}/shared/storage"));
     $pdo->exec("DELETE FROM `{$live}`.orders WHERE id = 3");
 });
 
