@@ -639,6 +639,19 @@ pt-mysql-summary                                   # server overview
 mysql -e "SELECT * FROM information_schema.USER_STATISTICS ORDER BY BUSY_TIME DESC LIMIT 10"   # per-user load (userstat)
 ```
 
+### Binary logs
+
+MySQL writes every change to its binary logs, and on its own keeps them for 30 days. On a busy server that's most of the disk: the control server's logs include every log line the servers send in. ManageHost keeps them for **3 days** instead (`/etc/mysql/mysql.conf.d/zz-managehost-binlog.cnf`, rewritten on every update). Point-in-time recovery has copied each database's changes off the server within 5 minutes, so recovery to any second of the last 7 days still works. Each update also applies this straight away and removes older logs, without restarting MySQL.
+
+The same file sets `binlog_row_image = NOBLOB`: a large value (a batch of logs, an email, an attachment) is written to the log when it changes, not again with every later change to its row.
+
+```bash
+mysql -N -e "SHOW BINARY LOGS" | awk '{n++; s+=$2} END {printf "%d binary logs, %.1f GB\n", n, s/1e9}'
+sudo MH_BINLOG_DAYS=7 mh self-update --force     # keep a different number of days (remembered)
+```
+
+A database standby that's been offline longer than that can't catch up from the logs: set it up again from the panel.
+
 ## Troubleshooting
 
 | Symptom | Check |

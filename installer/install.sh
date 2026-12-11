@@ -284,6 +284,7 @@ render percona-managehost.cnf /etc/mysql/mysql.conf.d/zz-managehost.cnf "BUFFER_
 sed -i -E 's/^bind-address[[:space:]].*/bind-address                   = */' /etc/mysql/mysql.conf.d/zz-managehost.cnf
 systemctl restart mysql
 mysql -e "SELECT 1" > /dev/null || die "cannot connect to Percona Server as root over the socket"
+configure_binlog
 ok "$(mysql -Nse 'SELECT CONCAT(VERSION(), " · ", @@version_comment)'), buffer pool ${BUFFER_POOL_MB}M"
 
 
