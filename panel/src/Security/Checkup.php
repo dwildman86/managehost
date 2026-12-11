@@ -83,6 +83,32 @@ final class Checkup
         return $checks;
     }
 
+    private function vulnScans(): array
+    {
+        $last = $this->db->first("SELECT * FROM vuln_scans WHERE status = 'done' ORDER BY id DESC LIMIT 1");
+        if ($last === null || strtotime($last['finished_at'] . ' UTC') < time() - 90 * 86400) {
+            return self::check('vuln_scan', 'fail', $last === null ? 'No vulnerability scan has been run' : 'No vulnerability scan for over three months', 'PCI DSS 11.3.1 asks for an internal scan at least every three months. Start one below (Vulnerability scans → Scan now).', [], '/security#scans');
+        }
+        if ((int) $last['critical'] + (int) $last['high'] > 0) {
+            $top = $this->db->all("SELECT f.ref, f.title, s.name FROM vuln_findings f JOIN servers s ON s.id = f.server_id WHERE f.scan_id = ? AND f.severity IN ('critical','high') ORDER BY FIELD(f.severity, 'critical','high'), f.cvss DESC LIMIT 10", [$last['id']]);
+            return self::check('vuln_scan', 'fail', "The last vulnerability scan found {$last['critical']} critical and {$last['high']} high", 'Fix them (most are security updates), then scan again until it is clean.', array_map(static fn ($f) => "{$f['name']}: {$f['ref']} {$f['title']}", $top), "/security/scans/{$last['id']}");
+        }
+        return self::check('vuln_scan', 'ok', 'The last vulnerability scan found nothing critical or high', 'Finished ' . gmdate('j M Y', (int) strtotime($last['finished_at'] . ' UTC')) . '.', [], "/security/scans/{$last['id']}");
+    }
+
+    private function dbCertificate(): array
+    {
+        $pem = @file_get_contents(\ManageHost\Nodes\DbTls::dir() . '/server-cert.pem');
+        $cert = is_string($pem) ? @openssl_x509_parse($pem) : false;
+        if (!is_array($cert)) {
+            return self::check('db_certificate', 'warn', 'The database has no certificate from the platform CA', 'Nodes can\'t verify who they\'re talking to. Run on the control server: mh db-tls setup', [], '/servers');
+        }
+        $days = (int) floor(((int) $cert['validTo_time_t'] - time()) / 86400);
+        return $days < 60
+            ? self::check('db_certificate', $days < 14 ? 'fail' : 'warn', 'The database certificate expires in ' . max(0, $days) . ' days', 'Renewal runs with each update; to renew now run: mh db-tls setup --renew', [], '/servers')
+            : self::check('db_certificate', 'ok', 'The database certificate is current', 'Expires ' . gmdate('j M Y', (int) $cert['validTo_time_t']) . '.', [], '/servers');
+    }
+
     // ------------------------------------------------------------ backups
 
     /** @return list<array<string, mixed>> */
@@ -111,6 +137,14 @@ final class Checkup
         $checks[] = $plain
             ? self::check('backups_encrypted', 'fail', 'Unencrypted backups', 'These were uploaded without encryption, so the storage provider can read them. Set backups.encryption_key in /etc/managehost/secrets.php on every server (mh backup key).', $plain, '/backups')
             : self::check('backups_encrypted', 'ok', 'Backups are encrypted before upload', 'The storage provider only ever sees ciphertext.');
+
+        // Per-customer keys: a site backup made with the platform key can be read by any server holding it.
+        $shared = array_column($this->db->all(
+            "SELECT DISTINCT label FROM backups WHERE kind = 'site' AND status = 'done' AND encrypted = 1 AND key_id IS NULL AND finished_at > UTC_TIMESTAMP() - INTERVAL 2 DAY ORDER BY label",
+        ), 'label');
+        $checks[] = $shared
+            ? self::check('backup_keys', 'warn', 'Site backups still made with the platform key', 'Each account\'s backups should use its own key. These servers haven\'t received their accounts\' keys yet: check the control worker is running (mh backup keys sync).', $shared, '/backups')
+            : self::check('backup_keys', 'ok', 'Each account\'s backups use its own key', 'A server only holds the keys of the accounts whose sites it hosts.');
 
         // A backup is only as good as a restore: has each live site been test-restored lately?
         $untested = array_column($this->db->all(
@@ -224,8 +258,13 @@ final class Checkup
         }
         $unknown = array_keys(array_filter($host, static fn ($h) => $h === null));
         $reported = array_filter($host, static fn ($h) => $h !== null);
-        $hostCheck = static function (string $key, string $setting, string $bad, string $status, string $badTitle, string $detail, string $okTitle) use ($reported, $unknown): array {
-            $hits = array_keys(array_filter($reported, static fn ($h) => ($h[$setting] ?? 'unknown') === $bad));
+        $hostCheck = static function (string $key, string $setting, string|array $bad, string $status, string $badTitle, string $detail, string $okTitle, ?string $detailKey = null) use ($reported, $unknown): array {
+            $hits = [];
+            foreach ($reported as $name => $h) {
+                if (in_array($h[$setting] ?? 'unknown', (array) $bad, true)) {
+                    $hits[] = $detailKey !== null && ($h[$detailKey] ?? '') !== '' ? "{$name}: {$h[$detailKey]}" : (string) $name;
+                }
+            }
             if ($hits) {
                 return self::check($key, $status, $badTitle, $detail, $hits, '/servers');
             }
@@ -238,6 +277,16 @@ final class Checkup
         $checks[] = $hostCheck('ssh_password', 'ssh_password', 'yes', 'warn', 'Servers that accept SSH passwords for your team', 'Administrator and root SSH should use keys only. Add "PasswordAuthentication no" before the Match blocks in /etc/ssh/sshd_config (site SFTP accounts are set separately).', 'SSH for your team is keys only');
         $checks[] = $hostCheck('ssh_root', 'ssh_root', 'yes', 'warn', 'Servers that let root sign in with a password', 'Set "PermitRootLogin prohibit-password" (or "no") in /etc/ssh/sshd_config.', 'Root can\'t sign in with a password');
         $checks[] = $hostCheck('time_sync', 'time_sync', 'no', 'warn', 'Servers whose clock isn\'t synchronised', 'Log times, two-factor codes and certificates depend on the right time. Install chrony or turn on systemd-timesyncd.', 'Clocks are synchronised');
+        $checks[] = $hostCheck('malware', 'malware', 'found', 'fail', 'Malware found in sites\' files', 'ClamAV matched these files. Nothing is deleted automatically: look at each one, clean the site (or restore a backup) and rotate its secrets. If one is a false positive: mh malware ignore <path>', 'No malware found in sites\' files', 'malware_detail');
+        $checks[] = $hostCheck('malware_scan', 'malware', ['off', 'none', 'stale', 'error', 'skipped'], 'warn', 'Servers whose sites aren\'t being scanned for malware', 'The daily scan hasn\'t run, failed or was skipped. Check: mh malware status (ClamAV is added by update.sh).', 'Sites are scanned for malware every day', 'malware_detail');
+        $checks[] = $hostCheck('av_signatures', 'av_signatures', ['stale', 'missing'], 'warn', 'Servers with out-of-date virus signatures', 'freshclam hasn\'t updated them for three days. Check: systemctl status clamav-freshclam', 'Virus signatures are current');
+        $checks[] = $hostCheck('integrity', 'integrity', 'changed', 'warn', 'Files changed outside an update', 'AIDE found programs or configuration that changed since the baseline. If you made the change, accept it on that server: mh integrity accept --reason="…". If not, treat it as an incident.', 'No unexpected file changes', 'integrity_detail');
+        $checks[] = $hostCheck('integrity_check', 'integrity', ['off', 'none', 'stale', 'error'], 'warn', 'Servers without file integrity monitoring', 'The daily check hasn\'t run or failed. Check: mh integrity status (AIDE is added by update.sh).', 'File integrity is checked every day', 'integrity_detail');
+        $checks[] = $hostCheck('auditd', 'auditd', 'no', 'warn', 'Servers without the audit log running', 'auditd records sign-ins, commands run as root and changes to accounts and security settings. Run: systemctl enable --now auditd', 'auditd is recording everywhere');
+        $checks[] = $hostCheck('audit_rules', 'audit_rules', 'no', 'warn', 'Servers without ManageHost\'s audit rules', 'Run: augenrules --load (update.sh installs the rules).', 'Audit rules are loaded everywhere');
+        $checks[] = $hostCheck('db_tls', 'db_tls', 'no', 'warn', 'Nodes that don\'t verify the control database\'s certificate', 'Their database connection is encrypted but not checked, so it could be intercepted. Run on the control server: mh db-tls setup', 'Nodes verify the control database\'s certificate');
+        $checks[] = $this->dbCertificate();
+        $checks[] = $this->vulnScans();
         return $checks;
     }
 

@@ -196,6 +196,7 @@ fail_point() { [[ "${MH_UPDATE_SIMULATE_FAILURE:-}" == "$1" ]] && rollback "simu
 step "Updating v${OLD_VERSION} → v${NEW_VERSION}"
 ensure_packages supervisor redis-server acl python3 nftables dnsmasq-base
 install_waf_packages
+MH_ROLE="$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null || echo control)" install_security_tools
 ensure_composer
 ensure_wpcli
 ensure_runtime_dirs
@@ -224,6 +225,8 @@ if [[ "$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null)" != "node" ]]; t
     { "${INSTALLED_MH[@]}" security sync --all 2>&1 || echo "could not re-apply Cloudflare rules now: run 'mh security sync --all' later"; } | sed 's/^/  /'
     { "${INSTALLED_MH[@]}" tls sync --all 2>&1 || echo "could not check TLS 1.3 on every zone now: run 'mh tls sync --all' later"; } | sed 's/^/  /'
     { "${INSTALLED_MH[@]}" origin-pulls --all 2>&1 || echo "could not check Authenticated Origin Pulls now: run 'mh origin-pulls --all' later"; } | sed 's/^/  /'
+    # The control database's certificate from the platform CA (renewed when due); nodes then verify it.
+    { "${INSTALLED_MH[@]}" db-tls setup 2>&1 || echo "could not set up the database certificate now: run 'mh db-tls setup' later"; } | sed 's/^/  /'
 fi
 reload_services
 svc start managehost-worker
@@ -245,6 +248,11 @@ rm -f "${MH_STATE}/maintenance"
 write_install_env
 "${INSTALLED_MH[@]}" audit panel.update "v${OLD_VERSION} -> v${NEW_VERSION}" > /dev/null
 "${INSTALLED_MH[@]}" update-check > /dev/null 2>&1 || true
+# The update changed the panel's code and configuration: that's the new integrity baseline.
+if command -v aide > /dev/null; then
+    echo "  taking a new file integrity baseline (a minute or two)"
+    "${INSTALLED_MH[@]}" integrity accept --reason="update to v${NEW_VERSION}" > /dev/null 2>&1 || warn "could not take a new integrity baseline: run 'mh integrity accept' before the daily check"
+fi
 # Keep the five most recent snapshots.
 find /var/backups/managehost/updates -mindepth 1 -maxdepth 1 -type d | sort | head -n -5 | xargs -r rm -rf
 

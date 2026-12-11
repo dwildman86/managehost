@@ -78,6 +78,8 @@ final class App
         $r->post('/dns/{id}/release', [Controllers\DnsController::class, 'release'], $admin);
 
         $r->get('/security', [Controllers\SecurityController::class, 'checkup'], $admin);
+        $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);
+        $r->get('/security/scans/{id}', [Controllers\SecurityController::class, 'showScan'], $admin);
         $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);
         $r->post('/firewall/ban', [Controllers\FirewallController::class, 'ban'], $admin);
         $r->post('/firewall/unban', [Controllers\FirewallController::class, 'unban'], $admin);

@@ -134,6 +134,15 @@ final class Alerts
             if ($s['status'] !== 'active') {
                 continue;
             }
+            $host = json_decode((string) ($s['host_checks'] ?? ''), true);
+            if (is_array($host)) {
+                if (($host['malware'] ?? '') === 'found') {
+                    $add("server.malware:{$id}", 'security', 'critical', "Malware found on {$name}", ($host['malware_detail'] ?? '') . '. Nothing was deleted: look at each file, clean or restore the site, and rotate its secrets (or, for a false positive, run `mh malware ignore <path>` on that server).', '/security');
+                }
+                if (($host['integrity'] ?? '') === 'changed') {
+                    $add("server.integrity:{$id}", 'security', 'warning', "Files changed on {$name}", ($host['integrity_detail'] ?? '') . '. If you made the change, run `mh integrity accept --reason="…"` on that server; if not, treat it as an incident.', '/security');
+                }
+            }
             if ((float) $s['disk_total_gb'] > 0 && (float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100 >= $percent) {
                 $used = (int) round((float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100);
                 $add("server.disk:{$id}", 'server', $used >= 97 ? 'critical' : 'warning', "{$name} disk is {$used}% full", "{$s['disk_used_gb']} GB of {$s['disk_total_gb']} GB used.", $url);
@@ -225,6 +234,9 @@ final class Alerts
             [$since],
         ) as $t) {
             $add("restore_test.problem:{$t['id']}", 'backup', 'critical', "A restore test of {$t['domain']} doesn't work", (string) $t['verdict_note'], "/sites/{$t['site_id']}#restore-test");
+        }
+        foreach ($this->db->all("SELECT id, critical, high FROM vuln_scans WHERE status = 'done' AND finished_at >= ? AND critical + high > 0", [$since]) as $v) {
+            $add("vulnscan:{$v['id']}", 'security', (int) $v['critical'] > 0 ? 'critical' : 'warning', "Vulnerability scan: {$v['critical']} critical, {$v['high']} high", 'PCI DSS asks for these to be fixed and the scan run again until it is clean. Most are fixed by installing security updates.', "/security/scans/{$v['id']}");
         }
         foreach ($this->db->all("SELECT id, domain, redis_failover_at FROM sites WHERE redis_failover_at >= ?", [$since]) as $r) {
             $add("redis.failover:{$r['id']}:" . strtotime((string) $r['redis_failover_at'] . ' UTC'), 'redis', 'warning', "Redis for {$r['domain']} failed over", "A replica was promoted at {$r['redis_failover_at']} UTC.", "/sites/{$r['id']}/app");

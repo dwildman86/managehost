@@ -12,7 +12,8 @@ declare(strict_types=1);
  *   mh panel-ssl                       Issue the panel's Origin CA cert + DNS record and write its vhost (root)
  *   mh cloudflare-ips                  Refresh Cloudflare IP ranges for nginx real_ip and the firewall (root)
  *   mh check                           Check config, database and the Cloudflare token
- *   mh backup run|site <id>|server|prune|test|key|decrypt <in> <out>
+ *   mh backup run|site <id>|server|prune|test|key|decrypt <in> <out> [--key=]
+ *   mh backup keys list|sync|rotate <account id>|export <key id>
  *                                      Off-site backups to S3 (root)
  *   mh firewall ban <ip> [--reason=] [--ttl=seconds] [--source=fail2ban] | unban <ip> [--source=] | expire | reconcile | list
  *                                      Platform-wide IP bans enforced at Cloudflare's edge
@@ -41,6 +42,11 @@ declare(strict_types=1);
  *   mh version | mh config-get <key>   Version / read one config value
  *   mh reset-2fa <email>               Lockout recovery: remove a user's authenticator app and passkeys
  *   mh vault --ensure                  Create the control vault and node keys (root)
+ *   mh integrity check | accept [--reason=] | status   File integrity monitoring with AIDE (root)
+ *   mh malware scan [--full] | status | ignore <path>   ClamAV scan of the sites' files (root)
+ *   mh host-scan                       Both of the above, then report to the panel (daily timer, root)
+ *   mh vulnscan run | list | show <id> Internal vulnerability scans: packages, dependencies, network (control)
+ *   mh db-tls status | setup [--renew] The control database's certificate from the platform CA; nodes verify it (root)
  *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
  *                                      Network file storage (NFS, e.g. Krystal File Storage) for shared paths (root)
  *   mh sites fix-uids                  Give this server's site users their fixed IDs (100000 + site id) (root)
@@ -311,6 +317,155 @@ try {
                     break;
                 default:
                     fail('usage: mh billing sync-catalogue | sync <customer id|all> | report-usage | status');
+            }
+            break;
+
+        case 'integrity':
+        case 'malware':
+        case 'host-scan':
+            requireRoot();
+            requireConfig();
+            $system = new System(static fn (string $l) => out("  {$l}"));
+            $report = static function () use ($system): void {
+                try {
+                    \ManageHost\Security\HostChecks::store(Database::connection(), $system);
+                } catch (\Throwable $e) {
+                    out("  (could not report to the panel: {$e->getMessage()})");
+                }
+            };
+            $sub = $command === 'host-scan' ? 'scan' : ($args[0] ?? 'status');
+            $failed = false;
+            if ($command === 'integrity' || $command === 'host-scan') {
+                $integrity = new \ManageHost\Security\Integrity($system);
+                try {
+                    if ($sub === 'accept') {
+                        $reason = (string) ($opts['reason'] ?? 'accepted by an administrator');
+                        $integrity->accept($reason);
+                        try {
+                            Database::connection()->insert('audit_log', ['user_id' => null, 'action' => 'integrity.accept', 'details' => mb_substr(gethostname() . ": {$reason}", 0, 255), 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                        } catch (\Throwable) {
+                            // nodes can't write the audit log; history.log on the server keeps it
+                        }
+                        out('new baseline taken');
+                    } elseif ($sub === 'check' || $sub === 'scan') {
+                        $r = $integrity->check();
+                        out('integrity: ' . $r['status'] . (($d = \ManageHost\Security\Integrity::summary($r)) !== '' ? " ({$d})" : '') . (!empty($r['accepted_after_updates']) ? "; {$r['accepted_after_updates']} file(s) from package updates accepted" : ''));
+                        foreach (['changed', 'added', 'removed', 'packages'] as $k) {
+                            foreach ((array) ($r[$k] ?? []) as $p) {
+                                out("  {$k}: {$p}");
+                            }
+                        }
+                    } elseif ($sub === 'status') {
+                        $r = \ManageHost\Security\Integrity::status();
+                        out($r === null ? 'no check yet' : "{$r['status']} (checked {$r['checked_at']}, baseline {$r['baseline_at']}" . (!empty($r['baseline_reason']) ? ": {$r['baseline_reason']}" : '') . ')');
+                        if ($r !== null && ($d = \ManageHost\Security\Integrity::summary($r)) !== '') {
+                            out("  {$d}");
+                        }
+                    } else {
+                        fail('usage: mh integrity check | accept [--reason=] | status');
+                    }
+                } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+                    out('integrity: ' . $e->getMessage());
+                    $failed = true;
+                }
+            }
+            if ($command === 'malware' || $command === 'host-scan') {
+                $malware = new \ManageHost\Security\Malware($system);
+                try {
+                    if ($sub === 'scan') {
+                        $r = $malware->scan(isset($opts['full']));
+                        out(sprintf('malware: %s (%s scan, %d file(s))', $r['status'], $r['full'] ? 'full' : 'changed files', $r['files']) . (!empty($r['error']) ? ": {$r['error']}" : ''));
+                        foreach ((array) $r['found'] as $f) {
+                            out("  {$f['path']}: {$f['signature']}");
+                        }
+                    } elseif ($sub === 'ignore') {
+                        $path = (string) ($args[1] ?? '') ?: fail('usage: mh malware ignore <path>');
+                        $malware->ignore($path, 'cli');
+                        try {
+                            Database::connection()->insert('audit_log', ['user_id' => null, 'action' => 'malware.ignore', 'details' => mb_substr($path, 0, 255), 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                        } catch (\Throwable) {
+                        }
+                        out("ignored while the file stays unchanged: {$path}");
+                    } elseif ($sub === 'status') {
+                        $r = \ManageHost\Security\Malware::status();
+                        out('signatures: ' . \ManageHost\Security\Malware::signatures());
+                        out($r === null ? 'no scan yet' : "{$r['status']} (scanned {$r['checked_at']}, last full scan " . ($r['last_full_at'] ?? 'never') . ')' . (!empty($r['error']) ? ": {$r['error']}" : ''));
+                        foreach ((array) ($r['found'] ?? []) as $f) {
+                            out("  {$f['path']}: {$f['signature']}");
+                        }
+                    } else {
+                        fail('usage: mh malware scan [--full] | status | ignore <path>');
+                    }
+                } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+                    out('malware: ' . $e->getMessage());
+                    $failed = true;
+                }
+            }
+            if ($sub !== 'status') {
+                $report();
+            }
+            exit($failed ? 1 : 0);
+
+        case 'vulnscan':
+            requireConfig();
+            requireControl();
+            $db = Database::connection();
+            $sub = $args[0] ?? 'list';
+            if ($sub === 'run') {
+                try {
+                    $id = \ManageHost\Security\VulnScan::start($db, new JobQueue($db), 'manual', null);
+                } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+                    fail($e->getMessage());
+                }
+                $db->insert('audit_log', ['user_id' => null, 'action' => 'vulnscan.start', 'details' => "scan #{$id}", 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                out("scan #{$id} started; the workers run it. Follow it with: mh vulnscan show {$id}");
+            } elseif ($sub === 'list') {
+                foreach ($db->all('SELECT * FROM vuln_scans ORDER BY id DESC LIMIT 20') as $s) {
+                    out(sprintf('#%-5d %s  %-8s %-9s %s', $s['id'], $s['started_at'], $s['trigger_type'], $s['status'], $s['status'] === 'done' ? "{$s['critical']} critical, {$s['high']} high, {$s['medium']} medium, {$s['low']} low" : ''));
+                }
+            } elseif ($sub === 'show') {
+                $scan = $db->first('SELECT * FROM vuln_scans WHERE id = ?', [(int) ($args[1] ?? 0)]) ?? fail('usage: mh vulnscan show <id>');
+                out("scan #{$scan['id']}: {$scan['status']}, started {$scan['started_at']}" . ($scan['error'] ? " ({$scan['error']})" : ''));
+                foreach ($db->all('SELECT h.*, s.name FROM vuln_scan_hosts h JOIN servers s ON s.id = h.server_id WHERE h.scan_id = ?', [$scan['id']]) as $h) {
+                    out("  {$h['name']}: {$h['status']}" . ($h['detail'] ? " - {$h['detail']}" : ''));
+                }
+                foreach ($db->all("SELECT f.*, s.name FROM vuln_findings f JOIN servers s ON s.id = f.server_id WHERE f.scan_id = ? ORDER BY FIELD(f.severity, 'critical','high','medium','low'), f.cvss DESC", [$scan['id']]) as $f) {
+                    out(sprintf('  %-8s %-10s %-16s %s', $f['severity'], $f['name'], $f['ref'], $f['title']));
+                }
+            } else {
+                fail('usage: mh vulnscan run | list | show <id>');
+            }
+            break;
+
+        case 'db-tls':
+            requireRoot();
+            requireConfig();
+            requireControl();
+            $db = Database::connection();
+            $tls = new \ManageHost\Nodes\DbTls(new System(static fn (string $l) => out("  {$l}")), adminPdo());
+            $sub = $args[0] ?? 'status';
+            if ($sub === 'setup') {
+                $r = $tls->ensure(\ManageHost\Nodes\DbTls::sans($db), isset($opts['renew']));
+                out(($r['ca_created'] ? 'created the platform database CA; ' : '') . ($r['issued'] ? 'issued' : 'kept') . " the database certificate (expires {$r['expires']})");
+                out('names: ' . implode(', ', $r['names']));
+                $queue = new JobQueue($db);
+                $nodes = $db->all("SELECT id, name FROM servers WHERE role = 'node' AND status = 'active' AND public_key IS NOT NULL");
+                foreach ($nodes as $node) {
+                    $queue->dispatch('node.db_tls', ['ca' => \ManageHost\Nodes\DbTls::caPem()], null, null, null, (int) $node['id']);
+                }
+                out(count($nodes) . ' node(s) asked to switch to verified connections (each tests first)');
+            } elseif ($sub === 'status') {
+                $cert = $tls->certificate(\ManageHost\Nodes\DbTls::dir() . '/server-cert.pem');
+                out('serving the platform certificate: ' . ($tls->serving() ? 'yes' : 'no'));
+                if ($cert !== null) {
+                    out('expires: ' . gmdate('Y-m-d', $cert['expires']) . '; names: ' . implode(', ', $cert['names']));
+                }
+                foreach ($db->all("SELECT name, host_checks FROM servers WHERE role = 'node' AND status = 'active'") as $node) {
+                    $checks = json_decode((string) ($node['host_checks'] ?? ''), true);
+                    out(sprintf('  %-24s %s', $node['name'], is_array($checks) ? (string) ($checks['db_tls'] ?? 'unknown') : 'unknown'));
+                }
+            } else {
+                fail('usage: mh db-tls status | setup [--renew]');
             }
             break;
 
@@ -616,9 +771,51 @@ try {
             }
             if ($sub === 'decrypt') {
                 requireConfig();
-                [$in, $outFile] = [$args[1] ?? fail('usage: mh backup decrypt <file.tar.mhenc> <out.tar>'), $args[2] ?? fail('missing output path')];
-                (new \ManageHost\Backup\Encryptor((string) Config::get('backups.encryption_key', '')))->decryptFile($in, $outFile);
-                out("decrypted to {$outFile}");
+                [$in, $outFile] = [$args[1] ?? fail('usage: mh backup decrypt <file.tar.mhenc> <out.tar> [--key=BASE64]'), $args[2] ?? fail('missing output path')];
+                // The file says which key it needs: a customer's (from the panel database, opened
+                // with the vault) or the platform key. --key gives one by hand (disaster recovery).
+                $keyId = \ManageHost\Backup\Encryptor::keyIdOf($in);
+                $given = (string) ($opts['key'] ?? '');
+                $encryptor = match (true) {
+                    $given !== '' => new \ManageHost\Backup\Encryptor($given, $keyId),
+                    $keyId !== null => (new \ManageHost\Backup\BackupKeys(Database::connection()))->encryptorById($keyId),
+                    default => new \ManageHost\Backup\Encryptor((string) Config::get('backups.encryption_key', '')),
+                };
+                $encryptor->decryptFile($in, $outFile);
+                out("decrypted to {$outFile}" . ($keyId !== null ? " (key {$keyId})" : ' (platform key)'));
+                break;
+            }
+            if ($sub === 'keys') {
+                requireConfig();
+                $db = Database::connection();
+                $keys = new \ManageHost\Backup\BackupKeys($db);
+                switch ($args[1] ?? 'list') {
+                    case 'list':
+                        foreach ($keys->list() as $k) {
+                            out(sprintf('%-22s %-28s %s%s · on %d server(s) · %d backup(s)', $k['key_id'], mb_substr((string) ($k['account'] ?? '(deleted account)'), 0, 28), $k['created_at'], $k['retired_at'] ? " · retired {$k['retired_at']}" : ' · active', (int) $k['servers'], (int) $k['backups']));
+                        }
+                        break;
+                    case 'sync':
+                        $r = $keys->sync();
+                        out("sent {$r['added']}, withdrew {$r['removed']}");
+                        break;
+                    case 'rotate':
+                        $userId = (int) ($args[2] ?? 0);
+                        $db->scalar('SELECT 1 FROM users WHERE id = ?', [$userId]) || fail('usage: mh backup keys rotate <account id>');
+                        $new = $keys->rotate($userId);
+                        $r = $keys->sync();
+                        $db->insert('audit_log', ['user_id' => null, 'action' => 'backup.key_rotate', 'details' => "account #{$userId}: {$new['key_id']}", 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                        out("new key {$new['key_id']} for account #{$userId}; older keys are kept to open older backups (sent to {$r['added']} server copy(ies))");
+                        break;
+                    case 'export':
+                        $keyId = (string) ($args[2] ?? fail('usage: mh backup keys export <key id>'));
+                        $sealed = $db->scalar('SELECT sealed FROM backup_keys WHERE key_id = ?', [$keyId]) ?: fail("no key {$keyId}");
+                        $db->insert('audit_log', ['user_id' => null, 'action' => 'backup.key_export', 'details' => $keyId, 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                        out(\ManageHost\Nodes\Sealer::fromVault((string) $sealed));
+                        break;
+                    default:
+                        fail('usage: mh backup keys list|sync|rotate <account id>|export <key id>');
+                }
                 break;
             }
             requireConfig();
@@ -658,7 +855,7 @@ try {
                     out('encryption: ' . (Config::get('backups.encryption_key') ? 'on' : 'OFF — set backups.encryption_key'));
                     break;
                 default:
-                    fail('usage: mh backup run|site <id>|server|prune|test|key|decrypt <in> <out>');
+                    fail('usage: mh backup run|site <id>|server|prune|test|key|keys|decrypt <in> <out>');
             }
             break;
 

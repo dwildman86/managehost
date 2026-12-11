@@ -103,6 +103,37 @@ Frequent backups and extended retention use more storage: roughly 4× the full b
 
 **Keep the encryption key offline.** If the server is lost, the key is the only way to read the backups.
 
+### Encryption keys: one per customer
+
+Each account's site backups are encrypted with a **key of its own**. A server only holds the keys of the accounts whose sites it hosts, so a compromised server can't read anyone else's backups.
+
+- **Where the keys live:** each key is kept in the panel database, sealed to the control server's vault (`/etc/managehost/vault.key`). The control worker seals a copy to each server's own key for every account with a site on that server. It takes the copy away again when the server no longer hosts that account, within a minute of any change. New servers that join are not given the platform key at all.
+- **What uses which key:**
+  - site backups, restores, downloads, restore tests and deleted-site archives use the account's key;
+  - the server backup (panel database and config) uses the **platform key** (`backups.encryption_key`);
+  - site backups made before this change also use the platform key and still open as before.
+- **The file says which key it needs.** It starts `MHBACKUP2` followed by the key's id, and the panel records the id too (`backups.key_id`).
+
+```bash
+mh backup keys list                 # each account's keys: active or retired, servers holding a copy, backups made with it
+mh backup keys rotate <account id>  # a new key for new backups; older keys stay to open older backups
+mh backup keys sync                 # send or withdraw copies now (the control worker does this every minute)
+mh backup keys export <key id>      # print one key, to keep offline (audited)
+mh backup decrypt <file> <out.tar>  # picks the right key itself; --key=BASE64 to give one by hand
+```
+
+**Recovering after losing the control server.** The platform key opens the server backup. Its `config.tar.gz` holds `/etc/managehost`, including `vault.key`, and its database dump holds the sealed customer keys. So keeping the platform key offline is enough to recover every customer's backups:
+
+1. Decrypt the server backup with `mh backup decrypt … --key=<platform key>`.
+2. Restore `/etc/managehost` and the panel database.
+3. `mh backup decrypt` then opens any site backup.
+
+To hand one customer their own backups without the rest, `mh backup keys export` prints just that customer's key.
+
+The Security checkup warns when site backups are still being made with the platform key.
+
+**Existing servers** still have the platform key in their configuration, which they need only for site backups made before this change. Once those backups have expired (`retention_days`, or a year with extended retention), remove `encryption_key` from `backups` in each node's `/etc/managehost/config.php`. The control server keeps it for the server backup.
+
 ### Downloading a backup
 
 On a site's page, **Backups → Download** next to a finished backup prepares a copy someone can keep.
@@ -243,9 +274,92 @@ A customer can have several people who sign in. Add them under **People who can 
 | People and sign-in | <ul><li>Administrators with no second factor, or only one device</li><li>Administrator accounts unused for 90 days</li><li>Customers who can sign in</li><li>How long idle sessions last</li></ul> |
 | Backups | <ul><li>Off-site backups switched on</li><li>Sites without a successful backup in the last 26 hours</li><li>Backups that failed in the last day</li><li>Backups uploaded without encryption</li></ul> |
 | Sites | <ul><li>The web application firewall only detecting instead of blocking</li><li>The PHP lock off</li><li>No outbound allowlist being enforced</li><li>SFTP passwords</li><li>PHP versions near or past the end of security fixes</li><li>WordPress files that don't match WordPress.org</li><li>WordPress updates waiting</li></ul> |
-| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li></ul> |
+| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li><li>Malware found in sites' files, scans not running, or old virus signatures</li><li>Files changed outside an update, or integrity checks not running</li><li>auditd or its rules not running</li><li>Nodes not verifying the control database's certificate, and that certificate expiring</li><li>No vulnerability scan in three months, or critical and high findings in the last one</li></ul> |
 
-Each server reports the SSH, clock, firewall and fail2ban settings with its update check, every six hours. Until a server has reported, those checks show as *Consider* with "Not reported yet". Site SFTP accounts are set separately from the main SSH settings: they show under *Sites*.
+Each server reports the SSH, clock, firewall and fail2ban settings with its update check, every six hours, and again after its daily scan. Until a server has reported, those checks show as *Consider* with "Not reported yet". Site SFTP accounts are set separately from the main SSH settings: they show under *Sites*.
+
+## Host security tools: chrony, auditd, AIDE and ClamAV
+
+The installer and `update.sh` put these on every server (without recommended packages, so no mail server comes with them). To leave them out, set `MH_SECURITY_TOOLS=no`.
+
+| Tool | What it does | Where |
+|---|---|---|
+| chrony | Keeps the clock right: log times, two-factor codes and certificates depend on it | `chronyc tracking` |
+| auditd | Records changes to accounts, sudo and SSH settings, sign-ins, every command a person runs as root, changes to ManageHost's keys and config, clock changes, kernel modules, and denied file access | Rules: `/etc/audit/rules.d/managehost.rules`. Search with `ausearch -k mh-root-commands` (keys all start `mh-`) |
+| AIDE | File integrity: programs, libraries, `/boot`, `/etc` and the panel's code, compared every day with a baseline | Config: `/etc/managehost/aide.conf`. State: `/var/lib/managehost-state/integrity/` |
+| ClamAV | Malware in the sites' files. freshclam updates the signatures | State: `/var/lib/managehost-state/malware/` |
+
+`managehost-host-scan.timer` runs the integrity check and the malware scan once a day, between 02:00 and 05:00, at idle priority. Each server then reports to the panel. Findings show in the security checkup and are emailed to administrators: malware as critical, file changes as a warning.
+
+```bash
+mh integrity status                   # last check, baseline and what changed
+mh integrity check                    # check now
+mh integrity accept --reason="…"      # you made the change: take a new baseline (recorded in history.log and the audit log)
+mh malware status                     # signatures, last scan, findings
+mh malware scan [--full]              # scan now (normally only files changed since the last scan; a full scan once a week)
+mh malware ignore <path>              # a checked false positive; reported again if the file changes
+mh host-scan                          # both, then report to the panel (what the timer runs)
+```
+
+**What counts as a change.** Some files are left out of the integrity check because ManageHost changes them in normal work:
+- site users in `/etc/passwd` and `/etc/group` (auditd records who changed them instead);
+- site vhosts, PHP pools, Supervisor programs and SSH keys;
+- firewall rules and certificates.
+
+Updates and patching don't need accepting by hand:
+- `update.sh` takes a new baseline when it finishes.
+- After apt has run, a changed file is accepted only if a package owns it **and** `dpkg --verify` still matches it to that package.
+- A new file in `/usr/local/bin`, or an edited config file, is still reported.
+
+Every check also runs `dpkg --verify`. So a packaged program changed behind apt's back is reported, unless it already differed when the baseline was taken.
+
+**Malware findings are never deleted automatically.** A false positive mustn't take a customer's site down. For each file:
+1. Look at it.
+2. Clean the site, or restore a backup.
+3. Rotate the site's secrets.
+
+`clamscan` loads the whole signature database, about 1.2 GB of memory. A server with less than `security.malware_min_memory_mb` free (default 1500) skips the scan, and the checkup says so. Files larger than `security.malware_max_file_mb` (default 25) aren't scanned.
+
+**Keeping the logs.** auditd keeps its own logs on the server (`/var/log/audit/`, rotated). PCI needs 12 months of logs held off the server; that comes with log shipping (docs/PCI-PLAN.md).
+
+## Vulnerability scans
+
+PCI DSS 11.3.1 asks for an internal vulnerability scan at least every three months, and a rescan after fixing anything high-risk. ManageHost scans every `security.vuln_scan_days` (default 30). To scan now, use **Security checkup → Vulnerability scans → Scan now**, or run `mh vulnscan run`.
+
+A scan has three parts:
+
+| Part | Runs on | What it checks |
+|---|---|---|
+| Packages | every server | Installed packages against Ubuntu's security notices (USN OVAL data from security-metadata.canonical.com, evaluated by OpenSCAP). An authenticated scan: it reads what is actually installed. |
+| Dependencies | every server | `composer audit` of each site's `composer.lock` against the Packagist advisory database. It only reads the lock file: plugins and scripts are off. |
+| Network | the control server | nmap of every server's public and private addresses: open TCP ports and the TLS versions and ciphers on each. |
+
+**How findings are ranked:**
+- **Packages** use Ubuntu's own priority for the notice, which weighs how the flaw can be reached on Ubuntu. The highest CVSS score is shown alongside. This is the risk ranking for requirement 6.3.1: put it in the policies.
+- **Dependencies** use the advisory's severity.
+- **Network:**
+  - *high*: a service that should never be exposed (Telnet, FTP, Redis, Memcached…), or TLS 1.0/1.1;
+  - *medium*: any port not in `security.scan_expected_ports` (default 22, 80, 443, 3306), or weak ciphers.
+
+Each scan's page lists the findings and how to fix each, plus how many findings from the previous scan are gone. The checkup turns red when:
+- the last scan found anything critical or high;
+- no scan has finished in three months.
+
+Administrators are emailed when a scan finds critical or high issues. Most package findings are fixed by security updates: the patch window, or **Servers → Update now**. A notice fixed only in Ubuntu Pro (ESM) says so. Scans are kept for two years as evidence.
+
+```bash
+mh vulnscan run               # start one
+mh vulnscan list              # recent scans and their totals
+mh vulnscan show <id>         # each server's result and every finding
+```
+
+Settings (in `config.php`, under `security`):
+- `vuln_scan_days`: how often scans run (0 turns the schedule off);
+- `scan_expected_ports`: ports that are meant to be open;
+- `scan_ports`: the ports nmap checks (default all, `1-65535`);
+- `oval_url`: where the security data comes from.
+
+The external quarterly scans by an Approved Scanning Vendor (11.3.2) and the yearly penetration test (11.4) are still needed: this doesn't replace them.
 
 ## SFTP / SSH
 

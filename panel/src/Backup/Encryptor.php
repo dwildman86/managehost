@@ -9,17 +9,26 @@ namespace ManageHost\Backup;
  * server before upload, so the storage provider only ever sees ciphertext.
  *
  * Format: "MHBACKUP1\n" | 24-byte header | { uint32 length | ciphertext chunk }*
- * The last chunk carries the FINAL tag; truncation or tampering fails decryption.
+ * or, with a key id (per-customer keys, BackupKeys):
+ *         "MHBACKUP2\n" | uint8 id length | key id | 24-byte header | chunks…
+ * The key id is a label, not a secret: it says which key opens the file. It
+ * is authenticated as additional data on the first chunk, so it can't be
+ * swapped. The last chunk carries the FINAL tag; truncation or tampering
+ * fails decryption.
  */
 final class Encryptor
 {
     private const MAGIC = "MHBACKUP1\n";
+    private const MAGIC2 = "MHBACKUP2\n";
     private const CHUNK = 1024 * 1024;
 
     private readonly string $key;
 
-    public function __construct(string $base64Key)
+    public function __construct(string $base64Key, public readonly ?string $keyId = null)
     {
+        if ($keyId !== null && !preg_match('/^[a-z0-9-]{1,64}$/', $keyId)) {
+            throw new \InvalidArgumentException('Invalid backup key id');
+        }
         $key = base64_decode($base64Key, true);
         if ($key === false || strlen($key) !== SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_KEYBYTES) {
             throw new \InvalidArgumentException('backups.encryption_key must be 32 random bytes, base64-encoded (run: mh backup key)');
@@ -59,13 +68,15 @@ final class Encryptor
         }
         try {
             [$state, $header] = sodium_crypto_secretstream_xchacha20poly1305_init_push($this->key);
-            fwrite($dst, self::MAGIC . $header);
+            fwrite($dst, ($this->keyId === null ? self::MAGIC : self::MAGIC2 . chr(strlen($this->keyId)) . $this->keyId) . $header);
             $chunk = self::read($src);
+            $ad = (string) $this->keyId;
             do {
                 $next = $chunk === '' ? '' : self::read($src);
                 $final = $next === '';
                 $tag = $final ? SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL : SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE;
-                $cipher = sodium_crypto_secretstream_xchacha20poly1305_push($state, $chunk, '', $tag);
+                $cipher = sodium_crypto_secretstream_xchacha20poly1305_push($state, $chunk, $ad, $tag);
+                $ad = '';
                 if (fwrite($dst, pack('N', strlen($cipher)) . $cipher) === false) {
                     throw new \RuntimeException('Could not write the encrypted file');
                 }
@@ -98,8 +109,9 @@ final class Encryptor
             throw new \RuntimeException('Cannot open files for decryption');
         }
         try {
-            if (fread($src, strlen(self::MAGIC)) !== self::MAGIC) {
-                throw new \RuntimeException('Not a ManageHost encrypted backup');
+            $ad = self::readKeyId($src);
+            if ($ad !== (string) $this->keyId && $this->keyId !== null) {
+                throw new \RuntimeException("This backup was encrypted with key {$ad}, not {$this->keyId}");
             }
             $header = (string) fread($src, SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES);
             $state = sodium_crypto_secretstream_xchacha20poly1305_init_pull($header, $this->key);
@@ -113,7 +125,8 @@ final class Encryptor
                 if ($len > self::CHUNK + SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_ABYTES) {
                     throw new \RuntimeException('Backup is corrupt');
                 }
-                $result = sodium_crypto_secretstream_xchacha20poly1305_pull($state, (string) fread($src, $len));
+                $result = sodium_crypto_secretstream_xchacha20poly1305_pull($state, (string) fread($src, $len), $ad);
+                $ad = '';
                 if ($result === false) {
                     throw new \RuntimeException('Backup failed authentication (wrong key or tampered file)');
                 }
@@ -135,5 +148,38 @@ final class Encryptor
                 fclose($dst);
             }
         }
+    }
+
+    /** The id of the key a backup file was encrypted with: null for the platform key (older files). */
+    public static function keyIdOf(string $path): ?string
+    {
+        $src = @fopen($path, 'rb');
+        if (!$src) {
+            throw new \RuntimeException("Cannot open {$path}");
+        }
+        try {
+            $id = self::readKeyId($src);
+            return $id === '' ? null : $id;
+        } finally {
+            fclose($src);
+        }
+    }
+
+    /** @param resource $src */
+    private static function readKeyId($src): string
+    {
+        $magic = fread($src, strlen(self::MAGIC));
+        if ($magic === self::MAGIC) {
+            return '';
+        }
+        if ($magic !== self::MAGIC2) {
+            throw new \RuntimeException('Not a ManageHost encrypted backup');
+        }
+        $len = ord((string) fread($src, 1));
+        $id = $len > 0 ? (string) fread($src, $len) : '';
+        if (!preg_match('/^[a-z0-9-]{1,64}$/', $id)) {
+            throw new \RuntimeException('Backup is corrupt (bad key id)');
+        }
+        return $id;
     }
 }

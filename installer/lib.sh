@@ -106,6 +106,10 @@ managed_paths() {
         /etc/systemd/system/managehost-backup.timer \
         /etc/systemd/system/managehost-update-check.service \
         /etc/systemd/system/managehost-update-check.timer \
+        /etc/systemd/system/managehost-host-scan.service \
+        /etc/systemd/system/managehost-host-scan.timer \
+        /etc/audit/rules.d/managehost.rules \
+        /etc/managehost/aide.conf \
         /etc/logrotate.d/managehost
     for v in "${PHP_LIST[@]}"; do
         printf '%s\n' "/etc/php/${v}/fpm/pool.d/managehost-panel.conf" "/etc/php/${v}/fpm/pool.d/managehost-idle.conf"
@@ -172,6 +176,57 @@ install_waf_packages() {
         return 0
     fi
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${pkgs[@]}" > /dev/null || warn "ModSecurity packages failed to install; WAF skipped"
+}
+
+# PCI DSS basics on every server: chrony (time sync), auditd (audit trail),
+# AIDE (file integrity), ClamAV (malware in sites' files) and the vulnerability scan tools. Without recommended
+# packages: AIDE's would add a mail server. MH_SECURITY_TOOLS=no skips them.
+install_security_tools() {
+    # OpenSCAP for the vulnerability scans on every server; nmap only on the control server (MH_ROLE).
+    local pkgs=(chrony auditd aide clamav clamav-freshclam openscap-scanner bzip2) missing=() p
+    [[ "${MH_ROLE:-control}" == "node" ]] || pkgs+=(nmap)
+    [[ "${MH_SECURITY_TOOLS:-yes}" == "yes" ]] || return 0
+    for p in "${pkgs[@]}"; do
+        dpkg -s "$p" > /dev/null 2>&1 || missing+=("$p")
+    done
+    (( ${#missing[@]} )) || return 0
+    echo "  installing ${missing[*]}"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" > /dev/null \
+        || warn "could not install ${missing[*]}: the security checkup will list what's missing"
+}
+
+# Their configuration (called from apply_system_config): ManageHost's audit rules,
+# its own AIDE configuration and the daily scan timer.
+configure_security_tools() {
+    if [[ -d /etc/audit/rules.d ]]; then
+        render security/audit-managehost.rules /etc/audit/rules.d/managehost.rules
+        chmod 0640 /etc/audit/rules.d/managehost.rules
+    fi
+    install -d -m 0750 "${MH_STATE}/integrity" "${MH_STATE}/malware"
+    render security/aide.conf /etc/managehost/aide.conf "STATE=${MH_STATE}/integrity" "INSTALL_DIR=${INSTALL_DIR}"
+    chmod 0640 /etc/managehost/aide.conf
+    if command -v aide > /dev/null; then
+        aide --config-check -c /etc/managehost/aide.conf > /dev/null || die "AIDE rejected /etc/managehost/aide.conf"
+    fi
+    render managehost-host-scan.service /etc/systemd/system/managehost-host-scan.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+    render managehost-host-scan.timer /etc/systemd/system/managehost-host-scan.timer
+}
+
+# Start them (called from reload_services). Each may be unavailable (containers): never fatal.
+start_security_tools() {
+    if command -v chronyd > /dev/null; then
+        svc enable --now chrony > /dev/null 2>&1 || warn "chrony did not start"
+    fi
+    if command -v auditd > /dev/null; then
+        svc enable --now auditd > /dev/null 2>&1 || true
+        augenrules --load > /dev/null 2>&1 || warn "the audit rules could not be loaded now (augenrules --load)"
+    fi
+    if systemctl list-unit-files clamav-freshclam.service > /dev/null 2>&1; then
+        svc enable --now clamav-freshclam > /dev/null 2>&1 || true
+    fi
+    # Our own daily check replaces the distribution's (which would mail root).
+    svc disable --now dailyaidecheck.timer > /dev/null 2>&1 || true
+    svc enable --now managehost-host-scan.timer > /dev/null 2>&1 || true
 }
 
 # Composer for site builds (composer install in a site's build commands). The official
@@ -378,6 +433,7 @@ apply_system_config() {
     render managehost-update-check.service /etc/systemd/system/managehost-update-check.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-update-check.timer /etc/systemd/system/managehost-update-check.timer
     render logrotate-managehost /etc/logrotate.d/managehost
+    configure_security_tools
 
     # Validate everything before anything is reloaded.
     nginx -t -q || die "nginx rejected the configuration"
@@ -409,6 +465,7 @@ reload_services() {
         svc reload-or-restart fail2ban
     fi
     svc enable --now managehost-cloudflare-ips.timer managehost-update-check.timer > /dev/null 2>&1 || true
+    start_security_tools
     svc enable managehost-heartbeat.service > /dev/null 2>&1 || true
     svc restart managehost-heartbeat.service > /dev/null 2>&1 || true
     # Behavioural probe monitor (python3); `probe.enabled => false` in the config turns it off.

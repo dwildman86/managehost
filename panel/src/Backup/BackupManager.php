@@ -58,6 +58,8 @@ final class BackupManager
         if ($scope === 'database' && $databases === []) {
             throw new ProvisioningException("{$site['domain']} has no databases to back up");
         }
+        // Encrypted with the owner's own key (BackupKeys); waits (KeyNotReady) until this server has it.
+        $encryptor = (new BackupKeys($this->db))->encryptorFor((int) $site['user_id']);
         return $this->run('site', $site['domain'], $siteId, $trigger, function (string $stage) use ($site, $databases, $scope): array {
             $home = Paths::siteHome($site['system_user']);
             $hasShared = false;
@@ -75,7 +77,7 @@ final class BackupManager
                 'manifest' => ['site_id' => (int) $site['id'], 'domain' => $site['domain'], 'system_user' => $site['system_user'], 'php_version' => $site['php_version'], 'databases' => $names, 'shared' => $hasShared, 'scope' => $scope],
                 'key' => "sites/{$site['domain']}/" . gmdate('Y'),
             ];
-        }, $scope);
+        }, $scope, $encryptor);
     }
 
     public function backupServer(string $trigger = 'manual'): int
@@ -409,7 +411,7 @@ final class BackupManager
         $checks = [];
         $stage = $this->stage("restore-test-{$testSiteId}");
         try {
-            $bundle = $this->fetch(['storage_key' => (string) $payload['storage_key'], 'encrypted' => (int) $payload['encrypted']], $stage);
+            $bundle = $this->fetch(['storage_key' => (string) $payload['storage_key'], 'encrypted' => (int) $payload['encrypted'], 'key_id' => $payload['key_id'] ?? null], $stage);
             $checks[] = ['check' => 'backup', 'ok' => true, 'detail' => 'The backup was downloaded and ' . ((int) $payload['encrypted'] ? 'decrypted' : 'opened') . ' (' . self::bytes((int) filesize($bundle)) . ').'];
             $this->system->ensureDir("{$stage}/bundle", 0700, 'root', 'root');
             $this->system->run(['tar', '-xf', $bundle, '-C', "{$stage}/bundle", '--no-same-owner']);
@@ -575,8 +577,9 @@ final class BackupManager
     // ------------------------------------------------------------- internals
 
     /** @param callable(string): array{manifest: array<string, mixed>, key: string} $collect */
-    private function run(string $kind, string $label, ?int $siteId, string $trigger, callable $collect, string $scope = 'full'): int
+    private function run(string $kind, string $label, ?int $siteId, string $trigger, callable $collect, string $scope = 'full', ?Encryptor $encryptor = null): int
     {
+        $encryptor ??= $this->encryptor;
         $id = $this->db->insert('backups', [
             'site_id' => $siteId,
             'scope' => $scope,
@@ -585,7 +588,8 @@ final class BackupManager
             'label' => $label,
             'status' => 'running',
             'trigger_type' => $trigger === 'schedule' ? 'schedule' : 'manual',
-            'encrypted' => $this->encryptor ? 1 : 0,
+            'encrypted' => $encryptor ? 1 : 0,
+            'key_id' => $encryptor?->keyId,
             'started_at' => gmdate('Y-m-d H:i:s'),
         ]);
         $stage = $this->stage((string) $id);
@@ -599,8 +603,8 @@ final class BackupManager
             $this->system->run(['tar', '-cf', $tar, '-C', "{$stage}/bundle", '.']);
             $upload = $tar;
             $ext = 'tar';
-            if ($this->encryptor) {
-                $this->encryptor->encryptFile($tar, "{$tar}.mhenc");
+            if ($encryptor) {
+                $encryptor->encryptFile($tar, "{$tar}.mhenc");
                 unlink($tar);
                 $upload = "{$tar}.mhenc";
                 $ext = 'tar.mhenc';
@@ -667,10 +671,12 @@ final class BackupManager
         if (!(int) $backup['encrypted']) {
             return $download;
         }
-        if (!$this->encryptor) {
-            throw new ProvisioningException('This backup is encrypted but backups.encryption_key is not configured');
+        $keyId = (string) ($backup['key_id'] ?? '');
+        $encryptor = $keyId !== '' ? (new BackupKeys($this->db))->encryptorById($keyId) : $this->encryptor;
+        if (!$encryptor) {
+            throw new ProvisioningException('This backup is encrypted with the platform key, but backups.encryption_key is not configured here');
         }
-        $this->encryptor->decryptFile($download, "{$stage}/backup.tar");
+        $encryptor->decryptFile($download, "{$stage}/backup.tar");
         unlink($download);
         return "{$stage}/backup.tar";
     }

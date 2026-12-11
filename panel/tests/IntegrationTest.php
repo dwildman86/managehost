@@ -264,6 +264,111 @@ test('integration: the security checkup reports what needs fixing', function () 
     }
 });
 
+test('integration: AIDE reports unexpected file changes until accepted, and ClamAV finds malware in sites\' files', function () {
+    $saved = \ManageHost\Core\Config::all();
+    $base = '/srv/mh-test/hostscan-' . bin2hex(random_bytes(3));
+    mkdir("{$base}/watched/bin", 0755, true);
+    mkdir("{$base}/sites/shop_a1/current", 0755, true);
+    mkdir("{$base}/sites/blog_b2/shared", 0755, true);
+    mkdir("{$base}/clamav", 0755, true);
+    file_put_contents("{$base}/watched/bin/tool", "#!/bin/sh\necho ok\n");
+    file_put_contents("{$base}/watched/app.conf", "a = 1\n");
+    $conf = str_replace(['{{STATE}}', '{{INSTALL_DIR}}'], ["{$base}/integrity", "{$base}/watched"], (string) file_get_contents(dirname(__DIR__, 2) . '/installer/templates/security/aide.conf'));
+    // Watch only the scratch directory here (the real config covers the whole system).
+    $conf = preg_replace('#^/(boot|etc|usr/bin|usr/sbin|usr/lib|usr/libexec|usr/local|root/\.ssh) MH$#m', '', $conf);
+    file_put_contents("{$base}/aide.conf", $conf);
+    $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
+    file_put_contents("{$base}/clamav/test.hdb", md5($eicar) . ':' . strlen($eicar) . ":Eicar-Test-Signature\n");
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, [
+        'paths' => ['integrity' => "{$base}/integrity", 'aide_conf' => "{$base}/aide.conf", 'malware' => "{$base}/malware", 'clamav_db' => "{$base}/clamav"],
+        'security' => ['malware_min_memory_mb' => 1],
+    ]));
+    $system = new \ManageHost\Provisioning\System();
+    try {
+        assert_true(\ManageHost\Security\Integrity::available(), 'AIDE is installed in the test container');
+        $integrity = new \ManageHost\Security\Integrity($system);
+        $first = $integrity->check();
+        assert_same('clean', $first['status'], 'the first check takes the baseline');
+        assert_same('first baseline', $first['baseline_reason']);
+        assert_true(is_file("{$base}/integrity/aide.db") && is_file("{$base}/integrity/dpkg-baseline.json"));
+
+        file_put_contents("{$base}/watched/app.conf", "a = 2\n");
+        file_put_contents("{$base}/watched/bin/dropper", "#!/bin/sh\n");
+        $r = $integrity->check();
+        assert_same('changed', $r['status']);
+        assert_same(["{$base}/watched/app.conf"], $r['changed']);
+        assert_same(["{$base}/watched/bin/dropper"], $r['added']);
+        assert_same([], $r['packages'], 'packaged files that already differed at the baseline aren\'t reported');
+        $checks = \ManageHost\Security\HostChecks::integrity(\ManageHost\Security\Integrity::status());
+        assert_same('changed', $checks['integrity']);
+        assert_true(str_contains($checks['integrity_detail'], 'dropper'));
+
+        // apt running since the baseline doesn't excuse files no package owns.
+        touch('/var/log/dpkg.log');
+        assert_same(["{$base}/watched/bin/dropper"], $integrity->check()['added'], 'still reported after package activity');
+
+        $integrity->accept('test: expected change');
+        assert_same('clean', \ManageHost\Security\Integrity::status()['status']);
+        assert_true(str_contains((string) file_get_contents("{$base}/integrity/history.log"), 'test: expected change'));
+
+        // ClamAV over the sites' files.
+        assert_true(\ManageHost\Security\Malware::available(), 'ClamAV is installed in the test container');
+        assert_same('current', \ManageHost\Security\Malware::signatures());
+        file_put_contents("{$base}/sites/shop_a1/current/index.php", "<?php echo 'hello';\n");
+        file_put_contents("{$base}/sites/blog_b2/shared/upload.txt", $eicar);
+        touch("{$base}/sites/shop_a1/current/index.php", time() - 7200);
+        touch("{$base}/sites/blog_b2/shared/upload.txt", time() - 7200);
+        $malware = new \ManageHost\Security\Malware($system);
+        $scan = $malware->scan(false, "{$base}/sites");
+        assert_true($scan['full'], 'the first scan is a full one');
+        assert_same('found', $scan['status']);
+        assert_same([['path' => "{$base}/sites/blog_b2/shared/upload.txt", 'signature' => 'Eicar-Test-Signature.UNOFFICIAL']], $scan['found']);
+        assert_same('blog_b2', \ManageHost\Security\Malware::siteOf($scan['found'][0]['path'], "{$base}/sites"));
+        assert_true(is_file("{$base}/sites/blog_b2/shared/upload.txt"), 'nothing is deleted');
+
+        // The next daily scan only reads changed files, but keeps reporting the finding.
+        $again = $malware->scan(false, "{$base}/sites");
+        assert_true(!$again['full']);
+        assert_same(0, $again['files'], 'nothing changed since');
+        assert_same('found', $again['status'], 'the earlier finding is still reported');
+
+        // A false positive, once checked, is ignored while the file stays the same.
+        $malware->ignore("{$base}/sites/blog_b2/shared/upload.txt", 'itest');
+        assert_same('clean', \ManageHost\Security\Malware::status()['status']);
+        file_put_contents("{$base}/sites/blog_b2/shared/upload.txt", $eicar . "\n");
+        touch("{$base}/sites/blog_b2/shared/upload.txt", time() + 5);
+        assert_same([], $malware->scan(false, "{$base}/sites")['found'], 'a changed file no longer matches the hash signature');
+        file_put_contents("{$base}/sites/shop_a1/current/shell.txt", $eicar);
+        assert_same('found', $malware->scan(true, "{$base}/sites")['status'], 'a new copy elsewhere is reported');
+
+        // Not enough memory: skipped, and said so.
+        \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge(\ManageHost\Core\Config::all(), ['security' => ['malware_min_memory_mb' => 10_000_000]]));
+        $skipped = $malware->scan(false, "{$base}/sites");
+        assert_same('skipped', $skipped['status']);
+        assert_same('found', \ManageHost\Security\HostChecks::malware($skipped, 'current')['malware'], 'a skipped scan still reports what was found before');
+
+        // The checkup and the alerts read what servers report.
+        $host = ['malware' => 'found', 'malware_detail' => "1 file(s): {$base}/sites/shop_a1/current/shell.txt (Eicar)", 'integrity' => 'changed', 'integrity_detail' => '1 added: /usr/local/bin/x', 'auditd' => 'yes', 'audit_rules' => 'yes', 'av_signatures' => 'current'];
+        $old = Itest::$db->scalar('SELECT host_checks FROM servers WHERE id = 1');
+        Itest::$db->update('servers', ['host_checks' => json_encode($host)], 'id = 1');
+        $alerts = (new \ManageHost\Alerts\Alerts(Itest::$db))->conditions(time());
+        $keys = array_column($alerts, 'severity', 'key');
+        assert_same('critical', $keys['server.malware:1'] ?? null);
+        assert_same('warning', $keys['server.integrity:1'] ?? null);
+        $checkup = (new \ManageHost\Security\Checkup(Itest::$db))->run();
+        $all = array_merge(...array_column($checkup['sections'], 'checks'));
+        $byKey = array_column($all, null, 'key');
+        assert_same('fail', $byKey['malware']['status']);
+        assert_true(str_contains(implode(' ', $byKey['malware']['items']), 'shell.txt'), 'the finding is listed');
+        assert_same('warn', $byKey['integrity']['status']);
+        assert_same('ok', $byKey['auditd']['status']);
+        Itest::$db->update('servers', ['host_checks' => $old], 'id = 1');
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+        exec('rm -rf ' . escapeshellarg($base));
+    }
+});
+
 test('integration: a customer can have several people, each signing in as themselves', function () {
     $db = Itest::$db;
     $now = gmdate('Y-m-d H:i:s');
@@ -719,6 +824,8 @@ test('integration: encrypted S3 backup and restore of site files and databases',
     $backup = Itest::$db->first("SELECT * FROM backups WHERE site_id = ? ORDER BY id DESC", [$site['id']]);
     assert_same('done', $backup['status']);
     assert_same(1, (int) $backup['encrypted']);
+    $aliceKey = (string) Itest::$db->scalar('SELECT key_id FROM backup_keys WHERE user_id = ? AND retired_at IS NULL', [Itest::$alice['id']]);
+    assert_same($aliceKey, $backup['key_id'], 'encrypted with the customer\'s own key');
     assert_true(str_starts_with($backup['storage_key'], 'itest/panel.platform.test/sites/alice-shop.test/'), $backup['storage_key']);
     assert_true(str_ends_with($backup['storage_key'], '.tar.mhenc'));
 
@@ -727,7 +834,7 @@ test('integration: encrypted S3 backup and restore of site files and databases',
     $raw = tempnam(sys_get_temp_dir(), 'mhb');
     $s3->getFile($backup['storage_key'], $raw);
     $bytes = (string) file_get_contents($raw);
-    assert_true(str_starts_with($bytes, "MHBACKUP1\n") && !str_contains($bytes, 'manifest.json'), 'encrypted at rest');
+    assert_true(str_starts_with($bytes, "MHBACKUP2\n") && !str_contains($bytes, 'manifest.json'), 'encrypted at rest');
     unlink($raw);
 
     // Damage things, then restore.
@@ -911,7 +1018,9 @@ test('integration: site.delete removes everything and archives files', function 
     assert_same([], glob('/srv/mh-test/backups/alice-shop.test-*.tar.gz') ?: [], 'no plain archive');
     assert_same('600', sprintf('%o', fileperms($archives[0]) & 0777), 'archive is root-only');
     $plainTar = '/srv/mh-test/deleted-check.tar.gz';
-    (new \ManageHost\Backup\Encryptor((string) Config::get('backups.encryption_key')))->decryptFile($archives[0], $plainTar);
+    $archiveKey = \ManageHost\Backup\Encryptor::keyIdOf($archives[0]);
+    assert_same((string) Itest::$db->scalar('SELECT key_id FROM backup_keys WHERE user_id = ? AND retired_at IS NULL', [$site['user_id']]), $archiveKey, 'archived with the owner\'s backup key');
+    (new \ManageHost\Backup\BackupKeys(Itest::$db))->encryptorById($archiveKey)->decryptFile($archives[0], $plainTar);
     exec('tar -tzf ' . escapeshellarg($plainTar) . ' 2>&1', $listing, $tarCode);
     assert_same(0, $tarCode, 'archive decrypts to a readable tar');
     assert_true(in_array($site['system_user'] . '/public/', $listing, true), 'archive holds the site home');
@@ -958,6 +1067,7 @@ test('integration: a second node joins with least-privilege TLS database access 
     $nodeConfig = eval('?>' . $joined['config']);
     assert_same(['server_id' => 2, 'role' => 'node', 'name' => 'web2'], $nodeConfig['node']);
     assert_true(!isset($nodeConfig['cloudflare']), 'nodes never receive Cloudflare credentials');
+    assert_true(!isset($nodeConfig['backups']['encryption_key']), 'nodes never receive the platform backup key');
     assert_true(str_contains($joined['ca'], 'BEGIN CERTIFICATE'), 'bundle carries the control database CA');
     file_put_contents('/srv/mh-test/keys/control-ca.pem', $joined['ca']);
 
@@ -1048,6 +1158,54 @@ test('integration: a second node joins with least-privilege TLS database access 
         \ManageHost\Core\Config::set($control);
     }
 
+    // Backup keys: node 2 holds Bob's (his site is there), never Alice's (hers aren't).
+    $keys = new \ManageHost\Backup\BackupKeys($db);
+    $keys->sync();
+    $bobKey = $keys->ensure((int) Itest::$bob['id']);
+    $aliceKey = $keys->ensure((int) Itest::$alice['id']);
+    $keys->sync();
+    $on2 = $db->all('SELECT key_id, user_id, active FROM node_backup_keys WHERE server_id = 2');
+    assert_same([[$bobKey['key_id'], (int) Itest::$bob['id'], 1]], array_map(fn ($r) => [$r['key_id'], (int) $r['user_id'], (int) $r['active']], $on2));
+    $aliceOn1 = (bool) $db->scalar('SELECT 1 FROM site_placements p JOIN sites s ON s.id = p.site_id WHERE p.server_id = 1 AND s.user_id = ?', [Itest::$alice['id']]);
+    assert_same($aliceOn1, (bool) $db->scalar('SELECT 1 FROM node_backup_keys WHERE server_id = 1 AND key_id = ?', [$aliceKey['key_id']]), 'the control server holds Alice\'s key exactly when it holds her sites');
+    $plainFile = '/srv/mh-test/key-check.txt';
+    file_put_contents($plainFile, 'bob backup');
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($control, ['node' => ['server_id' => 2, 'role' => 'node'], 'paths' => ['node_key' => '/srv/mh-test/keys/node2.key', 'vault_key' => '/nonexistent/vault.key']]));
+    try {
+        $nodeKeys = new \ManageHost\Backup\BackupKeys($nodeDb);
+        $enc = $nodeKeys->encryptorFor((int) Itest::$bob['id']);
+        assert_same($bobKey['key_id'], $enc->keyId);
+        $enc->encryptFile($plainFile, "{$plainFile}.mhenc");
+        assert_throws(\ManageHost\Backup\KeyNotReady::class, fn () => $nodeKeys->encryptorFor((int) Itest::$alice['id']));
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $nodeKeys->encryptorById($aliceKey['key_id']));
+        assert_throws(PDOException::class, fn () => $nodeDb->all('SELECT * FROM managehost_itest.backup_keys'), 'nodes never see the vault copies');
+        assert_same(1, count($nodeDb->all('SELECT * FROM node_backup_keys')), 'a node sees only its own key copies');
+    } finally {
+        \ManageHost\Core\Config::set($control);
+    }
+    // The control server opens it with the vault (downloads); a rotated key still opens older backups.
+    $keys->encryptorById($bobKey['key_id'])->decryptFile("{$plainFile}.mhenc", "{$plainFile}.out");
+    assert_same('bob backup', file_get_contents("{$plainFile}.out"));
+    $newKey = $keys->rotate((int) Itest::$bob['id']);
+    $keys->sync();
+    assert_same([[$bobKey['key_id'], 0], [$newKey['key_id'], 1]], array_map(fn ($r) => [$r['key_id'], (int) $r['active']], $db->all('SELECT key_id, active FROM node_backup_keys WHERE server_id = 2 ORDER BY active')));
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($control, ['node' => ['server_id' => 2, 'role' => 'node'], 'paths' => ['node_key' => '/srv/mh-test/keys/node2.key', 'vault_key' => '/nonexistent/vault.key']]));
+    try {
+        $nodeKeys = new \ManageHost\Backup\BackupKeys($nodeDb);
+        assert_same($newKey['key_id'], $nodeKeys->encryptorFor((int) Itest::$bob['id'])->keyId, 'new backups use the new key');
+        $nodeKeys->encryptorById($bobKey['key_id'])->decryptFile("{$plainFile}.mhenc", "{$plainFile}.out2");
+        assert_same('bob backup', file_get_contents("{$plainFile}.out2"));
+    } finally {
+        \ManageHost\Core\Config::set($control);
+    }
+    // A copy a server shouldn't have (or one sealed to a key it no longer has) is withdrawn or replaced.
+    $db->insert('node_backup_keys', ['server_id' => 2, 'key_id' => $aliceKey['key_id'], 'user_id' => Itest::$alice['id'], 'active' => 1, 'sealed' => 'x', 'server_key' => 'x', 'updated_at' => gmdate('Y-m-d H:i:s')]);
+    $db->update('node_backup_keys', ['server_key' => 'stale'], 'server_id = 2 AND key_id = ?', [$newKey['key_id']]);
+    $r = $keys->sync();
+    assert_same([1, 1], [$r['added'], $r['removed']]);
+    assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM node_backup_keys WHERE server_id = 2 AND key_id = ?', [$aliceKey['key_id']]));
+    array_map('unlink', glob("{$plainFile}*") ?: []);
+
     // A node can't be retired while it serves sites.
     assert_throws(RuntimeException::class, fn () => $manager->retire(2));
 });
@@ -1072,6 +1230,75 @@ function itest_repo_commit(string $message, array $files, array $delete = []): s
     assert_same(0, $code, implode("\n", $out));
     return trim((string) shell_exec("git -C {$work} rev-parse HEAD"));
 }
+
+test('integration: the control database serves a platform-CA certificate and nodes switch to verifying it', function () {
+    $root = Itest::$root;
+    $saved = \ManageHost\Core\Config::all();
+    $before = $root->query('SELECT @@ssl_ca, @@ssl_cert, @@ssl_key')->fetch(PDO::FETCH_NUM);
+    $base = '/srv/mh-test/db-tls-' . bin2hex(random_bytes(3));
+    mkdir($base, 0755);
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, ['paths' => ['db_tls' => "{$base}/ca", 'db_tls_mysql' => "{$base}/mysql"]]));
+    try {
+        $tls = new \ManageHost\Nodes\DbTls(new \ManageHost\Provisioning\System(), $root);
+        assert_true(!$tls->serving(), 'not serving before setup');
+        $names = \ManageHost\Nodes\DbTls::sans();
+        assert_true(in_array('127.0.0.1', $names, true) && in_array('192.0.2.10', $names, true), 'the certificate names loopback and the server address');
+        $r = $tls->ensure($names);
+        assert_true($r['ca_created'] && $r['issued'], 'CA and certificate created');
+        assert_true($tls->serving(), 'MySQL now serves it, without a restart');
+        assert_same('0600', substr(sprintf('%o', fileperms("{$base}/ca/ca.key")), -4), 'CA key is root-only');
+        $again = $tls->ensure($names);
+        assert_true(!$again['ca_created'] && !$again['issued'], 'a second run changes nothing');
+        $more = $tls->ensure([...$names, 'db.internal.test']);
+        assert_true($more['issued'] && in_array('db.internal.test', $more['names'], true), 'a new address gets a new certificate from the same CA');
+        assert_true(!$more['ca_created']);
+
+        // New nodes: the bundle says to verify.
+        $bundle = (new ReflectionMethod(\ManageHost\Nodes\NodeManager::class, 'bundle'))->invoke(new \ManageHost\Nodes\NodeManager(Itest::$db, $root), $root, 2, 'web2', '192.0.2.20', '', '127.0.0.1', 'x');
+        $joined = \ManageHost\Nodes\NodeManager::configFromBundle($bundle, "{$base}/node-ca.pem", "{$base}/node.key");
+        $nodeConfig = eval('?>' . $joined['config']);
+        assert_true($nodeConfig['db']['ssl_verify'] === true, 'new nodes verify from the start');
+        assert_same(\ManageHost\Nodes\DbTls::caPem(), $joined['ca'], 'and trust the platform CA');
+
+        // Existing nodes: switched over only after a verified test connection.
+        $password = 'node2-tls-' . bin2hex(random_bytes(4));
+        (new \ManageHost\Nodes\NodeAccess($root, 'managehost_itest'))->apply(2, '127.0.0.1', $password);
+        $config = "{$base}/node-config.php";
+        $old = ['db' => ['host' => '127.0.0.1', 'port' => 3306, 'name' => 'managehost_itest_node_2', 'user' => 'mh_node_2', 'password' => $password, 'ssl_ca' => "{$base}/control-ca.pem", 'ssl_verify' => false], 'node' => ['server_id' => 2, 'role' => 'node']];
+        file_put_contents($config, "<?php\nreturn " . var_export($old, true) . ";\n");
+        file_put_contents("{$base}/control-ca.pem", (string) file_get_contents($before[0][0] === '/' ? $before[0] : '/var/lib/mysql/' . $before[0]));
+        chmod($config, 0640);
+        $system = new \ManageHost\Provisioning\System();
+        exec('openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /dev/null -out ' . escapeshellarg("{$base}/wrong-ca.pem") . ' -days 1 -subj /CN=wrong 2>/dev/null');
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Nodes\DbTls::enableOnNode($system, (string) file_get_contents("{$base}/wrong-ca.pem"), $config), 'a CA that did not sign the certificate fails the test connection');
+        assert_same($old, require $config, 'and nothing was changed');
+        assert_true(!is_file("{$base}/control-ca.pem.new"), 'the staged CA is removed');
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Nodes\DbTls::enableOnNode($system, 'not a certificate', $config));
+
+        $msg = \ManageHost\Nodes\DbTls::enableOnNode($system, (string) \ManageHost\Nodes\DbTls::caPem(), $config);
+        assert_true(str_contains($msg, 'now verifying'), $msg);
+        $new = require $config;
+        assert_true($new['db']['ssl_verify'] === true, 'the node verifies from now on');
+        assert_same(\ManageHost\Nodes\DbTls::caPem(), file_get_contents("{$base}/control-ca.pem"), 'with the platform CA');
+        assert_same($old, require "{$config}.before-db-tls", 'the old config is kept');
+        assert_same('0640', substr(sprintf('%o', fileperms($config)), -4), 'permissions kept');
+        $verified = \ManageHost\Core\Database::connect('127.0.0.1', 3306, 'managehost_itest_node_2', 'mh_node_2', $password, null, ['ssl_ca' => "{$base}/control-ca.pem", 'ssl_verify' => true]);
+        assert_same(1, (int) $verified->scalar('SELECT 1'), 'a verified connection works');
+        assert_true(str_contains(\ManageHost\Nodes\DbTls::enableOnNode($system, (string) \ManageHost\Nodes\DbTls::caPem(), $config), 'already'), 'running it again is harmless');
+
+        // The node reports it in its host checks; the checkup reads them.
+        \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge(\ManageHost\Core\Config::all(), ['node' => ['role' => 'node']]));
+        assert_same('yes', (new \ManageHost\Security\HostChecks(new AptTestSystem()))->collect()['db_tls']);
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+        foreach (['ssl_ca' => $before[0], 'ssl_cert' => $before[1], 'ssl_key' => $before[2]] as $var => $value) {
+            $root->exec("SET GLOBAL {$var} = " . $root->quote((string) $value));
+            $root->exec("RESET PERSIST IF EXISTS {$var}");
+        }
+        $root->exec('ALTER INSTANCE RELOAD TLS');
+        exec('rm -rf ' . escapeshellarg($base));
+    }
+});
 
 test('integration: git deploys build atomic releases, keep shared paths, refuse broken builds and roll back instantly', function () {
     $db = Itest::$db;
@@ -1688,6 +1915,80 @@ test('integration: rolling patches drain highly available sites, wait for reboot
     $patching->schedule();
     assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'server.patch_rolling' AND status = 'queued'"), 'once per window');
     $db->update('servers', ['auto_patch' => 'off'], 'id = 2');
+});
+
+test('integration: a vulnerability scan checks every server\'s packages, the sites\' dependencies and the network', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    $base = '/srv/mh-test/vulnscan-' . bin2hex(random_bytes(3));
+    Config::set(Config::merge($saved, [
+        'paths' => ['vulnscan' => $base],
+        'security' => ['scan_ports' => '22,80,443,3306,5099', 'scan_expected_ports' => [22, 80, 443, 3306]],
+    ]));
+    // A site with a dependency that has published advisories.
+    $alice = $db->first("SELECT s.* FROM sites s JOIN site_placements p ON p.site_id = s.id WHERE p.server_id = 1 AND s.system_user IS NOT NULL AND s.status = 'active' ORDER BY s.id LIMIT 1");
+    $home = \ManageHost\Provisioning\Paths::siteHome((string) $alice['system_user']);
+    $dir = is_link("{$home}/current") ? "{$home}/current" : (is_dir("{$home}/public") ? "{$home}/public" : $home);
+    $hadLock = is_file("{$dir}/composer.lock");
+    if (!$hadLock) {
+        file_put_contents("{$dir}/composer.json", '{"require":{"guzzlehttp/guzzle":"7.4.0"}}');
+        file_put_contents("{$dir}/composer.lock", '{"_readme":[],"content-hash":"x","packages":[{"name":"guzzlehttp/guzzle","version":"7.4.0","type":"library"}],"packages-dev":[],"aliases":[],"minimum-stability":"stable","stability-flags":[],"prefer-stable":false,"prefer-lowest":false,"platform":[],"platform-dev":[],"plugin-api-version":"2.6.0"}');
+    }
+    // Something listening that the platform doesn't use.
+    $listener = proc_open([PHP_BINARY, '-S', '127.0.0.1:5099', '-t', '/tmp'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
+    usleep(300000);
+    try {
+        [$nodeDb, $agent] = itest_agent();
+        $control = new \ManageHost\Provisioning\Worker($db, Itest::$queue, new AptTestSystem(), Itest::$cf->client(), Itest::$root, 1, true);
+        $id = \ManageHost\Security\VulnScan::start($db, Itest::$queue, 'manual', (int) Itest::$admin['id']);
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Security\VulnScan::start($db, Itest::$queue, 'manual', null), 'one scan at a time');
+        $servers = array_map('intval', array_column($db->all('SELECT server_id FROM vuln_scan_hosts WHERE scan_id = ? ORDER BY server_id', [$id]), 'server_id'));
+        assert_true(in_array(1, $servers, true) && in_array(2, $servers, true), 'every server is scanned');
+
+        // A node writes only its own findings, for its own sites.
+        assert_throws(PDOException::class, fn () => $nodeDb->insert('vuln_findings', ['scan_id' => $id, 'server_id' => 1, 'kind' => 'package', 'severity' => 'low', 'ref' => 'x', 'title' => 'x']), 'not another server\'s');
+        assert_throws(PDOException::class, fn () => $nodeDb->insert('vuln_findings', ['scan_id' => $id, 'server_id' => 2, 'site_id' => (int) $alice['id'], 'kind' => 'dependency', 'severity' => 'low', 'ref' => 'x', 'title' => 'x']), 'not for a site it doesn\'t host');
+        assert_throws(PDOException::class, fn () => $nodeDb->query("UPDATE vuln_scans SET critical = 0 WHERE id = {$id}"), 'nor the scan\'s totals');
+
+        itest_cluster_work($agent, $control);
+        $scan = $db->first('SELECT * FROM vuln_scans WHERE id = ?', [$id]);
+        assert_same('done', $scan['status'], (string) $scan['error']);
+        foreach ($db->all('SELECT * FROM vuln_scan_hosts WHERE scan_id = ?', [$id]) as $h) {
+            assert_same('done', $h['status'], "server {$h['server_id']}: {$h['detail']}");
+            assert_true($h['advisories'] !== null, 'packages were checked against Ubuntu\'s notices');
+        }
+        $deps = $db->all("SELECT * FROM vuln_findings WHERE scan_id = ? AND kind = 'dependency' AND site_id = ?", [$id, $alice['id']]);
+        assert_true($deps !== [], 'guzzle 7.4.0 has published advisories');
+        assert_true(str_contains($deps[0]['title'], 'guzzlehttp/guzzle') && str_contains((string) $deps[0]['fix'], 'composer update'));
+        $port = $db->first("SELECT * FROM vuln_findings WHERE scan_id = ? AND kind = 'network' AND ref = 'port 5099'", [$id]);
+        assert_true($port !== null, 'the unexpected listener is reported');
+        assert_same('medium', $port['severity']);
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM vuln_findings WHERE scan_id = ? AND kind = 'network' AND ref = 'port 3306'", [$id]), 'expected ports are fine');
+        $total = (int) $db->scalar('SELECT COUNT(*) FROM vuln_findings WHERE scan_id = ?', [$id]);
+        assert_same($total, (int) $scan['critical'] + (int) $scan['high'] + (int) $scan['medium'] + (int) $scan['low'], 'totals add up');
+
+        // The checkup and the schedule.
+        $byKey = array_column(array_merge(...array_column((new \ManageHost\Security\Checkup($db))->run()['sections'], 'checks')), null, 'key');
+        assert_same((int) $scan['critical'] + (int) $scan['high'] > 0 ? 'fail' : 'ok', $byKey['vuln_scan']['status']);
+        assert_same(null, \ManageHost\Security\VulnScan::startIfDue($db, Itest::$queue), 'not due again for a month');
+        $db->query('UPDATE vuln_scans SET started_at = started_at - INTERVAL 40 DAY WHERE id = ?', [$id]);
+        $next = \ManageHost\Security\VulnScan::startIfDue($db, Itest::$queue);
+        assert_true($next !== null, 'due after 30 days');
+        assert_same('schedule', $db->scalar('SELECT trigger_type FROM vuln_scans WHERE id = ?', [$next]));
+        $db->query("DELETE FROM jobs WHERE type LIKE 'vulnscan.%' AND status = 'queued'");
+        $db->query('DELETE FROM vuln_scans WHERE id = ?', [$next]);
+    } finally {
+        proc_terminate($listener);
+        if (isset($id)) {
+            $db->query('DELETE FROM vuln_scans WHERE id = ?', [$id]); // later tests expect no open security alerts
+        }
+        if (!$hadLock) {
+            @unlink("{$dir}/composer.json");
+            @unlink("{$dir}/composer.lock");
+        }
+        Config::set($saved);
+        exec('rm -rf ' . escapeshellarg($base));
+    }
 });
 
 test('integration: adding a server to a live site installs and deploys it before it takes traffic; removing drains first', function () {

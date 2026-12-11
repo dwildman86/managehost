@@ -216,6 +216,7 @@ final class RestoreTests
                 // A node can only read its own backups: what it needs to fetch this one is passed along.
                 'storage_key' => (string) $backup['storage_key'],
                 'encrypted' => (int) $backup['encrypted'],
+                'key_id' => $backup['key_id'] ?? null,
                 'domain' => (string) $parent['domain'],
                 'copies' => json_decode((string) $test['copies'], true) ?: [],
             ],

@@ -28,7 +28,7 @@ final class Worker
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
         'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
-        'backup.restore_test_done', 'backup.restore_test_failed',
+        'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish',
     ];
 
     private bool $stop = false;
@@ -377,6 +377,19 @@ final class Worker
             case 'mysql.firewall':
                 $this->firewallMysql(array_map('strval', (array) ($payload['allow'] ?? [])));
                 break;
+            case 'vulnscan.host':
+                $this->queue->setOutput((int) $job['id'], (new \ManageHost\Security\VulnScan($this->db, $this->system))->host((int) $payload['scan_id'], $this->serverId));
+                break;
+            case 'vulnscan.finish':
+                (new \ManageHost\Security\VulnScan($this->db, $this->system))->finish((int) $payload['scan_id']);
+                break;
+            case 'node.db_tls':
+                if ($this->control) {
+                    $this->queue->setOutput((int) $job['id'], 'the control server connects locally; nothing to do');
+                    break;
+                }
+                $this->queue->setOutput((int) $job['id'], \ManageHost\Nodes\DbTls::enableOnNode($this->system, (string) $payload['ca'], getenv('MH_CONFIG') ?: '/etc/managehost/config.php'));
+                break;
             case 'server.dbproxy':
                 (new DbProxy($this->system))->apply(array_values((array) ($payload['frontends'] ?? [])));
                 break;
@@ -405,7 +418,11 @@ final class Worker
                 (new WordPress($this->db, $this->system, $this->queue))->run($site, (string) ($payload['op'] ?? ''), (array) ($payload['params'] ?? []));
                 break;
             case 'site.backup':
-                \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite($site, 'manual');
+                try {
+                    \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite($site, 'manual');
+                } catch (\ManageHost\Backup\KeyNotReady $e) {
+                    throw new DeferJob(30, $e->getMessage());
+                }
                 break;
             case 'backup.prepare_download':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->prepareDownload((int) $payload['download_id']);
@@ -589,6 +606,22 @@ final class Worker
                 }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
+            try {
+                if (($scan = \ManageHost\Security\VulnScan::startIfDue($this->db, $this->queue)) !== null) {
+                    fwrite(STDOUT, "vulnerability scan #{$scan} started (scheduled)\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "vulnerability scan: {$e->getMessage()}\n");
+            }
+            try {
+                // Each server gets the backup keys of the accounts it hosts, and loses the rest.
+                $keys = (new \ManageHost\Backup\BackupKeys($this->db))->sync();
+                if ($keys['added'] || $keys['removed']) {
+                    fwrite(STDOUT, "backup keys: sent {$keys['added']}, withdrew {$keys['removed']}\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "backup keys: {$e->getMessage()}\n");
+            }
             try {
                 $gone = (new \ManageHost\Backup\BackupDownloads($this->db))->expire();
                 if ($gone > 0) {

@@ -46,6 +46,35 @@ test('backup encryption: round trip, wrong key and tampering are detected', func
     exec('rm -rf ' . escapeshellarg($dir));
 });
 
+test('backup encryption: a customer key id is in the file, authenticated, and can\'t be swapped', function () {
+    $dir = sys_get_temp_dir() . '/mh-enc-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    $plain = random_bytes(1024 * 1024 + 7);
+    file_put_contents("{$dir}/in", $plain);
+    $key = Encryptor::generateKey();
+    (new Encryptor($key, 'c12-ab12cd34'))->encryptFile("{$dir}/in", "{$dir}/enc");
+    assert_same('c12-ab12cd34', Encryptor::keyIdOf("{$dir}/enc"));
+    assert_true(str_starts_with((string) file_get_contents("{$dir}/enc"), "MHBACKUP2\n\x0cc12-ab12cd34"));
+    (new Encryptor($key, 'c12-ab12cd34'))->decryptFile("{$dir}/enc", "{$dir}/out");
+    assert_same(hash('sha256', $plain), hash_file('sha256', "{$dir}/out"));
+    (new Encryptor($key))->decryptFile("{$dir}/enc", "{$dir}/out2"); // a key given by hand (--key)
+    assert_same(hash('sha256', $plain), hash_file('sha256', "{$dir}/out2"));
+    assert_throws(RuntimeException::class, fn () => (new Encryptor($key, 'c13-ffffffff'))->decryptFile("{$dir}/enc", "{$dir}/x"));
+
+    // Relabelling the file with another key id breaks authentication.
+    $bytes = (string) file_get_contents("{$dir}/enc");
+    file_put_contents("{$dir}/relabelled", str_replace('c12-ab12cd34', 'c12-ab12cd35', $bytes));
+    assert_throws(RuntimeException::class, fn () => (new Encryptor($key))->decryptFile("{$dir}/relabelled", "{$dir}/x"));
+
+    // Platform-key files (older format) still open, and have no key id.
+    (new Encryptor($key))->encryptFile("{$dir}/in", "{$dir}/old");
+    assert_same(null, Encryptor::keyIdOf("{$dir}/old"));
+    (new Encryptor($key))->decryptFile("{$dir}/old", "{$dir}/out3");
+    assert_same(hash('sha256', $plain), hash_file('sha256', "{$dir}/out3"));
+    assert_throws(InvalidArgumentException::class, fn () => new Encryptor($key, 'Bad Id!'));
+    exec('rm -rf ' . escapeshellarg($dir));
+});
+
 test('backup: streams from a pipe, at every size, without writing plain data', function () {
     $dir = sys_get_temp_dir() . '/mh-stream-' . bin2hex(random_bytes(4));
     mkdir($dir);

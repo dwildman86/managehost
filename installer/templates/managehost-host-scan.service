@@ -1,0 +1,11 @@
+[Unit]
+Description=ManageHost file integrity check and malware scan
+After=network-online.target clamav-freshclam.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh host-scan
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=batch
+TimeoutStartSec=6h

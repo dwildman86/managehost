@@ -68,6 +68,8 @@ final class NodeAccess
             'ssh_keys' => ["SELECT * FROM {$m}.`ssh_keys` WHERE site_id IN ({$placed})", 'SELECT'],
             'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status), DELETE'],
             'backups' => ["SELECT * FROM {$m}.`backups` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (status, storage_key, size_bytes, encrypted, error, finished_at), DELETE'],
+            // The backup keys of the accounts it hosts, sealed to its own key (BackupKeys).
+            'node_backup_keys' => ["SELECT * FROM {$m}.`node_backup_keys` WHERE server_id = {$n}", 'SELECT'],
             'deployments' => ["SELECT * FROM {$m}.`deployments` WHERE site_id IN ({$placed})", 'SELECT'],
             'deployment_nodes' => ["SELECT * FROM {$m}.`deployment_nodes` WHERE server_id = {$n}", 'SELECT, UPDATE (status, log, started_at, finished_at)'],
             'site_workers' => ["SELECT * FROM {$m}.`site_workers` WHERE site_id IN ({$placed})", 'SELECT'],
@@ -83,6 +85,9 @@ final class NodeAccess
             'probe_alerts' => ["SELECT * FROM {$m}.`probe_alerts` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (action)'],
             'db_imports' => ["SELECT * FROM {$m}.`db_imports` WHERE server_id = {$n}", 'SELECT, UPDATE (status, processed_bytes, statements, error, started_at, finished_at, updated_at)'],
             'patch_runs' => ["SELECT * FROM {$m}.`patch_runs` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            // Vulnerability scans: its own results, for its own sites only.
+            'vuln_scan_hosts' => ["SELECT * FROM {$m}.`vuln_scan_hosts` WHERE server_id = {$n}", 'SELECT, UPDATE (status, advisories, detail, finished_at)'],
+            'vuln_findings' => ["SELECT * FROM {$m}.`vuln_findings` WHERE server_id = {$n} AND (site_id IS NULL OR site_id IN ({$placed}))", 'SELECT, INSERT, DELETE'],
         ];
     }
 

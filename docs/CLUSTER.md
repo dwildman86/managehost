@@ -22,6 +22,10 @@ A node is trusted only with the sites placed on it:
   - it can't change its own name, role, addresses or key.
 
   Views are refreshed after each migration (`mh migrate`, or `mh node refresh-access`).
+- **A verified database certificate.** The control database serves a certificate from the platform's own CA (`/etc/managehost/db-tls`, made by `mh db-tls setup` when you install or update). Nodes check both the CA and the name, so a machine pretending to be the control database is refused. The certificate names `127.0.0.1`, the control server's addresses and `cluster.db_host`. Add any other name nodes use to `cluster.db_tls_names` and run `mh db-tls setup` again.
+  - New nodes verify from the start.
+  - `mh db-tls setup` also queues a job for every existing node. Each node first makes a test connection with verification on. Only if that works does it switch over, keeping its old config as `config.php.before-db-tls`. If the test fails, nothing changes and the job reports why.
+  - The certificate lasts five years and is renewed by `update.sh` 90 days before it runs out. The CA lasts twenty years, so a renewal needs nothing from the nodes. `mh db-tls status` shows the expiry date and each node's state. The security checkup warns about any node that isn't verifying, and about a certificate with less than 60 days left.
 - Follow-up work in multi-server operations (barriers) is released by the control server, based on the jobs' own results. Nodes don't count it down.
 
 ## Adding a node

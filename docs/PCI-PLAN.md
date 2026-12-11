@@ -86,8 +86,8 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 ### Node trust and secrets (requirements 3, 4 and 8)
 | Gap | Fix |
 |---|---|
-| Nodes connect to the control database with `ssl_verify => false` | Verify the certificate against the platform CA. Consider X.509 client certificates (`REQUIRE X509`) instead of passwords. |
-| One global backup key and one set of S3 credentials, copied to every node | A key and bucket prefix (or bucket) for each customer, sealed to that customer's nodes only. The S3 credentials can only write under that prefix. |
+| ~~Nodes connect to the control database with `ssl_verify => false`~~ | **Done:** the control database serves a certificate from the platform CA, and nodes verify the CA and the name (`mh db-tls`, docs/CLUSTER.md). **Still to consider:** X.509 client certificates (`REQUIRE X509`) instead of passwords. |
+| One global backup key and one set of S3 credentials, copied to every node | **Keys done:** each account's backups use its own key, sealed only to the servers hosting it; new nodes get no platform key (docs/OPERATIONS.md). **Still to do:** per-customer bucket or prefix with S3 credentials limited to it (depends on the storage provider's access policies). |
 | ~~Deleting a site leaves an unencrypted tar in `/var/backups/managehost`~~ | **Done:** encrypted as it's written, and expires after 30 days (docs/OPERATIONS.md). |
 | The `egress_peers` view shows every node every server's IP | Limit it to the node's own customer and the control server. |
 | Katapult nodes approve themselves with a single-use token | In PCI mode, an admin approves every node. |
@@ -103,26 +103,27 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 ### Logging (requirement 10)
 | Requirement | Today | Change |
 |---|---|---|
-| 10.2: log admin actions, logins and changes on every system | `audit_log` table, nginx and PHP logs. No auditd. | auditd on every server, plus panel audit events in a structured log |
+| 10.2: log admin actions, logins and changes on every system | `audit_log` table, nginx and PHP logs. **auditd on every server (done):** accounts, sudo, SSH, root commands, keys, time (docs/OPERATIONS.md) | Panel audit events in a structured log, shipped with the rest |
 | 10.3: protect logs from changes | Logs are local; `audit_log` can be edited | Send all logs off the server to write-once storage (S3 Object Lock, or a SIEM such as Wazuh or a hosted one) |
 | 10.4.1: review logs daily (automation is allowed) | Alerts cover WAF, probes and egress only | Alert rules in the SIEM, plus a daily summary to admins |
 | 10.5.1: keep 12 months, with 3 months immediately available | About 8 weeks; 30 days in the database | 12 months in the archive |
-| 10.6: synchronised time | Not configured | chrony on every server, pointed at set time sources |
+| 10.6: synchronised time | **Done:** chrony on every server; the checkup flags a clock that isn't synchronised | Point chrony at set time sources in the hardening standard |
 
 ### Malware, integrity and the firewall (requirements 5, 6 and 11)
 | Requirement | Today | Change |
 |---|---|---|
-| 5.2 / 5.3: anti-malware | None | ClamAV scanning site homes and uploads on a schedule, with alerts, or an EDR agent |
+| 5.2 / 5.3: anti-malware | **Done:** ClamAV scans sites' files daily (changed files) and weekly (everything), with signatures kept current; findings go to the checkup and alerts | Record the scan schedule and the response steps in the policies |
 | 6.4.1 / 6.4.2: protect public web apps | ModSecurity, defaulting to detect | Blocking mode, always, in PCI mode |
 | SAQ A eligibility: the site can't be used to attack the payment page (6.4.3 and 11.6.1 are the model for this) | Nothing | **New feature: checkout monitoring.** For each site, list the pages that link to or frame the payment page. A check fetches them at least weekly, records every script, its hash, the security headers and where the payment link or iframe points, and alerts if any of these change or the payment target isn't the processor. It also sends a Content-Security-Policy with a report endpoint. This is the evidence an SAQ A merchant needs, and it's worth selling. |
-| 11.5.2: detect changes to critical files | PhpLock and WordPress checksums, both optional | Both always on in PCI mode, plus AIDE for system files |
+| 11.5.2: detect changes to critical files | PhpLock and WordPress checksums, both optional. **AIDE for system files (done):** daily, with alerts | PhpLock and WordPress checksums always on in PCI mode |
 | 1.2 / 1.4: firewall and network | ufw default deny; outbound allowlist optional and doesn't cover DNS | Outbound allowlist always on; DNS restricted to the platform resolver; network and data-flow diagrams written up (1.2.3, 1.2.4) |
 | 2.2: hardening standards | The installer does it, but it isn't written down | A written hardening standard, checked against CIS Ubuntu Level 1 |
 | 6.3.3: critical patches within a month | Weekly security updates, rolling | Already meets it; record it as evidence |
 
 ### Testing (requirement 11)
-- **11.3.1:** internal vulnerability scans every quarter, e.g. OpenVAS from the control
-  server.
+- ~~**11.3.1:** internal vulnerability scans every quarter~~ **Done:** authenticated package scans
+  against Ubuntu's notices, Composer dependency audits, and a network scan from the control server,
+  every 30 days and on demand, with ranked findings, rescans and alerts (docs/OPERATIONS.md).
 - **11.3.2:** external scans every quarter by an Approved Scanning Vendor (ASV), for each
   PCI customer's IPs and domains.
 - **11.4:** a penetration test every year, and after big changes.
@@ -166,15 +167,15 @@ choices:
    - Agree option B.
 2. **Platform code (about 3–4 weeks):**
    - PCI mode and the placement rules;
-   - per-customer backup keys;
-   - node certificate verification;
+   - ~~per-customer backup keys~~ (done);
+   - ~~node certificate verification~~ (done);
    - SSH hardening;
    - session and lockout settings;
    - fixing the deletion tar.
 3. **Operations (about 2–3 weeks):**
-   - chrony, auditd, AIDE and ClamAV in the installer;
+   - ~~chrony, auditd, AIDE and ClamAV in the installer~~ (done);
    - log shipping to write-once storage and the SIEM;
-   - internal scanning.
+   - ~~internal scanning~~ (done).
 4. **Checkout monitoring (about 2 weeks):** the script, header and payment-target watcher, and CSP
    reporting.
 5. **Paperwork (alongside the above):**
