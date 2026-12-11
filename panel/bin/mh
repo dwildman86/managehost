@@ -42,6 +42,7 @@ declare(strict_types=1);
  *   mh version | mh config-get <key>   Version / read one config value
  *   mh reset-2fa <email>               Lockout recovery: remove a user's authenticator app and passkeys
  *   mh vault --ensure                  Create the control vault and node keys (root)
+ *   mh db-tls status | setup [--renew] The control database's certificate from the platform CA; nodes verify it (root)
  *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
  *                                      Network file storage (NFS, e.g. Krystal File Storage) for shared paths (root)
  *   mh sites fix-uids                  Give this server's site users their fixed IDs (100000 + site id) (root)
@@ -312,6 +313,38 @@ try {
                     break;
                 default:
                     fail('usage: mh billing sync-catalogue | sync <customer id|all> | report-usage | status');
+            }
+            break;
+
+        case 'db-tls':
+            requireRoot();
+            requireConfig();
+            requireControl();
+            $db = Database::connection();
+            $tls = new \ManageHost\Nodes\DbTls(new System(static fn (string $l) => out("  {$l}")), adminPdo());
+            $sub = $args[0] ?? 'status';
+            if ($sub === 'setup') {
+                $r = $tls->ensure(\ManageHost\Nodes\DbTls::sans($db), isset($opts['renew']));
+                out(($r['ca_created'] ? 'created the platform database CA; ' : '') . ($r['issued'] ? 'issued' : 'kept') . " the database certificate (expires {$r['expires']})");
+                out('names: ' . implode(', ', $r['names']));
+                $queue = new JobQueue($db);
+                $nodes = $db->all("SELECT id, name FROM servers WHERE role = 'node' AND status = 'active' AND public_key IS NOT NULL");
+                foreach ($nodes as $node) {
+                    $queue->dispatch('node.db_tls', ['ca' => \ManageHost\Nodes\DbTls::caPem()], null, null, null, (int) $node['id']);
+                }
+                out(count($nodes) . ' node(s) asked to switch to verified connections (each tests first)');
+            } elseif ($sub === 'status') {
+                $cert = $tls->certificate(\ManageHost\Nodes\DbTls::dir() . '/server-cert.pem');
+                out('serving the platform certificate: ' . ($tls->serving() ? 'yes' : 'no'));
+                if ($cert !== null) {
+                    out('expires: ' . gmdate('Y-m-d', $cert['expires']) . '; names: ' . implode(', ', $cert['names']));
+                }
+                foreach ($db->all("SELECT name, host_checks FROM servers WHERE role = 'node' AND status = 'active'") as $node) {
+                    $checks = json_decode((string) ($node['host_checks'] ?? ''), true);
+                    out(sprintf('  %-24s %s', $node['name'], is_array($checks) ? (string) ($checks['db_tls'] ?? 'unknown') : 'unknown'));
+                }
+            } else {
+                fail('usage: mh db-tls status | setup [--renew]');
             }
             break;
 

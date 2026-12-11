@@ -86,7 +86,7 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 ### Node trust and secrets (requirements 3, 4 and 8)
 | Gap | Fix |
 |---|---|
-| Nodes connect to the control database with `ssl_verify => false` | Verify the certificate against the platform CA. Consider X.509 client certificates (`REQUIRE X509`) instead of passwords. |
+| ~~Nodes connect to the control database with `ssl_verify => false`~~ | **Done:** the control database serves a certificate from the platform CA, and nodes verify the CA and the name (`mh db-tls`, docs/CLUSTER.md). **Still to consider:** X.509 client certificates (`REQUIRE X509`) instead of passwords. |
 | One global backup key and one set of S3 credentials, copied to every node | **Keys done:** each account's backups use its own key, sealed only to the servers hosting it; new nodes get no platform key (docs/OPERATIONS.md). **Still to do:** per-customer bucket or prefix with S3 credentials limited to it (depends on the storage provider's access policies). |
 | ~~Deleting a site leaves an unencrypted tar in `/var/backups/managehost`~~ | **Done:** encrypted as it's written, and expires after 30 days (docs/OPERATIONS.md). |
 | The `egress_peers` view shows every node every server's IP | Limit it to the node's own customer and the control server. |
@@ -166,8 +166,8 @@ choices:
    - Agree option B.
 2. **Platform code (about 3–4 weeks):**
    - PCI mode and the placement rules;
-   - per-customer backup keys;
-   - node certificate verification;
+   - ~~per-customer backup keys~~ (done);
+   - ~~node certificate verification~~ (done);
    - SSH hardening;
    - session and lockout settings;
    - fixing the deletion tar.

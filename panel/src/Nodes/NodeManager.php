@@ -141,6 +141,8 @@ final class NodeManager
                 'password' => $password,
                 'password_from_token' => $password === null,
                 'ca' => $this->mysqlCa($admin),
+                // Our own CA is serving, so the node can check the certificate and the name.
+                'verify' => DbTls::servingOn($admin),
             ],
             // Site backups run on the server holding the site, so nodes need the backup target (never Cloudflare).
             // An enrolment bundle is served over the web, so it never carries the backup credentials:
@@ -217,7 +219,7 @@ final class NodeManager
                 'user' => (string) $bundle['db']['user'],
                 'password' => (string) $bundle['db']['password'],
                 'ssl_ca' => $bundle['db']['ca'] ? $caPath : null,
-                'ssl_verify' => false,
+                'ssl_verify' => !empty($bundle['db']['verify']) && !empty($bundle['db']['ca']),
             ],
             'provisioner' => ['mysql_socket' => '/var/run/mysqld/mysqld.sock', 'mysql_user' => 'root', 'mysql_password' => ''],
             'server' => ['ipv4' => (string) $bundle['ipv4'], 'ipv6' => (string) $bundle['ipv6']],

@@ -1126,6 +1126,75 @@ function itest_repo_commit(string $message, array $files, array $delete = []): s
     return trim((string) shell_exec("git -C {$work} rev-parse HEAD"));
 }
 
+test('integration: the control database serves a platform-CA certificate and nodes switch to verifying it', function () {
+    $root = Itest::$root;
+    $saved = \ManageHost\Core\Config::all();
+    $before = $root->query('SELECT @@ssl_ca, @@ssl_cert, @@ssl_key')->fetch(PDO::FETCH_NUM);
+    $base = '/srv/mh-test/db-tls-' . bin2hex(random_bytes(3));
+    mkdir($base, 0755);
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, ['paths' => ['db_tls' => "{$base}/ca", 'db_tls_mysql' => "{$base}/mysql"]]));
+    try {
+        $tls = new \ManageHost\Nodes\DbTls(new \ManageHost\Provisioning\System(), $root);
+        assert_true(!$tls->serving(), 'not serving before setup');
+        $names = \ManageHost\Nodes\DbTls::sans();
+        assert_true(in_array('127.0.0.1', $names, true) && in_array('192.0.2.10', $names, true), 'the certificate names loopback and the server address');
+        $r = $tls->ensure($names);
+        assert_true($r['ca_created'] && $r['issued'], 'CA and certificate created');
+        assert_true($tls->serving(), 'MySQL now serves it, without a restart');
+        assert_same('0600', substr(sprintf('%o', fileperms("{$base}/ca/ca.key")), -4), 'CA key is root-only');
+        $again = $tls->ensure($names);
+        assert_true(!$again['ca_created'] && !$again['issued'], 'a second run changes nothing');
+        $more = $tls->ensure([...$names, 'db.internal.test']);
+        assert_true($more['issued'] && in_array('db.internal.test', $more['names'], true), 'a new address gets a new certificate from the same CA');
+        assert_true(!$more['ca_created']);
+
+        // New nodes: the bundle says to verify.
+        $bundle = (new ReflectionMethod(\ManageHost\Nodes\NodeManager::class, 'bundle'))->invoke(new \ManageHost\Nodes\NodeManager(Itest::$db, $root), $root, 2, 'web2', '192.0.2.20', '', '127.0.0.1', 'x');
+        $joined = \ManageHost\Nodes\NodeManager::configFromBundle($bundle, "{$base}/node-ca.pem", "{$base}/node.key");
+        $nodeConfig = eval('?>' . $joined['config']);
+        assert_true($nodeConfig['db']['ssl_verify'] === true, 'new nodes verify from the start');
+        assert_same(\ManageHost\Nodes\DbTls::caPem(), $joined['ca'], 'and trust the platform CA');
+
+        // Existing nodes: switched over only after a verified test connection.
+        $password = 'node2-tls-' . bin2hex(random_bytes(4));
+        (new \ManageHost\Nodes\NodeAccess($root, 'managehost_itest'))->apply(2, '127.0.0.1', $password);
+        $config = "{$base}/node-config.php";
+        $old = ['db' => ['host' => '127.0.0.1', 'port' => 3306, 'name' => 'managehost_itest_node_2', 'user' => 'mh_node_2', 'password' => $password, 'ssl_ca' => "{$base}/control-ca.pem", 'ssl_verify' => false], 'node' => ['server_id' => 2, 'role' => 'node']];
+        file_put_contents($config, "<?php\nreturn " . var_export($old, true) . ";\n");
+        file_put_contents("{$base}/control-ca.pem", (string) file_get_contents($before[0][0] === '/' ? $before[0] : '/var/lib/mysql/' . $before[0]));
+        chmod($config, 0640);
+        $system = new \ManageHost\Provisioning\System();
+        exec('openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /dev/null -out ' . escapeshellarg("{$base}/wrong-ca.pem") . ' -days 1 -subj /CN=wrong 2>/dev/null');
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Nodes\DbTls::enableOnNode($system, (string) file_get_contents("{$base}/wrong-ca.pem"), $config), 'a CA that did not sign the certificate fails the test connection');
+        assert_same($old, require $config, 'and nothing was changed');
+        assert_true(!is_file("{$base}/control-ca.pem.new"), 'the staged CA is removed');
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Nodes\DbTls::enableOnNode($system, 'not a certificate', $config));
+
+        $msg = \ManageHost\Nodes\DbTls::enableOnNode($system, (string) \ManageHost\Nodes\DbTls::caPem(), $config);
+        assert_true(str_contains($msg, 'now verifying'), $msg);
+        $new = require $config;
+        assert_true($new['db']['ssl_verify'] === true, 'the node verifies from now on');
+        assert_same(\ManageHost\Nodes\DbTls::caPem(), file_get_contents("{$base}/control-ca.pem"), 'with the platform CA');
+        assert_same($old, require "{$config}.before-db-tls", 'the old config is kept');
+        assert_same('0640', substr(sprintf('%o', fileperms($config)), -4), 'permissions kept');
+        $verified = \ManageHost\Core\Database::connect('127.0.0.1', 3306, 'managehost_itest_node_2', 'mh_node_2', $password, null, ['ssl_ca' => "{$base}/control-ca.pem", 'ssl_verify' => true]);
+        assert_same(1, (int) $verified->scalar('SELECT 1'), 'a verified connection works');
+        assert_true(str_contains(\ManageHost\Nodes\DbTls::enableOnNode($system, (string) \ManageHost\Nodes\DbTls::caPem(), $config), 'already'), 'running it again is harmless');
+
+        // The node reports it in its host checks; the checkup reads them.
+        \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge(\ManageHost\Core\Config::all(), ['node' => ['role' => 'node']]));
+        assert_same('yes', (new \ManageHost\Security\HostChecks(new AptTestSystem()))->collect()['db_tls']);
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+        foreach (['ssl_ca' => $before[0], 'ssl_cert' => $before[1], 'ssl_key' => $before[2]] as $var => $value) {
+            $root->exec("SET GLOBAL {$var} = " . $root->quote((string) $value));
+            $root->exec("RESET PERSIST IF EXISTS {$var}");
+        }
+        $root->exec('ALTER INSTANCE RELOAD TLS');
+        exec('rm -rf ' . escapeshellarg($base));
+    }
+});
+
 test('integration: git deploys build atomic releases, keep shared paths, refuse broken builds and roll back instantly', function () {
     $db = Itest::$db;
     $deploys = new \ManageHost\Services\DeployService($db, Itest::$queue);

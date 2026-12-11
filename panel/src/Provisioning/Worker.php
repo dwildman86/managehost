@@ -377,6 +377,13 @@ final class Worker
             case 'mysql.firewall':
                 $this->firewallMysql(array_map('strval', (array) ($payload['allow'] ?? [])));
                 break;
+            case 'node.db_tls':
+                if ($this->control) {
+                    $this->queue->setOutput((int) $job['id'], 'the control server connects locally; nothing to do');
+                    break;
+                }
+                $this->queue->setOutput((int) $job['id'], \ManageHost\Nodes\DbTls::enableOnNode($this->system, (string) $payload['ca'], getenv('MH_CONFIG') ?: '/etc/managehost/config.php'));
+                break;
             case 'server.dbproxy':
                 (new DbProxy($this->system))->apply(array_values((array) ($payload['frontends'] ?? [])));
                 break;

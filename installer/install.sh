@@ -438,6 +438,7 @@ echo "${ADMIN_OUTPUT}" | sed 's/^/  /'
 
 step "Issuing the panel's Cloudflare Origin CA certificate"
 ${MH} panel-ssl
+${MH} db-tls setup 2>&1 | sed 's/^/  /' || warn "could not set up the database certificate: run 'mh db-tls setup' later"
 fi
 
 # ---------------------------------------------------------------- services

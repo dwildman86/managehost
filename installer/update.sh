@@ -224,6 +224,8 @@ if [[ "$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null)" != "node" ]]; t
     { "${INSTALLED_MH[@]}" security sync --all 2>&1 || echo "could not re-apply Cloudflare rules now: run 'mh security sync --all' later"; } | sed 's/^/  /'
     { "${INSTALLED_MH[@]}" tls sync --all 2>&1 || echo "could not check TLS 1.3 on every zone now: run 'mh tls sync --all' later"; } | sed 's/^/  /'
     { "${INSTALLED_MH[@]}" origin-pulls --all 2>&1 || echo "could not check Authenticated Origin Pulls now: run 'mh origin-pulls --all' later"; } | sed 's/^/  /'
+    # The control database's certificate from the platform CA (renewed when due); nodes then verify it.
+    { "${INSTALLED_MH[@]}" db-tls setup 2>&1 || echo "could not set up the database certificate now: run 'mh db-tls setup' later"; } | sed 's/^/  /'
 fi
 reload_services
 svc start managehost-worker

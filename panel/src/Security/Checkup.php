@@ -83,6 +83,19 @@ final class Checkup
         return $checks;
     }
 
+    private function dbCertificate(): array
+    {
+        $pem = @file_get_contents(\ManageHost\Nodes\DbTls::dir() . '/server-cert.pem');
+        $cert = is_string($pem) ? @openssl_x509_parse($pem) : false;
+        if (!is_array($cert)) {
+            return self::check('db_certificate', 'warn', 'The database has no certificate from the platform CA', 'Nodes can\'t verify who they\'re talking to. Run on the control server: mh db-tls setup', [], '/servers');
+        }
+        $days = (int) floor(((int) $cert['validTo_time_t'] - time()) / 86400);
+        return $days < 60
+            ? self::check('db_certificate', $days < 14 ? 'fail' : 'warn', 'The database certificate expires in ' . max(0, $days) . ' days', 'Renewal runs with each update; to renew now run: mh db-tls setup --renew', [], '/servers')
+            : self::check('db_certificate', 'ok', 'The database certificate is current', 'Expires ' . gmdate('j M Y', (int) $cert['validTo_time_t']) . '.', [], '/servers');
+    }
+
     // ------------------------------------------------------------ backups
 
     /** @return list<array<string, mixed>> */
@@ -246,6 +259,8 @@ final class Checkup
         $checks[] = $hostCheck('ssh_password', 'ssh_password', 'yes', 'warn', 'Servers that accept SSH passwords for your team', 'Administrator and root SSH should use keys only. Add "PasswordAuthentication no" before the Match blocks in /etc/ssh/sshd_config (site SFTP accounts are set separately).', 'SSH for your team is keys only');
         $checks[] = $hostCheck('ssh_root', 'ssh_root', 'yes', 'warn', 'Servers that let root sign in with a password', 'Set "PermitRootLogin prohibit-password" (or "no") in /etc/ssh/sshd_config.', 'Root can\'t sign in with a password');
         $checks[] = $hostCheck('time_sync', 'time_sync', 'no', 'warn', 'Servers whose clock isn\'t synchronised', 'Log times, two-factor codes and certificates depend on the right time. Install chrony or turn on systemd-timesyncd.', 'Clocks are synchronised');
+        $checks[] = $hostCheck('db_tls', 'db_tls', 'no', 'warn', 'Nodes that don\'t verify the control database\'s certificate', 'Their database connection is encrypted but not checked, so it could be intercepted. Run on the control server: mh db-tls setup', 'Nodes verify the control database\'s certificate');
+        $checks[] = $this->dbCertificate();
         return $checks;
     }
 

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace ManageHost\Security;
 
+use ManageHost\Core\Config;
 use ManageHost\Provisioning\System;
 
 /**
@@ -19,15 +20,17 @@ final class HostChecks
     /** @return array<string, string> setting => value ('yes'/'no', or what sshd reports; 'unknown' when it can't be read) */
     public function collect(): array
     {
-        [$code, $sshd] = $this->system->run(['sshd', '-T'], false);
-        [, $ntp] = $this->system->run(['timedatectl', 'show', '-p', 'NTPSynchronized', '--value'], false);
-        [, $ufw] = $this->system->run(['ufw', 'status'], false);
-        [, $f2b] = $this->system->run(['systemctl', 'is-active', 'fail2ban'], false);
+        [$code, $sshd] = $this->try(['sshd', '-T']);
+        [, $ntp] = $this->try(['timedatectl', 'show', '-p', 'NTPSynchronized', '--value']);
+        [, $ufw] = $this->try(['ufw', 'status']);
+        [, $f2b] = $this->try(['systemctl', 'is-active', 'fail2ban']);
         return [
             ...($code === 0 ? self::sshd($sshd) : ['ssh_password' => 'unknown', 'ssh_root' => 'unknown']),
             'time_sync' => self::yesNo(trim($ntp)),
             'firewall' => str_contains($ufw, 'Status: active') ? 'yes' : (str_contains($ufw, 'Status: inactive') ? 'no' : 'unknown'),
             'fail2ban' => trim($f2b) === 'active' ? 'yes' : (trim($f2b) === '' ? 'unknown' : 'no'),
+            // Nodes: is the control database's certificate checked (control connects locally)?
+            'db_tls' => Config::get('node.role', 'control') === 'control' ? 'n/a' : (Config::get('db.ssl_verify') ? 'yes' : 'no'),
         ];
     }
 
@@ -58,6 +61,16 @@ final class HostChecks
         }
         // Keyboard-interactive with PAM asks for the same password.
         return ['ssh_password' => $password === 'yes' || $kbd === 'yes' ? 'yes' : 'no', 'ssh_root' => $root];
+    }
+
+    /** Run a read-only command; a missing tool reads as no output. @return array{0: int, 1: string} */
+    private function try(array $command): array
+    {
+        try {
+            return $this->system->run($command, false);
+        } catch (\Throwable) {
+            return [127, ''];
+        }
     }
 
     private static function yesNo(string $value): string
