@@ -4784,3 +4784,31 @@ test('integration: the code lock makes a git site\'s releases read-only to it, n
         @unlink("{$home}/shared/storage/written.txt");
     }
 });
+
+test('integration: the sentinel reports the network IDS\'s alerts as security events, once per pair an hour', function () {
+    $db = Itest::$db;
+    $dir = sys_get_temp_dir() . '/mh-itest-ids-' . bin2hex(random_bytes(3));
+    mkdir($dir);
+    $eve = "{$dir}/alerts.json";
+    $state = "{$dir}/state.json";
+    $line = static fn (string $src, int $sid = 9100010) => json_encode([
+        'timestamp' => gmdate('Y-m-d\TH:i:s.000000+0000'), 'event_type' => 'alert', 'src_ip' => $src, 'src_port' => 40002, 'dest_ip' => '198.51.100.9', 'dest_port' => 3333, 'proto' => 'TCP',
+        'alert' => ['signature_id' => $sid, 'signature' => 'ManageHost: cryptocurrency mining from this server (stratum)', 'metadata' => ['mh_severity' => ['critical']]],
+    ]) . "\n";
+    try {
+        file_put_contents($eve, $line('10.0.0.5'));
+        $sentinel = new \ManageHost\Security\SecuritySentinel($db, 1, $state);
+        assert_same(0, $sentinel->followIds($eve), 'starts at the end');
+        file_put_contents($eve, $line('10.0.0.5') . $line('10.0.0.5') . '{"event_type":"alert","alert":{"signature_id":2100498}}' . "\n" . $line('10.0.0.6'), FILE_APPEND);
+        assert_same(2, $sentinel->followIds($eve), 'one per pair, and not someone else\'s rules');
+        assert_same(0, $sentinel->followIds($eve));
+        $e = $db->first("SELECT * FROM security_events WHERE kind = 'network' ORDER BY id DESC LIMIT 1");
+        assert_same(['critical', '198.51.100.9', null], [$e['severity'], $e['client_ip'], $e['site_id']]);
+        assert_true(str_contains((string) $e['summary'], 'mining'), (string) $e['summary']);
+        // The audit log's own place in the state file is kept.
+        assert_true(isset(json_decode((string) file_get_contents($state), true)['ids']['offset']));
+    } finally {
+        $db->query("DELETE FROM security_events WHERE kind = 'network'");
+        exec('rm -rf ' . escapeshellarg($dir));
+    }
+});

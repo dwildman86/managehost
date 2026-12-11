@@ -63,6 +63,7 @@ final class LogShipper
             'waf' => Waf::auditLog(),
             'probe-alerts' => ProbeMonitor::alertsLog(),
             'egress' => Egress::dnsLog(),
+            'ids' => Ids::EVE,
             'panel-auth' => (string) Config::get('app.auth_log', '/var/log/managehost/panel-auth.log'),
         ];
         if (Config::get('logs.site_logs', true)) {

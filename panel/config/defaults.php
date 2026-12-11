@@ -50,6 +50,8 @@ return [
         // Dangerous actions (deletes, restores, unfreezing, team changes, the console...) ask for a passkey
         // or authenticator code again unless the person confirmed in the last this-many minutes.
         'confirm_minutes' => 10,
+        // The network IDS (Suricata with ManageHost's signatures, installed on every server): alerts become security events.
+        'ids' => true,
         // Containment (docs/INCIDENT-RESPONSE.md). Freeze a site by itself when its PHP starts a
         // program or its decoy database login is used; isolate a server when three destructive
         // commands run on it within ten minutes with nobody signed in.

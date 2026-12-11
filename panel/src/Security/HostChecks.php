@@ -26,12 +26,14 @@ final class HostChecks
         [, $f2b] = $this->try(['systemctl', 'is-active', 'fail2ban']);
         [, $auditd] = $this->try(['systemctl', 'is-active', 'auditd']);
         [$rulesCode, $rules] = $this->try(['auditctl', '-l']);
+        [, $ids] = Ids::enabled() ? $this->try(['systemctl', 'is-active', 'suricata']) : [0, 'off'];
         return [
             ...($code === 0 ? self::sshd($sshd) : ['ssh_password' => 'unknown', 'ssh_root' => 'unknown']),
             'time_sync' => self::yesNo(trim($ntp)),
             'firewall' => str_contains($ufw, 'Status: active') ? 'yes' : (str_contains($ufw, 'Status: inactive') ? 'no' : 'unknown'),
             'fail2ban' => trim($f2b) === 'active' ? 'yes' : (trim($f2b) === '' ? 'unknown' : 'no'),
             'auditd' => trim($auditd) === 'active' ? 'yes' : (trim($auditd) === '' ? 'unknown' : 'no'),
+            'ids' => match (trim($ids)) { 'active' => 'yes', 'off' => 'off', '' => 'unknown', default => 'no' },
             'audit_rules' => $rulesCode === 0 ? (str_contains($rules, 'mh-') ? 'yes' : 'no') : 'unknown',
             ...self::integrity(Integrity::available() ? Integrity::status() : false),
             ...self::malware(Malware::available() ? Malware::status() : false, Malware::available() ? Malware::signatures() : 'off'),

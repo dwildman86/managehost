@@ -365,6 +365,57 @@ final class SecuritySentinel
         return '/' . implode('/', $out);
     }
 
+    // ------------------------------------------------------------- the network IDS
+
+    /**
+     * Read Suricata's new alerts (Ids::EVE) and report each as a security event.
+     * @return int events recorded
+     */
+    public function followIds(string $file = Ids::EVE): int
+    {
+        $state = $this->state();
+        $ids = (array) ($state['ids'] ?? []);
+        $st = @stat($file);
+        if ($st === false) {
+            return 0;
+        }
+        $offset = (int) ($ids['offset'] ?? -1);
+        if (($ids['inode'] ?? null) !== $st['ino'] || $offset > $st['size']) {
+            $offset = isset($ids['inode']) ? 0 : (int) $st['size'];
+        }
+        $fh = @fopen($file, 'rb');
+        if (!$fh) {
+            return 0;
+        }
+        $recorded = 0;
+        $events = new SecurityEvents($this->db);
+        try {
+            fseek($fh, $offset);
+            $budget = 4 * 1024 * 1024;
+            while ($budget > 0 && ($line = fgets($fh, 262144)) !== false) {
+                if (!str_ends_with($line, "\n")) {
+                    break;
+                }
+                $budget -= strlen($line);
+                $offset += strlen($line);
+                $eve = json_decode($line, true);
+                $found = is_array($eve) ? Ids::classify($eve) : null;
+                if ($found === null) {
+                    continue;
+                }
+                [$kind, $severity, $summary, $detail, $key, $ip] = $found;
+                $at = strtotime((string) ($eve['timestamp'] ?? '')) ?: time();
+                $recorded += $events->record($this->serverId, null, $kind, $severity, $summary, $detail, $key, $ip, $at) ? 1 : 0;
+            }
+        } finally {
+            fclose($fh);
+        }
+        $state = $this->state(); // follow() may have saved since
+        $state['ids'] = ['inode' => $st['ino'], 'offset' => $offset];
+        $this->saveState($state);
+        return $recorded;
+    }
+
     private function statePath(): string
     {
         return $this->stateFile ?? '/var/lib/managehost/sentinel-state.json';
