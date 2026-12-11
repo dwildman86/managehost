@@ -1,0 +1,9 @@
+# Written by ManageHost (installer/templates/percona-binlog.cnf): replaced on every update.
+# Point-in-time recovery copies each database's changes off the server every 5 minutes,
+# so the binary logs only need to stay here a few days, not MySQL's default of 30.
+[mysqld]
+binlog_expire_logs_seconds = {{SECONDS}}
+# Large values (log batches, mail, attachments) are written to the log once, not again
+# with every later change to their row. Recovery and replicas use the primary key.
+binlog_row_image           = NOBLOB
+max_binlog_size            = 256M

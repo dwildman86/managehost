@@ -143,6 +143,11 @@ $button = static function (string $op, string $act, array $fields, string $label
         : 'From the site\'s git repository' . (\ManageHost\Provisioning\AppPresets::of($site) === \ManageHost\Provisioning\AppPresets::BEDROCK ? ' (composer.json)' : '') . ': add and update plugins there, then deploy. Activating and people are managed here.' ?></dd>
   </dl>
   <?php if ($wp !== null && $wp['last_error']): ?><p class="field-error"><?= e((string) $wp['last_error']) ?></p><?php endif; ?>
+  <?php if ($managedSalts): ?>
+  <form method="post" action="/sites/<?= $id ?>/wordpress/salts" class="inline" data-confirm="Give WordPress new salts? Everyone signed in, administrators included, has to sign in again."><?= csrf_field() ?>
+    <button class="btn btn-sm" <?= $off ?>><?= icon('key', 15) ?> New salts (sign everyone out)</button>
+  </form>
+  <?php endif; ?>
 </section>
 
 

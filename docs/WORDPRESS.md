@@ -26,6 +26,7 @@ Two application presets are available (Deployments tab, **Application**):
 For both presets:
 
 - **Settings** (database, address, salts) are rows on the site's **Environment** tab. ManageHost manages them, publishes them as `shared/.env`, and keeps passwords and salts sealed.
+- **New salts** (WordPress tab) replaces all eight, which signs everyone out: use it after a break-in or when someone with access leaves. Resetting the site's database password (**Databases → Reset password**) updates `DB_PASSWORD` here too.
 - **wp-config.php** is not in the web root. It sits one folder above, where WordPress looks for it. It is owned by root and readable only by the site, so a compromised plugin can't rewrite it to load a backdoor.
 - **Git sites with the classic layout** get a two-line `wp-config.php` in each release. It loads the one above the releases.
 - **Uploads** (`wp-content/uploads`, or `web/app/uploads` for Bedrock) are shared between releases. PHP never runs from the uploads folder.

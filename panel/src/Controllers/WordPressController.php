@@ -42,6 +42,7 @@ final class WordPressController extends Controller
             'otherPreset' => AppPresets::of($site) !== null && !AppPresets::isWordPress($site) ? AppPresets::LABELS[AppPresets::of($site)] : null,
             'databases' => $this->db()->all("SELECT id, name FROM `databases` WHERE site_id = ? AND status = 'active' ORDER BY name", [$site['id']]),
             'busy' => $this->service()->busy($site),
+            'managedSalts' => (bool) $this->db()->scalar("SELECT 1 FROM site_env WHERE site_id = ? AND name = 'AUTH_KEY' AND managed = 1", [$site['id']]),
             'history' => $this->service()->history($site),
             'job' => $job,
             'secret' => is_array($secret) ? $secret : null,
@@ -86,6 +87,18 @@ final class WordPressController extends Controller
         $name = $this->service()->prepare($site, (int) Auth::id());
         Auth::audit('site.wordpress_prepare', "{$site['domain']} {$name}");
         return $this->redirect("/sites/{$site['id']}/wordpress", "Database {$name} and WordPress's settings are being set up. Deploy the site to use them.");
+    }
+
+    public function salts(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        try {
+            $this->service()->newSalts($site, (int) Auth::id());
+        } catch (\ManageHost\Core\ValidationException $e) {
+            return $this->redirect("/sites/{$site['id']}/wordpress", implode(' ', $e->errors), 'error');
+        }
+        Auth::audit('site.wordpress_salts', (string) $site['domain']);
+        return $this->redirect("/sites/{$site['id']}/wordpress", 'New salts are being published: everyone signed in to WordPress will have to sign in again.');
     }
 
     public function action(Request $request): Response

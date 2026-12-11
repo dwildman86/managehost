@@ -152,17 +152,27 @@ final class DatabaseProvisioner
         return count($rows);
     }
 
-    /** Re-apply every active database's grants on this server (after an update). Returns how many. */
-    public function applyAll(int $serverId): int
+    /**
+     * Re-apply every active database's grants on this server (after an update). One database
+     * that fails doesn't stop the rest: each failure is returned as "name: error".
+     *
+     * @return array{applied: int, failed: list<string>}
+     */
+    public function applyAll(int $serverId): array
     {
         $n = 0;
+        $failed = [];
         foreach ($this->panel->all("SELECT * FROM `databases` WHERE server_id = ? AND status = 'active'", [$serverId]) as $row) {
             if (Validator::dbIdentifier($row['name']) && Validator::dbIdentifier($row['db_user']) && $this->hostsOf($row['db_user']) !== []) {
-                $this->applyGrants($row);
-                $n++;
+                try {
+                    $this->applyGrants($row);
+                    $n++;
+                } catch (\PDOException $e) {
+                    $failed[] = $row['name'] . ': ' . $e->getMessage();
+                }
             }
         }
-        return $n;
+        return ['applied' => $n, 'failed' => $failed];
     }
 
     /** The rights the database's user should have now, on every host it may connect from. @param array<string, mixed> $row */
@@ -201,7 +211,8 @@ final class DatabaseProvisioner
         }
         // Grant first, then take away: the app never loses its row rights in between.
         $this->mysql->exec('GRANT ' . self::RUNTIME_PRIVILEGES . " ON `{$db}`.* TO {$account}");
-        $this->mysql->exec('REVOKE ' . self::SCHEMA_PRIVILEGES . " ON `{$db}`.* FROM {$account}");
+        // IF EXISTS: rights it never had are not an error (MySQL 8.4 refuses them otherwise).
+        $this->mysql->exec('REVOKE IF EXISTS ' . self::SCHEMA_PRIVILEGES . " ON `{$db}`.* FROM {$account}");
     }
 
     /** End a user's connections: rights on a database are checked again only when a session starts using it. */

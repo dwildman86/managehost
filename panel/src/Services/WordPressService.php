@@ -225,6 +225,22 @@ final class WordPressService
     }
 
     /**
+     * New salts (after a break-in, say): every WordPress session and cookie stops working,
+     * so everyone signs in again. Only for sites whose settings ManageHost manages.
+     * @param array<string, mixed> $site
+     */
+    public function newSalts(array $site, int $actor): void
+    {
+        if (!$this->db->scalar("SELECT 1 FROM site_env WHERE site_id = ? AND name = 'AUTH_KEY' AND managed = 1", [$site['id']])) {
+            throw new ValidationException(['wordpress' => 'This site\'s salts aren\'t managed here: change them where its wp-config.php gets them.']);
+        }
+        foreach (self::SALTS as $salt) {
+            $this->setManaged((int) $site['id'], $salt, bin2hex(random_bytes(32)), true);
+        }
+        (new EnvironmentService($this->db, $this->jobs))->publish($site, $actor);
+    }
+
+    /**
      * The WordPress preset on a site without git (git sites choose it on the Deployments tab): the vhost's
      * WordPress rules and the WAF's, WP-Cron from the scheduler, the PHP lock, WordPress.org in the outbound
      * allowlist when one is on.

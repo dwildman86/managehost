@@ -59,6 +59,30 @@ repair_percona_tuning() {
     rm -f "${backup}"
 }
 
+# Binary logs: kept a few days (MH_BINLOG_DAYS, default 3) instead of MySQL's 30.
+# Point-in-time recovery has copied them off the server long before then. Applied
+# live as well, so the space comes back without restarting MySQL.
+configure_binlog() {
+    [[ -d /etc/mysql/mysql.conf.d ]] || return 0
+    local file=/etc/mysql/mysql.conf.d/zz-managehost-binlog.cnf days="${MH_BINLOG_DAYS:-}" seconds
+    # A number of days chosen before (MH_BINLOG_DAYS on an earlier update) is kept.
+    if [[ -z "${days}" && -f "${file}" ]]; then
+        days="$(awk -F= '/^binlog_expire_logs_seconds/ {gsub(/ /, "", $2); print int($2 / 86400)}' "${file}")"
+    fi
+    [[ "${days}" =~ ^[0-9]+$ ]] && (( days >= 1 )) || days=3
+    seconds=$(( days * 86400 ))
+    render percona-binlog.cnf "${file}" "SECONDS=${seconds}"
+    mysql -e "SELECT 1" > /dev/null 2>&1 || return 0
+    if mysql -e "SET GLOBAL binlog_expire_logs_seconds = ${seconds}; SET GLOBAL binlog_row_image = 'NOBLOB'; SET GLOBAL max_binlog_size = 268435456" > /dev/null 2>&1; then
+        if [[ "$(mysql -Nse 'SELECT @@log_bin' 2>/dev/null)" == "1" ]]; then
+            mysql -e "PURGE BINARY LOGS BEFORE NOW() - INTERVAL ${days} DAY" > /dev/null 2>&1 || true
+        fi
+        echo "  binary logs kept ${days} day(s), large values logged once"
+    else
+        echo "  could not change the binary log settings now: they apply when MySQL next restarts"
+    fi
+}
+
 # Settings that belong in the stock nginx.conf's http block, where some Ubuntu
 # releases already set them (26.04 sets `server_tokens build`): declared again
 # in conf.d they would be duplicates and nginx would refuse to start.
@@ -278,7 +302,10 @@ start_security_tools() {
     if command -v suricata > /dev/null && [[ -f /etc/managehost/suricata.yaml ]]; then
         svc daemon-reload > /dev/null 2>&1 || true
         svc enable suricata > /dev/null 2>&1 || true
-        svc restart suricata > /dev/null 2>&1 || warn "the network IDS (suricata) did not start"
+        if ! svc restart suricata > /dev/null 2>&1; then
+            warn "the network IDS (suricata) did not start. Its last messages:"
+            journalctl -u suricata -n 8 --no-pager -o cat 2> /dev/null | sed 's/^/      /' || true
+        fi
     fi
     svc enable --now managehost-host-scan.timer > /dev/null 2>&1 || true
     svc enable managehost-sentinel.service > /dev/null 2>&1 || true

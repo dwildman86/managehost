@@ -97,7 +97,7 @@ test('confirm: dangerous routes ask again; everyday ones don\'t', function () {
         }
     }
     foreach (['POST /sites/{id}/delete', 'POST /databases/{id}/delete', 'POST /backups/{id}/restore', 'POST /sites/{id}/console', 'POST /users', 'POST /users/{id}',
-              'POST /sites/{id}/unfreeze', 'POST /servers/{id}/release', 'POST /account/2fa/disable', 'POST /account/passkeys', 'POST /sites/{id}/deploy/settings', 'POST /firewall/unban'] as $route) {
+              'POST /sites/{id}/unfreeze', 'POST /servers/{id}/release', 'POST /account/2fa/disable', 'POST /account/passkeys', 'POST /sites/{id}/deploy/settings', 'POST /firewall/unban', 'POST /sites/{id}/wordpress/salts'] as $route) {
         assert_true(in_array($route, $confirm, true), $route);
     }
     foreach (['GET /sites/{id}', 'POST /sites/{id}/freeze', 'POST /servers/{id}/isolate', 'POST /confirm', 'POST /logout', 'POST /login'] as $route) {

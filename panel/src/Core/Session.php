@@ -11,13 +11,16 @@ final class Session
             return;
         }
         session_name('mh_session');
-        session_set_cookie_params([
-            'lifetime' => 0,
-            'path' => '/',
-            'secure' => (bool) Config::get('app.secure_cookies', true),
-            'httponly' => true,
-            'samesite' => 'Lax',
-        ]);
+        // Without cookies (the update's health check renders a page from the CLI) PHP 8.5 warns on these.
+        if (ini_get('session.use_cookies')) {
+            session_set_cookie_params([
+                'lifetime' => 0,
+                'path' => '/',
+                'secure' => (bool) Config::get('app.secure_cookies', true),
+                'httponly' => true,
+                'samesite' => 'Lax',
+            ]);
+        }
         ini_set('session.use_strict_mode', '1');
         ini_set('session.gc_maxlifetime', (string) Config::get('app.session_lifetime', 7200));
         session_start();
