@@ -135,7 +135,22 @@ final class SecuritySentinel
             return false;
         }
         [$kind, $severity, $summary, $detail, $siteId] = $found;
-        return (new SecurityEvents($this->db))->record($this->serverId, $siteId, $kind, $severity, $summary, $detail, "audit:{$event['time']}:{$event['serial']}", null, $now ?? (int) $event['time']);
+        return (new SecurityEvents($this->db))->record($this->serverId, $siteId, $kind, $severity, $summary, $detail, "audit:{$event['time']}:{$event['serial']}", null, $now ?? (int) $event['time'], self::person($event));
+    }
+
+    /**
+     * Who signed in to start this (auditd's login uid survives sudo and su), or
+     * null when nobody did: a service, a cron job, or something that got in
+     * without signing in. Automatic isolation only counts the latter.
+     * @param array<string, mixed> $event
+     */
+    public static function person(array $event): ?string
+    {
+        $auid = (int) (((array) ($event['syscall'] ?? []))['auid'] ?? 4294967295);
+        if ($auid === 4294967295 || $auid === -1) {
+            return null;
+        }
+        return mb_substr(function_exists('posix_getpwuid') ? (posix_getpwuid($auid)['name'] ?? "uid {$auid}") : "uid {$auid}", 0, 64);
     }
 
     /**
@@ -151,13 +166,12 @@ final class SecuritySentinel
             return null;
         }
         $uid = (int) ($sys['uid'] ?? -1);
-        $auid = (int) ($sys['auid'] ?? 4294967295);
         $exe = self::value((string) ($sys['exe'] ?? ''));
         $command = self::show($argv);
         $siteId = self::siteOf($uid);
         $site = $siteId !== null ? $this->db->scalar('SELECT domain FROM sites WHERE id = ?', [$siteId]) : null;
         $who = $site ? "{$site}'s user" : ($uid === 0 ? 'root' : "user {$uid}");
-        $person = $auid !== 4294967295 && $auid !== -1 ? (posix_getpwuid($auid)['name'] ?? "uid {$auid}") : null;
+        $person = self::person($event);
         $by = $who . ($person !== null ? " (signed in as {$person})" : '');
 
         $rmCovered = in_array($event['key'] ?? '', ['mh-site-exec', 'mh-root-commands'], true);

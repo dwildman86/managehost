@@ -33,7 +33,7 @@ final class NodeProvisioner
             $this->ensureSystemUser($site);
             $this->writePool($site, $site['php_version']);
             $this->writeCertificate($site, $sealedCertificate);
-            $this->writeVhost($site, $site['status'] === 'suspended');
+            $this->writeVhost($site, self::closed($site));
             $this->syncSsh($siteId);
             $this->reloadFail2ban();
             $this->setPlacement($siteId, 'active');
@@ -247,10 +247,30 @@ final class NodeProvisioner
     public function setSuspended(int $siteId, bool $suspended): void
     {
         $site = $this->load($siteId);
-        $this->writeVhost($site, $suspended);
+        $this->writeVhost($site, $suspended || !empty($site['frozen_at']));
         $this->db->update('sites', ['status' => $suspended ? 'suspended' : 'active'], 'id = ?', [$siteId]);
         $this->syncSsh($siteId);
         $this->system->log($suspended ? "site {$site['domain']} suspended" : "site {$site['domain']} restored");
+    }
+
+    /**
+     * A frozen site (Containment), or one unfrozen: the vhost serves a holding page, nothing runs
+     * as the site's user (its processes are killed), and nobody can sign in as it. The panel takes
+     * its database users down to reading only. Unfreezing puts back what the site's settings say
+     * (workers and the scheduler come back with site.app_sync).
+     */
+    public function applyFrozen(int $siteId): void
+    {
+        $site = $this->load($siteId);
+        $frozen = !empty($site['frozen_at']);
+        $this->writeVhost($site, self::closed($site));
+        $this->syncSsh($siteId);
+        if ($frozen) {
+            (new AppServices($this->db, $this->system))->stopAll($siteId);
+            // Whatever was running as the site (a web shell, a reverse shell, a miner) stops now.
+            $this->system->run(['pkill', '-KILL', '-u', (string) $site['system_user']], false);
+        }
+        $this->system->log($frozen ? "site {$site['domain']} frozen: no code runs as it and nobody can sign in as it" : "site {$site['domain']} unfrozen");
     }
 
     /** Re-render the vhost (e.g. after the first release, or basic-auth changes). */
@@ -263,7 +283,7 @@ final class NodeProvisioner
         if ($refreshPhpList) {
             $this->phpAllow($site, true);
         }
-        $this->writeVhost($site, $site['status'] === 'suspended');
+        $this->writeVhost($site, self::closed($site));
         // Pool template changes (run by every update) reach existing sites too.
         $version = (string) $site['php_version'];
         $pool = Paths::fpmPool($version, (string) $site['system_user']);
@@ -280,7 +300,7 @@ final class NodeProvisioner
     {
         $site = $this->load($siteId);
         $user = $site['system_user'];
-        $mode = $site['status'] === 'suspended' ? 'disabled' : (string) $site['ssh_mode'];
+        $mode = self::closed($site) ? 'disabled' : (string) $site['ssh_mode'];
         $this->ensureLayout($user);
 
         foreach (['mh-sftp', 'mh-ssh'] as $group) {
@@ -631,6 +651,7 @@ final class NodeProvisioner
             'phpVersion' => $version,
             'maxChildren' => (int) Config::get('php.max_children', 10),
             'env' => AppPresets::phpEnv($site, Paths::siteHome($user)),
+            'production' => ($site['environment'] ?? 'production') === 'production',
         ]);
     }
 
@@ -673,6 +694,12 @@ final class NodeProvisioner
         }
         $this->system->ensureDir(dirname($path), 0750, 'root', 'www-data');
         $this->system->writeFile($path, trim($htpasswd) . "\n", 0640, 'root', 'www-data');
+    }
+
+    /** Suspended, or frozen after a break-in: no code runs and nobody signs in as the site. @param array<string, mixed> $site */
+    public static function closed(array $site): bool
+    {
+        return ($site['status'] ?? '') === 'suspended' || !empty($site['frozen_at']);
     }
 
     /** @param array<string, mixed> $site */
@@ -723,6 +750,7 @@ final class NodeProvisioner
             'preset' => AppPresets::nginx($site),
             'phpAllow' => $suspended ? null : $this->phpAllow($site),
             'phpMapVar' => \ManageHost\Security\PhpLock::mapVar((int) $site['id']),
+            'sourceMaps' => !empty($site['source_maps']),
         ]);
 
         $path = Paths::nginxSite($site['domain']);

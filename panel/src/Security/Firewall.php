@@ -84,8 +84,12 @@ final class Firewall
         if ($why = self::protectedReason($cidr)) {
             throw new ValidationException(['ip' => "Refusing to ban {$cidr}: {$why}."]);
         }
-        $expires = $ttlSeconds !== null && $ttlSeconds > 0 ? gmdate('Y-m-d H:i:s', time() + $ttlSeconds) : null;
         $existing = $this->db->first('SELECT * FROM blocked_ips WHERE ip = ?', [$cidr]);
+        if ($existing === null && $ttlSeconds !== null && $ttlSeconds > 0 && in_array($source, self::ESCALATING, true)) {
+            $ttlSeconds = $this->escalate($cidr, $ttlSeconds, time());
+            $reason .= ' [ban ' . self::duration($ttlSeconds) . ']';
+        }
+        $expires = $ttlSeconds !== null && $ttlSeconds > 0 ? gmdate('Y-m-d H:i:s', time() + $ttlSeconds) : null;
         $list = $this->list();
 
         if ($existing === null || !$existing['cf_item_id']) {
@@ -100,12 +104,49 @@ final class Firewall
             // A manual (permanent) ban always wins over a temporary fail2ban one.
             if ($source === 'manual') {
                 $row += ['source' => 'manual', 'expires_at' => $expires];
-            } elseif (in_array($existing['source'], ['fail2ban', 'waf', 'probe'], true)) {
+            } elseif (in_array($existing['source'], ['fail2ban', ...self::ESCALATING], true)) {
                 $row['expires_at'] = $expires;
             }
             $this->db->update('blocked_ips', $row, 'id = ?', [$existing['id']]);
         }
         return $cidr;
+    }
+
+    /** Automatic bans: each one for an address lasts twice as long as the one before. */
+    public const ESCALATING = ['waf', 'probe', 'canary', 'correlation'];
+    /** Strikes are forgotten after this long without a ban. */
+    public const STRIKE_MEMORY = 30 * 86400;
+    public const MAX_BAN = 30 * 86400;
+
+    /**
+     * Double the ban for an address that comes back: base, 2x, 4x… up to 30 days
+     * (never shorter than the base). Records the strike.
+     */
+    public function escalate(string $cidr, int $base, int $now): int
+    {
+        $row = $this->db->first('SELECT strikes, last_at FROM ban_strikes WHERE ip = ?', [$cidr]);
+        $strikes = $row !== null && strtotime($row['last_at'] . ' UTC') >= $now - self::STRIKE_MEMORY ? (int) $row['strikes'] : 0;
+        $at = gmdate('Y-m-d H:i:s', $now);
+        if ($row === null) {
+            $this->db->insert('ban_strikes', ['ip' => $cidr, 'strikes' => 1, 'last_at' => $at]);
+        } else {
+            $this->db->update('ban_strikes', ['strikes' => $strikes + 1, 'last_at' => $at], 'ip = ?', [$cidr]);
+        }
+        return max($base, min(self::MAX_BAN, $base * (2 ** min($strikes, 20))));
+    }
+
+    public static function duration(int $seconds): string
+    {
+        return match (true) {
+            $seconds >= 86400 => round($seconds / 86400, 1) . ' days',
+            $seconds >= 3600 => round($seconds / 3600, 1) . ' hours',
+            default => (int) round($seconds / 60) . ' minutes',
+        };
+    }
+
+    public static function pruneStrikes(Database $db, ?int $now = null): void
+    {
+        $db->query('DELETE FROM ban_strikes WHERE last_at < ?', [gmdate('Y-m-d H:i:s', ($now ?? time()) - self::STRIKE_MEMORY)]);
     }
 
     /** @return bool whether a ban was removed */
@@ -175,7 +216,7 @@ final class Firewall
         return null;
     }
 
-    private static function contains(string $range, string $ip): bool
+    public static function contains(string $range, string $ip): bool
     {
         [$net, $bits] = str_contains($range, '/') ? explode('/', $range, 2) : [$range, null];
         $a = @inet_pton($net);

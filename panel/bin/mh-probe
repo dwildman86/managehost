@@ -383,6 +383,121 @@ class TrapTracker:
             del self.alerted[ip]
 
 
+class TouchTracker:
+    """Low-level signal for the control server: an address got refused on a site a few times.
+
+    One site seeing this means nothing. The control server adds these up across every site and
+    server (an address touching 20 sites in 10 minutes is mapping the platform), so it is sent
+    once per (site, address) per window, as a "notice": never throttled or banned on its own.
+    """
+
+    def __init__(self, allow_nets: list, window_sec: int = 600, min_paths: int = 3):
+        self.allow_nets = allow_nets
+        self.window_sec = window_sec
+        self.min_paths = min_paths
+        self.paths = {}     # (site, ip) -> {skel_path: ts}
+        self.sent = {}      # (site, ip) -> time of its last notice
+
+    def ingest(self, ev: RequestEvent):
+        if not (ev.status in PROBE_STATUSES or ev.status == 429 or ev.waf_rules) or is_protected_ip(ev.ip, self.allow_nets):
+            return None
+        key = (ev.site, ev.ip)
+        seen = self.paths.setdefault(key, {})
+        seen[ev.skel_path] = ev.ts
+        cutoff = ev.ts - self.window_sec
+        for p in [p for p, t in seen.items() if t < cutoff]:
+            del seen[p]
+        if len(seen) < self.min_paths and not ev.waf_rules:
+            return None
+        if ev.ts - self.sent.get(key, 0.0) < self.window_sec:
+            return None
+        self.sent[key] = ev.ts
+        return {
+            "ts": datetime.datetime.fromtimestamp(ev.ts, tz=datetime.timezone.utc).isoformat(),
+            "site": ev.site,
+            "ip": ev.ip,
+            "score": round(min(5.0, 0.5 * len(seen) + (1.0 if ev.waf_rules else 0.0)), 2),
+            "recommended_tier": "notice",
+            "events": len(seen),
+            "unique_paths": len(seen),
+            "unique_signatures": 0,
+            "waf_rule_ids": sorted(set(ev.waf_rules))[:20],
+            "reasons": [f"probe_touch(paths={len(seen)})"],
+        }
+
+    def evict(self, now_ts: float) -> None:
+        cutoff = now_ts - self.window_sec
+        for key in [k for k, seen in self.paths.items() if not seen or max(seen.values()) < cutoff]:
+            del self.paths[key]
+        for key in [k for k, t in self.sent.items() if t < cutoff]:
+            del self.sent[key]
+
+
+BLOCK_STATUSES = (403, 429)
+
+
+class PersistenceTracker:
+    """Addresses that keep going after being blocked.
+
+    A person who meets a block page stops or goes elsewhere; an attack agent is told a 403 or a
+    filtered payload "does not mean the route is dead" and retries with new encodings, methods and
+    paths. From an address's first block (a 403 or 429, which is also how the WAF blocks), count its
+    refused requests: past min_after within window_sec it is a ban alert (enforcing sites).
+    """
+
+    def __init__(self, allow_nets: list, window_sec: int = 300, min_after: int = 15, realert_sec: int = 6 * 3600):
+        self.allow_nets = allow_nets
+        self.window_sec = window_sec
+        self.min_after = min_after
+        self.realert_sec = realert_sec
+        self.blocked = {}   # ip -> (time of first block, site)
+        self.after = {}     # ip -> deque of (ts, site, skel_path)
+        self.alerted = {}   # ip -> time of its last alert
+
+    def ingest(self, ev: RequestEvent):
+        if is_protected_ip(ev.ip, self.allow_nets):
+            return None
+        first = self.blocked.get(ev.ip)
+        if first is not None and ev.ts - first[0] > self.window_sec:
+            first = None
+            self.blocked.pop(ev.ip, None)
+            self.after.pop(ev.ip, None)
+        if first is None:
+            if ev.status in BLOCK_STATUSES:
+                self.blocked[ev.ip] = (ev.ts, ev.site)
+            return None
+        if not (400 <= ev.status < 500) or ev.status == 401:
+            return None   # a page that loads, or a sign-in prompt: not more of the same
+        dq = self.after.setdefault(ev.ip, collections.deque())
+        dq.append((ev.ts, ev.site, ev.skel_path))
+        while len(dq) > 200:
+            dq.popleft()
+        if len(dq) < self.min_after or ev.ts - self.alerted.get(ev.ip, 0.0) < self.realert_sec:
+            return None
+        self.alerted[ev.ip] = ev.ts
+        sites = collections.Counter(site for _, site, _ in dq)
+        return {
+            "ts": datetime.datetime.fromtimestamp(ev.ts, tz=datetime.timezone.utc).isoformat(),
+            "site": first[1] if first[1] in sites else sites.most_common(1)[0][0],
+            "ip": ev.ip,
+            "score": 8.0,
+            "recommended_tier": "ban",
+            "events": len(dq),
+            "unique_paths": len({p for _, _, p in dq}),
+            "unique_signatures": 0,
+            "waf_rule_ids": [],
+            "reasons": [f"persisted_after_block(n={len(dq)},seconds={int(ev.ts - first[0])})"],
+        }
+
+    def evict(self, now_ts: float) -> None:
+        cutoff = now_ts - self.window_sec
+        for ip in [ip for ip, (t, _) in self.blocked.items() if t < cutoff]:
+            del self.blocked[ip]
+            self.after.pop(ip, None)
+        for ip in [ip for ip, t in self.alerted.items() if t < now_ts - self.realert_sec]:
+            del self.alerted[ip]
+
+
 class WafIndex:
     """Recent WAF matches per client address, read incrementally from the audit log."""
 
@@ -541,6 +656,9 @@ def main() -> int:
     ap.add_argument("--slow-errors", type=int, default=10, help="Refused requests, with no real page, that make slow probing")
     ap.add_argument("--slow-hours", type=int, default=4, help="...spread over at least this many different hours")
     ap.add_argument("--trap-hits", type=int, default=2, help="Different decoy paths, within 10 minutes, that ban an address")
+    ap.add_argument("--persist-after", type=int, default=15, help="Refused requests after a block, within --persist-window, that ban an address")
+    ap.add_argument("--persist-window", type=int, default=300)
+    ap.add_argument("--touch-paths", type=int, default=3, help="Refused paths on one site that send the control server a notice")
     ap.add_argument("--from-start", action="store_true")
     ap.add_argument(
         "--enforce-hook",
@@ -554,6 +672,8 @@ def main() -> int:
     scorer = SiteProbeScorer(window_sec=args.window, allow_nets=settings.allow_nets)
     slow = SlowProbeTracker(settings.allow_nets, args.slow_window, args.slow_errors, args.slow_hours)
     traps = TrapTracker(settings.allow_nets, min_traps=args.trap_hits)
+    persist = PersistenceTracker(settings.allow_nets, args.persist_window, args.persist_after)
+    touches = TouchTracker(settings.allow_nets, min_paths=args.touch_paths)
     waf = WafIndex(args.waf_log, args.window)
     cooldowns = {}
     last = {"waf": 0.0, "evict": time.time(), "config": 0.0}
@@ -566,6 +686,8 @@ def main() -> int:
                 scorer.allow_nets = settings.allow_nets
                 slow.allow_nets = settings.allow_nets
                 traps.allow_nets = settings.allow_nets
+                persist.allow_nets = settings.allow_nets
+                touches.allow_nets = settings.allow_nets
         if now - last["waf"] > 10.0:
             last["waf"] = now
             waf.refresh(now)
@@ -574,6 +696,8 @@ def main() -> int:
             scorer.evict(now)
             slow.evict(now)
             traps.evict(now)
+            persist.evict(now)
+            touches.evict(now)
             for k in [k for k, t in cooldowns.items() if now - t > args.cooldown]:
                 del cooldowns[k]
 
@@ -647,6 +771,12 @@ def main() -> int:
         trap_alert = traps.ingest(ev)  # so does this
         if trap_alert:
             alerts.append(trap_alert)
+        persist_alert = persist.ingest(ev)
+        if persist_alert:
+            alerts.append(persist_alert)
+        touch = touches.ingest(ev)  # for the control server's view across sites
+        if touch:
+            alerts.append(touch)
         for alert in alerts:
             out = emit(alert, out)
 

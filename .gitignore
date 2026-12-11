@@ -2,3 +2,4 @@ config.dev.php
 /panel/config.dev.php
 .DS_Store
 *.log
+__pycache__/

@@ -52,6 +52,10 @@ What it ignores:
 - **Protected addresses:** private and reserved ranges, the firewall allowlist, this server's own addresses and Cloudflare's ranges. These are never scored, throttled or banned.
 - **Sites set to Off.**
 
+**Carrying on after a block.** Once an address has had a 403 or 429 on a site, it gets 15 more refused requests (any 4xx except 401) within five minutes before it's banned (`--persist-after`, `--persist-window`). People who hit a block stop or go back; tools keep going. Enforce mode only.
+
+**Touches for correlation.** An address that gets three refused requests on different paths of a site within ten minutes (or one WAF block) is noted quietly (`--touch-paths`). Nothing happens to it on that site; the control server adds them up across every site and bans addresses and ranges seen on 20 or more ([OPERATIONS.md](OPERATIONS.md#firewall-and-fail2ban)).
+
 ## Modes (per site, on the Firewall tab)
 
 | Mode | What happens |

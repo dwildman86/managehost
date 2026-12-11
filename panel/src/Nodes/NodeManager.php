@@ -101,6 +101,9 @@ final class NodeManager
     {
         $admin = $this->admin ?? throw new \RuntimeException('Enrolling a node needs the MySQL administrator connection');
         $server = $this->db->first("SELECT * FROM servers WHERE id = ? AND role = 'node'", [$serverId]) ?? throw new \InvalidArgumentException("No node #{$serverId}");
+        if (!empty($server['isolated_at'])) {
+            throw new \InvalidArgumentException("{$server['name']} is isolated: release it before enrolling it again");
+        }
         if (!Validator::ipv4($ipv4) || ($ipv6 !== null && $ipv6 !== '' && !Validator::ipv6($ipv6)) || ($private !== null && $private !== '' && !Validator::ipv4($private))) {
             throw new \InvalidArgumentException('Invalid server addresses');
         }

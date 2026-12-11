@@ -14,8 +14,20 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
   </div>
   <div class="site-actions">
     <form method="post" action="/servers/<?= $id ?>/check"><?= csrf_field() ?><button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>><?= icon('refresh', 15) ?> Check for updates</button></form>
+    <?php if ($server['role'] === 'node' && empty($server['isolated_at'])): ?>
+    <form method="post" action="/servers/<?= $id ?>/isolate" data-confirm="Isolate <?= e($server['name']) ?>? It can no longer connect anywhere but the control server, sites that have other servers stop being sent here, deploys to its sites stop, and in two minutes its control database account is locked. Use this when you think someone has got into it."><?= csrf_field() ?><button class="btn btn-sm" title="Contain a break-in"><?= icon('lock', 15) ?> Isolate</button></form>
+    <?php endif; ?>
   </div>
 </section>
+<?php if (!empty($server['isolated_at'])): ?>
+<div class="alert alert-error" id="isolated">
+  <strong>This server is isolated</strong> (since <?= e($server['isolated_at']) ?> UTC): <?= e((string) $server['isolated_reason']) ?>.
+  It can connect only to the control server; sites with other servers aren't sent here; deploys and console commands for its sites are refused.
+  <?= $server['isolated_locked_at'] ? 'Its control database account has been locked since ' . e($server['isolated_locked_at']) . ' UTC, so it can no longer read or report anything.' : 'Its control database account will be locked shortly.' ?>
+  Sites placed only here still answer visitors: freeze them if they're affected. The steps are in docs/INCIDENT-RESPONSE.md.
+  <form method="post" action="/servers/<?= $id ?>/release" class="inline" data-confirm="Release <?= e($server['name']) ?>? Do this only once it's been rebuilt or you're sure it's clean."><?= csrf_field() ?><button class="btn btn-sm">Release</button></form>
+</div>
+<?php endif; ?>
 <?php if ($busy): ?><div class="alert alert-info" data-autorefresh="5000">Patching or checking is in progress…</div><?php endif; ?>
 
 <?php if ($server['role'] === 'node' && !$server['public_key']): ?>

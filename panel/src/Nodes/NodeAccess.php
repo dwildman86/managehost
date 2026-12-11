@@ -87,7 +87,9 @@ final class NodeAccess
             // The platform's own servers, which every site may reach even with an outbound allowlist.
             'egress_peers' => ["SELECT id, public_ipv4, public_ipv6, private_ip FROM {$m}.`servers`", 'SELECT'],
             // Its own security events (SecuritySentinel); the control server alerts and bans.
-            'security_events' => ["SELECT * FROM {$m}.`security_events` WHERE server_id = {$n}", 'SELECT, INSERT (server_id, site_id, kind, severity, summary, detail, client_ip, event_key, occurred_at)'],
+            'security_events' => ["SELECT * FROM {$m}.`security_events` WHERE server_id = {$n}", 'SELECT, INSERT (server_id, site_id, kind, severity, summary, detail, client_ip, person, event_key, occurred_at)'],
+            // Addresses refused a few times on a site (mh-probe notices), added up across the platform by the control server.
+            'probe_touches' => ["SELECT * FROM {$m}.`probe_touches` WHERE server_id = {$n}", 'INSERT (server_id, site_id, client_ip, score, occurred_at)'],
             // The decoy credentials it plants beside its sites' files (Canaries).
             // Its logs, as they are written (LogShipper): it can add, never read back, change or remove.
             'log_chunks' => ["SELECT id, server_id, source, line_count, bytes, gz, sha256, first_at FROM {$m}.`log_chunks` WHERE server_id = {$n}", 'INSERT (server_id, source, line_count, bytes, gz, sha256, first_at)'],
@@ -142,6 +144,34 @@ final class NodeAccess
             $this->admin->exec('DROP USER IF EXISTS ' . $this->account($serverId, (string) $host));
         }
         $this->admin->exec('DROP DATABASE IF EXISTS ' . $this->q(self::schemaFor($this->mainSchema, $serverId)));
+    }
+
+    /**
+     * Lock or unlock a node's account (isolating a server): a locked account
+     * can't sign in, and its open sessions are killed so they can't carry on.
+     */
+    public function setLocked(int $serverId, bool $locked): void
+    {
+        $user = self::userFor($serverId);
+        foreach ($this->admin->query('SELECT host FROM mysql.user WHERE user = ' . $this->admin->quote($user))->fetchAll(PDO::FETCH_COLUMN) as $host) {
+            $this->admin->exec('ALTER USER ' . $this->account($serverId, (string) $host) . ($locked ? ' ACCOUNT LOCK' : ' ACCOUNT UNLOCK'));
+        }
+        if ($locked) {
+            foreach ($this->admin->query('SELECT id FROM information_schema.processlist WHERE user = ' . $this->admin->quote($user))->fetchAll(PDO::FETCH_COLUMN) as $id) {
+                try {
+                    $this->admin->exec('KILL ' . (int) $id);
+                } catch (\PDOException) {
+                    // Gone already.
+                }
+            }
+        }
+    }
+
+    /** Whether every one of a node's accounts is locked (false when it has none). */
+    public function locked(int $serverId): bool
+    {
+        $rows = $this->admin->query("SELECT account_locked FROM mysql.user WHERE user = " . $this->admin->quote(self::userFor($serverId)))->fetchAll(PDO::FETCH_COLUMN);
+        return $rows !== [] && !in_array('N', $rows, true);
     }
 
     /** @return list<string> */

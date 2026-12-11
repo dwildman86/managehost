@@ -468,10 +468,12 @@ try {
             // managehost-sentinel.service: audit log, decoy credentials (SecuritySentinel, Canaries).
             requireRoot();
             requireConfig();
+            $system = new System(static fn (string $l) => out("  {$l}"));
+            // An isolated server stays isolated after a reboot (before anything else: its database account may be locked).
+            \ManageHost\Security\Isolation::reapply($system);
             $db = Database::connection();
             $serverId = \ManageHost\Services\Placements::localServerId();
             $sentinel = new \ManageHost\Security\SecuritySentinel($db, $serverId);
-            $system = new System(static fn (string $l) => out("  {$l}"));
             $once = in_array('--once', $args, true);
             $started = time();
             $shipper = new \ManageHost\Security\LogShipper($db, $serverId, \ManageHost\Services\Placements::isControl());

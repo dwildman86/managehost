@@ -100,6 +100,14 @@ Tested against nginx 1.24 and PHP-FPM 8.3: listed files ran; planted files in th
 
 The [outbound allowlist](EGRESS.md) covers the next step of the same attack: sending stolen data out.
 
+## Less to harvest
+
+Attack tools start by collecting what a site gives away. Two things are closed by default:
+- **Source maps** (`*.map`) get a 404, so the app's original source and its API routes aren't handed over. If a site needs them (an error tracker that fetches them, say), turn them on under **Firewall → Source maps**.
+- **PHP errors** are never shown to visitors on production sites (`display_errors` off in the pool, which the app can't override). They still go to the site's error log. Staging sites show them.
+
+The security checkup also warns about live sites with `APP_DEBUG`, `WP_DEBUG` and similar set to true in their environment.
+
 ## Banning repeat offenders
 
 Once a minute, the control plane looks for addresses with **20 or more blocked requests in 10 minutes** across all sites in block mode that allow auto-ban. It bans them for **an hour** in the platform's Cloudflare IP list, so they are stopped at the edge on every zone. Bans appear on the admin *Firewall* page with source `waf` and expire on their own. A manual ban is never shortened. Detect-mode sites never cause a ban. Private, allowlisted and Cloudflare addresses, and the server's own, are never banned. A site can opt out on its Firewall tab. Thresholds are in the `waf` block of the configuration file:

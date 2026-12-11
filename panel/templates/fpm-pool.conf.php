@@ -7,8 +7,10 @@
  * @var string $phpVersion
  * @var int $maxChildren
  * @var array<string, string> $env
+ * @var bool $production  errors never shown to visitors (they give away paths, queries and code)
  */
 $env ??= [];
+$production ??= true;
 ?>
 ; Managed by ManageHost — changes will be overwritten.
 ; Site: <?= $domain ?>
@@ -63,6 +65,11 @@ php_admin_flag[log_errors] = on
 php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec,dl,putenv,proc_nice,proc_terminate,proc_get_status,pcntl_fork,pcntl_signal,pcntl_alarm,posix_kill,posix_setpgid,posix_setsid,posix_setuid,posix_setgid,imap_open,imap_mail
 php_admin_value[ffi.enable] = 0
 php_admin_flag[expose_php] = off
+<?php if ($production): ?>
+; Errors go to the log, never to visitors: they give away paths, queries and code.
+php_admin_flag[display_errors] = off
+php_admin_flag[display_startup_errors] = off
+<?php endif; ?>
 php_admin_flag[allow_url_include] = off
 
 php_value[memory_limit] = 256M

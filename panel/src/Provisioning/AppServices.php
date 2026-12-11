@@ -33,7 +33,7 @@ final class AppServices
         $site = (new NodeProvisioner($this->db, $this->system))->load($siteId);
         $user = (string) $site['system_user'];
         $workers = $this->db->all('SELECT * FROM site_workers WHERE site_id = ? ORDER BY id', [$siteId]);
-        if ($site['status'] === 'suspended') {
+        if (NodeProvisioner::closed($site)) {
             $workers = []; // a suspended site runs no code
             $plan['scheduler'] = false;
         }
@@ -63,6 +63,14 @@ final class AppServices
             !empty($plan['scheduler']) && $site['scheduler_command'] ? 'on' : 'off',
             $redis ? (($redis['role'] ?? 'primary') === 'replica' ? 'replica of ' . $redis['replica_of']['host'] . ':' . $redis['replica_of']['port'] : 'primary') . ' :' . $redis['port'] : 'off',
         ));
+    }
+
+    /** A frozen site: its workers, Redis program and scheduler stop (their files stay; site.app_sync brings them back). */
+    public function stopAll(int $siteId): void
+    {
+        $site = (new NodeProvisioner($this->db, $this->system))->load($siteId);
+        $this->writeSupervisor($site, [], false);
+        $this->writeCron($site, '');
     }
 
     /** Gracefully restart the site's queue workers (new release or new environment). */

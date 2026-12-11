@@ -324,16 +324,26 @@ A customer can have several people who sign in. Add them under **People who can 
 - **Each authenticator code works once.** The panel remembers the last code it accepted for each account. A code that has been seen, for example on a phishing page or over someone's shoulder, can't be used again, even within its 30 seconds.
 - **Other sessions are signed out** when someone changes their password, adds or removes their authenticator app, or removes a passkey. The same happens when an admin sets a new password for them or resets their two-factor (in the panel or with `mh reset-2fa`). The session that made the change stays signed in.
 
+## Panel access gate
+
+Set `panel.allowed_ips` to the addresses and ranges your team works from, and the panel answers everyone else with a bare 404, sign-in page included:
+
+```php
+'panel' => ['allowed_ips' => ['203.0.113.7', '198.51.100.0/24', '2001:db8:10::/48']],
+```
+
+The server itself (and `127.0.0.1`) is always let in. What stays open, because other systems call it: deploy and Stripe webhooks, node enrolment, decoy credentials' endpoints, and import downloads. The security checkup warns while the list is empty. If you lock yourself out, edit `/etc/managehost/config.php` on the control server over SSH.
+
 ## Security checkup
 
 **Security checkup** in the admin menu (`/security`) lists the platform's security gaps, most urgent first. It's worked out each time you open it, from what the panel already knows plus what each server reports.
 
 | Area | What it checks |
 |---|---|
-| People and sign-in | <ul><li>Administrators with no second factor, or only one device</li><li>Administrator accounts unused for 90 days</li><li>Customers who can sign in</li><li>How long idle sessions last</li></ul> |
+| People and sign-in | <ul><li>Administrators with no second factor, or only one device</li><li>Administrator accounts unused for 90 days</li><li>Customers who can sign in</li><li>The panel open to every address (`panel.allowed_ips` empty)</li><li>How long idle sessions last</li></ul> |
 | Backups | <ul><li>Off-site backups switched on</li><li>Sites without a successful backup in the last 26 hours</li><li>Backups that failed in the last day</li><li>Backups uploaded without encryption</li></ul> |
-| Sites | <ul><li>The web application firewall only detecting instead of blocking</li><li>The PHP lock off</li><li>No outbound allowlist being enforced</li><li>SFTP passwords</li><li>PHP versions near or past the end of security fixes</li><li>WordPress files that don't match WordPress.org</li><li>WordPress updates waiting</li></ul> |
-| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li><li>Malware found in sites' files, scans not running, or old virus signatures</li><li>Files changed outside an update, or integrity checks not running</li><li>auditd or its rules not running</li><li>Nodes not verifying the control database's certificate, and that certificate expiring</li><li>No vulnerability scan in three months, or critical and high findings in the last one</li><li>Servers asking for backups they may not have</li><li>Security events in the last 7 days, and sites marked compromised</li><li>Servers not sending their logs, or logs not archived off-site</li></ul> |
+| Sites | <ul><li>The web application firewall only detecting instead of blocking</li><li>The PHP lock off</li><li>No outbound allowlist being enforced</li><li>SFTP passwords</li><li>Live sites with debug output on (`APP_DEBUG`, `WP_DEBUG` and the like) or serving source maps</li><li>PHP versions near or past the end of security fixes</li><li>WordPress files that don't match WordPress.org</li><li>WordPress updates waiting</li></ul> |
+| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li><li>Malware found in sites' files, scans not running, or old virus signatures</li><li>Files changed outside an update, or integrity checks not running</li><li>auditd or its rules not running</li><li>Nodes not verifying the control database's certificate, and that certificate expiring</li><li>No vulnerability scan in three months, or critical and high findings in the last one</li><li>Servers asking for backups they may not have</li><li>Security events in the last 7 days, sites marked compromised, and sites frozen or servers isolated</li><li>Servers not sending their logs, or logs not archived off-site</li></ul> |
 
 Each server reports the SSH, clock, firewall and fail2ban settings with its update check, every six hours, and again after its daily scan. Until a server has reported, those checks show as *Consider* with "Not reported yet". Site SFTP accounts are set separately from the main SSH settings: they show under *Sites*.
 
@@ -387,10 +397,10 @@ Every check also runs `dpkg --verify`. So a packaged program changed behind apt'
 
 | Event | What it means | What happens |
 |---|---|---|
-| **A site's PHP started a program** | Site PHP pools can't run commands, so a shell or other program whose parent is PHP-FPM means someone got round that: a web shell or an exploit. `mail()` running sendmail is the one exception. | Critical alert; the site is marked compromised |
-| **Destructive command** | Formatting or wiping a disk (`mkfs`, `wipefs`), `dd` onto a disk, `shred`, flushing the firewall (`iptables -F`, `nft flush ruleset`), `kill -9 -1`, or `rm -r` of a system folder, the sites folder or a site's home, `public`, `shared` or `releases`. `rm` counts when a site user or someone signed in runs it, not ManageHost's own clean-up. | Critical alert |
+| **A site's PHP started a program** | Site PHP pools can't run commands, so a shell or other program whose parent is PHP-FPM means someone got round that: a web shell or an exploit. `mail()` running sendmail is the one exception. | Critical alert; the site is marked compromised and **frozen** |
+| **Destructive command** | Formatting or wiping a disk (`mkfs`, `wipefs`), `dd` onto a disk, `shred`, flushing the firewall (`iptables -F`, `nft flush ruleset`), `kill -9 -1`, or `rm -r` of a system folder, the sites folder or a site's home, `public`, `shared` or `releases`. `rm` counts when a site user or someone signed in runs it, not ManageHost's own clean-up. | Critical alert; three within ten minutes with nobody signed in **isolate the server** |
 | **Tables dropped** | A `DROP TABLE` or `TRUNCATE` in a database's binary log outside a restore or import. While the database's deploy window is open, or for apps that change their own tables, it's a warning. | Critical alert (or warning) |
-| **Decoy credentials used** | See below | Critical alert; the site is marked compromised; the address is banned on every site for 30 days |
+| **Decoy credentials used** | See below | Critical alert; the site is marked compromised; the address is banned on every site for 30 days; a decoy *database* sign-in also **freezes** the site |
 | **Attack tools** | The daily host scan found a listener on port 8787 or 8788, a mitmproxy certificate authority, or a process sending its traffic through a proxy that trusts one. | Critical alert |
 
 **Decoy credentials.** Each site gets a `shared/.env.backup` that looks like an old copy of its settings. It's readable by the site and its PHP, but nothing reads it in normal running. It holds:
@@ -410,6 +420,41 @@ systemctl status managehost-sentinel     # on each server
 mh sentinel --once                       # one round in the foreground
 ausearch -k mh-site-exec                 # programs started by site users
 ausearch -k mh-destructive               # disk, firewall and process-killing tools
+```
+
+## Containment: freeze a site, isolate a server
+
+When someone has got in, the first job is to stop it spreading. Both actions are one button, recorded in the audit log, and listed under the security checkup until they're undone. The steps around them are in [INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md).
+
+**Freeze a site** (**Freeze** at the top of the site's page; administrators):
+- visitors get the suspended-site page;
+- its PHP pool, workers, scheduler and every process of the site user are stopped, and SFTP/SSH sign-in is refused;
+- its database users can only read (`SELECT`, `SHOW VIEW`), and their open sessions are killed;
+- deploys, rollbacks and console commands are refused;
+- the site is marked compromised.
+
+**Unfreeze** puts all of that back (workers and scheduler as the site's settings say). The site stays marked compromised until you mark it clean.
+
+**Isolate a server** (**Isolate** on the server's page; not the control server):
+- the server's firewall drops every new outbound connection except to the control server (replies to visitors still go out). Nothing on it can send data away, fetch tools or reach the other servers. It's applied again at boot;
+- sites that also run on other servers stop being sent to it;
+- deploys and console commands for any site on it are refused;
+- two minutes later (or as soon as it has applied its firewall) the control server **locks its database account** and ends its sessions, so it can no longer read or change anything. That part doesn't depend on the server: an intruder with root can undo its firewall, but not the lock.
+
+Once its account is locked the server can't report in or send logs, so it shows as offline and the log-shipping alert fires: that's expected. If it's the primary of a database cluster, the cluster fails over as for any server that stops answering. Sites placed only on an isolated server keep answering visitors: freeze the ones that are affected. **Release** unlocks its account, removes the firewall rules and puts its sites back in rotation. Release only a rebuilt server, or one you're sure is clean.
+
+**Automatic containment** (config, `security`):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `auto_freeze` | `true` | Freeze a site when one of `auto_freeze_on` happens to it |
+| `auto_freeze_on` | `['site_shell', 'canary_db']` | A program started by its PHP; its decoy database login used |
+| `auto_isolate` | `true` | Isolate a server where `auto_isolate_after` destructive commands ran within ten minutes, all by something that never signed in (a service, cron, or an intruder who got in some other way). Your team's commands are recorded with who signed in, and don't count. |
+| `auto_isolate_after` | `3` | |
+
+```bash
+nft list table inet managehost_isolate     # on an isolated server
+mysql -e "SELECT user, host, account_locked FROM mysql.user WHERE user LIKE 'mh_node_%'"   # control server
 ```
 
 ## Logs off the server
@@ -490,6 +535,12 @@ fail2ban-client status                            # jails: sshd, recidive, manag
 fail2ban-client status managehost-probes
 fail2ban-client set managehost-panel unbanip 203.0.113.7
 ```
+
+**Automatic bans get longer.** A WAF, probe-monitor, decoy or correlation ban on an address that was banned before (in the last 30 days) lasts twice as long as the last one, up to 30 days. The ban's reason shows its length.
+
+**Seen across the platform.** Every minute the control server looks at the last ten minutes of WAF blocks and refused probes (404s on paths a site doesn't have, 403s) on every site. An address that touched 20 or more sites is banned for a day; three or more addresses from one /24 (IPv6: /64) that together touched 20 or more sites get the whole range banned for six hours. Settings: `correlation` (`sites`, `window_minutes`, `range_addresses`, `ban_minutes`, `range_ban_minutes`; `enabled`).
+
+**Carrying on after a block.** On a site whose probe monitor enforces, an address that gets a 403 or 429 and then 15 more refused requests within five minutes is banned at the edge (*Carried on after being blocked* in the probe alerts).
 
 Put admin and office addresses in `firewall.allowlist` (config) and `ignoreip` (`/etc/fail2ban/jail.d/managehost.conf`), or pass `--allowlist` to the installer.
 

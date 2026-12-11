@@ -18,6 +18,7 @@
  * @var array{deny_dirs: list<string>, deny_files: list<string>, nocache_static: list<string>, nocache_php: list<string>, wordpress?: array{core: string, content: string}|null} $preset
  * @var list<string>|null $phpAllow  the only PHP files that run (null: any)
  * @var string $phpMapVar
+ * @var bool $sourceMaps  serve *.map files (off: they hand over the app's source and API map)
  */
 $preset ??= ['deny_dirs' => [], 'deny_files' => [], 'nocache_static' => [], 'nocache_php' => []];
 $lit = static fn (string $name): string => preg_match('/^[A-Za-z0-9._-]+$/', $name) ? $name : throw new \InvalidArgumentException('bad preset path');
@@ -193,6 +194,11 @@ server {
         fastcgi_read_timeout 300;
     }
 
+<?php if (!($sourceMaps ?? false)): ?>
+    # Source maps hand over the app's own source and every API route: not served (a per-site setting).
+    location ~* \.map$ { access_log off; return 404; }
+
+<?php endif; ?>
     location ~* \.(?:css|js|mjs|jpg|jpeg|gif|png|webp|avif|svg|ico|woff2?|ttf)$ {
         expires 30d;
         access_log off;

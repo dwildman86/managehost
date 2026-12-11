@@ -46,6 +46,13 @@ return [
         'webauthn_origins' => [],
         // Decoy credentials beside every site's files; any use alerts, bans and marks the site compromised.
         'canaries' => true,
+        // Containment (docs/INCIDENT-RESPONSE.md). Freeze a site by itself when its PHP starts a
+        // program or its decoy database login is used; isolate a server when three destructive
+        // commands run on it within ten minutes with nobody signed in.
+        'auto_freeze' => true,
+        'auto_freeze_on' => ['site_shell', 'canary_db'],
+        'auto_isolate' => true,
+        'auto_isolate_after' => 3,
     ],
     // Logs off the server (docs/OPERATIONS.md, Security): every server sends its security and
     // site logs to the control server as they're written; archived hourly to the backup bucket.
@@ -53,6 +60,20 @@ return [
         'ship' => true,
         'site_logs' => true,          // each site's access and error logs too
         'retention_days' => 365,      // PCI DSS 10.5.1: a year, three months of it at hand
+    ],
+    // Who may reach the panel at all: addresses or ranges, e.g. ['203.0.113.7', '198.51.100.0/24'].
+    // Empty: everyone. Webhooks, enrolment and decoy routes stay open (docs/OPERATIONS.md).
+    'panel' => [
+        'allowed_ips' => [],
+    ],
+    // Adding up probing across every site and server (docs/OPERATIONS.md, Security).
+    'correlation' => [
+        'enabled' => true,
+        'sites' => 20,                 // one address probing this many sites...
+        'window_minutes' => 10,        // ...within this long is banned
+        'range_addresses' => 3,        // a /24 (/64) is banned when this many of its addresses do it together
+        'ban_minutes' => 1440,         // doubled each time an address comes back, up to 30 days
+        'range_ban_minutes' => 360,
     ],
     // This server's identity in the cluster. The installer's control server is #1.
     'node' => [

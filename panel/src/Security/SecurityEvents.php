@@ -24,20 +24,21 @@ final class SecurityEvents
     }
 
     /** @return bool false when this event was already recorded (same server and key) */
-    public function record(int $serverId, ?int $siteId, string $kind, string $severity, string $summary, ?string $detail, string $key, ?string $ip = null, ?int $now = null): bool
+    public function record(int $serverId, ?int $siteId, string $kind, string $severity, string $summary, ?string $detail, string $key, ?string $ip = null, ?int $now = null, ?string $person = null): bool
     {
         $stmt = $this->db->query(
-            'INSERT IGNORE INTO security_events (server_id, site_id, kind, severity, summary, detail, client_ip, event_key, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [$serverId, $siteId, $kind, $severity === 'critical' ? 'critical' : 'warning', mb_substr($summary, 0, 255), $detail !== null ? mb_substr($detail, 0, 4000) : null, $ip, mb_substr($key, 0, 160), gmdate('Y-m-d H:i:s', $now ?? time())],
+            'INSERT IGNORE INTO security_events (server_id, site_id, kind, severity, summary, detail, client_ip, person, event_key, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$serverId, $siteId, $kind, $severity === 'critical' ? 'critical' : 'warning', mb_substr($summary, 0, 255), $detail !== null ? mb_substr($detail, 0, 4000) : null, $ip, $person !== null ? mb_substr($person, 0, 64) : null, mb_substr($key, 0, 160), gmdate('Y-m-d H:i:s', $now ?? time())],
         );
         return $stmt->rowCount() > 0;
     }
 
     /**
-     * Control server: ban the addresses behind canary use and mark sites compromised.
+     * Control server: ban the addresses behind canary use, mark sites
+     * compromised, and freeze sites or isolate servers (Containment::auto).
      * @return int events acted on
      */
-    public function enforce(?Firewall $firewall, ?int $now = null): int
+    public function enforce(?Firewall $firewall, ?int $now = null, ?Containment $containment = null): int
     {
         $now ??= time();
         $done = 0;
@@ -55,6 +56,15 @@ final class SecurityEvents
                 } catch (\Throwable $ex) {
                     fwrite(STDERR, "security events: could not ban {$e['client_ip']}: {$ex->getMessage()}\n");
                     continue; // try again next round
+                }
+            }
+            if ($containment !== null) {
+                try {
+                    if (($did = $containment->auto($e, $now)) !== null) {
+                        fwrite(STDOUT, "security events: {$did}\n");
+                    }
+                } catch (\Throwable $ex) {
+                    fwrite(STDERR, "security events: containment for #{$e['id']}: {$ex->getMessage()}\n");
                 }
             }
             $this->db->update('security_events', ['action' => $action], 'id = ?', [$e['id']]);

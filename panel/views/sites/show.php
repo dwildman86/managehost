@@ -13,6 +13,9 @@ $isAdmin = $user['role'] === 'admin';
     <?php if ($site['status'] === 'active' || $site['status'] === 'suspended'): ?>
       <a class="btn" href="https://<?= e($site['domain']) ?>" target="_blank" rel="noopener"><?= icon('external') ?> Visit</a>
     <?php endif; ?>
+    <?php if (($user['role'] ?? '') === 'admin' && empty($site['frozen_at']) && in_array($site['status'], ['active', 'suspended'], true)): ?>
+      <form method="post" action="/sites/<?= (int) $site['id'] ?>/freeze" class="inline-form" data-confirm="Freeze <?= e($site['domain']) ?>? It goes offline behind a holding page, its processes stop and its databases become read-only until you unfreeze it. Use this when you think someone has got in."><?= csrf_field() ?><button class="btn" title="Contain a break-in: holding page, processes stopped, databases read-only"><?= icon('lock') ?> Freeze</button></form>
+    <?php endif; ?>
     <?php if ($site['status'] === 'error'): ?>
       <form method="post" action="/sites/<?= (int) $site['id'] ?>/action" class="inline-form"><?= csrf_field() ?><input type="hidden" name="action" value="retry">
         <?php if (str_contains((string) $site['status_message'], 'DNS records') || str_contains((string) $site['status_message'], 'record with that host already exists') || (int) ($site['dns_replace'] ?? 0)): ?>
@@ -61,6 +64,18 @@ $isAdmin = $user['role'] === 'admin';
 </section>
 <?php endif; ?>
 
+<?php if (!empty($site['frozen_at'])): ?>
+  <div class="alert alert-error" id="frozen">
+    <strong>This site is frozen</strong> (since <?= e($site['frozen_at']) ?> UTC): <?= e((string) $site['frozen_reason']) ?>.
+    Visitors see a holding page, its processes, workers and scheduler are stopped, nobody can sign in as it, and its databases are read-only. Deploys and console commands are refused.
+    The steps are in docs/INCIDENT-RESPONSE.md.
+    <?php if (($user['role'] ?? '') === 'admin'): ?>
+    <form method="post" action="/sites/<?= (int) $site['id'] ?>/unfreeze" class="inline" data-confirm="Unfreeze <?= e($site['domain']) ?>? Do this once the way in is closed and its passwords and keys are changed.">
+      <?= csrf_field() ?><button class="btn btn-sm">Unfreeze</button>
+    </form>
+    <?php endif; ?>
+  </div>
+<?php endif; ?>
 <?php if (!empty($site['compromised_at'])): ?>
   <div class="alert alert-error">
     <strong>This site looks compromised</strong> (since <?= e($site['compromised_at']) ?> UTC): <?= e((string) $site['compromised_reason']) ?>.
@@ -69,6 +84,11 @@ $isAdmin = $user['role'] === 'admin';
     <form method="post" action="/sites/<?= (int) $site['id'] ?>/compromised/clear" class="inline" data-confirm="Mark <?= e($site['domain']) ?> as clean? Do this once the intruder's way in is closed and the secrets are changed.">
       <?= csrf_field() ?><button class="btn btn-sm">Mark as clean</button>
     </form>
+    <?php if (empty($site['frozen_at'])): ?>
+    <form method="post" action="/sites/<?= (int) $site['id'] ?>/freeze" class="inline" data-confirm="Freeze <?= e($site['domain']) ?>? It goes offline behind a holding page, its processes stop and its databases become read-only until you unfreeze it.">
+      <?= csrf_field() ?><input type="hidden" name="reason" value="Frozen while it looks compromised"><button class="btn btn-sm btn-danger">Freeze site</button>
+    </form>
+    <?php endif; ?>
     <?php endif; ?>
   </div>
 <?php endif; ?>

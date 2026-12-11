@@ -83,6 +83,8 @@ final class App
         $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);
         $r->get('/security/events', [Controllers\SecurityController::class, 'events'], $admin);
         $r->post('/sites/{id}/compromised/clear', [Controllers\SiteController::class, 'clearCompromised'], $admin);
+        $r->post('/sites/{id}/freeze', [Controllers\ContainmentController::class, 'freeze'], $admin);
+        $r->post('/sites/{id}/unfreeze', [Controllers\ContainmentController::class, 'unfreeze'], $admin);
         $r->get('/security/scans/{id}', [Controllers\SecurityController::class, 'showScan'], $admin);
         $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);
         $r->post('/firewall/ban', [Controllers\FirewallController::class, 'ban'], $admin);
@@ -111,6 +113,7 @@ final class App
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);
         $r->post('/sites/{id}/waf/probe', [Controllers\WafController::class, 'probe'], $admin);
         $r->post('/sites/{id}/waf/php-lock', [Controllers\WafController::class, 'phpLock'], $admin);
+        $r->post('/sites/{id}/waf/source-maps', [Controllers\WafController::class, 'sourceMaps'], $admin);
         $r->post('/sites/{id}/waf/egress', [Controllers\WafController::class, 'egress'], $admin);
         $r->post('/sites/{id}/waf/egress/allow', [Controllers\WafController::class, 'egressAllow'], $admin);
         $r->post('/sites/{id}/waf/exclusions/{exclusion}/delete', [Controllers\WafController::class, 'deleteExclusion'], $admin);
@@ -128,11 +131,12 @@ final class App
         $r->post('/sites/{id}/staging/copy', [Controllers\AppController::class, 'copyFromParent'], $admin);
         $r->post('/sites/{id}/protection', [Controllers\AppController::class, 'protection'], $admin);
         // Push webhooks from GitHub/GitLab: authenticated by HMAC signature, not by session.
-        $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
+        $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
         // Stripe's billing events: authenticated by their signature.
-        $r->post('/hooks/stripe', [Controllers\BillingController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
+        $r->post('/hooks/stripe', [Controllers\BillingController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
         // A new cloud server setting itself up: authenticated by its single-use token and address.
-        $open = ['auth' => false, 'csrf' => false, 'session' => false];
+        // These stay reachable when the panel is limited to some addresses (PanelGate).
+        $open = ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false];
         // Decoy credentials planted beside sites' files point here: any request is an intruder using them.
         foreach (['/c/{token}', '/c/{token}/{a}', '/c/{token}/{a}/{b}', '/c/{token}/{a}/{b}/{c}', '/c/{token}/{a}/{b}/{c}/{d}'] as $decoy) {
             $r->any($decoy, [Controllers\CanaryController::class, 'hit'], $open);
@@ -196,6 +200,8 @@ final class App
         $r->post('/servers/{id}/check', [Controllers\ServerController::class, 'check'], $admin);
         $r->post('/servers/{id}/patch', [Controllers\ServerController::class, 'patch'], $admin);
         $r->post('/servers/{id}/approve', [Controllers\ServerController::class, 'approve'], $admin);
+        $r->post('/servers/{id}/isolate', [Controllers\ContainmentController::class, 'isolate'], $admin);
+        $r->post('/servers/{id}/release', [Controllers\ContainmentController::class, 'release'], $admin);
         $r->post('/sites/{id}/servers', [Controllers\ServerController::class, 'addToSite'], $admin);
         $r->post('/sites/{id}/autoscale', [Controllers\ServerController::class, 'autoscale'], $admin);
         $r->post('/sites/{id}/servers/{server}/remove', [Controllers\ServerController::class, 'removeFromSite'], $admin);
@@ -209,8 +215,12 @@ final class App
 
     public static function handle(Request $request): Response
     {
+        $outside = !\ManageHost\Security\PanelGate::allows($request->ip());
         try {
             [$handler, $opts] = self::routes()->match($request);
+            if ($outside && ($opts['gate'] ?? true)) {
+                return self::notHere();
+            }
             if ($opts['session'] ?? true) {
                 Session::start();
             }
@@ -242,6 +252,9 @@ final class App
             Session::flashInput($request->post, $e->errors);
             return Response::redirect(self::back($request));
         } catch (HttpException $e) {
+            if ($outside) {
+                return self::notHere();
+            }
             return self::error($e->status, $e->getMessage(), $request);
         } catch (\Throwable $e) {
             error_log('[managehost] ' . $e::class . ': ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
@@ -270,7 +283,13 @@ final class App
         return '/';
     }
 
-    private static function error(int $status, string $message, Request $request): Response
+    /** For addresses outside panel.allowed_ips: nothing that says what answered. */
+    private static function notHere(): Response
+    {
+        return new Response("Not Found\n", 404, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store']);
+    }
+
+        private static function error(int $status, string $message, Request $request): Response
     {
         if ($request->wantsJson()) {
             return Response::json(['error' => $message], $status);
