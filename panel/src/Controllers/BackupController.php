@@ -20,7 +20,7 @@ final class BackupController extends Controller
             'schedule' => (string) config('backups.schedule', '*-*-* 03:30:00'),
             'retention' => (int) config('backups.retention_days', 14),
             'storage' => (string) config('backups.storage_label', ''),
-            'backups' => $this->db()->all('SELECT b.*, s.domain FROM backups b LEFT JOIN sites s ON s.id = b.site_id WHERE b.kind <> 'binlog' ORDER BY b.id DESC LIMIT 200'),
+            'backups' => $this->db()->all("SELECT b.*, s.domain FROM backups b LEFT JOIN sites s ON s.id = b.site_id WHERE b.kind <> 'binlog' ORDER BY b.id DESC LIMIT 200"),
             'stats' => $this->db()->first("SELECT COUNT(*) AS total, COALESCE(SUM(size_bytes), 0) AS bytes, SUM(status = 'failed' AND started_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) AS failed_today, MAX(CASE WHEN kind = 'server' AND status = 'done' THEN finished_at END) AS last_server FROM backups WHERE kind <> 'binlog'"),
         ]);
     }
