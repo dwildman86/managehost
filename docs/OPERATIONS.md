@@ -338,16 +338,55 @@ The server itself (and `127.0.0.1`) is always let in. What stays open, because o
 
 ### Cloudflare Access in front of the panel (optional)
 
-For a second gate that doesn't depend on fixed addresses, put the panel's hostname behind **Cloudflare Access** (Zero Trust → Access → Applications → Self-hosted). Access signs everyone in with your identity provider (and can require a device posture check or a **client certificate**: add an mTLS rule under the application's policies with the certificates you issue to your team's devices) before the request reaches the panel. The panel then refuses any request without a valid Access token, so it can't be reached by going round Cloudflare.
+Cloudflare Access makes everyone sign in at Cloudflare (with a one-time code by email, or your identity provider) before a request reaches the panel. The panel then checks Access's signed token on every request, so it can't be reached by going round Cloudflare. It works alongside `panel.allowed_ips`, or instead of it if your team's addresses change.
+
+Set up Access **first**, then tell the panel. The other way round, the panel answers 404 until Access is in place.
+
+**1. Choose how people sign in.** In the Cloudflare dashboard open **Zero Trust**. Under **Settings → Authentication**, *One-time PIN* (a code by email) works with no setup; add Google, Microsoft Entra, GitHub or another provider if you use one. Note your **team domain** under **Settings → Custom pages** (or **Team name**): `<team>.cloudflareaccess.com`.
+
+**2. Protect the panel.** **Access controls → Applications → Add an application → Self-hosted.**
+- Name: `ManageHost panel`. Public hostname: the panel's domain (`app.panel_domain`), no path.
+- Session duration: 24 hours is reasonable (the panel's own session ends after 12 hours anyway).
+- Policy: **Allow**, *Include → Emails* listing each administrator (or *Emails ending in* your domain).
+- Optional, stricter: add a *Require* rule such as *Country*, or *Valid certificate* to require a client certificate on your team's devices (upload your CA under **Settings → Resources/mTLS** and associate the panel's hostname first).
+- Save, then open the application and copy its **Application Audience (AUD) Tag**.
+
+**3. Leave open what other systems call.** These paths have their own protection (signatures or single-use tokens) and are called by GitHub, Stripe, new servers and the decoy credentials, which can't sign in to Access. Add **one more self-hosted application** with the same hostname and these paths, and a single policy with action **Bypass**, *Include → Everyone*:
+
+| Path | Called by |
+|---|---|
+| `/hooks/*` | GitHub/GitLab deploy webhooks, Stripe |
+| `/enrol/*` | New servers joining |
+| `/imports/*` | Your database server fetching uploaded SQL files |
+| `/c/*` | Decoy credentials (an intruder using them must reach the panel to be caught) |
+
+Cloudflare uses the most specific path, so these bypass while everything else needs a sign-in.
+
+**4. Check it.** In a private browser window, open the panel: you should get Cloudflare's sign-in page, and after signing in, the panel's own sign-in.
+
+**5. Tell the panel.** On the control server, add to `/etc/managehost/config.php` (merge into an existing `'panel'` entry if there is one, keeping `allowed_ips`):
 
 ```php
-'panel' => ['access' => [
-    'team_domain' => 'yourteam.cloudflareaccess.com',
-    'aud' => ['<the application\'s Audience (AUD) tag>'],
-]],
+'panel' => [
+    'access' => [
+        'team_domain' => 'yourteam.cloudflareaccess.com',
+        'aud' => ['<the AUD tag from step 2>'],
+    ],
+],
 ```
 
-The panel checks the token's signature against your team's public keys (fetched hourly and kept if Cloudflare can't be reached), its audience, issuer and expiry. The same paths as the address gate stay open (webhooks, node enrolment and so on): exclude them from the Access application with a *Bypass* policy for `/hooks/*`, `/enrol/*`, `/c/*` and `/imports/*`. The server itself is always let in, so `mh` keeps working; to undo it, empty `aud` in `/etc/managehost/config.php`.
+Then check it took effect:
+
+```bash
+sudo mh check                       # config still loads
+curl -s https://yourteam.cloudflareaccess.com/cdn-cgi/access/certs | head -c 200   # the server can fetch Access's keys
+```
+
+Reload the panel in your browser: it should still work. The **Security checkup** shows *Panel access gate* as OK. Anyone who reaches the server directly, without passing Access, now gets a 404.
+
+The panel fetches Access's public keys hourly and keeps the last good ones if Cloudflare can't be reached. The server itself is always let in, so `mh` and the health checks keep working.
+
+**Locked out?** Over SSH on the control server, empty `aud` (`'aud' => []`) in `/etc/managehost/config.php`; the panel stops asking for Access straight away.
 
 ## Security checkup
 
