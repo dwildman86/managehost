@@ -134,6 +134,25 @@ The Security checkup warns when site backups are still being made with the platf
 
 **Existing servers** still have the platform key in their configuration, which they need only for site backups made before this change. Once those backups have expired (`retention_days`, or a year with extended retention), remove `encryption_key` from `backups` in each node's `/etc/managehost/config.php`. The control server keeps it for the server backup.
 
+### Only the control server can delete backups
+
+Only the control server has the S3 credentials. Other servers don't, so a server that is broken into can't delete, overwrite or read other servers' backups.
+
+- **How a server stores a backup.** It asks the control server through the panel database. The **backup broker** (`managehost-backup-broker.service`, control only) checks the request and names the object itself. It then sends back links that let the server do exactly one thing for 12 hours: upload that one file, or download that one backup.
+- **What it checks.** A server can upload only for a backup it has just started for a site it hosts, and only once. It can download only its own backups and those of sites it hosts.
+- **Refused requests** are recorded in the audit log (`backup.grant_refused`). The Security checkup fails if there have been any in the last 7 days.
+- **Checking each backup.** After an upload, the control server looks at the object in storage and checks its size. Only then does the backup count as good. Retention runs on the control server only, and it trusts only backups it has checked.
+- **Unfinished uploads** are cleaned up within the hour.
+
+```bash
+systemctl status managehost-backup-broker   # control server
+mh backup test                               # on a node: an upload and a download through the broker
+```
+
+**After updating**, `update.sh` removes `backups.s3` from each node's configuration (`mh backup scrub-credentials`). The Security checkup fails on any server that still holds them. Old keys may have been copied while they were on the nodes, so once every server is updated, **create a new S3 access key**, put it in the control server's `/etc/managehost/secrets.php`, and delete the old key at your storage provider.
+
+Krystal's object storage has no S3 Object Lock, so the bucket itself can't refuse deletes. Keeping the credentials on the control server alone is what stops a compromised node. For a copy that even the control server can't delete, use **Local copies** (below) on a machine that pulls from the control server.
+
 ### Downloading a backup
 
 On a site's page, **Backups → Download** next to a finished backup prepares a copy someone can keep.

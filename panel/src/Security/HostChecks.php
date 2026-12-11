@@ -37,6 +37,8 @@ final class HostChecks
             ...self::malware(Malware::available() ? Malware::status() : false, Malware::available() ? Malware::signatures() : 'off'),
             // Nodes: is the control database's certificate checked (control connects locally)?
             'db_tls' => Config::get('node.role', 'control') === 'control' ? 'n/a' : (Config::get('db.ssl_verify') ? 'yes' : 'no'),
+            // Only the control server may hold storage credentials (BackupBroker).
+            'backup_credentials' => \ManageHost\Backup\BackupCredentials::misplaced() ? 'yes' : 'no',
         ];
     }
 

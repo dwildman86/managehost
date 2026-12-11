@@ -43,12 +43,20 @@ final class ConsoleService
         }
         $serverId = in_array($serverId, $servers, true) ? $serverId : $servers[0];
         $timeout = $timeout > 0 ? SiteCommand::clampTimeout($timeout) : SiteCommand::defaultTimeout();
+        // Commands may run migrations: open a schema window on the site's databases for as long as the
+        // command may run, and hold the command until it is open. Each server closes it when its time is up.
+        $open = DatabaseService::schemaJobs($this->db, (int) $site['id'], true, (int) ceil($timeout / 60) + 5);
         $id = $this->jobs->dispatch('site.command', [
             'site_id' => (int) $site['id'],
             'command' => $command,
             'dir' => $dir,
             'timeout' => $timeout,
-        ], $actor, (int) $site['id'], null, $serverId);
+        ], $actor, (int) $site['id'], null, $serverId, null, $open !== [] ? 86400 : 0);
+        if ($open !== []) {
+            // Started either way: if a window failed to open, the command still runs and only table changes fail.
+            $unhold = [['type' => 'job.unhold', 'payload' => ['job_id' => $id], 'site_id' => (int) $site['id']]];
+            $this->jobs->fanOut($open, $unhold, $actor, $unhold);
+        }
         $this->db->insert('audit_log', [
             'user_id' => $actor,
             'action' => 'site.command',

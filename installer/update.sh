@@ -228,6 +228,12 @@ if [[ "$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null)" != "node" ]]; t
     # The control database's certificate from the platform CA (renewed when due); nodes then verify it.
     { "${INSTALLED_MH[@]}" db-tls setup 2>&1 || echo "could not set up the database certificate now: run 'mh db-tls setup' later"; } | sed 's/^/  /'
 fi
+# App database users: table changes only in deploy windows unless a database is set to 'always'.
+{ "${INSTALLED_MH[@]}" db-grants 2>&1 || echo "could not re-apply database rights now: run 'mh db-grants' later"; } | sed 's/^/  /'
+if [[ "$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null)" == "node" ]]; then
+    # Backups go through the control server now: no storage credentials stay on this server.
+    "${INSTALLED_MH[@]}" backup scrub-credentials | sed 's/^/  /'
+fi
 reload_services
 svc start managehost-worker
 [[ -f /etc/systemd/system/managehost-agent.service ]] && svc start managehost-agent

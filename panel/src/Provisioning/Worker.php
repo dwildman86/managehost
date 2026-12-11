@@ -28,7 +28,7 @@ final class Worker
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
         'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
-        'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish',
+        'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish', 'site.deploy_build', 'job.unhold',
     ];
 
     private bool $stop = false;
@@ -192,6 +192,9 @@ final class Worker
                 break;
             case 'site.deploy':
                 $this->deployer()->start((int) $payload['deployment_id'], $actor);
+                break;
+            case 'site.deploy_build':
+                $this->deployer()->build($site, (int) $payload['deployment_id'], (array) $payload['children'], $actor);
                 break;
             case 'site.deploy_activate':
                 $this->deployer()->activateAll((int) $payload['deployment_id'], $actor);
@@ -466,6 +469,18 @@ final class Worker
             case 'database.password':
                 $this->databases()->changePassword((int) $payload['database_id'], (string) $payload['password']);
                 break;
+            case 'database.schema_open':
+                $this->databases()->openSchema((int) $payload['database_id'], (int) ($payload['minutes'] ?? 30));
+                break;
+            case 'database.schema_close':
+            case 'database.grants':
+                // Closing re-applies the database's rights from its setting ('always' keeps them).
+                $this->databases()->closeSchema((int) $payload['database_id']);
+                break;
+            case 'job.unhold':
+                // A console command held until its schema windows opened.
+                $this->db->query("UPDATE jobs SET run_after = NULL WHERE id = ? AND status = 'queued'", [(int) $payload['job_id']]);
+                break;
             case 'database.delete':
                 $this->databases()->delete((int) $payload['database_id']);
                 break;
@@ -541,6 +556,15 @@ final class Worker
                 (new Metrics($this->db, $this->system))->collect($this->serverId);
             } catch (\Throwable $e) {
                 fwrite(STDERR, "metrics: {$e->getMessage()}\n");
+            }
+            try {
+                // Schema windows whose time is up: the app's user works with rows only again.
+                $closed = $this->databases()->closeExpired($this->serverId);
+                if ($closed > 0) {
+                    fwrite(STDOUT, "closed {$closed} schema window(s)\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "schema windows: {$e->getMessage()}\n");
             }
             try {
                 NetworkBind::maintain($this->db, $this->system, $this->serverId);

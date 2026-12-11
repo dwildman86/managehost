@@ -9,6 +9,9 @@ use ManageHost\Core\Validator;
 
 final class DatabaseService
 {
+    /** Presets whose apps create and alter their own tables at run time. */
+    public const SELF_MIGRATING = [\ManageHost\Provisioning\AppPresets::WORDPRESS, \ManageHost\Provisioning\AppPresets::BEDROCK, \ManageHost\Provisioning\AppPresets::DESK];
+
     public function __construct(private readonly Database $db, private readonly JobQueue $jobs)
     {
     }
@@ -52,12 +55,15 @@ final class DatabaseService
 
         $password = random_password(28);
         $placements = new Placements($this->db);
+        // Apps that change their own tables (WordPress plugins…), and databases with no site to deploy, keep full rights.
+        $preset = $siteId !== null ? $this->db->scalar('SELECT app_preset FROM sites WHERE id = ?', [$siteId]) : null;
+        $schemaChanges = $siteId === null || in_array($preset, self::SELF_MIGRATING, true) ? 'always' : 'deploys';
         // Databases live on the site's first server – or, when that server is in a database cluster, on the cluster's primary.
         $serverId = $siteId !== null
             ? \ManageHost\Provisioning\DbClusters::databaseServerFor($this->db, $siteId, $placements->primaryServerId($siteId))
             : $placements->defaultServerFor((int) $owner['id']);
         $clustered = \ManageHost\Provisioning\DbClusters::isClustered($this->db, $serverId);
-        $id = $this->db->transaction(function (Database $db) use ($owner, $siteId, $name, $password, $actorId, $serverId, $clustered): int {
+        $id = $this->db->transaction(function (Database $db) use ($owner, $siteId, $name, $password, $actorId, $serverId, $clustered, $schemaChanges): int {
             $id = $db->insert('databases', [
                 'user_id' => $owner['id'],
                 'site_id' => $siteId,
@@ -65,6 +71,7 @@ final class DatabaseService
                 'name' => $name,
                 'db_user' => $name,
                 'status' => 'pending',
+                'schema_changes' => $schemaChanges,
                 'created_at' => gmdate('Y-m-d H:i:s'),
             ]);
             $create = ['type' => 'database.create', 'payload' => ['database_id' => $id, 'password' => $password], 'site_id' => $siteId, 'database_id' => $id, 'server_id' => $serverId];
@@ -73,6 +80,43 @@ final class DatabaseService
             return $id;
         });
         return [$id, $name, $name, $password];
+    }
+
+    /**
+     * 'deploys': the app's user works with rows; table changes only in deploy and console
+     * windows. 'always': full rights all the time.
+     * @param array<string, mixed> $database
+     */
+    public function setSchemaChanges(array $database, string $mode, int $actorId): void
+    {
+        if (!in_array($mode, ['deploys', 'always'], true)) {
+            throw new ValidationException(['schema_changes' => 'Choose when the app may change its tables.']);
+        }
+        if ($database['status'] !== 'active') {
+            throw new ValidationException(['schema_changes' => 'The database is not ready yet.']);
+        }
+        $this->db->update('databases', ['schema_changes' => $mode], 'id = ?', [$database['id']]);
+        $this->jobs->dispatch('database.grants', ['database_id' => (int) $database['id']], $actorId, null, (int) $database['id'], (int) $database['server_id']);
+    }
+
+    /**
+     * Jobs that open (or close) a schema window on each of the site's databases that
+     * need one, on the server holding it. [] when none does.
+     * @return list<array<string, mixed>>
+     */
+    public static function schemaJobs(Database $db, int $siteId, bool $open, int $minutes = 30): array
+    {
+        $jobs = [];
+        foreach ($db->all("SELECT id, server_id FROM `databases` WHERE site_id = ? AND status = 'active' AND schema_changes = 'deploys'", [$siteId]) as $d) {
+            $jobs[] = [
+                'type' => $open ? 'database.schema_open' : 'database.schema_close',
+                'payload' => ['database_id' => (int) $d['id']] + ($open ? ['minutes' => $minutes] : []),
+                'database_id' => (int) $d['id'],
+                'server_id' => (int) $d['server_id'],
+                'site_id' => $siteId,
+            ];
+        }
+        return $jobs;
     }
 
     /** @param array<string, mixed> $database */

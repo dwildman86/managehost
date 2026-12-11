@@ -79,11 +79,33 @@ final class Deployer
                 sodium_memzero($key);
             }
         }
+        $fail = [['type' => 'site.deploy_finish', 'site_id' => (int) $site['id'], 'payload' => ['site_id' => (int) $site['id'], 'deployment_id' => $deploymentId, 'ok' => false, 'phase' => 'build']]];
+        // Release commands (migrations) need to change tables: open a schema window on the site's
+        // databases first, and close it once the builds are over, whichever way they end.
+        $open = trim((string) $site['release_commands']) !== '' ? \ManageHost\Services\DatabaseService::schemaJobs($this->db, (int) $site['id'], true, 60) : [];
+        if ($open !== []) {
+            $this->jobs->fanOut($open, [[
+                'type' => 'site.deploy_build', 'site_id' => (int) $site['id'],
+                'payload' => ['site_id' => (int) $site['id'], 'deployment_id' => $deploymentId, 'children' => $children],
+            ]], $actor, [...$fail, ...\ManageHost\Services\DatabaseService::schemaJobs($this->db, (int) $site['id'], false)]);
+            $this->system->log('allowing table changes on ' . count($open) . ' database(s) for the release commands');
+            return;
+        }
+        $this->build((int) $site['id'], $deploymentId, $children, $actor);
+    }
+
+    /**
+     * Build the release on every server (after any schema window opened).
+     * @param list<array<string, mixed>> $children
+     */
+    public function build(int $siteId, int $deploymentId, array $children, ?int $actor): void
+    {
+        $close = \ManageHost\Services\DatabaseService::schemaJobs($this->db, $siteId, false);
         $this->jobs->fanOut(
             $children,
-            [['type' => 'site.deploy_activate', 'site_id' => (int) $site['id'], 'payload' => ['site_id' => (int) $site['id'], 'deployment_id' => $deploymentId]]],
+            [['type' => 'site.deploy_activate', 'site_id' => $siteId, 'payload' => ['site_id' => $siteId, 'deployment_id' => $deploymentId]], ...$close],
             $actor,
-            [['type' => 'site.deploy_finish', 'site_id' => (int) $site['id'], 'payload' => ['site_id' => (int) $site['id'], 'deployment_id' => $deploymentId, 'ok' => false, 'phase' => 'build']]],
+            [['type' => 'site.deploy_finish', 'site_id' => $siteId, 'payload' => ['site_id' => $siteId, 'deployment_id' => $deploymentId, 'ok' => false, 'phase' => 'build']], ...$close],
         );
         $this->system->log('building on ' . count($children) . ' server(s)');
     }

@@ -42,6 +42,24 @@ The **Application** choice on the Deployments tab applies settings for an applic
 [GhostParse Desk](DESK.md), [WordPress and WordPress (Bedrock)](WORDPRESS.md): web root, private paths, shared paths, scheduler,
 PHP environment and WAF exclusions in one go.
 
+## Database users and table changes
+
+An app's database user can read and change rows, but it can't create, change or drop tables. Someone who gets into the app's code can damage data but can't wipe the schema. Only these rights are given: `SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW`.
+
+Tables can be changed **during a window**, and only for that window:
+
+- **Deploys.** If the site has release commands (migrations), each of its databases is opened for up to an hour before they run. It closes again when the deploy ends, whether it succeeded or failed.
+- **Console.** A command waits until its databases are open. They stay open for the command's time limit plus 5 minutes.
+- **Closing on time.** Any window that is still open when its time is up is closed within a minute.
+
+Some apps change their own tables while they run. For these, a database can be set to **Any time** (Databases → ⋯ → Allow table changes any time):
+
+- WordPress, Bedrock and GhostParse Desk databases, and databases not linked to a site, start as Any time.
+- Everything else starts as **Deploys only**.
+- The Security checkup warns about Any time databases on sites whose app doesn't need it.
+
+On update, `mh db-grants` puts every existing database user on the right rights.
+
 ## Queue workers, scheduler and Redis
 
 These live on the **Application** tab.

@@ -38,7 +38,7 @@ Some scanners send one exploit attempt every hour or so, for days: far too slow 
 
 ### Decoy traps (AI attack agents)
 
-AI attack agents such as ARTEX map a site before attacking it: they ask for a page that can't exist (`/zzz-nonexistent-xyz123`) to learn what "not found" looks like, then go through API docs, config files, backups and debug consoles. Real visitors and search engines never ask for these. The monitor treats them as traps:
+AI attack agents map a site before attacking it: they ask for a page that can't exist (`/zzz-nonexistent-xyz123`) to learn what "not found" looks like, then go through API docs, config files, backups and debug consoles. Real visitors and search engines never ask for these. The monitor treats them as traps:
 
 - **Decoy paths** that answer 404 or 410: `/swagger*`, `/openapi.json`, `/api-docs`, `/v2|v3/api-docs`, `/actuator/*`, `/env.js`, `/config.json`, `/backup.sql`, `/db.sql`, `/dump.sql`, `/backup.zip`, `/id_rsa`, `/config.php.bak`, `/_ignition/execute-solution`, `/_profiler`, `/phpinfo.php`, `/console`, `/admin/backup`, `/admin/config`, and any path containing `nonexistent`, `artex` or `zzz-`. A site that really serves one of these (a 200, or a 401/403 from its own login) never counts.
 - **Two different decoys within ten minutes**, from one address on any site, raise a *ban* alert with the reason `trap_paths(n=…: …)`. One on its own is ignored: a mistyped link can't trip it.

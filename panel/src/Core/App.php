@@ -46,6 +46,7 @@ final class App
         $r->get('/databases', [Controllers\DatabaseController::class, 'index']);
         $r->post('/databases', [Controllers\DatabaseController::class, 'store']);
         $r->post('/databases/{id}/password', [Controllers\DatabaseController::class, 'password']);
+        $r->post('/databases/{id}/schema', [Controllers\DatabaseController::class, 'schema']);
         $r->get('/databases/{id}/import', [Controllers\ImportController::class, 'show'], $admin);
         $r->post('/databases/{id}/import', [Controllers\ImportController::class, 'start'], $admin);
         $r->get('/imports/{id}', [Controllers\ImportController::class, 'status'], $admin);

@@ -57,7 +57,11 @@ php_admin_value[session.save_path] = <?= $home ?>/tmp/sessions
 php_admin_value[sys_temp_dir] = <?= $home ?>/tmp
 php_admin_value[error_log] = <?= $home ?>/logs/php-error.log
 php_admin_flag[log_errors] = on
-php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec,dl
+; No shell from site code. putenv is gone too: with it, LD_PRELOAD plus mail() (which starts
+; sendmail) runs any library a site can write, the usual way round this list. Laravel and
+; phpdotenv check for putenv and do without it.
+php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec,dl,putenv,proc_nice,proc_terminate,proc_get_status,pcntl_fork,pcntl_signal,pcntl_alarm,posix_kill,posix_setpgid,posix_setsid,posix_setuid,posix_setgid,imap_open,imap_mail
+php_admin_value[ffi.enable] = 0
 php_admin_flag[expose_php] = off
 php_admin_flag[allow_url_include] = off
 
