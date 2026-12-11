@@ -481,6 +481,9 @@ try {
             do {
                 try {
                     $n = $sentinel->follow();
+                    if (\ManageHost\Security\Ids::enabled()) {
+                        $n += $sentinel->followIds();
+                    }
                     if ((time() - $lastShip >= 5 || $once) && \ManageHost\Security\LogShipper::enabled()) {
                         // After the audit log is read, so a shell's alert goes first.
                         $shipper->ship();

@@ -76,9 +76,11 @@ final class Checkup
             ? self::check('customer_logins', 'warn', 'Customers who can sign in', 'Customer sign-in is switched on for these accounts. Switch it off unless they really need it.', $customers, '/customers')
             : self::check('customer_logins', 'ok', 'Only your team can sign in', 'No customer has a panel login.');
 
-        $checks[] = PanelGate::enabled()
+        $checks[] = CloudflareAccess::enabled()
+            ? self::check('panel_gate', 'ok', 'The panel is behind Cloudflare Access', 'Only people Access signs in (' . CloudflareAccess::team() . ') reach it' . (PanelGate::enabled() ? ', from your addresses' : '') . '; everyone else gets a bare 404.')
+            : (PanelGate::enabled()
             ? self::check('panel_gate', 'ok', 'Only your addresses can reach the panel', 'Everyone else gets a bare 404, sign-in page included (panel.allowed_ips: ' . implode(', ', PanelGate::allowed()) . ').')
-            : self::check('panel_gate', 'warn', 'Anyone can reach the panel\'s sign-in page', 'Attack tools probe sign-in pages. Limit the panel to your team\'s addresses (panel.allowed_ips in /etc/managehost/config.php), or put it behind Cloudflare Access. Webhooks and new servers enrolling still get through.');
+            : self::check('panel_gate', 'warn', 'Anyone can reach the panel\'s sign-in page', 'Attack tools probe sign-in pages. Limit the panel to your team\'s addresses (panel.allowed_ips in /etc/managehost/config.php), or put it behind Cloudflare Access. Webhooks and new servers enrolling still get through.'));
         $idle = (int) Config::get('app.session_lifetime', 7200);
         $checks[] = $idle > self::SESSION_IDLE_MAX
             ? self::check('session_idle', 'warn', 'Idle sessions last ' . self::minutes($idle), 'An unattended browser stays signed in that long. 30 minutes or less is safer (15 for PCI): set app.session_lifetime in /etc/managehost/config.php.')
@@ -166,7 +168,7 @@ final class Checkup
     /** @return list<array<string, mixed>> */
     private function sites(): array
     {
-        $sites = $this->db->all("SELECT id, domain, php_version, waf_mode, php_lock, egress_mode, probe_mode, ssh_password_set, source_maps FROM sites WHERE status IN ('active','suspended') ORDER BY domain");
+        $sites = $this->db->all("SELECT id, domain, php_version, waf_mode, php_lock, code_lock, deploy_repo, egress_mode, probe_mode, ssh_password_set, source_maps FROM sites WHERE status IN ('active','suspended') ORDER BY domain");
         if ($sites === []) {
             return [self::check('sites_none', 'info', 'No sites yet', 'Site checks appear once there are sites.')];
         }
@@ -182,6 +184,11 @@ final class Checkup
         $checks[] = $lock
             ? self::check('php_lock', 'warn', 'Sites that will run any PHP file', 'With the PHP lock on, a file planted through an upload or a vulnerable plugin can\'t run. Switch it on under each site\'s Security tab.', $list($lock))
             : self::check('php_lock', 'ok', 'Only deployed PHP files run', 'Every site has the PHP lock on.');
+
+        $open = array_filter($sites, static fn ($s) => !empty($s['deploy_repo']) && !(int) $s['code_lock']);
+        $checks[] = $open
+            ? self::check('code_lock', 'info', 'Git sites that can change their own code', 'With the code lock on, each release is read-only to the site once built, so an exploit can\'t edit the app or hide a backdoor in it. Make sure the app only writes to its shared paths, then switch it on under the site\'s Security tab.', $list($open))
+            : self::check('code_lock', 'ok', 'Deployed code is read-only', 'Every git site has the code lock on.');
 
         // Debug output gives away paths, queries, code and sometimes secrets (PCI DSS 6.2.4).
         $debug = $this->db->all(
@@ -298,6 +305,7 @@ final class Checkup
         $checks[] = $hostCheck('integrity', 'integrity', 'changed', 'warn', 'Files changed outside an update', 'AIDE found programs or configuration that changed since the baseline. If you made the change, accept it on that server: mh integrity accept --reason="…". If not, treat it as an incident.', 'No unexpected file changes', 'integrity_detail');
         $checks[] = $hostCheck('integrity_check', 'integrity', ['off', 'none', 'stale', 'error'], 'warn', 'Servers without file integrity monitoring', 'The daily check hasn\'t run or failed. Check: mh integrity status (AIDE is added by update.sh).', 'File integrity is checked every day', 'integrity_detail');
         $checks[] = $hostCheck('auditd', 'auditd', 'no', 'warn', 'Servers without the audit log running', 'auditd records sign-ins, commands run as root and changes to accounts and security settings. Run: systemctl enable --now auditd', 'auditd is recording everywhere');
+        $checks[] = $hostCheck('ids', 'ids', 'no', 'warn', 'Servers without the network IDS running', 'Suricata watches each server\'s traffic for ManageHost\'s signatures (attack tools, miners, reverse shells). Run: systemctl restart suricata, and check suricata -T -c /etc/managehost/suricata.yaml (update.sh installs it).', 'The network IDS is running everywhere');
         $checks[] = $hostCheck('audit_rules', 'audit_rules', 'no', 'warn', 'Servers without ManageHost\'s audit rules', 'Run: augenrules --load (update.sh installs the rules).', 'Audit rules are loaded everywhere');
         $checks[] = $hostCheck('db_tls', 'db_tls', 'no', 'warn', 'Nodes that don\'t verify the control database\'s certificate', 'Their database connection is encrypted but not checked, so it could be intercepted. Run on the control server: mh db-tls setup', 'Nodes verify the control database\'s certificate');
         $checks[] = $hostCheck('backup_credentials', 'backup_credentials', 'yes', 'fail', 'Servers holding the backup storage credentials', 'With them, anyone with root on that server could delete every backup. Run on it: mh backup scrub-credentials (update.sh does this), then rotate the S3 access key and set the new one on the control server only.', 'Only the control server holds the backup storage credentials');

@@ -1,0 +1,64 @@
+%YAML 1.1
+---
+# Managed by ManageHost: Suricata for ManageHost's own signatures only (edits are overwritten).
+vars:
+  address-groups:
+    HOME_NET: "[{{HOME_NET}}]"
+    EXTERNAL_NET: "!$HOME_NET"
+  port-groups:
+    HTTP_PORTS: "80"
+
+default-log-dir: /var/log/suricata/
+default-rule-path: /etc/managehost/ids
+rule-files:
+  - managehost.rules
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config
+
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: managehost-alerts.json
+      types:
+        - alert:
+            metadata: yes
+            payload-printable: yes
+            tagged-packets: no
+  - stats:
+      enabled: no
+
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+
+af-packet:
+  - interface: {{INTERFACE}}
+    cluster-id: 99
+    cluster-type: cluster_flow
+    defrag: yes
+
+app-layer:
+  protocols:
+    http:
+      enabled: yes
+    tls:
+      enabled: yes
+    dns:
+      tcp:
+        enabled: yes
+      udp:
+        enabled: yes
+
+stream:
+  memcap: 64mb
+  checksum-validation: no
+  reassembly:
+    memcap: 128mb
+    depth: 1mb
+flow:
+  memcap: 64mb
+detect:
+  profile: low

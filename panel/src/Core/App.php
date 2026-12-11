@@ -12,6 +12,9 @@ final class App
         $r = new Router();
         $guest = ['auth' => false];
         $admin = ['admin' => true];
+        // Dangerous actions: the person confirms it's them again (passkey or code) if they haven't in the last few minutes.
+        $confirm = ['confirm' => true];
+        $adminConfirm = ['admin' => true, 'confirm' => true];
 
         $static = ['auth' => false, 'csrf' => false, 'session' => false];
         $r->get('/manifest.webmanifest', [Controllers\PwaController::class, 'manifest'], $static);
@@ -33,33 +36,33 @@ final class App
         $r->get('/sites/{id}', [Controllers\SiteController::class, 'show']);
         $r->post('/sites/{id}/php', [Controllers\SiteController::class, 'php']);
         $r->post('/sites/{id}/action', [Controllers\SiteController::class, 'action']);
-        $r->post('/sites/{id}/delete', [Controllers\SiteController::class, 'destroy']);
+        $r->post('/sites/{id}/delete', [Controllers\SiteController::class, 'destroy'], $confirm);
         $r->post('/sites/{id}/storage/network', [Controllers\SiteController::class, 'moveToNetwork'], $admin);
         $r->post('/sites/{id}/go-live', [Controllers\SiteController::class, 'goLive'], $admin);
-        $r->post('/sites/{id}/owner', [Controllers\SiteController::class, 'owner'], $admin);
+        $r->post('/sites/{id}/owner', [Controllers\SiteController::class, 'owner'], $adminConfirm);
         $r->post('/sites/{id}/access', [Controllers\AccessController::class, 'mode']);
-        $r->post('/sites/{id}/keys', [Controllers\AccessController::class, 'addKey']);
+        $r->post('/sites/{id}/keys', [Controllers\AccessController::class, 'addKey'], $confirm);
         $r->post('/sites/{id}/keys/{key}/delete', [Controllers\AccessController::class, 'removeKey']);
-        $r->post('/sites/{id}/password', [Controllers\AccessController::class, 'password']);
+        $r->post('/sites/{id}/password', [Controllers\AccessController::class, 'password'], $confirm);
         $r->post('/sites/{id}/password/delete', [Controllers\AccessController::class, 'removePassword']);
 
         $r->get('/databases', [Controllers\DatabaseController::class, 'index']);
         $r->post('/databases', [Controllers\DatabaseController::class, 'store']);
-        $r->post('/databases/{id}/password', [Controllers\DatabaseController::class, 'password']);
+        $r->post('/databases/{id}/password', [Controllers\DatabaseController::class, 'password'], $confirm);
         $r->post('/databases/{id}/schema', [Controllers\DatabaseController::class, 'schema']);
-        $r->post('/databases/{id}/rewind', [Controllers\DatabaseController::class, 'rewind'], $admin);
+        $r->post('/databases/{id}/rewind', [Controllers\DatabaseController::class, 'rewind'], $adminConfirm);
         $r->get('/databases/{id}/import', [Controllers\ImportController::class, 'show'], $admin);
-        $r->post('/databases/{id}/import', [Controllers\ImportController::class, 'start'], $admin);
+        $r->post('/databases/{id}/import', [Controllers\ImportController::class, 'start'], $adminConfirm);
         $r->get('/imports/{id}', [Controllers\ImportController::class, 'status'], $admin);
         $r->post('/imports/{id}/chunk', [Controllers\ImportController::class, 'chunk'], $admin);
         $r->post('/imports/{id}/complete', [Controllers\ImportController::class, 'complete'], $admin);
         $r->post('/imports/{id}/cancel', [Controllers\ImportController::class, 'cancel'], $admin);
-        $r->post('/databases/{id}/delete', [Controllers\DatabaseController::class, 'destroy']);
+        $r->post('/databases/{id}/delete', [Controllers\DatabaseController::class, 'destroy'], $confirm);
 
         $r->post('/sites/{id}/backups', [Controllers\BackupController::class, 'backupSite']);
         $r->post('/sites/{id}/backup-schedule', [Controllers\BackupController::class, 'schedule'], $admin);
-        $r->post('/backups/{id}/restore', [Controllers\BackupController::class, 'restore']);
-        $r->post('/backups/{id}/download', [Controllers\BackupController::class, 'requestDownload']);
+        $r->post('/backups/{id}/restore', [Controllers\BackupController::class, 'restore'], $confirm);
+        $r->post('/backups/{id}/download', [Controllers\BackupController::class, 'requestDownload'], $confirm);
         $r->post('/backups/{id}/test', [Controllers\BackupController::class, 'testRestore']);
         $r->post('/restore-tests/{id}/verdict', [Controllers\BackupController::class, 'restoreTestVerdict']);
         $r->post('/restore-tests/{id}/remove', [Controllers\BackupController::class, 'restoreTestRemove']);
@@ -77,24 +80,24 @@ final class App
         $r->post('/dns/{id}/security', [Controllers\DnsController::class, 'security']);
         $r->post('/dns/{id}/attack-mode/end', [Controllers\DnsController::class, 'endAttackMode'], $admin);
         $r->post('/dns/{id}/manage', [Controllers\DnsController::class, 'manage'], $admin);
-        $r->post('/dns/{id}/release', [Controllers\DnsController::class, 'release'], $admin);
+        $r->post('/dns/{id}/release', [Controllers\DnsController::class, 'release'], $adminConfirm);
 
         $r->get('/security', [Controllers\SecurityController::class, 'checkup'], $admin);
         $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);
         $r->get('/security/events', [Controllers\SecurityController::class, 'events'], $admin);
-        $r->post('/sites/{id}/compromised/clear', [Controllers\SiteController::class, 'clearCompromised'], $admin);
+        $r->post('/sites/{id}/compromised/clear', [Controllers\SiteController::class, 'clearCompromised'], $adminConfirm);
         $r->post('/sites/{id}/freeze', [Controllers\ContainmentController::class, 'freeze'], $admin);
-        $r->post('/sites/{id}/unfreeze', [Controllers\ContainmentController::class, 'unfreeze'], $admin);
+        $r->post('/sites/{id}/unfreeze', [Controllers\ContainmentController::class, 'unfreeze'], $adminConfirm);
         $r->get('/security/scans/{id}', [Controllers\SecurityController::class, 'showScan'], $admin);
         $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);
         $r->post('/firewall/ban', [Controllers\FirewallController::class, 'ban'], $admin);
-        $r->post('/firewall/unban', [Controllers\FirewallController::class, 'unban'], $admin);
+        $r->post('/firewall/unban', [Controllers\FirewallController::class, 'unban'], $adminConfirm);
         $r->post('/firewall/reconcile', [Controllers\FirewallController::class, 'reconcile'], $admin);
         $r->post('/firewall/sync-zones', [Controllers\FirewallController::class, 'syncZones'], $admin);
 
         $r->get('/sites/{id}/deploy', [Controllers\DeployController::class, 'show']);
         $r->post('/sites/{id}/deploy', [Controllers\DeployController::class, 'deploy']);
-        $r->post('/sites/{id}/deploy/settings', [Controllers\DeployController::class, 'settings'], $admin);
+        $r->post('/sites/{id}/deploy/settings', [Controllers\DeployController::class, 'settings'], $adminConfirm);
         $r->post('/sites/{id}/deploy/key', [Controllers\DeployController::class, 'rotateKey'], $admin);
         $r->post('/sites/{id}/deploy/webhook', [Controllers\DeployController::class, 'rotateWebhook'], $admin);
         $r->post('/sites/{id}/deploy/{deployment}/rollback', [Controllers\DeployController::class, 'rollback']);
@@ -102,7 +105,7 @@ final class App
         $r->get('/sites/{id}/metrics', [Controllers\ObserveController::class, 'metrics']);
         $r->get('/sites/{id}/logs', [Controllers\ObserveController::class, 'logs']);
         $r->get('/sites/{id}/console', [Controllers\ConsoleController::class, 'show'], $admin);
-        $r->post('/sites/{id}/console', [Controllers\ConsoleController::class, 'run'], $admin);
+        $r->post('/sites/{id}/console', [Controllers\ConsoleController::class, 'run'], $adminConfirm);
         $r->get('/sites/{id}/wordpress', [Controllers\WordPressController::class, 'show']);
         $r->post('/sites/{id}/wordpress/install', [Controllers\WordPressController::class, 'install']);
         $r->post('/sites/{id}/wordpress/adopt', [Controllers\WordPressController::class, 'adopt']);
@@ -113,6 +116,7 @@ final class App
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);
         $r->post('/sites/{id}/waf/probe', [Controllers\WafController::class, 'probe'], $admin);
         $r->post('/sites/{id}/waf/php-lock', [Controllers\WafController::class, 'phpLock'], $admin);
+        $r->post('/sites/{id}/waf/code-lock', [Controllers\WafController::class, 'codeLock'], $admin);
         $r->post('/sites/{id}/waf/source-maps', [Controllers\WafController::class, 'sourceMaps'], $admin);
         $r->post('/sites/{id}/waf/egress', [Controllers\WafController::class, 'egress'], $admin);
         $r->post('/sites/{id}/waf/egress/allow', [Controllers\WafController::class, 'egressAllow'], $admin);
@@ -153,23 +157,27 @@ final class App
         $r->get('/jobs/{id}/status', [Controllers\JobController::class, 'status']);
 
         $setup = ['setup' => true];
+        $r->get('/confirm', [Controllers\ConfirmController::class, 'show'], $setup);
+        $r->post('/confirm', [Controllers\ConfirmController::class, 'verify'], $setup);
+        $r->post('/confirm/passkey/options', [Controllers\ConfirmController::class, 'passkeyOptions'], $setup);
+        $r->post('/confirm/passkey', [Controllers\ConfirmController::class, 'passkey'], $setup);
         $r->get('/account', [Controllers\AccountController::class, 'show'], $setup);
-        $r->post('/account/password', [Controllers\AccountController::class, 'password'], $setup);
+        $r->post('/account/password', [Controllers\AccountController::class, 'password'], $setup + ['confirm' => true]);
         $r->post('/account/alerts', [Controllers\AccountController::class, 'alerts'], $setup);
         $r->post('/account/2fa/enable', [Controllers\AccountController::class, 'enableTwoFactor'], $setup);
-        $r->post('/account/2fa/disable', [Controllers\AccountController::class, 'disableTwoFactor'], $setup);
-        $r->post('/account/passkeys/options', [Controllers\PasskeyController::class, 'registerOptions'], $setup);
-        $r->post('/account/passkeys', [Controllers\PasskeyController::class, 'register'], $setup);
-        $r->post('/account/passkeys/{id}/delete', [Controllers\PasskeyController::class, 'delete'], $setup);
+        $r->post('/account/2fa/disable', [Controllers\AccountController::class, 'disableTwoFactor'], $setup + ['confirm' => true]);
+        $r->post('/account/passkeys/options', [Controllers\PasskeyController::class, 'registerOptions'], $setup + ['confirm' => true]);
+        $r->post('/account/passkeys', [Controllers\PasskeyController::class, 'register'], $setup + ['confirm' => true]);
+        $r->post('/account/passkeys/{id}/delete', [Controllers\PasskeyController::class, 'delete'], $setup + ['confirm' => true]);
 
         $r->get('/customers', [Controllers\UserController::class, 'customers'], $admin);
         $r->get('/customers/{id}', [Controllers\UserController::class, 'customer'], $admin);
         $r->post('/customers/{id}/members', [Controllers\UserController::class, 'addMember'], $admin);
         $r->post('/customers/{id}/members/{member}/remove', [Controllers\UserController::class, 'removeMember'], $admin);
         $r->get('/users', [Controllers\UserController::class, 'index'], $admin);
-        $r->post('/users', [Controllers\UserController::class, 'store'], $admin);
+        $r->post('/users', [Controllers\UserController::class, 'store'], $adminConfirm);
         $r->get('/users/{id}', [Controllers\UserController::class, 'edit'], $admin);
-        $r->post('/users/{id}', [Controllers\UserController::class, 'update'], $admin);
+        $r->post('/users/{id}', [Controllers\UserController::class, 'update'], $adminConfirm);
 
         $r->get('/billing', [Controllers\BillingController::class, 'show']);
         $r->get('/billing/addon', [Controllers\BillingController::class, 'previewAddon']);
@@ -193,7 +201,7 @@ final class App
         $r->post('/db-clusters/{id}/settings', [Controllers\DbClusterController::class, 'settings'], $admin);
         $r->get('/servers/new', [Controllers\ServerController::class, 'create'], $admin);
         $r->post('/servers/cloud', [Controllers\ServerController::class, 'cloudCreate'], $admin);
-        $r->post('/servers/{id}/cloud-destroy', [Controllers\ServerController::class, 'cloudDestroy'], $admin);
+        $r->post('/servers/{id}/cloud-destroy', [Controllers\ServerController::class, 'cloudDestroy'], $adminConfirm);
         $r->post('/servers/patch-all', [Controllers\ServerController::class, 'patchAll'], $admin);
         $r->get('/servers/{id}', [Controllers\ServerController::class, 'show'], $admin);
         $r->post('/servers/{id}/settings', [Controllers\ServerController::class, 'settings'], $admin);
@@ -201,7 +209,7 @@ final class App
         $r->post('/servers/{id}/patch', [Controllers\ServerController::class, 'patch'], $admin);
         $r->post('/servers/{id}/approve', [Controllers\ServerController::class, 'approve'], $admin);
         $r->post('/servers/{id}/isolate', [Controllers\ContainmentController::class, 'isolate'], $admin);
-        $r->post('/servers/{id}/release', [Controllers\ContainmentController::class, 'release'], $admin);
+        $r->post('/servers/{id}/release', [Controllers\ContainmentController::class, 'release'], $adminConfirm);
         $r->post('/sites/{id}/servers', [Controllers\ServerController::class, 'addToSite'], $admin);
         $r->post('/sites/{id}/autoscale', [Controllers\ServerController::class, 'autoscale'], $admin);
         $r->post('/sites/{id}/servers/{server}/remove', [Controllers\ServerController::class, 'removeFromSite'], $admin);
@@ -215,7 +223,7 @@ final class App
 
     public static function handle(Request $request): Response
     {
-        $outside = !\ManageHost\Security\PanelGate::allows($request->ip());
+        $outside = !\ManageHost\Security\PanelGate::admits($request->ip(), $request->server);
         try {
             [$handler, $opts] = self::routes()->match($request);
             if ($outside && ($opts['gate'] ?? true)) {
@@ -240,6 +248,14 @@ final class App
             }
             if (($opts['admin'] ?? false) && !Auth::isAdmin()) {
                 throw new HttpException(403);
+            }
+            if (($opts['confirm'] ?? false) && !Auth::confirmedRecently()) {
+                Session::put('_confirm_back', self::back($request));
+                if ($request->wantsJson()) {
+                    return Response::json(['error' => 'Confirm it\'s you first.', 'confirm' => '/confirm'], 403);
+                }
+                Session::flash('warning', 'Confirm it\'s you, then do that again.');
+                return Response::redirect('/confirm');
             }
             if ($request->method !== 'GET' && !self::viewOnlyAllows($request->path) && Auth::check() && Auth::viewOnly()) {
                 throw new HttpException(403, 'This account is view only. Ask WILDYE to make any change.');

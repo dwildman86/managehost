@@ -4733,3 +4733,82 @@ test('integration: containment freezes a site (databases read-only, deploys refu
         Itest::work();
     }
 });
+
+test('integration: the code lock makes a git site\'s releases read-only to it, new ones from their build, and can be lifted', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    assert_true(!empty($site['deploy_repo']), 'a git site');
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    $user = (string) $site['system_user'];
+    $as = static function (string $who, string $script): int {
+        exec('runuser -u ' . escapeshellarg($who) . ' -- sh -c ' . escapeshellarg($script) . ' 2>/dev/null', $out, $code);
+        return $code;
+    };
+    $placements = new \ManageHost\Services\Placements($db);
+    try {
+        $db->update('sites', ['code_lock' => 1], 'id = ?', [$site['id']]);
+        $placements->fanOut(Itest::$queue, (int) $site['id'], 'site.code_lock', [], null);
+        assert_same('done', Itest::work()['status']);
+        $current = $home . '/' . readlink("{$home}/current");
+        assert_true(\ManageHost\Security\CodeLock::sealed($current));
+        assert_same(0, $as($user, "cat {$home}/current/public/index.php >/dev/null"), 'the site reads its code');
+        assert_same(0, $as('www-data', "cat {$home}/current/public/index.php >/dev/null"), 'nginx reads it');
+        assert_true($as($user, "echo '<?php evil();' >> {$home}/current/public/index.php") !== 0, 'but can\'t change it');
+        assert_true($as($user, "echo x > {$home}/current/public/shell.php") !== 0, 'or add to it');
+        assert_true($as($user, "rm -f {$home}/current/public/index.php") !== 0, 'or delete from it');
+        assert_true($as($user, "chmod u+w {$home}/current/public/index.php") !== 0, 'or take it back');
+        assert_same(0, $as($user, "echo ok > {$home}/current/storage/written.txt"), 'shared paths stay writable');
+        assert_same($user, posix_getpwuid(fileowner("{$home}/shared/storage/written.txt"))['name'], 'and stay the site\'s');
+
+        // A new release is sealed from its build, after its build commands ran as the site.
+        $db->update('sites', ['build_commands' => 'echo built > public/build.txt'], 'id = ?', [$site['id']]);
+        itest_repo_commit('Locked release', ['public/index.php' => "<?php echo 'locked';\n"]);
+        $d = (new \ManageHost\Services\DeployService($db, Itest::$queue))->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), null);
+        Itest::work();
+        assert_same('active', $db->scalar('SELECT status FROM deployments WHERE id = ?', [$d]), (string) $db->scalar('SELECT log FROM deployment_nodes WHERE deployment_id = ?', [$d]));
+        $current = $home . '/' . readlink("{$home}/current");
+        assert_true(\ManageHost\Security\CodeLock::sealed($current));
+        assert_same("built\n", file_get_contents("{$current}/public/build.txt"));
+        assert_true($as($user, "echo x > {$home}/current/public/build.txt") !== 0);
+
+        // Off again: the site owns its releases.
+        $db->update('sites', ['code_lock' => 0], 'id = ?', [$site['id']]);
+        $placements->fanOut(Itest::$queue, (int) $site['id'], 'site.code_lock', [], null);
+        assert_same('done', Itest::work()['status']);
+        assert_true(!\ManageHost\Security\CodeLock::sealed($current));
+        assert_same(0, $as($user, "echo x > {$home}/current/public/build.txt"));
+    } finally {
+        $db->update('sites', ['code_lock' => 0, 'build_commands' => null], 'id = ?', [$site['id']]);
+        $placements->fanOut(Itest::$queue, (int) $site['id'], 'site.code_lock', [], null);
+        Itest::work();
+        @unlink("{$home}/shared/storage/written.txt");
+    }
+});
+
+test('integration: the sentinel reports the network IDS\'s alerts as security events, once per pair an hour', function () {
+    $db = Itest::$db;
+    $dir = sys_get_temp_dir() . '/mh-itest-ids-' . bin2hex(random_bytes(3));
+    mkdir($dir);
+    $eve = "{$dir}/alerts.json";
+    $state = "{$dir}/state.json";
+    $line = static fn (string $src, int $sid = 9100010) => json_encode([
+        'timestamp' => gmdate('Y-m-d\TH:i:s.000000+0000'), 'event_type' => 'alert', 'src_ip' => $src, 'src_port' => 40002, 'dest_ip' => '198.51.100.9', 'dest_port' => 3333, 'proto' => 'TCP',
+        'alert' => ['signature_id' => $sid, 'signature' => 'ManageHost: cryptocurrency mining from this server (stratum)', 'metadata' => ['mh_severity' => ['critical']]],
+    ]) . "\n";
+    try {
+        file_put_contents($eve, $line('10.0.0.5'));
+        $sentinel = new \ManageHost\Security\SecuritySentinel($db, 1, $state);
+        assert_same(0, $sentinel->followIds($eve), 'starts at the end');
+        file_put_contents($eve, $line('10.0.0.5') . $line('10.0.0.5') . '{"event_type":"alert","alert":{"signature_id":2100498}}' . "\n" . $line('10.0.0.6'), FILE_APPEND);
+        assert_same(2, $sentinel->followIds($eve), 'one per pair, and not someone else\'s rules');
+        assert_same(0, $sentinel->followIds($eve));
+        $e = $db->first("SELECT * FROM security_events WHERE kind = 'network' ORDER BY id DESC LIMIT 1");
+        assert_same(['critical', '198.51.100.9', null], [$e['severity'], $e['client_ip'], $e['site_id']]);
+        assert_true(str_contains((string) $e['summary'], 'mining'), (string) $e['summary']);
+        // The audit log's own place in the state file is kept.
+        assert_true(isset(json_decode((string) file_get_contents($state), true)['ids']['offset']));
+    } finally {
+        $db->query("DELETE FROM security_events WHERE kind = 'network'");
+        exec('rm -rf ' . escapeshellarg($dir));
+    }
+});

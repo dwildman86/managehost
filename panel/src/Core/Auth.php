@@ -31,6 +31,11 @@ final class Auth
         if ($row !== null && (int) $row['session_epoch'] !== (int) (Session::get('epoch') ?? 0)) {
             $row = null;
         }
+        // Sessions end after app.session_max whatever happens, and only work in the browser that started them.
+        if ($row !== null && !self::sessionHolds()) {
+            $row = null;
+            Session::destroy();
+        }
         if ($row !== null && $row['role'] === 'member') {
             $row = self::asMember($row);
         }
@@ -176,6 +181,11 @@ final class Auth
         Session::put('user_id', (int) $user['id']);
         Session::put('epoch', (int) ($user['session_epoch'] ?? 0));
         Session::put('2fa_pending', $needs2fa);
+        Session::put('_signed_in_at', time());
+        Session::put('_browser', self::browser());
+        if (!$needs2fa) {
+            Session::put('_confirmed_at', time());
+        }
         self::$user = null;
         if (!$needs2fa) {
             Database::connection()->update('users', ['last_login_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$user['id']]);
@@ -186,6 +196,7 @@ final class Auth
     {
         Session::regenerate();
         Session::put('2fa_pending', false);
+        Session::put('_confirmed_at', time());
         self::$user = null;
         Database::connection()->update('users', ['last_login_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [Session::get('user_id')]);
     }
@@ -218,6 +229,37 @@ final class Auth
             'UPDATE users SET totp_last_step = ? WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)',
             [$step, $userId, $step],
         )->rowCount() === 1;
+    }
+
+    /** Signed in within app.session_max, from the same browser. */
+    public static function sessionHolds(?int $now = null): bool
+    {
+        $now ??= time();
+        $started = Session::get('_signed_in_at');
+        $max = (int) Config::get('app.session_max', 43200);
+        if (!is_int($started) || ($max > 0 && $now - $started > $max)) {
+            return false;
+        }
+        return hash_equals((string) Session::get('_browser', ''), self::browser());
+    }
+
+    /** A fingerprint of the browser a session belongs to (a stolen cookie used elsewhere stops working). */
+    public static function browser(): string
+    {
+        return hash('sha256', (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
+    }
+
+    /** Whether the person confirmed it's them (sign-in, passkey or code) in the last security.confirm_minutes. */
+    public static function confirmedRecently(?int $now = null): bool
+    {
+        $at = Session::get('_confirmed_at');
+        return is_int($at) && ($now ?? time()) - $at <= 60 * max(1, (int) Config::get('security.confirm_minutes', 10));
+    }
+
+    public static function confirmed(): void
+    {
+        Session::regenerate();
+        Session::put('_confirmed_at', time());
     }
 
     public static function logout(): void

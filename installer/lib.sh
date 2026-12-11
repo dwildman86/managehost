@@ -189,6 +189,8 @@ install_waf_packages() {
 install_security_tools() {
     # OpenSCAP for the vulnerability scans on every server; nmap only on the control server (MH_ROLE).
     local pkgs=(chrony auditd aide clamav clamav-freshclam openscap-scanner bzip2) missing=() p
+    # The network IDS (Suricata, ManageHost's signatures only). MH_IDS=no leaves it out.
+    [[ "${MH_IDS:-yes}" == "yes" ]] && pkgs+=(suricata)
     [[ "${MH_ROLE:-control}" == "node" ]] || pkgs+=(nmap)
     [[ "${MH_SECURITY_TOOLS:-yes}" == "yes" ]] || return 0
     for p in "${pkgs[@]}"; do
@@ -215,8 +217,30 @@ configure_security_tools() {
     if command -v aide > /dev/null; then
         aide --config-check -c /etc/managehost/aide.conf > /dev/null || die "AIDE rejected /etc/managehost/aide.conf"
     fi
+    configure_ids
     render managehost-host-scan.service /etc/systemd/system/managehost-host-scan.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-host-scan.timer /etc/systemd/system/managehost-host-scan.timer
+}
+
+# Suricata with ManageHost's signatures only, on the interface the default route uses. HOME_NET is this
+# server's own addresses plus the private ranges, so "outbound" means leaving for the internet.
+configure_ids() {
+    command -v suricata > /dev/null || return 0
+    local iface home addr
+    iface="$(ip -o route show default 2> /dev/null | awk '{print $5; exit}')"
+    [[ -n "${iface}" ]] || { warn "no default route: the network IDS is not configured"; return 0; }
+    home="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7,fe80::/10"
+    while read -r addr; do
+        [[ -n "${addr}" ]] && home+=",${addr%/*}"
+    done < <(ip -o addr show scope global 2> /dev/null | awk '{print $4}')
+    install -d -m 0755 /etc/managehost/ids
+    install -m 0644 "${TEMPLATES}/security/suricata-managehost.rules" /etc/managehost/ids/managehost.rules
+    render security/suricata-managehost.yaml /etc/managehost/suricata.yaml "HOME_NET=${home}" "INTERFACE=${iface}"
+    chmod 0644 /etc/managehost/suricata.yaml
+    install -d -m 0755 /etc/systemd/system/suricata.service.d
+    install -m 0644 "${TEMPLATES}/suricata-managehost.service.conf" /etc/systemd/system/suricata.service.d/managehost.conf
+    install -d -m 0750 /var/log/suricata
+    suricata -T -c /etc/managehost/suricata.yaml > /dev/null 2>&1 || warn "Suricata rejected /etc/managehost/suricata.yaml: the network IDS won't start (suricata -T -c /etc/managehost/suricata.yaml)"
 }
 
 # Destructive programs, whoever runs them (mh-sentinel judges the arguments). Paths differ
@@ -251,6 +275,11 @@ start_security_tools() {
     fi
     # Our own daily check replaces the distribution's (which would mail root).
     svc disable --now dailyaidecheck.timer > /dev/null 2>&1 || true
+    if command -v suricata > /dev/null && [[ -f /etc/managehost/suricata.yaml ]]; then
+        svc daemon-reload > /dev/null 2>&1 || true
+        svc enable suricata > /dev/null 2>&1 || true
+        svc restart suricata > /dev/null 2>&1 || warn "the network IDS (suricata) did not start"
+    fi
     svc enable --now managehost-host-scan.timer > /dev/null 2>&1 || true
     svc enable managehost-sentinel.service > /dev/null 2>&1 || true
     svc restart managehost-sentinel.service > /dev/null 2>&1 || true
