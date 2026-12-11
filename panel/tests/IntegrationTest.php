@@ -1979,6 +1979,9 @@ test('integration: a vulnerability scan checks every server\'s packages, the sit
         $db->query('DELETE FROM vuln_scans WHERE id = ?', [$next]);
     } finally {
         proc_terminate($listener);
+        if (isset($id)) {
+            $db->query('DELETE FROM vuln_scans WHERE id = ?', [$id]); // later tests expect no open security alerts
+        }
         if (!$hadLock) {
             @unlink("{$dir}/composer.json");
             @unlink("{$dir}/composer.lock");
