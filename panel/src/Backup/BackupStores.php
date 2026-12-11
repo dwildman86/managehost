@@ -32,11 +32,14 @@ final class BackupStores
         if ($backup['kind'] === 'site') {
             $label = preg_replace('/[^a-z0-9.\-]/', '', strtolower((string) $backup['label'])) ?: 'site';
             $folder = "sites/{$label}";
+        } elseif ($backup['kind'] === 'binlog') {
+            $label = preg_replace('/[^a-z0-9_]/', '', strtolower((string) $backup['label'])) ?: 'database';
+            $folder = "binlog/{$label}";
         } else {
             $server = (int) ($backup['server_id'] ?? 1);
             $folder = $server === 1 ? 'server' : "server-{$server}";
         }
-        $ext = (int) $backup['encrypted'] ? 'tar.mhenc' : 'tar';
+        $ext = $backup['kind'] === 'binlog' ? 'sql.mhenc' : ((int) $backup['encrypted'] ? 'tar.mhenc' : 'tar');
         return "{$prefix}/{$host}/{$folder}/" . gmdate('Y', $time) . '/' . gmdate('Ymd-His', $time) . "-{$backup['id']}.{$ext}";
     }
 }

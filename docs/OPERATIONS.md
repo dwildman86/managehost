@@ -134,6 +134,46 @@ The Security checkup warns when site backups are still being made with the platf
 
 **Existing servers** still have the platform key in their configuration, which they need only for site backups made before this change. Once those backups have expired (`retention_days`, or a year with extended retention), remove `encryption_key` from `backups` in each node's `/etc/managehost/config.php`. The control server keeps it for the server backup.
 
+### Putting a database back to a moment (point-in-time recovery)
+
+Each database's changes are saved every 5 minutes. A database can be put back as it was at any second of the last 7 days. Use this when data is deleted or damaged by mistake, by a bad deploy, or by someone who broke into the app.
+
+**From the panel** (admins): Databases → ⋯ → **Restore to a moment**, then pick a time in UTC. **From the shell**, on the server holding the database:
+
+```bash
+mh backup rewind u2_shop "2026-12-11 14:03:00"   # UTC
+```
+
+What happens:
+
+1. The changes up to now are saved, so the restore can reach any moment up to a minute ago.
+2. The newest backup that finished before the moment is downloaded.
+3. Every change after that backup is replayed, up to the last transaction that started before the moment.
+4. The database is backed up **as it is now** before it is replaced, in case the wrong moment was picked.
+5. It is replaced with the result. Users and their rights are kept.
+6. A fresh backup is taken afterwards.
+
+You can't then go back to a moment *before* the restore: the chain of changes starts again from the fresh backup. To undo the restore, restore the backup made in step 4.
+
+How it works:
+
+- **Collecting changes.** `managehost-binlog.timer` runs `mh backup binlogs` on every server every 5 minutes. For each database linked to a site, it reads that database's changes from MySQL's binary log with `mysqlbinlog --database`.
+- **Storing them.** The changes are encrypted with the customer's own key and stored like backups, through the control server. Each segment records the binary-log positions it covers. Each site backup's dump records its own position (`mysqldump --source-data=2`).
+- **Gaps are refused.** If shipping was off for a while, or MySQL purged a binary log before it was shipped, the restore stops with an error instead of returning partial data.
+- **Retention.** Segments are kept for `backups.point_in_time_days` (7). They don't appear in the backup lists.
+
+**Settings** (`backups` in `/etc/managehost/config.php`): `point_in_time` (on) and `point_in_time_days` (7).
+
+**What it needs:**
+
+- MySQL's binary log, which is on by default in MySQL 8 and Percona 8.4. Keep `binlog_expire_logs_seconds` longer than an hour.
+- A site backup made after the feature was switched on: the first one is the starting point.
+
+**Not covered:**
+
+- Databases on a replicated cluster (docs/DATABASE-HA.md): use the cluster's standby, and its own backups.
+- Table changes run from a connection to a different database, such as `CREATE TABLE other_db.t` while connected to `this_db`. Apps and migrations connect to their own database, so this doesn't come up in practice.
+
 ### Only the control server can delete backups
 
 Only the control server has the S3 credentials. Other servers don't, so a server that is broken into can't delete, overwrite or read other servers' backups.

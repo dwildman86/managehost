@@ -78,6 +78,7 @@ function job_label(string $type): string
         'database.schema_open' => 'Allow table changes for a while',
         'database.schema_close' => 'End table changes',
         'database.grants' => 'Apply database rights',
+        'database.rewind' => 'Put a database back to a moment',
         'site.deploy_build' => 'Build release',
         'job.unhold' => 'Start held command',
         'site.ssh_sync' => 'Apply SFTP/SSH access',

@@ -88,7 +88,7 @@ final class SiteController extends Controller
             'sshKeys' => $this->db()->all('SELECT * FROM ssh_keys WHERE site_id = ? ORDER BY id', [$site['id']]),
             'sshHost' => (string) (config('server.ssh_host') ?: config('server.ipv4', '')),
             'sshPort' => (int) config('server.ssh_port', 22),
-            'backups' => $this->db()->all("SELECT * FROM backups WHERE site_id = ? ORDER BY id DESC LIMIT 10", [$site['id']]),
+            'backups' => $this->db()->all("SELECT * FROM backups WHERE site_id = ? AND kind <> 'binlog' ORDER BY id DESC LIMIT 10", [$site['id']]),
             'downloads' => $this->db()->all("SELECT d.*, u.name AS requested_name FROM backup_downloads d LEFT JOIN users u ON u.id = d.requested_by WHERE d.site_id = ? AND (d.status IN ('preparing','ready') OR d.created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) ORDER BY d.id DESC LIMIT 10", [$site['id']]),
             'backupsEnabled' => (bool) config('backups.enabled', false),
             'restoreTests' => $this->db()->all('SELECT t.*, u.name AS verdict_name FROM restore_tests t LEFT JOIN users u ON u.id = t.verdict_by WHERE t.site_id = ? ORDER BY t.id DESC LIMIT 6', [$site['id']]),

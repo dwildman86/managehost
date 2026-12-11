@@ -121,7 +121,7 @@ final class Checkup
 
         $missing = array_column($this->db->all(
             "SELECT s.domain FROM sites s WHERE s.status = 'active' AND s.environment <> 'restore_test'
-                AND NOT EXISTS (SELECT 1 FROM backups b WHERE b.site_id = s.id AND b.status = 'done' AND b.finished_at > UTC_TIMESTAMP() - INTERVAL 26 HOUR)
+                AND NOT EXISTS (SELECT 1 FROM backups b WHERE b.site_id = s.id AND b.kind = 'site' AND b.status = 'done' AND b.finished_at > UTC_TIMESTAMP() - INTERVAL 26 HOUR)
               ORDER BY s.domain",
         ), 'domain');
         $checks[] = $missing

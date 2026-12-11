@@ -68,13 +68,17 @@ final class BackupManager
                 $this->system->run(['tar', '-czf', "{$stage}/files.tar.gz", '-C', self::publicParent($home), 'public']);
                 $hasShared = $this->archiveShared($site, "{$stage}/shared.tar.gz");
             }
-            $names = [];
+            $names = $positions = [];
             foreach ($databases as $d) {
-                $this->dump($d['name'], "{$stage}/db-{$d['name']}.sql");
+                $at = $this->dump($d['name'], "{$stage}/db-{$d['name']}.sql");
                 $names[] = $d['name'];
+                if ($at !== null) {
+                    $positions[$d['name']] = $at;
+                }
             }
             return [
-                'manifest' => ['site_id' => (int) $site['id'], 'domain' => $site['domain'], 'system_user' => $site['system_user'], 'php_version' => $site['php_version'], 'databases' => $names, 'shared' => $hasShared, 'scope' => $scope],
+                // binlog: where each dump stands in this server's binary log, for point-in-time recovery (PointInTime).
+                'manifest' => ['site_id' => (int) $site['id'], 'domain' => $site['domain'], 'system_user' => $site['system_user'], 'php_version' => $site['php_version'], 'databases' => $names, 'shared' => $hasShared, 'scope' => $scope, 'binlog' => $positions],
             ];
         }, $scope, $encryptor);
     }
@@ -230,6 +234,7 @@ final class BackupManager
                 'days' => $days,
                 'frequent' => ($site['backup_frequency'] ?? 'daily') === 'frequent',
                 'extended' => ($site['backup_retention'] ?? 'standard') === 'extended',
+                'pitr_days' => max(1, (int) Config::get('backups.point_in_time_days', 7)),
             ];
             $keep = array_flip(self::keep($rows, $policy, $now));
             foreach ($rows as $b) {
@@ -268,6 +273,13 @@ final class BackupManager
         foreach (array_reverse($rows) as $b) {
             $id = (int) $b['id'];
             $age = $now - (int) strtotime($b['started_at'] . ' UTC');
+            if (($b['kind'] ?? '') === 'binlog') {
+                // Point-in-time segments: all of them for the window, good or failed (they chain).
+                if ($age <= ($policy['pitr_days'] ?? 7) * 86400) {
+                    $keep[$id] = true;
+                }
+                continue;
+            }
             if ($b['status'] === 'failed') {
                 if ($age <= 14 * 86400) {
                     $keep[$id] = true;
@@ -624,7 +636,7 @@ final class BackupManager
         }
     }
 
-    private function stage(string $name): string
+    public function stage(string $name): string
     {
         $root = Paths::backups() . '/staging';
         $this->system->ensureDir(Paths::backups(), 0700, 'root', 'root');
@@ -662,7 +674,7 @@ final class BackupManager
     }
 
     /** Download (and decrypt) a backup into the stage dir; returns the tar path. */
-    private function fetch(array $backup, string $stage): string
+    public function fetch(array $backup, string $stage): string
     {
         $download = "{$stage}/download";
         $this->store->get($backup, $download);
@@ -721,17 +733,60 @@ final class BackupManager
         $this->system->log('shared files restored');
     }
 
-    private function dump(string $database, string $file): void
+    /**
+     * Dump one database to {$file}.gz.
+     * @return array{string, int}|null the dump's position in the binary log (file, position), when the server keeps one
+     */
+    private function dump(string $database, string $file): ?array
     {
+        $binlog = $this->binlogOn();
         $this->system->run([
             'mysqldump', ...$this->mysqlArgs(), '--single-transaction', '--quick', '--routines', '--triggers',
-            '--events', '--no-tablespaces', '--set-gtid-purged=OFF', "--result-file={$file}", $database,
+            '--events', '--no-tablespaces', '--set-gtid-purged=OFF', ...($binlog ? ['--source-data=2'] : []), "--result-file={$file}", $database,
         ]);
+        $at = $binlog ? self::dumpPosition($file) : null;
         $this->system->run(['gzip', '-6', $file]);
+        return $at;
+    }
+
+    private ?bool $binlogOn = null;
+
+    private function binlogOn(): bool
+    {
+        if ($this->binlogOn === null) {
+            try {
+                $this->binlogOn = (int) $this->mysql()->query('SELECT @@log_bin')->fetchColumn() === 1;
+            } catch (\Throwable) {
+                $this->binlogOn = false;
+            }
+        }
+        return $this->binlogOn;
+    }
+
+    /**
+     * The position mysqldump --source-data=2 noted near the top of a dump (pure; unit-tested).
+     * @return array{string, int}|null
+     */
+    public static function dumpPosition(string $file): ?array
+    {
+        $fh = @fopen($file, 'rb');
+        if (!$fh) {
+            return null;
+        }
+        try {
+            for ($i = 0; $i < 60 && ($line = fgets($fh, 4096)) !== false; $i++) {
+                if (preg_match("/(?:MASTER|SOURCE)_LOG_FILE='([A-Za-z0-9_.\-]{1,64})', (?:MASTER|SOURCE)_LOG_POS=(\d+)/", $line, $m)) {
+                    return [$m[1], (int) $m[2]];
+                }
+            }
+        } finally {
+            fclose($fh);
+        }
+        return null;
     }
 
     /** @return list<string> */
-    private function mysqlArgs(): array
+    public function mysqlArgs(): array
     {
         $args = [
             '--socket=' . Config::get('provisioner.mysql_socket', '/var/run/mysqld/mysqld.sock'),
@@ -749,7 +804,7 @@ final class BackupManager
         return $args;
     }
 
-    private function mysql(): \PDO
+    public function mysql(): \PDO
     {
         return Database::connect('', 0, null,
             (string) Config::get('provisioner.mysql_user', 'root'),

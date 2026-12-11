@@ -109,7 +109,10 @@ final class BackupBroker
         if ($this->db->scalar("SELECT 1 FROM backup_grants WHERE backup_id = ? AND op = 'put' AND answered_at IS NOT NULL AND status <> 'refused' AND id <> ?", [$backup['id'], $grant['id']])) {
             throw new Refused('an upload was already granted for this backup');
         }
-        if ($backup['kind'] === 'site' && !$this->placed((int) $backup['site_id'], $server)) {
+        if ($backup['kind'] === 'binlog' && $backup['site_id'] === null) {
+            throw new Refused('a binary log segment must belong to a site');
+        }
+        if ($backup['kind'] !== 'server' && !$this->placed((int) $backup['site_id'], $server)) {
             throw new Refused('the site is not on that server');
         }
         $size = (int) $grant['size_bytes'];

@@ -105,6 +105,8 @@ managed_paths() {
         /etc/systemd/system/managehost-cloudflare-ips.timer \
         /etc/systemd/system/managehost-backup.service \
         /etc/systemd/system/managehost-backup.timer \
+        /etc/systemd/system/managehost-binlog.service \
+        /etc/systemd/system/managehost-binlog.timer \
         /etc/systemd/system/managehost-update-check.service \
         /etc/systemd/system/managehost-update-check.timer \
         /etc/systemd/system/managehost-host-scan.service \
@@ -433,6 +435,8 @@ apply_system_config() {
     render managehost-cloudflare-ips.timer /etc/systemd/system/managehost-cloudflare-ips.timer
     render managehost-backup.service /etc/systemd/system/managehost-backup.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-backup.timer /etc/systemd/system/managehost-backup.timer "BACKUP_SCHEDULE=${BACKUP_SCHEDULE}"
+    render managehost-binlog.service /etc/systemd/system/managehost-binlog.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+    render managehost-binlog.timer /etc/systemd/system/managehost-binlog.timer
     render managehost-update-check.service /etc/systemd/system/managehost-update-check.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-update-check.timer /etc/systemd/system/managehost-update-check.timer
     render logrotate-managehost /etc/logrotate.d/managehost
@@ -497,12 +501,14 @@ reload_services() {
     fi
     if [[ "${BACKUPS_ENABLED:-false}" == "true" ]]; then
         svc enable --now managehost-backup.timer > /dev/null 2>&1 || true
+        svc enable --now managehost-binlog.timer > /dev/null 2>&1 || true
         if [[ -f /etc/systemd/system/managehost-backup-broker.service ]]; then
             svc enable managehost-backup-broker.service > /dev/null 2>&1 || true
             svc restart managehost-backup-broker.service > /dev/null 2>&1 || true
         fi
     else
         svc disable --now managehost-backup.timer > /dev/null 2>&1 || true
+        svc disable --now managehost-binlog.timer > /dev/null 2>&1 || true
         svc disable --now managehost-backup-broker.service > /dev/null 2>&1 || true
     fi
 }

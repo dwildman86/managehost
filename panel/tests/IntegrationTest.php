@@ -893,6 +893,73 @@ test('integration: encrypted S3 backup and restore of site files and databases',
     Itest::$db->update('sites', ['backup_frequency' => 'daily'], 'id = ?', [$site['id']]);
 });
 
+test('integration: point-in-time recovery puts a database back as it was at a moment, from a backup and shipped binary log', function () {
+    if (!getenv('MH_TEST_S3')) {
+        echo "    (skipped: set MH_TEST_S3)\n";
+        return;
+    }
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $service = new DatabaseService($db, Itest::$queue);
+    [$dbId, $name, $user, $pw] = $service->create(Itest::$alice, 'ledger', (int) $site['id'], (int) Itest::$alice['id']);
+    assert_same('done', Itest::work()['status']);
+    @unlink(\ManageHost\Provisioning\Paths::backups() . "/binlog-state.json");
+    $system = new \ManageHost\Provisioning\System();
+    $manager = \ManageHost\Backup\BackupManager::fromConfig($db, $system);
+    $pitr = \ManageHost\Backup\PointInTime::fromConfig($db, $system);
+    try {
+        assert_same(0, $pitr->ship(1), 'the first round only notes where the log stands');
+        $admin = new PDO("mysql:unix_socket=/var/run/mysqld/mysqld.sock;dbname={$name}", 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $admin->exec('CREATE TABLE entries (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(40))');
+        $app = new PDO("mysql:host=127.0.0.1;dbname={$name}", $user, $pw, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $app->exec("INSERT INTO entries (note) VALUES ('in the backup')");
+        $base = $manager->backupSite((int) $site['id'], 'manual', 'database');
+        $app->exec("INSERT INTO entries (note) VALUES ('after the backup')");
+        $app->exec("UPDATE entries SET note = 'changed after' WHERE id = 1");
+        $admin->exec('ALTER TABLE entries ADD COLUMN extra INT NULL'); // a deploy's migration
+        $app->exec("INSERT INTO entries (note, extra) VALUES ('with extra', 7)");
+        assert_same(1, $pitr->ship(1), 'one segment for the changes');
+        $segment = $db->first("SELECT * FROM backups WHERE kind = 'binlog' AND label = ? ORDER BY id DESC", [$name]);
+        assert_true($segment['verified_at'] !== null && str_contains((string) $segment['storage_key'], "/binlog/{$name}/"), (string) $segment['storage_key']);
+        assert_same((string) $db->scalar('SELECT key_id FROM backup_keys WHERE user_id = ? AND retired_at IS NULL', [Itest::$alice['id']]), $segment['key_id'], 'encrypted with the customer\'s key');
+        assert_same(0, $pitr->ship(1), 'nothing new');
+
+        // Moments are to the second: wait for a fresh one, then the damage.
+        sleep(1);
+        $moment = time();
+        sleep(1);
+        $app->exec('DELETE FROM entries');
+        $admin->exec('DROP TABLE entries');
+        $admin->exec('CREATE TABLE planted (id INT)');
+
+        $databaseRow = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $service->rewind($databaseRow, time() + 60, (int) Itest::$admin['id']), 'not in the future');
+        $before = (int) $db->scalar("SELECT COUNT(*) FROM backups WHERE kind = 'site' AND site_id = ?", [$site['id']]);
+        $jobId = $service->rewind($databaseRow, $moment, (int) Itest::$admin['id'], $moment + 120);
+        $job = Itest::work();
+        assert_same($jobId, (int) $job['id']);
+        assert_same('done', $job['status'], $job['log']);
+        assert_true(str_contains((string) $job['log'], "on top of backup #{$base}"), $job['log']);
+        $rows = $admin->query('SELECT id, note, extra FROM entries ORDER BY id')->fetchAll(PDO::FETCH_NUM);
+        assert_same([[1, 'changed after', null], [2, 'after the backup', null], [3, 'with extra', 7]], $rows);
+        assert_same([], $admin->query("SHOW TABLES LIKE 'planted'")->fetchAll(), 'what came after the moment is gone');
+        assert_same($before + 2, (int) $db->scalar("SELECT COUNT(*) FROM backups WHERE kind = 'site' AND site_id = ?", [$site['id']]), 'the state it replaced, and a new start');
+        $app->exec("INSERT INTO entries (note) VALUES ('the app still works')");
+
+        // The rewind starts a new chain: older backups can't be replayed across it.
+        $again = $service->rewind($databaseRow, $moment, (int) Itest::$admin['id'], $moment + 120);
+        $job = Itest::work();
+        assert_same('failed', $job['status']);
+        assert_true(str_contains((string) $job['log'], 'not shipped continuously'), (string) $job['log']);
+
+        // Segments stay out of the backup lists.
+        assert_true(!in_array('binlog', array_column($db->all('SELECT kind FROM backups WHERE site_id = ? AND kind <> \'binlog\'', [$site['id']]), 'kind'), true));
+    } finally {
+        $service->delete($db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]), (int) Itest::$admin['id']);
+        Itest::work();
+    }
+});
+
 test('integration: a restore test builds a private copy from a backup, checks it, and never touches the live site', function () {
     if (!getenv('MH_TEST_S3')) {
         echo "    (skipped: set MH_TEST_S3 to an S3 endpoint, e.g. moto_server)\n";

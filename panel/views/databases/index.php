@@ -41,6 +41,14 @@
                 <form method="post" action="/databases/<?= (int) $d['id'] ?>/schema" data-confirm="<?= $next === 'always' ? 'Let ' . e($d['db_user']) . ' create, alter and drop tables at any time? Only needed by apps that change their own tables (WordPress plugins do). A single SQL injection could then drop the database.' : 'Limit ' . e($d['db_user']) . ' to working with rows? Tables then change only while a deploy\'s release commands or a console command run.' ?>">
                   <?= csrf_field() ?><input type="hidden" name="schema_changes" value="<?= $next ?>"><button class="menu-item" <?= $d['status'] !== 'active' ? 'disabled' : '' ?>><?= icon('shield', 15) ?> <?= $next === 'always' ? 'Allow table changes any time' : 'Table changes during deploys only' ?></button>
                 </form>
+                <?php if ($user['role'] === 'admin' && $d['status'] === 'active' && $d['site_id'] !== null && \ManageHost\Backup\PointInTime::enabled()): ?>
+                <form method="post" action="/databases/<?= (int) $d['id'] ?>/rewind" class="stack-sm" data-confirm="Put <?= e($d['name']) ?> back as it was at that moment? Changes made since then are undone (its current contents are backed up first).">
+                  <?= csrf_field() ?>
+                  <label class="small muted" for="rewind-<?= (int) $d['id'] ?>">Put back to (UTC)</label>
+                  <input id="rewind-<?= (int) $d['id'] ?>" type="datetime-local" name="at" step="1" required max="<?= gmdate('Y-m-d\TH:i') ?>">
+                  <button class="menu-item"><?= icon('rewind', 15) ?> Restore to a moment</button>
+                </form>
+                <?php endif; ?>
                 <form method="post" action="/databases/<?= (int) $d['id'] ?>/delete" class="stack-sm">
                   <?= csrf_field() ?>
                   <input name="confirm" placeholder="Type <?= e($d['name']) ?>" autocomplete="off" required>

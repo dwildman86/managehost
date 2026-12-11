@@ -69,7 +69,7 @@ final class NodeAccess
             'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status, schema_open_until), DELETE'],
             // Its own backups. Never storage_key or verified_at (the control server names and checks each
             // object), and no DELETE: retention runs on the control server only (BackupBroker).
-            'backups' => ["SELECT * FROM {$m}.`backups` WHERE server_id = {$n}", 'SELECT, INSERT (site_id, scope, server_id, kind, label, status, trigger_type, encrypted, key_id, started_at), UPDATE (status, size_bytes, error, finished_at)'],
+            'backups' => ["SELECT * FROM {$m}.`backups` WHERE server_id = {$n}", 'SELECT, INSERT (site_id, scope, server_id, kind, label, status, trigger_type, encrypted, key_id, started_at, binlog_from_file, binlog_from_pos, binlog_to_file, binlog_to_pos), UPDATE (status, size_bytes, error, finished_at)'],
             // Requests for presigned backup links, which the control server answers.
             'backup_grants' => ["SELECT * FROM {$m}.`backup_grants` WHERE server_id = {$n}", 'SELECT, INSERT (server_id, op, backup_id, size_bytes), UPDATE (status, error)'],
             // The backup keys of the accounts it hosts, sealed to its own key (BackupKeys).

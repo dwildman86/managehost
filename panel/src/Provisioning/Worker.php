@@ -477,6 +477,11 @@ final class Worker
                 // Closing re-applies the database's rights from its setting ('always' keeps them).
                 $this->databases()->closeSchema((int) $payload['database_id']);
                 break;
+            case 'database.rewind':
+                // Point-in-time recovery, on the server holding the database.
+                $r = \ManageHost\Backup\PointInTime::fromConfig($this->db, $this->system)->restore((int) $payload['database_id'], (int) $payload['at']);
+                $this->system->log("replayed {$r['transactions']} transaction(s) on top of backup #{$r['base']}");
+                break;
             case 'job.unhold':
                 // A console command held until its schema windows opened.
                 $this->db->query("UPDATE jobs SET run_after = NULL WHERE id = ? AND status = 'queued'", [(int) $payload['job_id']]);

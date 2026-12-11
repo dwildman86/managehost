@@ -117,6 +117,8 @@ return [
         'prefix' => 'managehost',
         'download_hours' => 24,       // prepared downloads are deleted after this
         'restore_test_hours' => 48,   // restore test copies are removed after this
+        'point_in_time' => true,      // ship each database's binary log every 5 minutes (docs/OPERATIONS.md)
+        'point_in_time_days' => 7,    // how far back a database can be put back to a moment
     ],
     // Customer billing through Stripe (docs/BILLING.md). The restricted key and
     // webhook signing secret go in config.php under billing.stripe.

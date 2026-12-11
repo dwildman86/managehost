@@ -100,6 +100,28 @@ final class DatabaseService
     }
 
     /**
+     * Put a database back as it was at a moment (point-in-time recovery), on the
+     * server holding it. Its current state is backed up first.
+     * @param array<string, mixed> $database
+     * @return int the job
+     */
+    public function rewind(array $database, int $at, int $actorId, ?int $now = null): int
+    {
+        $now ??= time();
+        $days = max(1, (int) \ManageHost\Core\Config::get('backups.point_in_time_days', 7));
+        if (!\ManageHost\Backup\PointInTime::enabled()) {
+            throw new ValidationException(['at' => 'Point-in-time recovery needs backups to be on.']);
+        }
+        if ($database['site_id'] === null || $database['status'] !== 'active') {
+            throw new ValidationException(['at' => 'Only an active database linked to a site can be put back to a moment.']);
+        }
+        if ($at >= $now - 60 || $at < $now - $days * 86400) {
+            throw new ValidationException(['at' => "Choose a moment in the last {$days} days, at least a minute ago."]);
+        }
+        return $this->jobs->dispatch('database.rewind', ['database_id' => (int) $database['id'], 'at' => $at], $actorId, (int) $database['site_id'], (int) $database['id'], (int) $database['server_id']);
+    }
+
+    /**
      * Jobs that open (or close) a schema window on each of the site's databases that
      * need one, on the server holding it. [] when none does.
      * @return list<array<string, mixed>>

@@ -12,7 +12,7 @@ declare(strict_types=1);
  *   mh panel-ssl                       Issue the panel's Origin CA cert + DNS record and write its vhost (root)
  *   mh cloudflare-ips                  Refresh Cloudflare IP ranges for nginx real_ip and the firewall (root)
  *   mh check                           Check config, database and the Cloudflare token
- *   mh backup run|site <id>|server|prune|test|key|decrypt <in> <out> [--key=]|broker [--once]|scrub-credentials
+ *   mh backup run|site <id>|server|prune|binlogs|rewind <database> <time>|test|key|decrypt <in> <out> [--key=]|broker [--once]|scrub-credentials
  *   mh backup keys list|sync|rotate <account id>|export <key id>
  *                                      Off-site backups to S3 (root)
  *   mh firewall ban <ip> [--reason=] [--ttl=seconds] [--source=fail2ban] | unban <ip> [--source=] | expire | reconcile | list
@@ -888,12 +888,31 @@ try {
                     \ManageHost\Services\Placements::isControl() || fail('retention runs on the control server, which prunes every server\'s backups');
                     out($manager->prune((int) Config::get('backups.retention_days', 14)) . ' backup(s) pruned');
                     break;
+                case 'binlogs':
+                    // Point-in-time recovery: ship each database's changes (managehost-binlog.timer, every 5 minutes).
+                    if (!\ManageHost\Backup\PointInTime::enabled()) {
+                        out('point-in-time recovery is off (backups.point_in_time)');
+                        break;
+                    }
+                    $n = (new \ManageHost\Backup\PointInTime($db, $system, \ManageHost\Backup\BackupStores::fromConfig($db), $manager))->ship(\ManageHost\Services\Placements::localServerId());
+                    out("{$n} segment(s) shipped");
+                    break;
+                case 'rewind':
+                    // mh backup rewind <database> "<YYYY-MM-DD HH:MM:SS>" (UTC), on the server holding it.
+                    $name = (string) ($args[1] ?? '');
+                    $at = strtotime(((string) ($args[2] ?? '')) . ' UTC');
+                    $id = (int) $db->scalar('SELECT id FROM `databases` WHERE name = ? AND server_id = ?', [$name, \ManageHost\Services\Placements::localServerId()]);
+                    ($id && $at) || fail('usage: mh backup rewind <database on this server> "YYYY-MM-DD HH:MM:SS" (UTC)');
+                    $r = (new \ManageHost\Backup\PointInTime($db, $system, \ManageHost\Backup\BackupStores::fromConfig($db), $manager))->restore($id, $at);
+                    $db->insert('audit_log', ['user_id' => null, 'action' => 'database.rewind', 'details' => "{$name} to " . gmdate('Y-m-d H:i:s', $at) . ' UTC', 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                    out("{$name} rewound: backup #{$r['base']} plus {$r['transactions']} transaction(s)");
+                    break;
                 case 'test':
                     out(\ManageHost\Backup\BackupStores::fromConfig($db)->test());
                     out('encryption: ' . (Config::get('backups.encryption_key') ? 'on' : 'OFF — set backups.encryption_key'));
                     break;
                 default:
-                    fail('usage: mh backup run|site <id>|server|prune|test|key|keys|decrypt <in> <out>');
+                    fail('usage: mh backup run|site <id>|server|prune|binlogs|rewind <database> <time>|test|key|keys|decrypt <in> <out>');
             }
             break;
 
