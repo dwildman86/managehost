@@ -261,7 +261,10 @@ final class Worker
                 $this->node()->setSuspended($site, false);
                 break;
             case 'site.code_lock':
-                (new \ManageHost\Security\CodeLock($this->system))->apply($site);
+                $row = $this->db->first('SELECT * FROM sites WHERE id = ?', [$site]);
+                if ($row) {
+                    (new \ManageHost\Security\CodeLock($this->system))->apply($row);
+                }
                 break;
             case 'site.freeze':
                 $this->node()->applyFrozen($site);
