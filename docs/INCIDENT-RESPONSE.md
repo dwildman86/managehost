@@ -14,6 +14,7 @@ Contain first and investigate second when any of these is true:
 | *Decoy credentials used* | The site. A decoy **database** sign-in freezes it automatically; for the storage or panel decoy, freeze it yourself |
 | *Destructive command* with nobody signed in, more than once | The server (isolated automatically after three in ten minutes) |
 | *Attack tools* on a server | The server |
+| A critical **network** event (interception tools, mining, shell output leaving the server) | The server |
 | Files changed outside an update (AIDE), malware found (ClamAV) | The site, or the server if it's outside the sites folder |
 | A customer or a third party tells you their data turned up somewhere | Every site that held it |
 

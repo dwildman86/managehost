@@ -323,6 +323,8 @@ A customer can have several people who sign in. Add them under **People who can 
 - Failed passkey and 2FA attempts are written to the panel auth log, so fail2ban bans repeat offenders at Cloudflare.
 - **Each authenticator code works once.** The panel remembers the last code it accepted for each account. A code that has been seen, for example on a phishing page or over someone's shoulder, can't be used again, even within its 30 seconds.
 - **Other sessions are signed out** when someone changes their password, adds or removes their authenticator app, or removes a passkey. The same happens when an admin sets a new password for them or resets their two-factor (in the panel or with `mh reset-2fa`). The session that made the change stays signed in.
+- **Confirm it's you.** Changes that would let someone keep or widen access ask for the second factor again (or the password, for an account with no second factor) unless it was given in the last 10 minutes (`security.confirm_minutes`): passwords and two-factor settings, adding or removing passkeys, team members, SSH keys and site owners, deleting sites and databases, restoring and downloading backups, database rewinds and imports, unfreezing sites, releasing servers, deploy settings and the site console. Freezing a site, isolating a server and banning an address never ask, so nothing slows down containment.
+- **Sessions end after 12 hours** however busy they are (`app.session_max`, in seconds; `0` turns it off), and a session only works in the browser that signed in: the same cookie from a different browser is signed out. After updating to this version everyone is signed out once.
 
 ## Panel access gate
 
@@ -334,16 +336,29 @@ Set `panel.allowed_ips` to the addresses and ranges your team works from, and th
 
 The server itself (and `127.0.0.1`) is always let in. What stays open, because other systems call it: deploy and Stripe webhooks, node enrolment, decoy credentials' endpoints, and import downloads. The security checkup warns while the list is empty. If you lock yourself out, edit `/etc/managehost/config.php` on the control server over SSH.
 
+### Cloudflare Access in front of the panel (optional)
+
+For a second gate that doesn't depend on fixed addresses, put the panel's hostname behind **Cloudflare Access** (Zero Trust → Access → Applications → Self-hosted). Access signs everyone in with your identity provider (and can require a device posture check or a **client certificate**: add an mTLS rule under the application's policies with the certificates you issue to your team's devices) before the request reaches the panel. The panel then refuses any request without a valid Access token, so it can't be reached by going round Cloudflare.
+
+```php
+'panel' => ['access' => [
+    'team_domain' => 'yourteam.cloudflareaccess.com',
+    'aud' => ['<the application\'s Audience (AUD) tag>'],
+]],
+```
+
+The panel checks the token's signature against your team's public keys (fetched hourly and kept if Cloudflare can't be reached), its audience, issuer and expiry. The same paths as the address gate stay open (webhooks, node enrolment and so on): exclude them from the Access application with a *Bypass* policy for `/hooks/*`, `/enrol/*`, `/c/*` and `/imports/*`. The server itself is always let in, so `mh` keeps working; to undo it, empty `aud` in `/etc/managehost/config.php`.
+
 ## Security checkup
 
 **Security checkup** in the admin menu (`/security`) lists the platform's security gaps, most urgent first. It's worked out each time you open it, from what the panel already knows plus what each server reports.
 
 | Area | What it checks |
 |---|---|
-| People and sign-in | <ul><li>Administrators with no second factor, or only one device</li><li>Administrator accounts unused for 90 days</li><li>Customers who can sign in</li><li>The panel open to every address (`panel.allowed_ips` empty)</li><li>How long idle sessions last</li></ul> |
+| People and sign-in | <ul><li>Administrators with no second factor, or only one device</li><li>Administrator accounts unused for 90 days</li><li>Customers who can sign in</li><li>The panel open to every address (`panel.allowed_ips` empty and Cloudflare Access not set up)</li><li>How long idle sessions last</li></ul> |
 | Backups | <ul><li>Off-site backups switched on</li><li>Sites without a successful backup in the last 26 hours</li><li>Backups that failed in the last day</li><li>Backups uploaded without encryption</li></ul> |
-| Sites | <ul><li>The web application firewall only detecting instead of blocking</li><li>The PHP lock off</li><li>No outbound allowlist being enforced</li><li>SFTP passwords</li><li>Live sites with debug output on (`APP_DEBUG`, `WP_DEBUG` and the like) or serving source maps</li><li>PHP versions near or past the end of security fixes</li><li>WordPress files that don't match WordPress.org</li><li>WordPress updates waiting</li></ul> |
-| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li><li>Malware found in sites' files, scans not running, or old virus signatures</li><li>Files changed outside an update, or integrity checks not running</li><li>auditd or its rules not running</li><li>Nodes not verifying the control database's certificate, and that certificate expiring</li><li>No vulnerability scan in three months, or critical and high findings in the last one</li><li>Servers asking for backups they may not have</li><li>Security events in the last 7 days, sites marked compromised, and sites frozen or servers isolated</li><li>Servers not sending their logs, or logs not archived off-site</li></ul> |
+| Sites | <ul><li>The web application firewall only detecting instead of blocking</li><li>The PHP lock off</li><li>The code lock off for git-deployed sites</li><li>No outbound allowlist being enforced</li><li>SFTP passwords</li><li>Live sites with debug output on (`APP_DEBUG`, `WP_DEBUG` and the like) or serving source maps</li><li>PHP versions near or past the end of security fixes</li><li>WordPress files that don't match WordPress.org</li><li>WordPress updates waiting</li></ul> |
+| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li><li>Malware found in sites' files, scans not running, or old virus signatures</li><li>Files changed outside an update, or integrity checks not running</li><li>auditd or its rules not running</li><li>The network intrusion detector (Suricata) not running</li><li>Nodes not verifying the control database's certificate, and that certificate expiring</li><li>No vulnerability scan in three months, or critical and high findings in the last one</li><li>Servers asking for backups they may not have</li><li>Security events in the last 7 days, sites marked compromised, and sites frozen or servers isolated</li><li>Servers not sending their logs, or logs not archived off-site</li></ul> |
 
 Each server reports the SSH, clock, firewall and fail2ban settings with its update check, every six hours, and again after its daily scan. Until a server has reported, those checks show as *Consider* with "Not reported yet". Site SFTP accounts are set separately from the main SSH settings: they show under *Sites*.
 
@@ -421,6 +436,28 @@ mh sentinel --once                       # one round in the foreground
 ausearch -k mh-site-exec                 # programs started by site users
 ausearch -k mh-destructive               # disk, firewall and process-killing tools
 ```
+
+## Network intrusion detection (Suricata)
+
+Every server runs Suricata on its main network interface with a short rule set of ManageHost's own (`/etc/managehost/ids/managehost.rules`), not the thousands of general rules, so it uses little CPU (capped at half a core and 512 MB) and every alert is worth reading. It looks for:
+
+| Rule | Severity |
+|---|---|
+| Traffic from known implant and interception tools: their user agents, a server answering on port 8787, their marker text in requests or responses, look-ups of `mitm.it` | Critical |
+| Cryptocurrency mining (stratum `mining.subscribe`, XMRig sign-ins) | Critical |
+| Shell output (`uid=… gid=…`) leaving the server | Critical |
+| Connections out to common reverse-shell ports (4444, 1337, 31337) or IRC | Warning |
+| `curl`, `wget`, Python or Go fetching a `.sh` script over plain HTTP | Warning |
+
+Alerts are written to `/var/log/suricata/managehost-alerts.json`; the sentinel reads them every second and turns each into a **network** security event (one per rule, pair of addresses and hour), emailed like the others. They never freeze or isolate anything by themselves: look at the event and contain if it's real (see [INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md)). The alert file is also sent off the server with the other logs (source `ids`).
+
+```bash
+systemctl status suricata
+suricata -T -c /etc/managehost/suricata.yaml     # check the configuration
+tail -f /var/log/suricata/managehost-alerts.json
+```
+
+Install without it with `MH_IDS=no`; stop the sentinel reading alerts with `security.ids = false`. Traffic to sites arrives over TLS from Cloudflare, so Suricata sees the server's own outbound traffic and plain-text connections, which is where an intruder's tools show up.
 
 ## Containment: freeze a site, isolate a server
 

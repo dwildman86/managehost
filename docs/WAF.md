@@ -100,6 +100,17 @@ Tested against nginx 1.24 and PHP-FPM 8.3: listed files ran; planted files in th
 
 The [outbound allowlist](EGRESS.md) covers the next step of the same attack: sending stolen data out.
 
+## Code lock (read-only site code)
+
+The PHP lock stops a planted file from running; the **code lock** stops it being planted at all. With the lock on, a git-deployed site's releases (`releases/<id>`, which `current` points at) belong to root: the site's user and PHP can read and run them but can't change, add or delete a file in them. Only what the site shares between releases (`shared/`: storage, uploads, its `.env`, as listed on the card) stays writable.
+
+- Turn it on per site on its **Firewall** tab (*Code lock*). It's for git-deployed sites only: WordPress sites keep their code in `public/`, which the panel's WordPress manager updates, and rely on the PHP lock instead.
+- Every deploy runs its build commands as the site's user first, then seals the release before it goes live. Deploy as usual; nothing else changes.
+- An app that writes into its own code folder at run time (a compiled template cache outside `storage/`, say) fails while the lock is on. Point those paths at `shared/` (add them to the site's shared paths) or leave the lock off.
+- Turning it off gives the releases back to the site's user straight away.
+
+The security checkup lists git sites with the lock off as *Consider*.
+
 ## Less to harvest
 
 Attack tools start by collecting what a site gives away. Two things are closed by default:
