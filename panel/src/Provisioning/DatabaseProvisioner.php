@@ -17,6 +17,15 @@ final class DatabaseProvisioner
     /** Hosts each customer user is created for: socket and TCP loopback clients. */
     private const HOSTS = ['localhost', '127.0.0.1'];
 
+    /**
+     * What an app's user may do outside a schema window: work with rows, never
+     * create, alter, drop or truncate tables (schema_changes 'deploys').
+     */
+    public const RUNTIME_PRIVILEGES = 'SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW';
+
+    /** Taken away outside a window. */
+    public const SCHEMA_PRIVILEGES = 'CREATE, DROP, ALTER, INDEX, REFERENCES, CREATE VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER';
+
     public function __construct(
         private readonly Database $panel,
         private readonly PDO $mysql,
@@ -36,8 +45,8 @@ final class DatabaseProvisioner
                 $quoted = $this->mysql->quote($password);
                 $this->mysql->exec("CREATE USER IF NOT EXISTS {$account} IDENTIFIED BY {$quoted}");
                 $this->mysql->exec("ALTER USER {$account} IDENTIFIED BY {$quoted}");
-                $this->mysql->exec("GRANT ALL PRIVILEGES ON `{$db}`.* TO {$account}");
             }
+            $this->applyGrants($row);
             $this->panel->update('databases', ['status' => 'active'], 'id = ?', [$databaseId]);
             $this->system->log("database {$db} and user {$row['db_user']} are ready");
         } catch (\Throwable $e) {
@@ -97,12 +106,91 @@ final class DatabaseProvisioner
             if (!in_array($host, $this->hostsOf($user), true)) {
                 $this->mysql->exec("CREATE USER {$account} IDENTIFIED WITH " . $this->mysql->quote((string) $source['plugin']) . ' AS ' . $this->mysql->quote((string) $source['authentication_string']));
             }
-            $this->mysql->exec("GRANT ALL PRIVILEGES ON `{$row['name']}`.* TO {$account}");
+            $this->grant($row, $account);
             if (is_executable('/usr/sbin/ufw')) {
                 $this->system->run(['/usr/sbin/ufw', 'allow', 'proto', 'tcp', 'from', $host, 'to', 'any', 'port', '3306', 'comment', 'managehost app server'], false);
             }
         }
         $this->system->log("{$user} reachable from " . ($hosts ? implode(', ', $hosts) : 'this server only'));
+    }
+
+    /**
+     * Open a schema window: full rights until $minutes from now (a deploy's release
+     * commands or a console command run in it). Every server closes windows whose
+     * time is up (closeExpired), so one is never left open.
+     */
+    public function openSchema(int $databaseId, int $minutes): void
+    {
+        $row = $this->load($databaseId);
+        $until = gmdate('Y-m-d H:i:s', time() + max(1, min(240, $minutes)) * 60);
+        if ($row['schema_open_until'] === null || $row['schema_open_until'] < $until) {
+            $this->panel->update('databases', ['schema_open_until' => $until], 'id = ?', [$databaseId]);
+            $row['schema_open_until'] = $until;
+        }
+        $this->applyGrants($row);
+        $this->system->log("{$row['db_user']} may change {$row['name']}'s tables until {$row['schema_open_until']} UTC");
+    }
+
+    public function closeSchema(int $databaseId): void
+    {
+        $row = $this->load($databaseId);
+        $this->panel->update('databases', ['schema_open_until' => null], 'id = ?', [$databaseId]);
+        $row['schema_open_until'] = null;
+        $this->applyGrants($row);
+        if ($row['schema_changes'] !== 'always') {
+            $this->system->log("{$row['db_user']} works with rows only again");
+        }
+    }
+
+    /** Close the windows on this server whose time is up (the worker, every minute). Returns how many. */
+    public function closeExpired(int $serverId, ?int $now = null): int
+    {
+        $rows = $this->panel->all("SELECT id FROM `databases` WHERE server_id = ? AND schema_open_until IS NOT NULL AND schema_open_until <= ? AND status = 'active'", [$serverId, gmdate('Y-m-d H:i:s', $now ?? time())]);
+        foreach ($rows as $r) {
+            $this->closeSchema((int) $r['id']);
+        }
+        return count($rows);
+    }
+
+    /** Re-apply every active database's grants on this server (after an update). Returns how many. */
+    public function applyAll(int $serverId): int
+    {
+        $n = 0;
+        foreach ($this->panel->all("SELECT * FROM `databases` WHERE server_id = ? AND status = 'active'", [$serverId]) as $row) {
+            if (Validator::dbIdentifier($row['name']) && Validator::dbIdentifier($row['db_user']) && $this->hostsOf($row['db_user']) !== []) {
+                $this->applyGrants($row);
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    /** The rights the database's user should have now, on every host it may connect from. @param array<string, mixed> $row */
+    public function applyGrants(array $row): void
+    {
+        foreach ($this->hostsOf($row['db_user']) as $host) {
+            $this->grant($row, $this->account($row['db_user'], $host));
+        }
+    }
+
+    /** @param array<string, mixed> $row */
+    public static function open(array $row, ?int $now = null): bool
+    {
+        return ($row['schema_changes'] ?? 'always') === 'always'
+            || ($row['schema_open_until'] !== null && strtotime($row['schema_open_until'] . ' UTC') > ($now ?? time()));
+    }
+
+    /** @param array<string, mixed> $row */
+    private function grant(array $row, string $account): void
+    {
+        $db = $row['name'];
+        if (self::open($row)) {
+            $this->mysql->exec("GRANT ALL PRIVILEGES ON `{$db}`.* TO {$account}");
+            return;
+        }
+        // Grant first, then take away: the app never loses its row rights in between.
+        $this->mysql->exec('GRANT ' . self::RUNTIME_PRIVILEGES . " ON `{$db}`.* TO {$account}");
+        $this->mysql->exec('REVOKE ' . self::SCHEMA_PRIVILEGES . " ON `{$db}`.* FROM {$account}");
     }
 
     /** @return list<string> */

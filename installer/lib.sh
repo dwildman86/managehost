@@ -96,6 +96,7 @@ managed_paths() {
         /etc/fail2ban/action.d/managehost-cloudflare.conf \
         /etc/systemd/system/managehost-worker.service \
         /etc/systemd/system/managehost-agent.service \
+        /etc/systemd/system/managehost-backup-broker.service \
         /etc/systemd/system/managehost-heartbeat.service \
         /etc/systemd/system/managehost-probe.service \
         /etc/systemd/system/managehost-egress.service \
@@ -104,6 +105,8 @@ managed_paths() {
         /etc/systemd/system/managehost-cloudflare-ips.timer \
         /etc/systemd/system/managehost-backup.service \
         /etc/systemd/system/managehost-backup.timer \
+        /etc/systemd/system/managehost-binlog.service \
+        /etc/systemd/system/managehost-binlog.timer \
         /etc/systemd/system/managehost-update-check.service \
         /etc/systemd/system/managehost-update-check.timer \
         /etc/systemd/system/managehost-host-scan.service \
@@ -416,11 +419,13 @@ apply_system_config() {
     local role; role="$("/usr/bin/php${PANEL_PHP}" "${INSTALL_DIR}/bin/mh" config-get node.role 2>/dev/null || true)"
     if [[ "${role:-control}" == "node" ]]; then
         render managehost-worker.service /etc/systemd/system/managehost-worker.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}" "WORKER_SCOPE=all"
-        rm -f /etc/systemd/system/managehost-agent.service
+        rm -f /etc/systemd/system/managehost-agent.service /etc/systemd/system/managehost-backup-broker.service
     else
         # Control server: control-plane jobs and this server's own site jobs in separate services.
         render managehost-worker.service /etc/systemd/system/managehost-worker.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}" "WORKER_SCOPE=control"
         render managehost-agent.service /etc/systemd/system/managehost-agent.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+        # Other servers' backups go through the control server, the only one with storage credentials.
+        render managehost-backup-broker.service /etc/systemd/system/managehost-backup-broker.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     fi
     render managehost-heartbeat.service /etc/systemd/system/managehost-heartbeat.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-probe.service /etc/systemd/system/managehost-probe.service "PANEL_DIR=${INSTALL_DIR}"
@@ -430,6 +435,8 @@ apply_system_config() {
     render managehost-cloudflare-ips.timer /etc/systemd/system/managehost-cloudflare-ips.timer
     render managehost-backup.service /etc/systemd/system/managehost-backup.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-backup.timer /etc/systemd/system/managehost-backup.timer "BACKUP_SCHEDULE=${BACKUP_SCHEDULE}"
+    render managehost-binlog.service /etc/systemd/system/managehost-binlog.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+    render managehost-binlog.timer /etc/systemd/system/managehost-binlog.timer
     render managehost-update-check.service /etc/systemd/system/managehost-update-check.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-update-check.timer /etc/systemd/system/managehost-update-check.timer
     render logrotate-managehost /etc/logrotate.d/managehost
@@ -494,8 +501,15 @@ reload_services() {
     fi
     if [[ "${BACKUPS_ENABLED:-false}" == "true" ]]; then
         svc enable --now managehost-backup.timer > /dev/null 2>&1 || true
+        svc enable --now managehost-binlog.timer > /dev/null 2>&1 || true
+        if [[ -f /etc/systemd/system/managehost-backup-broker.service ]]; then
+            svc enable managehost-backup-broker.service > /dev/null 2>&1 || true
+            svc restart managehost-backup-broker.service > /dev/null 2>&1 || true
+        fi
     else
         svc disable --now managehost-backup.timer > /dev/null 2>&1 || true
+        svc disable --now managehost-binlog.timer > /dev/null 2>&1 || true
+        svc disable --now managehost-backup-broker.service > /dev/null 2>&1 || true
     fi
 }
 

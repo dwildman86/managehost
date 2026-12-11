@@ -105,6 +105,12 @@ final class Config
         return self::$items;
     }
 
+    /** The config.php this process loaded (secrets.php sits beside it). */
+    public static function path(): ?string
+    {
+        return self::$path;
+    }
+
     public static function loaded(): bool
     {
         return self::$items !== [];

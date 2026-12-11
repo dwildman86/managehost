@@ -148,6 +148,74 @@ final class S3Client
         }
     }
 
+    /** Size and whether it exists, without fetching it. */
+    public function head(string $key): ?int
+    {
+        try {
+            [$headers] = $this->request('HEAD', $key);
+        } catch (S3Exception $e) {
+            if ($e->getCode() === 404) {
+                return null;
+            }
+            throw $e;
+        }
+        return (int) ($headers['content-length'] ?? 0);
+    }
+
+    /** Start a multipart upload whose parts someone else sends (BackupBroker); returns its UploadId. */
+    public function createMultipart(string $key): string
+    {
+        [, $body] = $this->request('POST', $key, ['uploads' => ''], ['Content-Type' => 'application/octet-stream']);
+        $uploadId = (string) $this->xml($body)->UploadId;
+        if ($uploadId === '') {
+            throw new S3Exception('S3 did not return an UploadId');
+        }
+        return $uploadId;
+    }
+
+    public function abortMultipart(string $key, string $uploadId): void
+    {
+        $this->request('DELETE', $key, ['uploadId' => $uploadId]);
+    }
+
+    /**
+     * A presigned URL (SigV4 query-string authentication): whoever holds it can
+     * make exactly this request (method, object, query) until it expires, and
+     * nothing else. The body is not signed (UNSIGNED-PAYLOAD).
+     * @param array<string, string> $query
+     */
+    public function presign(string $method, string $key, int $expires, array $query = [], ?int $time = null): string
+    {
+        $time ??= time();
+        $expires = max(1, min(604800, $expires)); // SigV4's limit is 7 days
+        $amzDate = gmdate('Ymd\THis\Z', $time);
+        $date = gmdate('Ymd', $time);
+        [$host, $uri] = $this->target($key);
+        $scope = "{$date}/{$this->region}/s3/aws4_request";
+        $query += [
+            'X-Amz-Algorithm' => 'AWS4-HMAC-SHA256',
+            'X-Amz-Credential' => "{$this->accessKey}/{$scope}",
+            'X-Amz-Date' => $amzDate,
+            'X-Amz-Expires' => (string) $expires,
+            'X-Amz-SignedHeaders' => 'host',
+        ];
+        ksort($query);
+        $canonicalQuery = implode('&', array_map(static fn ($k, $v) => rawurlencode((string) $k) . '=' . rawurlencode((string) $v), array_keys($query), $query));
+        $canonicalRequest = implode("\n", [$method, $uri, $canonicalQuery, "host:{$host}\n", 'host', 'UNSIGNED-PAYLOAD']);
+        $stringToSign = "AWS4-HMAC-SHA256\n{$amzDate}\n{$scope}\n" . hash('sha256', $canonicalRequest);
+        $signature = hash_hmac('sha256', $stringToSign, $this->signingKey($date));
+        $scheme = parse_url($this->endpoint, PHP_URL_SCHEME) ?: 'https';
+        return "{$scheme}://{$host}{$uri}?{$canonicalQuery}&X-Amz-Signature={$signature}";
+    }
+
+    private function signingKey(string $date): string
+    {
+        $k = hash_hmac('sha256', $date, 'AWS4' . $this->secretKey, true);
+        $k = hash_hmac('sha256', $this->region, $k, true);
+        $k = hash_hmac('sha256', 's3', $k, true);
+        return hash_hmac('sha256', 'aws4_request', $k, true);
+    }
+
     // ---------------------------------------------------------------- signing
 
     /** @return array{string, string} host and canonical URI */
@@ -197,11 +265,7 @@ final class S3Client
         $scope = "{$date}/{$this->region}/s3/aws4_request";
         $stringToSign = "AWS4-HMAC-SHA256\n{$amzDate}\n{$scope}\n" . hash('sha256', $canonicalRequest);
 
-        $k = hash_hmac('sha256', $date, 'AWS4' . $this->secretKey, true);
-        $k = hash_hmac('sha256', $this->region, $k, true);
-        $k = hash_hmac('sha256', 's3', $k, true);
-        $k = hash_hmac('sha256', 'aws4_request', $k, true);
-        $signature = hash_hmac('sha256', $stringToSign, $k);
+        $signature = hash_hmac('sha256', $stringToSign, $this->signingKey($date));
 
         $headers['authorization'] = "AWS4-HMAC-SHA256 Credential={$this->accessKey}/{$scope}, SignedHeaders={$signedHeaders}, Signature={$signature}";
         return $headers;

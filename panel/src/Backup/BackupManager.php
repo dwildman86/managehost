@@ -27,7 +27,7 @@ final class BackupManager
     public function __construct(
         private readonly Database $db,
         private readonly System $system,
-        private readonly S3Client $s3,
+        private readonly BackupStore $store,
         private readonly ?Encryptor $encryptor,
     ) {
     }
@@ -38,7 +38,7 @@ final class BackupManager
             throw new ProvisioningException('Backups are not enabled (backups.enabled in /etc/managehost/config.php)');
         }
         $key = (string) Config::get('backups.encryption_key', '');
-        return new self($db, $system, S3Client::fromConfig((array) Config::get('backups.s3', [])), $key !== '' ? new Encryptor($key) : null);
+        return new self($db, $system, BackupStores::fromConfig($db), $key !== '' ? new Encryptor($key) : null);
     }
 
     // ------------------------------------------------------------- backups
@@ -68,14 +68,17 @@ final class BackupManager
                 $this->system->run(['tar', '-czf', "{$stage}/files.tar.gz", '-C', self::publicParent($home), 'public']);
                 $hasShared = $this->archiveShared($site, "{$stage}/shared.tar.gz");
             }
-            $names = [];
+            $names = $positions = [];
             foreach ($databases as $d) {
-                $this->dump($d['name'], "{$stage}/db-{$d['name']}.sql");
+                $at = $this->dump($d['name'], "{$stage}/db-{$d['name']}.sql");
                 $names[] = $d['name'];
+                if ($at !== null) {
+                    $positions[$d['name']] = $at;
+                }
             }
             return [
-                'manifest' => ['site_id' => (int) $site['id'], 'domain' => $site['domain'], 'system_user' => $site['system_user'], 'php_version' => $site['php_version'], 'databases' => $names, 'shared' => $hasShared, 'scope' => $scope],
-                'key' => "sites/{$site['domain']}/" . gmdate('Y'),
+                // binlog: where each dump stands in this server's binary log, for point-in-time recovery (PointInTime).
+                'manifest' => ['site_id' => (int) $site['id'], 'domain' => $site['domain'], 'system_user' => $site['system_user'], 'php_version' => $site['php_version'], 'databases' => $names, 'shared' => $hasShared, 'scope' => $scope, 'binlog' => $positions],
             ];
         }, $scope, $encryptor);
     }
@@ -98,7 +101,7 @@ final class BackupManager
             if ($paths) {
                 $this->system->run(['tar', '-czf', "{$stage}/config.tar.gz", '-C', '/', ...array_values($paths)]);
             }
-            return ['manifest' => ['databases' => $schemas, 'config_paths' => array_values($paths)], 'key' => 'server/' . gmdate('Y')];
+            return ['manifest' => ['databases' => $schemas, 'config_paths' => array_values($paths)]];
         });
     }
 
@@ -209,7 +212,8 @@ final class BackupManager
     {
         $now ??= time();
         $days ??= (int) Config::get('backups.retention_days', 14);
-        if ($days < 1) {
+        // Only the control server deletes from storage; it prunes every server's backups.
+        if ($days < 1 || !$this->store->canDelete()) {
             return 0;
         }
         $sites = [];
@@ -217,7 +221,10 @@ final class BackupManager
             $sites[(int) $s['id']] = $s;
         }
         $groups = [];
-        foreach ($this->db->all("SELECT id, kind, scope, label, site_id, status, storage_key, started_at FROM backups WHERE status IN ('done','failed') ORDER BY started_at DESC, id DESC") as $b) {
+        // A backup counts as good only once the control server has seen it in storage (verified_at):
+        // a server reporting its backups failed can't get good ones deleted.
+        foreach ($this->db->all("SELECT id, kind, scope, label, site_id, server_id, status, storage_key, started_at, verified_at FROM backups WHERE status IN ('done','failed') OR verified_at IS NOT NULL ORDER BY started_at DESC, id DESC") as $b) {
+            $b['status'] = $b['verified_at'] !== null ? 'done' : 'failed';
             $groups[$b['kind'] . '|' . $b['label']][] = $b;
         }
         $removed = 0;
@@ -227,6 +234,7 @@ final class BackupManager
                 'days' => $days,
                 'frequent' => ($site['backup_frequency'] ?? 'daily') === 'frequent',
                 'extended' => ($site['backup_retention'] ?? 'standard') === 'extended',
+                'pitr_days' => max(1, (int) Config::get('backups.point_in_time_days', 7)),
             ];
             $keep = array_flip(self::keep($rows, $policy, $now));
             foreach ($rows as $b) {
@@ -235,7 +243,7 @@ final class BackupManager
                 }
                 try {
                     if ($b['storage_key']) {
-                        $this->s3->delete($b['storage_key']);
+                        $this->store->delete($b['storage_key']);
                     }
                     $this->db->query('DELETE FROM backups WHERE id = ?', [$b['id']]);
                     $removed++;
@@ -265,6 +273,13 @@ final class BackupManager
         foreach (array_reverse($rows) as $b) {
             $id = (int) $b['id'];
             $age = $now - (int) strtotime($b['started_at'] . ' UTC');
+            if (($b['kind'] ?? '') === 'binlog') {
+                // Point-in-time segments: all of them for the window, good or failed (they chain).
+                if ($age <= ($policy['pitr_days'] ?? 7) * 86400) {
+                    $keep[$id] = true;
+                }
+                continue;
+            }
             if ($b['status'] === 'failed') {
                 if ($age <= 14 * 86400) {
                     $keep[$id] = true;
@@ -576,7 +591,7 @@ final class BackupManager
 
     // ------------------------------------------------------------- internals
 
-    /** @param callable(string): array{manifest: array<string, mixed>, key: string} $collect */
+    /** @param callable(string): array{manifest: array<string, mixed>} $collect */
     private function run(string $kind, string $label, ?int $siteId, string $trigger, callable $collect, string $scope = 'full', ?Encryptor $encryptor = null): int
     {
         $encryptor ??= $this->encryptor;
@@ -602,20 +617,15 @@ final class BackupManager
             $tar = "{$stage}/backup.tar";
             $this->system->run(['tar', '-cf', $tar, '-C', "{$stage}/bundle", '.']);
             $upload = $tar;
-            $ext = 'tar';
             if ($encryptor) {
                 $encryptor->encryptFile($tar, "{$tar}.mhenc");
                 unlink($tar);
                 $upload = "{$tar}.mhenc";
-                $ext = 'tar.mhenc';
             }
-            $prefix = trim((string) Config::get('backups.prefix', 'managehost'), '/');
-            $host = preg_replace('/[^a-z0-9.\-]/', '', strtolower((string) Config::get('app.panel_domain', 'server'))) ?: 'server';
-            $key = "{$prefix}/{$host}/{$result['key']}/" . gmdate('Ymd-His') . "-{$id}.{$ext}";
             $size = (int) filesize($upload);
-            $this->s3->putFile($key, $upload);
+            $key = $this->store->put($this->db->first('SELECT * FROM backups WHERE id = ?', [$id]) ?? throw new ProvisioningException("Backup {$id} vanished"), $upload);
 
-            $this->db->update('backups', ['status' => 'done', 'storage_key' => $key, 'size_bytes' => $size, 'finished_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$id]);
+            $this->db->update('backups', ['status' => 'done', 'size_bytes' => $size, 'finished_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$id]);
             $this->system->log(sprintf('uploaded %s (%s bytes)', $key, number_format($size)));
             return $id;
         } catch (\Throwable $e) {
@@ -626,7 +636,7 @@ final class BackupManager
         }
     }
 
-    private function stage(string $name): string
+    public function stage(string $name): string
     {
         $root = Paths::backups() . '/staging';
         $this->system->ensureDir(Paths::backups(), 0700, 'root', 'root');
@@ -664,10 +674,10 @@ final class BackupManager
     }
 
     /** Download (and decrypt) a backup into the stage dir; returns the tar path. */
-    private function fetch(array $backup, string $stage): string
+    public function fetch(array $backup, string $stage): string
     {
         $download = "{$stage}/download";
-        $this->s3->getFile((string) $backup['storage_key'], $download);
+        $this->store->get($backup, $download);
         if (!(int) $backup['encrypted']) {
             return $download;
         }
@@ -723,17 +733,60 @@ final class BackupManager
         $this->system->log('shared files restored');
     }
 
-    private function dump(string $database, string $file): void
+    /**
+     * Dump one database to {$file}.gz.
+     * @return array{string, int}|null the dump's position in the binary log (file, position), when the server keeps one
+     */
+    private function dump(string $database, string $file): ?array
     {
+        $binlog = $this->binlogOn();
         $this->system->run([
             'mysqldump', ...$this->mysqlArgs(), '--single-transaction', '--quick', '--routines', '--triggers',
-            '--events', '--no-tablespaces', '--set-gtid-purged=OFF', "--result-file={$file}", $database,
+            '--events', '--no-tablespaces', '--set-gtid-purged=OFF', ...($binlog ? ['--source-data=2'] : []), "--result-file={$file}", $database,
         ]);
+        $at = $binlog ? self::dumpPosition($file) : null;
         $this->system->run(['gzip', '-6', $file]);
+        return $at;
+    }
+
+    private ?bool $binlogOn = null;
+
+    private function binlogOn(): bool
+    {
+        if ($this->binlogOn === null) {
+            try {
+                $this->binlogOn = (int) $this->mysql()->query('SELECT @@log_bin')->fetchColumn() === 1;
+            } catch (\Throwable) {
+                $this->binlogOn = false;
+            }
+        }
+        return $this->binlogOn;
+    }
+
+    /**
+     * The position mysqldump --source-data=2 noted near the top of a dump (pure; unit-tested).
+     * @return array{string, int}|null
+     */
+    public static function dumpPosition(string $file): ?array
+    {
+        $fh = @fopen($file, 'rb');
+        if (!$fh) {
+            return null;
+        }
+        try {
+            for ($i = 0; $i < 60 && ($line = fgets($fh, 4096)) !== false; $i++) {
+                if (preg_match("/(?:MASTER|SOURCE)_LOG_FILE='([A-Za-z0-9_.\-]{1,64})', (?:MASTER|SOURCE)_LOG_POS=(\d+)/", $line, $m)) {
+                    return [$m[1], (int) $m[2]];
+                }
+            }
+        } finally {
+            fclose($fh);
+        }
+        return null;
     }
 
     /** @return list<string> */
-    private function mysqlArgs(): array
+    public function mysqlArgs(): array
     {
         $args = [
             '--socket=' . Config::get('provisioner.mysql_socket', '/var/run/mysqld/mysqld.sock'),
@@ -751,7 +804,7 @@ final class BackupManager
         return $args;
     }
 
-    private function mysql(): \PDO
+    public function mysql(): \PDO
     {
         return Database::connect('', 0, null,
             (string) Config::get('provisioner.mysql_user', 'root'),

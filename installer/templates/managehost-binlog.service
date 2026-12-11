@@ -1,0 +1,12 @@
+[Unit]
+Description=ManageHost point-in-time recovery: ship each database's recent changes
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh backup binlogs
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=true
+TimeoutStartSec=20min

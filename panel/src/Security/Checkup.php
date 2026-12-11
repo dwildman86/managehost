@@ -121,7 +121,7 @@ final class Checkup
 
         $missing = array_column($this->db->all(
             "SELECT s.domain FROM sites s WHERE s.status = 'active' AND s.environment <> 'restore_test'
-                AND NOT EXISTS (SELECT 1 FROM backups b WHERE b.site_id = s.id AND b.status = 'done' AND b.finished_at > UTC_TIMESTAMP() - INTERVAL 26 HOUR)
+                AND NOT EXISTS (SELECT 1 FROM backups b WHERE b.site_id = s.id AND b.kind = 'site' AND b.status = 'done' AND b.finished_at > UTC_TIMESTAMP() - INTERVAL 26 HOUR)
               ORDER BY s.domain",
         ), 'domain');
         $checks[] = $missing
@@ -285,9 +285,34 @@ final class Checkup
         $checks[] = $hostCheck('auditd', 'auditd', 'no', 'warn', 'Servers without the audit log running', 'auditd records sign-ins, commands run as root and changes to accounts and security settings. Run: systemctl enable --now auditd', 'auditd is recording everywhere');
         $checks[] = $hostCheck('audit_rules', 'audit_rules', 'no', 'warn', 'Servers without ManageHost\'s audit rules', 'Run: augenrules --load (update.sh installs the rules).', 'Audit rules are loaded everywhere');
         $checks[] = $hostCheck('db_tls', 'db_tls', 'no', 'warn', 'Nodes that don\'t verify the control database\'s certificate', 'Their database connection is encrypted but not checked, so it could be intercepted. Run on the control server: mh db-tls setup', 'Nodes verify the control database\'s certificate');
+        $checks[] = $hostCheck('backup_credentials', 'backup_credentials', 'yes', 'fail', 'Servers holding the backup storage credentials', 'With them, anyone with root on that server could delete every backup. Run on it: mh backup scrub-credentials (update.sh does this), then rotate the S3 access key and set the new one on the control server only.', 'Only the control server holds the backup storage credentials');
+        $checks[] = $this->backupRefusals();
+        $checks[] = $this->schemaAlways();
         $checks[] = $this->dbCertificate();
         $checks[] = $this->vulnScans();
         return $checks;
+    }
+
+    /** Databases whose app may drop tables at any time, where nothing needs it. */
+    private function schemaAlways(): array
+    {
+        $presets = \ManageHost\Services\DatabaseService::SELF_MIGRATING;
+        $in = implode(',', array_fill(0, count($presets), '?'));
+        $rows = $this->db->all("SELECT d.name, s.domain FROM `databases` d JOIN sites s ON s.id = d.site_id WHERE d.schema_changes = 'always' AND (s.app_preset IS NULL OR s.app_preset NOT IN ({$in})) ORDER BY d.name", $presets);
+        if ($rows === []) {
+            return self::check('db_schema_always', 'ok', 'Apps can\'t drop their tables outside deploys', '', [], '/databases');
+        }
+        return self::check('db_schema_always', 'warn', 'Apps that can change their tables at any time', 'These databases\' users can create, alter and drop tables at any time, so one SQL injection could drop them. Unless the app changes its own tables, choose "Table changes during deploys only" on the Databases page.', array_map(static fn ($r) => "{$r['name']} ({$r['domain']})", $rows), '/databases');
+    }
+
+    /** Servers asking for backups they may not have: a sign one has been taken over. */
+    private function backupRefusals(): array
+    {
+        $rows = $this->db->all("SELECT details, created_at FROM audit_log WHERE action = 'backup.grant_refused' AND created_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY ORDER BY id DESC LIMIT 20");
+        if ($rows === []) {
+            return self::check('backup_refusals', 'ok', 'No server asked for backups it may not have', '', [], '/audit');
+        }
+        return self::check('backup_refusals', 'fail', 'Servers asked for backups they may not have', 'The control server refused these requests in the last 7 days. A server asking to read another account\'s backups, or to upload over an existing one, may have been taken over: check it.', array_map(static fn ($r) => "{$r['created_at']}: {$r['details']}", $rows), '/audit');
     }
 
     // ------------------------------------------------------------ helpers

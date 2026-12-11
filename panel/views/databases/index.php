@@ -20,13 +20,14 @@
     <?php else: ?>
     <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>Database / user</th><th>Site</th><?php if ($user['role'] === 'admin'): ?><th>Customer</th><?php endif; ?><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Database / user</th><th>Site</th><?php if ($user['role'] === 'admin'): ?><th>Customer</th><?php endif; ?><th>Table changes</th><th>Status</th><th></th></tr></thead>
       <tbody>
       <?php foreach ($databases as $d): ?>
         <tr>
           <td class="mono"><strong><?= e($d['name']) ?></strong></td>
           <td><?= $d['domain'] ? '<a class="link" href="/sites/' . (int) $d['site_id'] . '">' . e($d['domain']) . '</a>' : '<span class="muted">—</span>' ?></td>
           <?php if ($user['role'] === 'admin'): ?><td class="small"><?= $d['owner_role'] === 'customer' ? '<a class="link" href="/customers/' . (int) $d['user_id'] . '">' . e($d['owner_name']) . '</a>' : '<span class="muted">Internal</span>' ?></td><?php endif; ?>
+          <td class="small"><?php if ($d['schema_changes'] === 'always'): ?><span class="badge badge-warning" title="The app's user can create, alter and drop tables at any time">Any time</span><?php elseif ($d['schema_open_until'] !== null && strtotime($d['schema_open_until'] . ' UTC') > time()): ?><span class="badge badge-info" title="Until <?= e($d['schema_open_until']) ?> UTC">Open for a deploy</span><?php else: ?><span class="badge badge-success" title="The app's user works with rows; tables change only during deploys and console commands">Deploys only</span><?php endif; ?></td>
           <td><?= status_badge($d['status']) ?></td>
           <td class="right nowrap">
             <details class="menu">
@@ -36,6 +37,18 @@
                 <form method="post" action="/databases/<?= (int) $d['id'] ?>/password" data-confirm="Generate a new password for <?= e($d['db_user']) ?>? Apps using the old one will stop connecting.">
                   <?= csrf_field() ?><button class="menu-item" <?= $d['status'] !== 'active' ? 'disabled' : '' ?>><?= icon('key', 15) ?> Reset password</button>
                 </form>
+                <?php $next = $d['schema_changes'] === 'always' ? 'deploys' : 'always'; ?>
+                <form method="post" action="/databases/<?= (int) $d['id'] ?>/schema" data-confirm="<?= $next === 'always' ? 'Let ' . e($d['db_user']) . ' create, alter and drop tables at any time? Only needed by apps that change their own tables (WordPress plugins do). A single SQL injection could then drop the database.' : 'Limit ' . e($d['db_user']) . ' to working with rows? Tables then change only while a deploy\'s release commands or a console command run.' ?>">
+                  <?= csrf_field() ?><input type="hidden" name="schema_changes" value="<?= $next ?>"><button class="menu-item" <?= $d['status'] !== 'active' ? 'disabled' : '' ?>><?= icon('shield', 15) ?> <?= $next === 'always' ? 'Allow table changes any time' : 'Table changes during deploys only' ?></button>
+                </form>
+                <?php if ($user['role'] === 'admin' && $d['status'] === 'active' && $d['site_id'] !== null && \ManageHost\Backup\PointInTime::enabled()): ?>
+                <form method="post" action="/databases/<?= (int) $d['id'] ?>/rewind" class="stack-sm" data-confirm="Put <?= e($d['name']) ?> back as it was at that moment? Changes made since then are undone (its current contents are backed up first).">
+                  <?= csrf_field() ?>
+                  <label class="small muted" for="rewind-<?= (int) $d['id'] ?>">Put back to (UTC)</label>
+                  <input id="rewind-<?= (int) $d['id'] ?>" type="datetime-local" name="at" step="1" required max="<?= gmdate('Y-m-d\TH:i') ?>">
+                  <button class="menu-item"><?= icon('rewind', 15) ?> Restore to a moment</button>
+                </form>
+                <?php endif; ?>
                 <form method="post" action="/databases/<?= (int) $d['id'] ?>/delete" class="stack-sm">
                   <?= csrf_field() ?>
                   <input name="confirm" placeholder="Type <?= e($d['name']) ?>" autocomplete="off" required>
@@ -80,7 +93,7 @@
       </label>
       <?php endif; ?>
       <button class="btn btn-primary"><?= icon('plus') ?> Create database</button>
-      <p class="hint">utf8mb4 · InnoDB · user granted all privileges on this database only.</p>
+      <p class="hint">utf8mb4 · InnoDB · the user can read and write rows in this database only. Tables are created and changed during deploys and console commands (WordPress sites, and databases not linked to a site, keep full rights).</p>
     </form>
   </section>
 </div>

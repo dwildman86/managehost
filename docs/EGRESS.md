@@ -1,6 +1,6 @@
 # Outbound allowlist
 
-An attacker who gets code running on a site (a web shell, a vulnerable plugin, a stolen deploy key) almost always sends what they find to a server of their own. AI attack agents such as ARTEX post it to services like webhook.site. The outbound allowlist stops that: per site, its code can connect only to the outside services it really uses.
+An attacker who gets code running on a site (a web shell, a vulnerable plugin, a stolen deploy key) almost always sends what they find to a server of their own. AI attack agents post it to services like webhook.site. The outbound allowlist stops that: per site, its code can connect only to the outside services it really uses.
 
 It is off for every site until you turn it on, on the site's **Firewall** tab (*Outbound connections*), or with `mh site egress`.
 

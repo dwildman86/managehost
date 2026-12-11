@@ -22,6 +22,16 @@ test('s3: SigV4 signatures match botocore (R2, AWS virtual-host, path style, Min
     assert_same('mh-backups.s3.eu-west-2.amazonaws.com', $host, 'AWS defaults to virtual-hosted style');
 });
 
+test('s3: presigned links match the AWS documentation example and carry the query they were signed for', function () {
+    // docs.aws.amazon.com/AmazonS3/latest/API/sigv4-query-string-auth.html
+    $aws = new S3Client('https://s3.amazonaws.com', 'us-east-1', 'examplebucket', 'AKIAIOSFODNN7EXAMPLE', 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', false);
+    $url = $aws->presign('GET', 'test.txt', 86400, [], gmmktime(0, 0, 0, 5, 24, 2013));
+    assert_same('https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404', $url);
+    $part = (new S3Client('https://objects.example', 'uk-lon-1', 'mh-backups', 'AK', 'SK'))->presign('PUT', 'a/b c.tar', 999999999, ['partNumber' => '3', 'uploadId' => 'x/y+z'], 1764331200);
+    assert_true(str_starts_with($part, 'https://objects.example/mh-backups/a/b%20c.tar?X-Amz-Algorithm='), $part);
+    assert_true(str_contains($part, '&X-Amz-Expires=604800&') && str_contains($part, '&partNumber=3&') && str_contains($part, '&uploadId=x%2Fy%2Bz&'), 'capped at 7 days; part and upload signed in');
+});
+
 test('backup encryption: round trip, wrong key and tampering are detected', function () {
     $dir = sys_get_temp_dir() . '/mh-enc-' . bin2hex(random_bytes(4));
     mkdir($dir);

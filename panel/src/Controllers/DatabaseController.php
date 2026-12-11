@@ -61,6 +61,36 @@ final class DatabaseController extends Controller
         return $this->redirect('/databases');
     }
 
+    /** When the app's user may change its tables: during deploys and console commands only, or always. */
+    public function schema(Request $request): Response
+    {
+        $database = Access::database((int) $request->param('id'));
+        $mode = $request->string('schema_changes');
+        try {
+            $this->service()->setSchemaChanges($database, $mode, Auth::id());
+        } catch (\ManageHost\Core\ValidationException $e) {
+            return $this->redirect('/databases', implode(' ', $e->errors), 'error');
+        }
+        Auth::audit('database.schema_changes', "{$database['name']}: {$mode}");
+        return $this->redirect('/databases', $mode === 'always'
+            ? "{$database['db_user']} can now change {$database['name']}'s tables at any time."
+            : "{$database['db_user']} now works with rows only; table changes happen during deploys and console commands.");
+    }
+
+    /** Point-in-time recovery: admins only (it replaces the database's contents). */
+    public function rewind(Request $request): Response
+    {
+        $database = Access::database((int) $request->param('id'));
+        $at = strtotime($request->string('at') . ' UTC');
+        try {
+            $this->service()->rewind($database, $at === false ? 0 : $at, Auth::id());
+        } catch (\ManageHost\Core\ValidationException $e) {
+            return $this->redirect('/databases', implode(' ', $e->errors), 'error');
+        }
+        Auth::audit('database.rewind', "{$database['name']} to " . gmdate('Y-m-d H:i:s', (int) $at) . ' UTC');
+        return $this->redirect('/databases', "{$database['name']} is being put back as it was at " . gmdate('Y-m-d H:i', (int) $at) . ' UTC. Its current contents are backed up first.');
+    }
+
     public function destroy(Request $request): Response
     {
         $database = Access::database((int) $request->param('id'));

@@ -66,8 +66,12 @@ final class NodeAccess
             'site_placements' => ["SELECT * FROM {$m}.`site_placements` WHERE server_id = {$n}", 'SELECT, UPDATE (status, status_message, release_id), DELETE'],
             'zones' => ["SELECT id, name, cf_zone_id, aop_enabled FROM {$m}.`zones` WHERE id IN (SELECT zone_id FROM {$m}.`sites` WHERE id IN ({$placed}))", 'SELECT'],
             'ssh_keys' => ["SELECT * FROM {$m}.`ssh_keys` WHERE site_id IN ({$placed})", 'SELECT'],
-            'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status), DELETE'],
-            'backups' => ["SELECT * FROM {$m}.`backups` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (status, storage_key, size_bytes, encrypted, error, finished_at), DELETE'],
+            'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status, schema_open_until), DELETE'],
+            // Its own backups. Never storage_key or verified_at (the control server names and checks each
+            // object), and no DELETE: retention runs on the control server only (BackupBroker).
+            'backups' => ["SELECT * FROM {$m}.`backups` WHERE server_id = {$n}", 'SELECT, INSERT (site_id, scope, server_id, kind, label, status, trigger_type, encrypted, key_id, started_at, binlog_from_file, binlog_from_pos, binlog_to_file, binlog_to_pos), UPDATE (status, size_bytes, error, finished_at)'],
+            // Requests for presigned backup links, which the control server answers.
+            'backup_grants' => ["SELECT * FROM {$m}.`backup_grants` WHERE server_id = {$n}", 'SELECT, INSERT (server_id, op, backup_id, size_bytes), UPDATE (status, error)'],
             // The backup keys of the accounts it hosts, sealed to its own key (BackupKeys).
             'node_backup_keys' => ["SELECT * FROM {$m}.`node_backup_keys` WHERE server_id = {$n}", 'SELECT'],
             'deployments' => ["SELECT * FROM {$m}.`deployments` WHERE site_id IN ({$placed})", 'SELECT'],

@@ -473,7 +473,7 @@ test('integration: a backup can be prepared, downloaded by its account until it 
         $id3 = $downloads->request($backupRow, $siteRow, $member, $jobs);
         $db->query('DELETE FROM backups WHERE id = ?', [$backup]);
         $s3 = \ManageHost\Backup\S3Client::fromConfig(['endpoint' => 'http://127.0.0.1:9', 'bucket' => 'mh-test', 'access_key' => 'a', 'secret_key' => 's']);
-        (new \ManageHost\Backup\BackupManager($db, new TestSystem(), $s3, null))->prepareDownload($id3);
+        (new \ManageHost\Backup\BackupManager($db, new TestSystem(), new \ManageHost\Backup\DirectStore($db, $s3), null))->prepareDownload($id3);
         assert_same(['failed', 'The backup no longer exists.'], array_values($db->first('SELECT status, error FROM backup_downloads WHERE id = ?', [$id3])));
     } finally {
         $_SESSION = [];
@@ -787,8 +787,9 @@ test('integration: database create, password reset and drop on Percona/MySQL', f
     assert_same('done', $job['status'], $job['log']);
     assert_true(!str_contains($job['payload'], $password), 'password scrubbed from the job payload');
 
-    $tcp = new PDO('mysql:host=127.0.0.1;dbname=' . $name, $user, $password);
-    $tcp->exec('CREATE TABLE t (id INT)');
+    $tcp = new PDO('mysql:host=127.0.0.1;dbname=' . $name, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    assert_throws(PDOException::class, fn () => $tcp->exec('CREATE TABLE t (id INT)'), 'the app user cannot change tables');
+    Itest::$root->exec("CREATE TABLE `{$name}`.t (id INT)");
     $sock = new PDO("mysql:unix_socket=/var/run/mysqld/mysqld.sock;dbname={$name}", $user, $password);
     assert_same(1, count($sock->query('SHOW TABLES')->fetchAll()));
     assert_throws(PDOException::class, fn () => $tcp->exec('CREATE DATABASE u2_other'));
@@ -814,8 +815,9 @@ test('integration: encrypted S3 backup and restore of site files and databases',
     $home = "/srv/mh-test/sites/{$site['system_user']}";
     [$dbId, $name, $user, $pw] = (new DatabaseService(Itest::$db, Itest::$queue))->create(Itest::$alice, 'store', (int) $site['id'], (int) Itest::$alice['id']);
     assert_same('done', Itest::work()['status']);
+    Itest::$root->exec("CREATE TABLE `{$name}`.orders (id INT PRIMARY KEY, total DECIMAL(8,2))");
     $pdo = new PDO("mysql:host=127.0.0.1;dbname={$name}", $user, $pw);
-    $pdo->exec("CREATE TABLE orders (id INT PRIMARY KEY, total DECIMAL(8,2)); INSERT INTO orders VALUES (1, 19.99), (2, 5.00)");
+    $pdo->exec('INSERT INTO orders VALUES (1, 19.99), (2, 5.00)');
     file_put_contents("{$home}/public/page.html", 'original');
 
     Itest::$queue->dispatch('site.backup', ['site_id' => (int) $site['id']], 2, (int) $site['id']);
@@ -840,7 +842,7 @@ test('integration: encrypted S3 backup and restore of site files and databases',
     // Damage things, then restore.
     file_put_contents("{$home}/public/page.html", 'defaced');
     file_put_contents("{$home}/public/malware.php", '<?php evil();');
-    $pdo->exec('DELETE FROM orders; DROP TABLE IF EXISTS x');
+    $pdo->exec('DELETE FROM orders');
     Itest::$queue->dispatch('site.restore', ['site_id' => (int) $site['id'], 'backup_id' => (int) $backup['id']], 2, (int) $site['id']);
     $job = Itest::work();
     assert_same('done', $job['status'], $job['log']);
@@ -889,6 +891,73 @@ test('integration: encrypted S3 backup and restore of site files and databases',
     assert_same(0, $r['ok'], 'already done this hour');
     assert_true((int) Itest::$db->scalar('SELECT COUNT(*) FROM backups') >= $before + 1);
     Itest::$db->update('sites', ['backup_frequency' => 'daily'], 'id = ?', [$site['id']]);
+});
+
+test('integration: point-in-time recovery puts a database back as it was at a moment, from a backup and shipped binary log', function () {
+    if (!getenv('MH_TEST_S3')) {
+        echo "    (skipped: set MH_TEST_S3)\n";
+        return;
+    }
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $service = new DatabaseService($db, Itest::$queue);
+    [$dbId, $name, $user, $pw] = $service->create(Itest::$alice, 'ledger', (int) $site['id'], (int) Itest::$alice['id']);
+    assert_same('done', Itest::work()['status']);
+    @unlink(\ManageHost\Provisioning\Paths::backups() . "/binlog-state.json");
+    $system = new \ManageHost\Provisioning\System();
+    $manager = \ManageHost\Backup\BackupManager::fromConfig($db, $system);
+    $pitr = \ManageHost\Backup\PointInTime::fromConfig($db, $system);
+    try {
+        assert_same(0, $pitr->ship(1), 'the first round only notes where the log stands');
+        $admin = new PDO("mysql:unix_socket=/var/run/mysqld/mysqld.sock;dbname={$name}", 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $admin->exec('CREATE TABLE entries (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(40))');
+        $app = new PDO("mysql:host=127.0.0.1;dbname={$name}", $user, $pw, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $app->exec("INSERT INTO entries (note) VALUES ('in the backup')");
+        $base = $manager->backupSite((int) $site['id'], 'manual', 'database');
+        $app->exec("INSERT INTO entries (note) VALUES ('after the backup')");
+        $app->exec("UPDATE entries SET note = 'changed after' WHERE id = 1");
+        $admin->exec('ALTER TABLE entries ADD COLUMN extra INT NULL'); // a deploy's migration
+        $app->exec("INSERT INTO entries (note, extra) VALUES ('with extra', 7)");
+        assert_same(1, $pitr->ship(1), 'one segment for the changes');
+        $segment = $db->first("SELECT * FROM backups WHERE kind = 'binlog' AND label = ? ORDER BY id DESC", [$name]);
+        assert_true($segment['verified_at'] !== null && str_contains((string) $segment['storage_key'], "/binlog/{$name}/"), (string) $segment['storage_key']);
+        assert_same((string) $db->scalar('SELECT key_id FROM backup_keys WHERE user_id = ? AND retired_at IS NULL', [Itest::$alice['id']]), $segment['key_id'], 'encrypted with the customer\'s key');
+        assert_same(0, $pitr->ship(1), 'nothing new');
+
+        // Moments are to the second: wait for a fresh one, then the damage.
+        sleep(1);
+        $moment = time();
+        sleep(1);
+        $app->exec('DELETE FROM entries');
+        $admin->exec('DROP TABLE entries');
+        $admin->exec('CREATE TABLE planted (id INT)');
+
+        $databaseRow = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $service->rewind($databaseRow, time() + 60, (int) Itest::$admin['id']), 'not in the future');
+        $before = (int) $db->scalar("SELECT COUNT(*) FROM backups WHERE kind = 'site' AND site_id = ?", [$site['id']]);
+        $jobId = $service->rewind($databaseRow, $moment, (int) Itest::$admin['id'], $moment + 120);
+        $job = Itest::work();
+        assert_same($jobId, (int) $job['id']);
+        assert_same('done', $job['status'], $job['log']);
+        assert_true(str_contains((string) $job['log'], "on top of backup #{$base}"), $job['log']);
+        $rows = $admin->query('SELECT id, note, extra FROM entries ORDER BY id')->fetchAll(PDO::FETCH_NUM);
+        assert_same([[1, 'changed after', null], [2, 'after the backup', null], [3, 'with extra', 7]], $rows);
+        assert_same([], $admin->query("SHOW TABLES LIKE 'planted'")->fetchAll(), 'what came after the moment is gone');
+        assert_same($before + 2, (int) $db->scalar("SELECT COUNT(*) FROM backups WHERE kind = 'site' AND site_id = ?", [$site['id']]), 'the state it replaced, and a new start');
+        $app->exec("INSERT INTO entries (note) VALUES ('the app still works')");
+
+        // The rewind starts a new chain: older backups can't be replayed across it.
+        $again = $service->rewind($databaseRow, $moment, (int) Itest::$admin['id'], $moment + 120);
+        $job = Itest::work();
+        assert_same('failed', $job['status']);
+        assert_true(str_contains((string) $job['log'], 'not shipped continuously'), (string) $job['log']);
+
+        // Segments stay out of the backup lists.
+        assert_true(!in_array('binlog', array_column($db->all('SELECT kind FROM backups WHERE site_id = ? AND kind <> \'binlog\'', [$site['id']]), 'kind'), true));
+    } finally {
+        $service->delete($db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]), (int) Itest::$admin['id']);
+        Itest::work();
+    }
 });
 
 test('integration: a restore test builds a private copy from a backup, checks it, and never touches the live site', function () {
@@ -1208,6 +1277,115 @@ test('integration: a second node joins with least-privilege TLS database access 
 
     // A node can't be retired while it serves sites.
     assert_throws(RuntimeException::class, fn () => $manager->retire(2));
+});
+
+test('integration: a server without storage credentials backs up and restores through the control server, and can delete nothing', function () {
+    if (!getenv('MH_TEST_S3')) {
+        echo "    (skipped: set MH_TEST_S3 to an S3 endpoint, e.g. moto_server)\n";
+        return;
+    }
+    $db = Itest::$db;
+    [$nodeDb] = itest_agent();
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-ha.test'");
+    (new \ManageHost\Backup\BackupKeys($db))->sync();
+    $s3 = \ManageHost\Backup\S3Client::fromConfig(\ManageHost\Core\Config::get('backups.s3'));
+    $part = 5 * 1024 * 1024;
+    $broker = new \ManageHost\Backup\BackupBroker($db, $s3, $part);
+    $home = "/srv/mh-test/sites/{$site['system_user']}";
+    $public = \ManageHost\Backup\BackupManager::publicParent($home) . '/public';
+    file_put_contents("{$public}/big.bin", random_bytes(11 * 1024 * 1024)); // three parts
+    file_put_contents("{$public}/page.html", 'before');
+    $grantsBefore = (int) $db->scalar('SELECT COALESCE(MAX(id), 0) FROM backup_grants');
+    $auditBefore = (int) $db->scalar('SELECT COALESCE(MAX(id), 0) FROM audit_log');
+    $nodeManager = fn () => new \ManageHost\Backup\BackupManager($nodeDb, new TestSystem(), new \ManageHost\Backup\BrokeredStore($nodeDb, fn () => $broker->runOnce(), 10), null);
+    try {
+        // Server 2 backs up through the broker: a multipart upload over presigned links.
+        $id = itest_as_node2(fn () => $nodeManager()->backupSite((int) $site['id'], 'manual'));
+        $grant = $db->first("SELECT * FROM backup_grants WHERE backup_id = ? AND op = 'put'", [$id]);
+        assert_same(['done', 2], [$grant['status'], (int) $grant['server_id']]);
+        assert_true($grant['upload_id'] !== null && count(json_decode($grant['urls'], true)['parts']) === 3, 'sent in parts');
+        $row = $db->first('SELECT * FROM backups WHERE id = ?', [$id]);
+        assert_true($row['verified_at'] === null, 'not trusted until the control server has looked');
+        $broker->runOnce();
+        $row = $db->first('SELECT * FROM backups WHERE id = ?', [$id]);
+        assert_true($row['verified_at'] !== null && $row['status'] === 'done', 'verified in storage');
+        assert_same($grant['object_key'], $row['storage_key']);
+        assert_true(str_starts_with($row['storage_key'], 'itest/panel.platform.test/sites/bob-ha.test/'), $row['storage_key']);
+        assert_same((int) $row['size_bytes'], $s3->head($row['storage_key']));
+
+        // Nothing it holds can rename, delete or vouch for a backup.
+        foreach ([
+            "UPDATE backups SET storage_key = 'itest/other' WHERE id = {$id}",
+            "UPDATE backups SET verified_at = NOW() WHERE id = {$id}",
+            "DELETE FROM backups WHERE id = {$id}",
+            "INSERT INTO backups (server_id, kind, label, status, storage_key, started_at) VALUES (2, 'server', 'server', 'done', 'itest/x', NOW())",
+            "UPDATE backup_grants SET object_key = 'itest/x', answered_at = NOW() WHERE backup_id = {$id}",
+            "INSERT INTO backup_grants (server_id, op, backup_id) VALUES (1, 'get', {$id})",
+        ] as $sql) {
+            assert_throws(PDOException::class, fn () => $nodeDb->query($sql), $sql);
+        }
+        assert_same(0, itest_as_node2(fn () => $nodeManager()->prune(14)), 'servers never prune');
+
+        // Refused: a second upload over a stored backup, and reading another server's backup.
+        $alice = (int) $db->scalar("SELECT id FROM backups WHERE kind = 'server' AND server_id = 1 AND verified_at IS NOT NULL ORDER BY id DESC LIMIT 1");
+        assert_true($alice > 0, 'a backup of server 1 exists');
+        $ask = function (string $op, int $backupId) use ($nodeDb, $broker): array {
+            $g = $nodeDb->insert('backup_grants', ['server_id' => 2, 'op' => $op, 'backup_id' => $backupId, 'size_bytes' => 10]);
+            $broker->runOnce();
+            return $nodeDb->first('SELECT * FROM backup_grants WHERE id = ?', [$g]);
+        };
+        assert_same('refused', $ask('put', $id)['status']);
+        assert_same('refused', $ask('get', $alice)['status']);
+        assert_same(2, (int) $db->scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'backup.grant_refused' AND id > ?", [$auditBefore]));
+        $by = [];
+        foreach ((new \ManageHost\Security\Checkup($db))->run()['sections'] as $section) {
+            foreach ($section['checks'] as $c) {
+                $by[$c['key']] = $c;
+            }
+        }
+        assert_same('fail', $by['backup_refusals']['status']);
+        $get = $ask('get', $id);
+        assert_same('ready', $get['status']);
+        assert_true(str_contains(json_decode($get['urls'], true)['get'], 'X-Amz-Signature='), 'a read link');
+
+        // Restore on server 2, through a read link.
+        file_put_contents("{$public}/page.html", 'defaced');
+        itest_as_node2(fn () => $nodeManager()->restoreSite($id));
+        assert_same('before', file_get_contents("{$public}/page.html"));
+
+        // A server reporting a good backup failed can't get it pruned: retention trusts the control server's check.
+        $db->query('UPDATE backups SET started_at = UTC_TIMESTAMP() - INTERVAL 40 DAY WHERE id = ?', [$id]);
+        $nodeDb->update('backups', ['status' => 'failed'], 'id = ?', [$id]);
+        \ManageHost\Backup\BackupManager::fromConfig($db, new TestSystem())->prune(14);
+        assert_true((bool) $db->scalar('SELECT 1 FROM backups WHERE id = ?', [$id]), 'still kept: the newest verified backup of the site');
+        assert_true($s3->head($row['storage_key']) !== null, 'object still stored');
+
+        // mh backup test from a server: upload and read back through the broker.
+        $msg = itest_as_node2(fn () => (new \ManageHost\Backup\BrokeredStore($nodeDb, fn () => $broker->runOnce(), 10))->test());
+        assert_true(str_contains($msg, 'through the control server'), $msg);
+
+        // An abandoned multipart upload is aborted by housekeeping.
+        $big = $nodeDb->insert('backups', ['site_id' => $site['id'], 'scope' => 'full', 'server_id' => 2, 'kind' => 'site', 'label' => 'bob-ha.test', 'status' => 'running', 'trigger_type' => 'manual', 'encrypted' => 0, 'started_at' => gmdate('Y-m-d H:i:s')]);
+        $g = $nodeDb->insert('backup_grants', ['server_id' => 2, 'op' => 'put', 'backup_id' => $big, 'size_bytes' => 11 * 1024 * 1024]);
+        $broker->runOnce();
+        $g = $db->first('SELECT * FROM backup_grants WHERE id = ?', [$g]);
+        assert_true($g['status'] === 'ready' && $g['upload_id'] !== null, 'a multipart upload was started');
+        $db->query('UPDATE backup_grants SET answered_at = UTC_TIMESTAMP() - INTERVAL 1 DAY WHERE id = ?', [$g['id']]);
+        $broker->housekeeping();
+        $g = $db->first('SELECT * FROM backup_grants WHERE id = ?', [$g['id']]);
+        assert_same(['failed', null], [$g['status'], $g['upload_id']], 'abandoned upload aborted');
+    } finally {
+        @unlink("{$public}/big.bin");
+        foreach ($db->all("SELECT storage_key FROM backups WHERE site_id = ? AND storage_key IS NOT NULL", [$site['id']]) as $b) {
+            try {
+                $s3->delete($b['storage_key']);
+            } catch (\Throwable) {
+            }
+        }
+        $db->query('DELETE FROM backups WHERE site_id = ?', [$site['id']]);
+        $db->query('DELETE FROM backup_grants WHERE id > ?', [$grantsBefore]);
+        $db->query("DELETE FROM audit_log WHERE action = 'backup.grant_refused' AND id > ?", [$auditBefore]);
+    }
 });
 
 /** A throwaway git repository the deploy tests push commits to. */
@@ -1808,6 +1986,64 @@ test('integration: the site console runs php, composer and artisan as the site u
     assert_true((int) $db->scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'site.command' AND details LIKE 'bob-app.test: composer config%'") === 1);
 });
 
+test('integration: an app\'s database user works with rows only; tables change in deploy and console windows', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $service = new DatabaseService($db, Itest::$queue);
+    [$dbId, $name, $user, $pw] = $service->create(Itest::$bob, 'rights', (int) $site['id'], (int) Itest::$bob['id']);
+    assert_same('done', Itest::work()['status']);
+    assert_same('deploys', $db->scalar('SELECT schema_changes FROM `databases` WHERE id = ?', [$dbId]));
+    $connect = fn () => new PDO("mysql:host=127.0.0.1;dbname={$name}", $user, $pw, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    Itest::$root->exec("CREATE TABLE `{$name}`.orders (id INT PRIMARY KEY)");
+    try {
+        $app = $connect();
+        $app->exec('INSERT INTO orders VALUES (1)');
+        $app->exec('CREATE TEMPORARY TABLE scratch (id INT)');
+        assert_same('1', (string) $app->query('SELECT COUNT(*) FROM orders')->fetchColumn());
+        foreach (['DROP TABLE orders', 'TRUNCATE TABLE orders', 'CREATE TABLE x (id INT)', 'ALTER TABLE orders ADD COLUMN y INT', "DROP DATABASE `{$name}`"] as $sql) {
+            assert_throws(PDOException::class, fn () => $app->exec($sql), $sql);
+        }
+
+        // 'always' for apps that change their own tables, and back.
+        $row = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        $service->setSchemaChanges($row, 'always', (int) Itest::$admin['id']);
+        Itest::work();
+        $connect()->exec('CREATE TABLE made_by_app (id INT)');
+        $service->setSchemaChanges($row, 'deploys', (int) Itest::$admin['id']);
+        Itest::work();
+        assert_throws(PDOException::class, fn () => $connect()->exec('DROP TABLE made_by_app'));
+
+        // A console command waits for its window, runs with table changes allowed, and the window closes when its time is up.
+        $jobId = (new \ManageHost\Services\ConsoleService($db, Itest::$queue))->run($site, 'php -r "echo 1;"', '', 60, (int) Itest::$admin['id']);
+        assert_true($db->scalar('SELECT run_after FROM jobs WHERE id = ?', [$jobId]) !== null, 'held until the window is open');
+        Itest::work();
+        assert_same('done', $db->scalar('SELECT status FROM jobs WHERE id = ?', [$jobId]));
+        $open = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        assert_true($open['schema_open_until'] !== null && strtotime($open['schema_open_until'] . ' UTC') > time() + 300, 'open for the command\'s time and a margin');
+        $connect()->exec('CREATE TABLE migrated (id INT)');
+        $provisioner = new \ManageHost\Provisioning\DatabaseProvisioner($db, Itest::$root, new TestSystem());
+        assert_same(0, $provisioner->closeExpired(1), 'not yet');
+        assert_same(1, $provisioner->closeExpired(1, time() + 7200));
+        assert_true($db->scalar('SELECT schema_open_until FROM `databases` WHERE id = ?', [$dbId]) === null);
+        assert_throws(PDOException::class, fn () => $connect()->exec('DROP TABLE migrated'));
+        assert_true(str_contains(implode("\n", array_column(Itest::$root->query("SHOW GRANTS FOR '{$user}'@'localhost'")->fetchAll(PDO::FETCH_NUM), 0)), 'GRANT SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW ON'), 'rows only');
+
+        // The checkup names databases left open where nothing needs it.
+        $db->update('databases', ['schema_changes' => 'always'], 'id = ?', [$dbId]);
+        $by = [];
+        foreach ((new \ManageHost\Security\Checkup($db))->run()['sections'] as $section) {
+            foreach ($section['checks'] as $c) {
+                $by[$c['key']] = $c;
+            }
+        }
+        assert_same('warn', $by['db_schema_always']['status']);
+        assert_true(str_contains(implode(' ', $by['db_schema_always']['items']), $name));
+    } finally {
+        $service->delete($db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]), (int) Itest::$admin['id']);
+        Itest::work();
+    }
+});
+
 /** Server 2's agent (same machine, its own restricted database account). */
 function itest_agent(): array
 {
@@ -2201,7 +2437,7 @@ test('integration: database clusters replicate, switch over without loss, fail o
     usleep(1_500_000);
     $viaProxy = fn () => new PDO("mysql:host=127.0.0.1;port={$port};dbname={$name}", $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $app = $viaProxy();
-    $app->exec('CREATE TABLE orders (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(50))');
+    itest_mysql_pdo(2)->exec("CREATE TABLE `{$name}`.orders (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(50))");
     $app->exec("INSERT INTO orders (note) VALUES ('first')");
     assert_same('3307', (string) $app->query('SELECT @@port')->fetchColumn(), 'endpoint reaches the primary');
     usleep(500_000);

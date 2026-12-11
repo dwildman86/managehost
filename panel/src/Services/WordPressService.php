@@ -180,6 +180,8 @@ final class WordPressService
             throw new ValidationException(['wordpress' => 'This account already has databases wp to wp9: remove one it no longer needs.']);
         }
         [, $name, $user, $password] = (new DatabaseService($this->db, $this->jobs))->create($owner, $suffix, (int) $site['id'], $actor);
+        // WordPress and its plugins create and alter tables as they run: full rights (before the create job applies them).
+        $this->db->update('databases', ['schema_changes' => 'always'], 'name = ?', [$name]);
         $this->settings($site, $name, $user, $password, $prefix, $actor);
         sodium_memzero($password);
         $this->enable($site, $actor);

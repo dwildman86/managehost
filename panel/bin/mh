@@ -12,7 +12,7 @@ declare(strict_types=1);
  *   mh panel-ssl                       Issue the panel's Origin CA cert + DNS record and write its vhost (root)
  *   mh cloudflare-ips                  Refresh Cloudflare IP ranges for nginx real_ip and the firewall (root)
  *   mh check                           Check config, database and the Cloudflare token
- *   mh backup run|site <id>|server|prune|test|key|decrypt <in> <out> [--key=]
+ *   mh backup run|site <id>|server|prune|binlogs|rewind <database> <time>|test|key|decrypt <in> <out> [--key=]|broker [--once]|scrub-credentials
  *   mh backup keys list|sync|rotate <account id>|export <key id>
  *                                      Off-site backups to S3 (root)
  *   mh firewall ban <ip> [--reason=] [--ttl=seconds] [--source=fail2ban] | unban <ip> [--source=] | expire | reconcile | list
@@ -46,6 +46,7 @@ declare(strict_types=1);
  *   mh malware scan [--full] | status | ignore <path>   ClamAV scan of the sites' files (root)
  *   mh host-scan                       Both of the above, then report to the panel (daily timer, root)
  *   mh vulnscan run | list | show <id> Internal vulnerability scans: packages, dependencies, network (control)
+ *   mh db-grants                      Re-apply app database users' rights (table changes only in deploy windows) (root)
  *   mh db-tls status | setup [--renew] The control database's certificate from the platform CA; nodes verify it (root)
  *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
  *                                      Network file storage (NFS, e.g. Krystal File Storage) for shared paths (root)
@@ -437,6 +438,15 @@ try {
             }
             break;
 
+        case 'db-grants':
+            // Re-apply the rights of every database this server holds (update.sh; after the
+            // schema-window change, app users lose table changes outside deploys).
+            requireRoot();
+            requireConfig();
+            $provisioner = new \ManageHost\Provisioning\DatabaseProvisioner(Database::connection(), adminPdo(), new System(static fn (string $l) => out("  {$l}")));
+            out('rights applied to ' . $provisioner->applyAll(\ManageHost\Services\Placements::localServerId()) . ' database(s)');
+            break;
+
         case 'db-tls':
             requireRoot();
             requireConfig();
@@ -769,6 +779,40 @@ try {
                 out(\ManageHost\Backup\Encryptor::generateKey());
                 break;
             }
+            if ($sub === 'scrub-credentials') {
+                // A server other than the control server must hold no storage credentials (updates run this).
+                requireConfig();
+                if (\ManageHost\Services\Placements::isControl()) {
+                    out('this is the control server: it keeps the storage credentials');
+                    break;
+                }
+                $removed = \ManageHost\Backup\BackupCredentials::scrub(dirname((string) Config::path()));
+                out($removed === [] ? 'no storage credentials on this server' : 'removed the storage credentials from ' . implode(', ', $removed) . '; rotate the S3 access key once every server is updated');
+                break;
+            }
+            if ($sub === 'broker') {
+                // The control server answers other servers' backup requests (managehost-backup-broker.service).
+                requireConfig();
+                requireControl();
+                $db = Database::connection();
+                $broker = new \ManageHost\Backup\BackupBroker($db, \ManageHost\Backup\S3Client::fromConfig((array) Config::get('backups.s3', [])));
+                $once = in_array('--once', $args, true);
+                $lastHousekeeping = 0;
+                $started = time();
+                do {
+                    Config::reloadIfChanged();
+                    $broker->runOnce();
+                    if (time() - $lastHousekeeping >= 3600) {
+                        $broker->housekeeping();
+                        $lastHousekeeping = time();
+                    }
+                    if (!$once) {
+                        usleep(500_000);
+                    }
+                    // Start afresh now and then (systemd restarts it), so a new release's code is used.
+                } while (!$once && time() - $started < 6 * 3600);
+                break;
+            }
             if ($sub === 'decrypt') {
                 requireConfig();
                 [$in, $outFile] = [$args[1] ?? fail('usage: mh backup decrypt <file.tar.mhenc> <out.tar> [--key=BASE64]'), $args[2] ?? fail('missing output path')];
@@ -841,21 +885,34 @@ try {
                     out('backup #' . $manager->backupServer('manual') . ' done');
                     break;
                 case 'prune':
+                    \ManageHost\Services\Placements::isControl() || fail('retention runs on the control server, which prunes every server\'s backups');
                     out($manager->prune((int) Config::get('backups.retention_days', 14)) . ' backup(s) pruned');
                     break;
+                case 'binlogs':
+                    // Point-in-time recovery: ship each database's changes (managehost-binlog.timer, every 5 minutes).
+                    if (!\ManageHost\Backup\PointInTime::enabled()) {
+                        out('point-in-time recovery is off (backups.point_in_time)');
+                        break;
+                    }
+                    $n = (new \ManageHost\Backup\PointInTime($db, $system, \ManageHost\Backup\BackupStores::fromConfig($db), $manager))->ship(\ManageHost\Services\Placements::localServerId());
+                    out("{$n} segment(s) shipped");
+                    break;
+                case 'rewind':
+                    // mh backup rewind <database> "<YYYY-MM-DD HH:MM:SS>" (UTC), on the server holding it.
+                    $name = (string) ($args[1] ?? '');
+                    $at = strtotime(((string) ($args[2] ?? '')) . ' UTC');
+                    $id = (int) $db->scalar('SELECT id FROM `databases` WHERE name = ? AND server_id = ?', [$name, \ManageHost\Services\Placements::localServerId()]);
+                    ($id && $at) || fail('usage: mh backup rewind <database on this server> "YYYY-MM-DD HH:MM:SS" (UTC)');
+                    $r = (new \ManageHost\Backup\PointInTime($db, $system, \ManageHost\Backup\BackupStores::fromConfig($db), $manager))->restore($id, $at);
+                    $db->insert('audit_log', ['user_id' => null, 'action' => 'database.rewind', 'details' => "{$name} to " . gmdate('Y-m-d H:i:s', $at) . ' UTC', 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                    out("{$name} rewound: backup #{$r['base']} plus {$r['transactions']} transaction(s)");
+                    break;
                 case 'test':
-                    $s3 = \ManageHost\Backup\S3Client::fromConfig((array) Config::get('backups.s3', []));
-                    $probe = tempnam(sys_get_temp_dir(), 'mh');
-                    file_put_contents($probe, 'managehost connectivity test ' . gmdate('c'));
-                    $key = trim((string) Config::get('backups.prefix', 'managehost'), '/') . '/.connectivity-test';
-                    $s3->putFile($key, $probe);
-                    $s3->delete($key);
-                    unlink($probe);
-                    out('S3 upload/delete OK: ' . Config::get('backups.s3.bucket') . ' at ' . Config::get('backups.s3.endpoint'));
+                    out(\ManageHost\Backup\BackupStores::fromConfig($db)->test());
                     out('encryption: ' . (Config::get('backups.encryption_key') ? 'on' : 'OFF — set backups.encryption_key'));
                     break;
                 default:
-                    fail('usage: mh backup run|site <id>|server|prune|test|key|keys|decrypt <in> <out>');
+                    fail('usage: mh backup run|site <id>|server|prune|binlogs|rewind <database> <time>|test|key|keys|decrypt <in> <out>');
             }
             break;
 
