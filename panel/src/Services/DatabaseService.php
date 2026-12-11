@@ -149,6 +149,45 @@ final class DatabaseService
         return $password;
     }
 
+    /**
+     * After a new password: put it in the settings of the site the database
+     * belongs to, so rotating it (after a break-in, say) doesn't leave the app
+     * unable to connect. The platform's own DB_PASSWORD (WordPress) when its
+     * DB_NAME names this database; otherwise each *_PASSWORD/*_PASS beside a
+     * plain variable naming it (DB_DATABASE → DB_PASSWORD). Publishes once.
+     * @param array<string, mixed> $database
+     * @return list<string> the variables changed
+     */
+    public function passwordToSite(array $database, string $password, ?int $actorId): array
+    {
+        $site = !empty($database['site_id']) ? $this->db->first('SELECT * FROM sites WHERE id = ?', [$database['site_id']]) : null;
+        if ($site === null) {
+            return [];
+        }
+        $name = (string) $database['name'];
+        $vars = $this->db->all('SELECT id, name, value, is_secret, managed FROM site_env WHERE site_id = ?', [$site['id']]);
+        $changed = [];
+        $seal = static fn (string $v): array => ['value' => null, 'sealed' => \ManageHost\Nodes\Sealer::toVault($v), 'is_secret' => 1, 'updated_at' => gmdate('Y-m-d H:i:s')];
+        foreach ($vars as $var) {
+            if ((int) $var['is_secret'] === 1 || (string) $var['value'] !== $name) {
+                continue;
+            }
+            $managed = (int) $var['managed'];
+            $prefix = (string) substr((string) $var['name'], 0, (int) strrpos((string) $var['name'], '_') + 1);
+            foreach ($vars as $other) {
+                if ($prefix === '' || (int) $other['managed'] !== $managed || !str_starts_with((string) $other['name'], $prefix) || !preg_match('/PASS(WORD)?$/', (string) $other['name'])) {
+                    continue;
+                }
+                $this->db->update('site_env', $seal($password), 'id = ?', [$other['id']]);
+                $changed[] = (string) $other['name'];
+            }
+        }
+        if ($changed !== []) {
+            (new EnvironmentService($this->db, $this->jobs))->publish($site, $actorId);
+        }
+        return array_values(array_unique($changed));
+    }
+
     /** @param array<string, mixed> $database */
     public function delete(array $database, int $actorId): void
     {

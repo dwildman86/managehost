@@ -56,9 +56,12 @@ final class DatabaseController extends Controller
     {
         $database = Access::database((int) $request->param('id'));
         $password = $this->service()->resetPassword($database, Auth::id());
-        Auth::audit('database.password', $database['name']);
+        $updated = $this->service()->passwordToSite($database, $password, Auth::id());
+        Auth::audit('database.password', $database['name'] . ($updated ? ' (site settings: ' . implode(', ', $updated) . ')' : ''));
         Session::put('_secret', ['title' => "New password for {$database['db_user']}", 'database' => $database['name'], 'user' => $database['db_user'], 'password' => $password]);
-        return $this->redirect('/databases');
+        return $this->redirect('/databases', $updated
+            ? 'The site\'s ' . implode(' and ', $updated) . ' now has the new password. An app that caches its configuration (Laravel\'s config:cache, Symfony\'s cache) needs a deploy to read it.'
+            : 'Nothing in a site\'s settings names this database: put the new password wherever the app keeps it.');
     }
 
     /** When the app's user may change its tables: during deploys and console commands only, or always. */

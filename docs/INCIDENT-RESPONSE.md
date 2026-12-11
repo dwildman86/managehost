@@ -1,8 +1,22 @@
 # Incident response
 
-What to do when ManageHost says someone may have got in, or you think they have. Keep it short and in order: **contain, look, clean, restore, change secrets, reopen, write up.** Practise it (see the end) so nobody reads it for the first time during an incident.
+What to do when ManageHost says someone may have got in, or you think they have. Work through it in order:
 
-Who does this: an administrator with access to the panel and SSH to the servers. Write down what you do and when as you go (a shared note is enough); the panel's audit log records the panel side.
+1. **Decide** whether to contain.
+2. **Contain** the site, server, address or account.
+3. **Keep the evidence** before anything is cleaned.
+4. **Find the way in.**
+5. **Rebuild** from a clean release.
+6. **Rotate every secret** the intruder could have read.
+7. **Restore damaged data** to the second before.
+8. **Reopen.**
+9. **Tell the customer** in writing what happened.
+
+Practise it (see the end) so nobody reads it for the first time during an incident.
+
+**Who does this.** One administrator is the *incident lead*: they decide, and they keep the incident log. Others help with the steps they're given. Everyone needs the panel and SSH to the servers.
+
+**The incident log.** Open a shared note the moment you start, named `INC-<yyyy-mm-dd>-<site or server>`. Write down, with the time in UTC, everything you see and do, as you go. The panel's audit log records the panel side, but not what you looked at, what you decided or why. The written report in step 9 is built from this log.
 
 ## 1. Decide quickly whether to contain
 
@@ -32,56 +46,213 @@ Containment is cheap to undo and costs some downtime; an intruder left running c
 
 Tell the customer whose site it is that you've taken it offline while you look, without guessing at causes yet.
 
-## 3. Look (before you change anything)
+## 3. Keep the evidence
 
-Evidence first: logs and files can be overwritten by cleaning.
+Before you clean, restore or rebuild anything: cleaning overwrites the evidence of how they got in. A frozen site and an isolated server stay as they were, so there's time to do this properly. Aim to finish within the hour.
 
-1. **Security events** (`/security/events`) and the **audit log** for the time around the first event.
-2. **Logs off the server.** Every server sends its logs to the control server as they're written, so they're intact even if the server's own were wiped. On the control server:
+**Work out the window.** Note the time of the first alert (UTC). Collect from **48 hours before it** to now; widen it if you later find earlier activity.
+
+**On the control server**, make a private folder for this incident and collect the panel's side:
+
+```bash
+INC=/root/incidents/INC-2026-12-11-shop.example.com     # your incident name
+install -d -m 0700 "$INC"
+SINCE="2026-12-09 14:00"                                 # first alert minus 48 hours, UTC
+
+# Security events and the audit log for the window
+mysql managehost -e "SELECT * FROM security_events WHERE occurred_at >= '$SINCE' ORDER BY occurred_at" > "$INC/security-events.tsv"
+mysql managehost -e "SELECT * FROM audit_log WHERE created_at >= '$SINCE' ORDER BY id" > "$INC/audit-log.tsv"
+
+# The logs each server sent off as they were written (intact even if the server's were wiped)
+mh logs fetch --server=<id> --since="$SINCE" > "$INC/server-<id>-logs.txt"
+mh logs fetch --server=<id> --since="$SINCE" --source='site:shop.example.com:*' > "$INC/site-logs.txt"
+```
+
+**On the server holding the site** (isolated if root may have been taken, so it can't phone home), record what's running and what's on disk before anything changes:
+
+```bash
+INC=/root/incidents/INC-2026-12-11-shop.example.com
+install -d -m 0700 "$INC" && cd "$INC"
+SITE=/home/sites/<site user>
+
+# What's running and talking (do this first: it's gone after a reboot)
+ps auxfww > ps.txt
+ss -tanpu > connections.txt
+for u in $(cut -d: -f1 /etc/passwd); do crontab -l -u "$u" 2>/dev/null | sed "s/^/$u: /"; done > crontabs.txt
+systemctl list-timers --all > timers.txt
+last -F -w > logins.txt; lastb -F -w > failed-logins.txt 2>/dev/null
+
+# The site's files: every file with its owner, size, times and checksum
+find "$SITE" -xdev -type f -printf '%TY-%Tm-%Td %TH:%TM:%TS\t%CY-%Cm-%Cd %CH:%CM\t%u\t%s\t%p\n' | sort > files.tsv
+find "$SITE" -xdev -type f -newermt "$(date -u -d '-7 days' '+%F')" -print0 | xargs -0 -r sha256sum > recent-files.sha256
+
+# Copies of anything planted (keep owners and times)
+tar --xattrs --acls -czpf planted.tar.gz <planted files and folders>
+
+# Audit records, the site's own logs, the intrusion detector and the firewall
+ausearch -i --start "$(date -u -d '-2 days' '+%m/%d/%Y')" > ausearch.txt
+cp -a "$SITE/logs" site-logs
+cp -a /var/log/suricata/managehost-alerts.json* . 2>/dev/null
+cp -a /var/log/modsec* /var/log/nginx . 2>/dev/null
+
+# A checksum of everything collected, so later copies can be checked
+find . -type f ! -name MANIFEST.sha256 -print0 | xargs -0 sha256sum > MANIFEST.sha256
+```
+
+Then copy the folder to the control server and to one place outside the platform (encrypted), and note in the incident log where the copies are and who made them. Check the copies against `MANIFEST.sha256`.
+
+**If root on a server may have been taken**, don't reboot or clean it. Before replacing it, ask the provider for a disk snapshot and keep it for at least 90 days. Its own logs may have been changed: trust the copies sent off as they were written (`mh logs fetch`) over anything on its disk.
+
+**Don't** open planted files in a browser, run them, or upload them to public scanning sites: they may tell the intruder they've been found, or leak customer data.
+
+## 4. Find the way in
+
+Work backwards from the first thing you know happened. Until you know how they got in, anything you rebuild can be broken into the same way.
+
+| The first sign | Look for | Where |
+|---|---|---|
+| A planted file (web shell, unknown PHP) | Its first request, and the request just before it that wrote it: an upload form, a plugin endpoint, a `POST` to an unusual path | The site's access log and WAF log for the file's change time (`files.tsv`); `mh logs fetch --grep='<file name>'` |
+| *A site's PHP started a program* | The request running at that second; the PHP file it came from | Access log at the event's time; the event's detail names the program and its parent |
+| *Decoy credentials used* | How the files were read: a web shell, a path-traversal or file-download flaw, an SFTP sign-in, a backup or copy of the site leaked elsewhere | Access log for requests that return file contents; SFTP logins in `logins.txt` and the `auth` log source; who had copies |
+| An SFTP or SSH sign-in nobody recognises | Which key or password; where else it was used | The `auth` log source; **SSH keys** on the site page; ask the customer who has the key |
+| A deploy nobody made | Which commit; who pushed it; whether the repository itself was changed | **Deploy** tab (commit, time, who); the repository's history and its access settings at GitHub/GitLab |
+| A panel action nobody made | Which account; from which address; how it signed in | Audit log (`audit-log.tsv`); **Team** for the account's sign-ins |
+| A known vulnerability | The package and version; whether it was exploitable here | `mh vulnscan show <id>`; for WordPress, `mh wp verify <site>` (files that don't match WordPress.org) |
+| *Attack tools* or a **network** event | The process and its parent; when it started; how its files arrived | `ps.txt`, `connections.txt`, `ausearch -k mh-site-exec` |
+
+**What could they reach?** Once you know the way in, decide what was within reach, and assume they read all of it:
+- through a site's PHP: that site's files and settings (including `.env`), its databases, its Redis, and whatever its keys open at other services;
+- through SFTP or SSH as the site: the same;
+- through root on a server: every site on that server, and the server's own keys;
+- through a panel account: whatever that account could see and do (an administrator: everything).
+
+Write the way in and what was within reach in the incident log. If you can't find it, say so, and treat every route above as possible: rebuild everything the site touches and rotate every secret.
+
+## 5. Rebuild from a clean release
+
+Don't clean files in place: you can't prove you found everything. Replace them with copies you know are clean.
+
+**A site deployed from git**
+1. Find the **last known-good commit**: one from before the first sign, that the customer's developers recognise. If the repository may itself have been changed (a stolen deploy key with write access, a developer account), compare it with a developer's own copy before trusting it.
+2. Fix the way in first: update the vulnerable dependency, close the upload flaw, remove the stolen key.
+3. Deploy that commit (or the fixed commit on top of it). Every deploy builds a **fresh release** from the repository; nothing is copied from the old one. With the **code lock** on, the new release is sealed as soon as it's built; turn the lock on now if it was off.
+4. Clean `shared/`, which survives deploys: compare it with `files.tsv` and remove anything that isn't the app's own data. Look especially for `.php`, `.phtml`, `.phar`, `.htaccess` and `.user.ini` files, and for files in uploads that aren't the type the app stores.
+5. Remove old releases from before the incident (**Deploy → Releases to keep**), so nobody rolls back to one by mistake.
+6. If the PHP lock is on, **Refresh** it once the new release is live.
+
+**A WordPress site**
+1. Check every file against WordPress.org: `mh wp verify <site>`.
+2. Reinstall clean copies: WordPress itself with `mh wp core <site> reinstall` (or **Reinstall core files** on the WordPress tab when its files don't match), then each plugin and theme with `mh wp plugin <site> install <slug>` and `mh wp theme <site> install <slug>` (installing over an existing one replaces its files). Delete any plugin or theme that didn't come from WordPress.org or a vendor you trust, and anything not needed.
+3. Clean `wp-content/uploads` as for `shared/` above: no PHP belongs there.
+4. Look for administrator accounts nobody recognises (**WordPress → Users**) and remove them.
+5. Refresh the PHP lock.
+
+**A site with files managed over SFTP** (neither of the above): restore its files from the **last backup before the first sign** (**Backups → Restore**), then apply the fix for the way in. If there's no clean backup, rebuild from the customer's own copy of the code.
+
+**A server where someone had root:** don't clean it; replace it. Add a new server, move each site to it (**Add server** on the site, then remove the old one), and retire the old one. Keep its disk snapshot (step 3). Every site on it counts as compromised for steps 6 and 7.
+
+## 6. Rotate every secret
+
+Assume everything within reach (step 4) was read and copied. Change all of it, **after** the rebuild (so the new values never sit beside the intruder's foothold) and **before** reopening. Tick each one off in the incident log.
+
+| Secret | How | Notes |
+|---|---|---|
+| Database passwords | **Databases → ⋯ → Reset password**, for each database the site uses | The site's settings that name the database (`DB_DATABASE` → `DB_PASSWORD`, and WordPress's own) get the new password automatically. An app that caches its configuration needs a deploy to read it. |
+| The app's own secrets | **Environment** tab: replace each secret (`APP_KEY`, `APP_SECRET`, JWT keys, encryption keys) | Changing an encryption key signs everyone out and can make encrypted data unreadable: Laravel keeps the old one readable with `APP_PREVIOUS_KEYS`. Plan it with the customer's developers. |
+| WordPress salts | **WordPress → New salts** | Everyone signs in again, administrators included. For a site whose `wp-config.php` comes from its repository with its own salts, change them there and deploy. |
+| Third-party keys | At each provider: payment (Stripe, TrueLayer), email, storage, maps, analytics, any API the app calls. Then the new key on the **Environment** tab | Revoke the old key at the provider, not just replace it here. The customer usually holds these accounts. |
+| SFTP password | Site page → **New password**, or remove the password and use keys only | |
+| SSH keys | Site page → **SSH keys**: remove every key; the customer adds back only the ones they still trust | A key found on a stolen laptop stays removed. |
+| Deploy key | **Deploy → Rotate**, add the new key to the repository, and **delete the old key at GitHub/GitLab** | Deploys fail until the new key is added. |
+| Deploy webhook | **Deploy → Rotate** the webhook secret, then update it at GitHub/GitLab | |
+| Staging password | **Environment → Protection → New password** | |
+| Customer's own logins | The app's admin and user passwords: the customer's developers force resets if the user table was within reach | |
+| Panel accounts | **Team**: deactivate any account used by the intruder; reset its two-factor; the person sets a new password and passkey | Deactivating signs it out everywhere. |
+| **Root on a server:** all of the above for every site on it, plus | The server is replaced (step 5), so its own keys go with it. Rotate the backup encryption key of each customer with a site on it: `mh backup keys rotate <account id>` | |
+
+The **decoy credentials** beside the site stay as they are. The intruder may now know they're decoys, but any use of them still raises the alarm.
+
+## 7. Restore damaged data to the second before
+
+If data was deleted, changed or encrypted, put it back as it was **one second before the first damaging change**.
+
+1. **Find the moment** from the evidence: the *Tables dropped* event, the first malicious request in the access log, the first planted file's time, or the customer's own account of when things went wrong. Write it in the incident log, in UTC.
+2. **Agree it with the customer.** Everything written after that moment is undone, including genuine orders and sign-ups. If those matter, the customer's developers pick them out of the copy kept in step 4 below and add them back afterwards.
+3. **Put the database back**: **Databases → ⋯ → Restore to a moment**, with the moment minus one second. Or on the server holding it:
    ```bash
-   mh logs fetch --server=<id> --since="<first event minus an hour>" --source=audit
-   mh logs fetch --server=<id> --source='site:<domain>:*' --grep='<planted file or address>'
+   mh backup rewind <database> "2026-12-11 14:02:59"     # UTC
    ```
-   (sources and archives: [OPERATIONS.md](OPERATIONS.md#logs-off-the-server)).
-3. On the server (isolated, so it can't phone home):
-   ```bash
-   ausearch -k mh-site-exec -i --start today        # programs started by site users
-   ausearch -k mh-destructive -i --start today
-   aide --check                                     # files changed outside an update
-   ls -la --time-style=full-iso /home/sites/<site>/public | sort -k6,7   # recently changed files
-   find /home/sites/<site> -newer /home/sites/<site>/current -type f -name '*.php'
-   ```
-4. The site's access log for the first request to the planted file or the decoy (`/home/sites/<site>/logs/`), and the address it came from.
-5. **Copy** anything you'll want later (the planted file, log extracts) to your own machine before cleaning.
+   ManageHost then:
+   - saves the changes up to now;
+   - restores the newest backup from before the moment;
+   - replays every change up to the last transaction that started before it;
+   - **keeps a backup of the database as it is now** before replacing it, in case the moment was wrong;
+   - takes a fresh backup afterwards.
 
-Work out the way in: a vulnerable plugin or dependency, a stolen SFTP password or key, a leaked deploy key, a panel account. Until you know it, anything you restore can be broken into the same way.
+   Any second of the last 7 days can be reached.
+4. **Files** (uploads changed or deleted): restore them from the last backup before the moment (**Backups → Restore**), or only the affected folders by hand from a downloaded backup.
+5. **Check** with the customer that the data looks right before reopening.
 
-## 4. Clean or rebuild
+## 8. Reopen
 
-- **A site, files only touched**: redeploy from git (a release is a fresh copy), or restore the last backup from before the first event. Delete planted files left in `shared/`.
-- **A site's database changed**: put it back to a moment before the first event (**Databases → Put back to**). The current state is kept as a backup first.
-- **A server where someone had root**: don't clean it, replace it. Add a new server, move its sites (**Add server** on each site, then remove the old one), then retire the old one. Keep the old disk if the provider allows, for evidence.
-
-## 5. Change the secrets
-
-Assume everything the intruder could read was read:
-- the site's environment secrets (API keys, app keys) and its database password (**Databases → Reset password**);
-- SFTP passwords and SSH keys for the site; deploy keys for its repository;
-- for a server with root taken: every site on it, plus the server's own keys (it's replaced anyway);
-- third-party credentials the app used (payment, email, storage), at those providers.
-
-## 6. Reopen
-
-- **Release** a server only once it's rebuilt or you're sure it's clean.
+- **Release** a server only once it's rebuilt, or you're sure it's clean.
+- Make sure the way in is closed (step 4), the site is rebuilt (step 5) and every secret is rotated (step 6).
+- Tighten what would have stopped it: the **PHP lock**, the **code lock**, the WAF in **block** mode, the **outbound allowlist** enforcing.
 - **Unfreeze** the site. Its workers and scheduler start again as its settings say.
-- Watch its events and probe alerts for a day.
-- **Mark as clean** once the way in is closed and secrets are changed. Until then the security checkup keeps failing.
+- Watch its security events, WAF and probe alerts closely for 72 hours.
+- **Mark as clean** once you're satisfied. Until then the security checkup keeps failing, which is what you want.
 
-## 7. Write up and tell people
+## 9. Tell the customer, in writing
 
-Within a few days: what happened, when, how they got in, what they could reach, what you did, and what changes so it doesn't happen again. Send the customer the parts about their site.
+**Straight away (within 24 hours of confirming it):** tell the customer's named contact by phone and email that you've contained an incident affecting their site, what you've done so far, and when you'll update them. Don't guess at causes yet.
 
-If personal data may have been read: in the UK, the customer (as controller) may have to tell the ICO within 72 hours of becoming aware, and you (as processor) must tell the customer without undue delay. If card data may be involved, the customer's acquirer must be told under PCI DSS. Don't wait for the write-up to tell them.
+**The law doesn't wait for the report.** If personal data may have been read or changed, the customer (as controller) may have to tell the ICO **within 72 hours** of becoming aware, and you (as processor) must tell the customer **without undue delay** (UK GDPR, Article 33). If card data may be involved, the customer must tell their acquirer (PCI DSS). Give them what they need for that from the incident log, even if it's incomplete.
+
+**The written report (within 5 working days):** send it to the customer's named contact, from the incident log, in plain language. Facts only; where something isn't known, say so.
+
+```text
+Security incident report: <site>                      Reference: INC-<date>-<site>
+Prepared by: <name>, <date>                            Status: closed / still open
+
+1. Summary
+   In two or three sentences: what happened, what was affected, and that it's resolved.
+
+2. Timeline (UTC)
+   <time>  First sign: <what we saw>
+   <time>  Contained: <site frozen / server isolated>
+   <time>  Way in found: <what>
+   <time>  Rebuilt from <commit or backup>
+   <time>  Secrets rotated
+   <time>  Data restored to <moment>
+   <time>  Reopened
+
+3. How they got in
+   <the way in, or "not established", and what we did because of that>
+
+4. What they could reach
+   Files, databases, settings and services within reach. Whether personal data was
+   within reach, and what kind. What we found they actually accessed, if known.
+
+5. What we did
+   Contained, kept the evidence, rebuilt from <release>, rotated <list>,
+   restored data to <moment>, reopened at <time>.
+
+6. Data
+   Restored to <moment>. Changes made between <moment> and <restore time> were
+   undone; <how genuine changes were handled>.
+
+7. What changes so it doesn't happen again
+   On our side: <for example, the code lock turned on, the WAF moved to blocking>.
+   On yours: <for example, update plugin X, remove an unused admin account>.
+
+8. What you may need to do
+   ICO notification (personal data), your acquirer (card data), resetting your
+   users' passwords, telling your own customers. We'll help with each.
+
+Contact: <name, phone, email>
+```
+
+**Afterwards:** within two weeks, hold a short review with whoever was involved. What was slow or unclear, and what should change in the platform or this runbook? Then make those changes.
 
 ## Practise (twice a year)
 

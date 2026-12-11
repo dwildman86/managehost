@@ -800,6 +800,24 @@ test('integration: database create, password reset and drop on Percona/MySQL', f
     new PDO('mysql:host=127.0.0.1;dbname=' . $name, $user, $newPassword);
     assert_throws(PDOException::class, fn () => new PDO('mysql:host=127.0.0.1;dbname=' . $name, $user, $password));
 
+    // Rotating it also updates the site's settings that name it, and only those.
+    $env = new \ManageHost\Services\EnvironmentService(Itest::$db, Itest::$queue);
+    $env->set($site, 'DB_DATABASE', $name, false, 1, false);
+    $env->set($site, 'DB_PASSWORD', $newPassword, true, 1, false);
+    $env->set($site, 'MAIL_PASSWORD', 'not-a-database', true, 1, false);
+    $rotated = $svc->resetPassword($row, 1);
+    assert_same(['DB_PASSWORD'], $svc->passwordToSite($row, $rotated, 1));
+    $sealed = static fn (string $n) => \ManageHost\Nodes\Sealer::fromVault((string) Itest::$db->scalar('SELECT sealed FROM site_env WHERE site_id = ? AND name = ?', [$site['id'], $n]));
+    assert_same([$rotated, 'not-a-database'], [$sealed('DB_PASSWORD'), $sealed('MAIL_PASSWORD')]);
+    assert_true((bool) Itest::$db->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type = 'site.env_sync' AND status = 'queued'", [$site['id']]), 'the settings are published');
+    Itest::work();
+    new PDO('mysql:host=127.0.0.1;dbname=' . $name, $user, $rotated);
+    assert_same([], $svc->passwordToSite(['site_id' => null, 'name' => $name], 'x', 1), 'a database with no site changes nothing');
+    foreach (['DB_DATABASE', 'DB_PASSWORD', 'MAIL_PASSWORD'] as $n) {
+        $env->delete($site, (int) Itest::$db->scalar('SELECT id FROM site_env WHERE site_id = ? AND name = ?', [$site['id'], $n]), 1);
+    }
+    Itest::work();
+
     $svc->delete($row, 1);
     assert_same('done', Itest::work()['status']);
     assert_same(false, Itest::$root->query("SHOW DATABASES LIKE '{$name}'")->fetch());
@@ -4338,6 +4356,20 @@ test('integration: a WordPress site gets a database, settings from its environme
     assert_same(1, (int) $db->scalar("SELECT is_secret FROM site_env WHERE site_id = ? AND name = 'DB_PASSWORD'", [$id]));
     $env = (string) file_get_contents("{$home}/shared/.env");
     assert_true(str_contains($env, 'DB_NAME="' . $dbName . '"') && str_contains($env, 'WP_HOME="https://bob-wp.test"'), $env);
+    // After a break-in: new salts, and a new database password that WordPress's settings follow.
+    $sealedOf = static fn (string $n) => \ManageHost\Nodes\Sealer::fromVault((string) $db->scalar('SELECT sealed FROM site_env WHERE site_id = ? AND name = ?', [$id, $n]));
+    $oldSalt = $sealedOf('AUTH_KEY');
+    $wp->newSalts($db->first('SELECT * FROM sites WHERE id = ?', [$id]), (int) Itest::$admin['id']);
+    $dbSvc = new DatabaseService($db, Itest::$queue);
+    $dbRow = $db->first('SELECT * FROM `databases` WHERE name = ?', [$dbName]);
+    $newDbPassword = $dbSvc->resetPassword($dbRow, (int) Itest::$admin['id']);
+    assert_same(['DB_PASSWORD'], $dbSvc->passwordToSite($dbRow, $newDbPassword, (int) Itest::$admin['id']));
+    Itest::work();
+    $newSalt = $sealedOf('AUTH_KEY');
+    assert_true($newSalt !== $oldSalt && strlen($newSalt) === 64, 'new salts');
+    $env = (string) file_get_contents("{$home}/shared/.env");
+    assert_true(str_contains($env, $newSalt) && !str_contains($env, $oldSalt) && str_contains($env, $newDbPassword), 'published');
+    new PDO('mysql:host=127.0.0.1;dbname=' . $dbName, (string) $dbRow['db_user'], $newDbPassword);
     // The settings file: outside the web root, root's, readable by the site only.
     clearstatcache();
     assert_same(['root', $user, 0640], [posix_getpwuid(fileowner("{$home}/wp-config.php"))['name'], posix_getgrgid(filegroup("{$home}/wp-config.php"))['name'], fileperms("{$home}/wp-config.php") & 0777]);
