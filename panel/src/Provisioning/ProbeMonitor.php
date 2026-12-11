@@ -95,7 +95,16 @@ final class ProbeMonitor
             $site = $sites[$domain] ?? null;
             $ip = (string) ($a['ip'] ?? '');
             $tier = (string) ($a['recommended_tier'] ?? '');
-            if ($site === null || $site['mode'] === 'off' || !filter_var($ip, FILTER_VALIDATE_IP) || !in_array($tier, ['challenge_or_throttle', 'ban'], true)) {
+            if ($site === null || $site['mode'] === 'off' || !filter_var($ip, FILTER_VALIDATE_IP)) {
+                continue;
+            }
+            if ($tier === 'notice') {
+                // Refused a few times here: the control server adds these up across sites (Correlator).
+                $ts = strtotime((string) ($a['ts'] ?? '')) ?: $now;
+                $this->db->insert('probe_touches', ['server_id' => $serverId, 'site_id' => $site['id'], 'client_ip' => $ip, 'score' => min(99.0, max(0.0, (float) ($a['score'] ?? 0))), 'occurred_at' => gmdate('Y-m-d H:i:s', $ts)]);
+                continue;
+            }
+            if (!in_array($tier, ['challenge_or_throttle', 'ban'], true)) {
                 continue;
             }
             $perSite[$site['id']] = ($perSite[$site['id']] ?? 0) + 1;
@@ -293,6 +302,7 @@ final class ProbeMonitor
     {
         $days = max(1, (int) Config::get('probe.retention_days', 30));
         $db->query('DELETE FROM probe_alerts WHERE occurred_at < ? LIMIT 50000', [gmdate('Y-m-d H:i:s', time() - $days * 86400)]);
+        $db->query('DELETE FROM probe_touches WHERE occurred_at < ? LIMIT 50000', [gmdate('Y-m-d H:i:s', time() - 86400)]);
     }
 
     /**
@@ -317,6 +327,8 @@ final class ProbeMonitor
             'automated_pacing' => preg_match('/^([0-9.]+)_rpm$/', $arg, $x) ? 'Machine-steady timing, ' . round((float) $x[1]) . ' a minute' : 'Machine-steady timing',
             'slow_repeat_probing' => ($e = $num('errors')) !== null && ($h = $num('hours')) !== null ? "Slow probing: {$e} refused requests over {$h} hours" : 'Slow probing over hours',
             'trap_paths' => preg_match('/^n=\d+:\s*(.+)$/s', $arg, $x) ? 'Asked for decoys: ' . $x[1] : 'Asked for decoys',
+            'persisted_after_block' => ($n = $num('n')) !== null && ($sec = $num('seconds')) !== null ? "Carried on after being blocked: {$n} more refused requests in {$sec} seconds" : 'Carried on after being blocked',
+            'probe_touch' => ($n = $num('paths')) !== null ? "{$n} refused pages" : 'Refused pages',
             'ai_attack_agent_ua' => $arg !== '' ? "Attack tool's browser name: {$arg}" : "An attack tool's browser name",
             default => ucfirst(str_replace('_', ' ', $m[1])) . ($arg !== '' ? " ({$arg})" : ''),
         };

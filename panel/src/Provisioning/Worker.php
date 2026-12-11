@@ -627,6 +627,14 @@ final class Worker
                     }
                 }
                 try {
+                    // The same addresses seen across many sites and servers.
+                    foreach ((new \ManageHost\Security\Correlator($this->db))->run($firewall) as $line) {
+                        fwrite(STDOUT, "correlation: banned {$line}\n");
+                    }
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "correlation: {$e->getMessage()}\n");
+                }
+                try {
                     foreach ((new \ManageHost\Security\AttackMode($this->db, $this->cf()))->run() as $line) {
                         fwrite(STDOUT, "attack mode: {$line}\n");
                     }
@@ -713,6 +721,7 @@ final class Worker
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);
                 \ManageHost\Security\SecurityEvents::prune($this->db);
+                \ManageHost\Security\Firewall::pruneStrikes($this->db);
                 if (!Config::get('backups.enabled', false)) {
                     // No bucket to archive logs to: they are kept here for the retention period.
                     (new \ManageHost\Security\LogArchive($this->db, null, null))->prune();

@@ -13,7 +13,7 @@ declare(strict_types=1);
  * @param array<string, mixed>|null $settings
  * @return list<array<string, mixed>>
  */
-function probe_run(array $requests, ?array $settings = null, string $waf = '', string $extra = ''): array
+function probe_run(array $requests, ?array $settings = null, string $waf = '', string $extra = '', bool $notices = false): array
 {
     $dir = sys_get_temp_dir() . '/mh-probe-' . bin2hex(random_bytes(3));
     mkdir($dir);
@@ -39,13 +39,14 @@ function probe_run(array $requests, ?array $settings = null, string $waf = '', s
     if (trim($stderr) !== '') {
         throw new TestFailure("mh-probe wrote to stderr: {$stderr}");
     }
-    return $alerts;
+    // Notices are for the control server's view across sites (probe_touches), not alerts.
+    return $notices ? $alerts : array_values(array_filter($alerts, static fn ($a) => ($a['recommended_tier'] ?? '') !== 'notice'));
 }
 
 /** The behavioural (sliding-window) alerts only, without trap or slow-probing ones. */
 function probe_behaviour(array $alerts): array
 {
-    return array_values(array_filter($alerts, static fn ($a) => !preg_match('/^(trap_paths|ai_attack_agent_ua|slow_repeat_probing)/', (string) ($a['reasons'][0] ?? ''))));
+    return array_values(array_filter($alerts, static fn ($a) => !preg_match('/^(trap_paths|ai_attack_agent_ua|slow_repeat_probing|persisted_after_block)/', (string) ($a['reasons'][0] ?? ''))));
 }
 
 /** A scanner: one request every 1.5 s, sweeping paths, mostly 404s, then some hits. */
@@ -168,6 +169,52 @@ test('probe monitor: two decoy paths answered 404, or an AI attack agent\'s user
     assert_same(1, count($ua));
     assert_same('ai_attack_agent_ua(artex)', $ua[0]['reasons'][0]);
     assert_same('ban', $ua[0]['recommended_tier']);
+});
+
+test('probe monitor: carrying on after a block is a ban alert; a visitor who meets one block is not', function () {
+    $t = 1_700_000_000.0;
+    $req = static fn (float $ts, string $ip, string $uri, int $status) => ['ts' => $ts, 'site' => 'shop.test', 'ip' => $ip, 'method' => 'POST', 'uri' => $uri, 'status' => $status, 'bytes' => 100, 'ua' => 'python-requests/2.31'];
+    // Blocked once, then 15 more refused attempts over four minutes: new encodings of the same payload.
+    $agent = [$req($t, '81.2.69.60', '/api/login?u=%27', 403)];
+    for ($i = 1; $i <= 15; $i++) {
+        $agent[] = $req($t + $i * 16, '81.2.69.60', "/api/login?u=%27{$i}", $i % 2 ? 403 : 400);
+    }
+    $alerts = array_values(array_filter(probe_run($agent), static fn ($a) => str_starts_with((string) $a['reasons'][0], 'persisted_after_block')));
+    assert_same(1, count($alerts), json_encode(probe_run($agent)));
+    assert_same(['ban', 'shop.test'], [$alerts[0]['recommended_tier'], $alerts[0]['site']]);
+    assert_true(str_starts_with($alerts[0]['reasons'][0], 'persisted_after_block(n=15,'), $alerts[0]['reasons'][0]);
+
+    // A visitor blocked once who goes on browsing real pages, or comes back much later.
+    $visitor = [$req($t, '81.2.69.61', '/admin', 403)];
+    for ($i = 1; $i <= 20; $i++) {
+        $visitor[] = $req($t + $i * 10, '81.2.69.61', "/page/{$i}", 200);
+    }
+    $late = [$req($t, '81.2.69.62', '/admin', 403)];
+    for ($i = 1; $i <= 16; $i++) {
+        $late[] = $req($t + 400 + $i * 10, '81.2.69.62', "/missing/{$i}", 404);
+    }
+    foreach (['browsing' => $visitor, 'after the window' => $late] as $what => $reqs) {
+        assert_same([], array_values(array_filter(probe_run($reqs), static fn ($a) => str_starts_with((string) $a['reasons'][0], 'persisted_after_block'))), $what);
+    }
+    assert_same('Carried on after being blocked: 15 more refused requests in 240 seconds', \ManageHost\Provisioning\ProbeMonitor::describeReason('persisted_after_block(n=15,seconds=240)'));
+});
+
+test('probe monitor: a few refused paths on a site send the control server one notice, never an alert', function () {
+    $t = 1_700_000_000.0;
+    $req = static fn (float $ts, string $site, string $uri, int $status) => ['ts' => $ts, 'site' => $site, 'ip' => '81.2.69.70', 'method' => 'GET', 'uri' => $uri, 'status' => $status, 'bytes' => 100, 'ua' => 'Mozilla/5.0'];
+    $reqs = [];
+    foreach (['shop.test', 'api.test'] as $n => $site) {
+        foreach (['/.env', '/.git/config', '/wp-login.php', '/admin.php'] as $i => $path) {
+            $reqs[] = $req($t + $n * 60 + $i * 7, $site, $path, 404);
+        }
+    }
+    $settings = ['sites' => ['shop.test' => 'observe', 'api.test' => 'observe'], 'allowlist' => []];
+    assert_same([], probe_run($reqs, $settings), 'nothing for the site');
+    $notices = probe_run($reqs, $settings, '', '', true);
+    assert_same(2, count($notices), 'one per site per ten minutes');
+    assert_same(['notice', 'probe_touch(paths=3)'], [$notices[0]['recommended_tier'], $notices[0]['reasons'][0]]);
+    assert_same(['shop.test', 'api.test'], array_column($notices, 'site'));
+    assert_same([], probe_run([$req($t, 'shop.test', '/a', 404), $req($t + 1, 'shop.test', '/a', 404), $req($t + 2, 'shop.test', '/b', 404)], $settings, '', '', true), 'two different paths are nothing');
 });
 
 test('probe monitor: reasons read in plain English on the Firewall tab', function () {

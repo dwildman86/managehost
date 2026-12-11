@@ -128,11 +128,12 @@ final class App
         $r->post('/sites/{id}/staging/copy', [Controllers\AppController::class, 'copyFromParent'], $admin);
         $r->post('/sites/{id}/protection', [Controllers\AppController::class, 'protection'], $admin);
         // Push webhooks from GitHub/GitLab: authenticated by HMAC signature, not by session.
-        $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
+        $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
         // Stripe's billing events: authenticated by their signature.
-        $r->post('/hooks/stripe', [Controllers\BillingController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
+        $r->post('/hooks/stripe', [Controllers\BillingController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
         // A new cloud server setting itself up: authenticated by its single-use token and address.
-        $open = ['auth' => false, 'csrf' => false, 'session' => false];
+        // These stay reachable when the panel is limited to some addresses (PanelGate).
+        $open = ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false];
         // Decoy credentials planted beside sites' files point here: any request is an intruder using them.
         foreach (['/c/{token}', '/c/{token}/{a}', '/c/{token}/{a}/{b}', '/c/{token}/{a}/{b}/{c}', '/c/{token}/{a}/{b}/{c}/{d}'] as $decoy) {
             $r->any($decoy, [Controllers\CanaryController::class, 'hit'], $open);
@@ -209,8 +210,12 @@ final class App
 
     public static function handle(Request $request): Response
     {
+        $outside = !\ManageHost\Security\PanelGate::allows($request->ip());
         try {
             [$handler, $opts] = self::routes()->match($request);
+            if ($outside && ($opts['gate'] ?? true)) {
+                return self::notHere();
+            }
             if ($opts['session'] ?? true) {
                 Session::start();
             }
@@ -242,6 +247,9 @@ final class App
             Session::flashInput($request->post, $e->errors);
             return Response::redirect(self::back($request));
         } catch (HttpException $e) {
+            if ($outside) {
+                return self::notHere();
+            }
             return self::error($e->status, $e->getMessage(), $request);
         } catch (\Throwable $e) {
             error_log('[managehost] ' . $e::class . ': ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
@@ -270,7 +278,13 @@ final class App
         return '/';
     }
 
-    private static function error(int $status, string $message, Request $request): Response
+    /** For addresses outside panel.allowed_ips: nothing that says what answered. */
+    private static function notHere(): Response
+    {
+        return new Response("Not Found\n", 404, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store']);
+    }
+
+        private static function error(int $status, string $message, Request $request): Response
     {
         if ($request->wantsJson()) {
             return Response::json(['error' => $message], $status);

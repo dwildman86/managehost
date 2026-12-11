@@ -87,7 +87,9 @@ final class NodeAccess
             // The platform's own servers, which every site may reach even with an outbound allowlist.
             'egress_peers' => ["SELECT id, public_ipv4, public_ipv6, private_ip FROM {$m}.`servers`", 'SELECT'],
             // Its own security events (SecuritySentinel); the control server alerts and bans.
-            'security_events' => ["SELECT * FROM {$m}.`security_events` WHERE server_id = {$n}", 'SELECT, INSERT (server_id, site_id, kind, severity, summary, detail, client_ip, event_key, occurred_at)'],
+            'security_events' => ["SELECT * FROM {$m}.`security_events` WHERE server_id = {$n}", 'SELECT, INSERT (server_id, site_id, kind, severity, summary, detail, client_ip, person, event_key, occurred_at)'],
+            // Addresses refused a few times on a site (mh-probe notices), added up across the platform by the control server.
+            'probe_touches' => ["SELECT * FROM {$m}.`probe_touches` WHERE server_id = {$n}", 'INSERT (server_id, site_id, client_ip, score, occurred_at)'],
             // The decoy credentials it plants beside its sites' files (Canaries).
             // Its logs, as they are written (LogShipper): it can add, never read back, change or remove.
             'log_chunks' => ["SELECT id, server_id, source, line_count, bytes, gz, sha256, first_at FROM {$m}.`log_chunks` WHERE server_id = {$n}", 'INSERT (server_id, source, line_count, bytes, gz, sha256, first_at)'],

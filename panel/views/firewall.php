@@ -27,7 +27,7 @@
       <?php foreach ($bans as $b): ?>
         <tr>
           <td class="mono"><strong><?= e($b['ip']) ?></strong><small class="muted block"><?= e(time_ago($b['created_at'])) ?><?= $b['email'] ? ' · ' . e($b['email']) : '' ?></small></td>
-          <td><span class="chip <?= in_array($b['source'], ['fail2ban', 'waf', 'probe'], true) ? 'chip-cf' : '' ?>"><?= e($b['source']) ?></span></td>
+          <td><span class="chip <?= $b['source'] !== 'manual' ? 'chip-cf' : '' ?>"><?= e($b['source']) ?></span></td>
           <td class="small"><?= e($b['reason']) ?></td>
           <td class="small muted nowrap"><?= $b['expires_at'] ? e(date('M j, H:i', strtotime($b['expires_at']))) . ' UTC' : 'never' ?></td>
           <td class="right"><form method="post" action="/firewall/unban" data-confirm="Unblock <?= e($b['ip']) ?>?"><?= csrf_field() ?><input type="hidden" name="ip" value="<?= e($b['ip']) ?>"><button class="btn btn-sm">Unblock</button></form></td>
