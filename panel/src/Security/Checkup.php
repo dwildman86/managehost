@@ -76,6 +76,9 @@ final class Checkup
             ? self::check('customer_logins', 'warn', 'Customers who can sign in', 'Customer sign-in is switched on for these accounts. Switch it off unless they really need it.', $customers, '/customers')
             : self::check('customer_logins', 'ok', 'Only your team can sign in', 'No customer has a panel login.');
 
+        $checks[] = PanelGate::enabled()
+            ? self::check('panel_gate', 'ok', 'Only your addresses can reach the panel', 'Everyone else gets a bare 404, sign-in page included (panel.allowed_ips: ' . implode(', ', PanelGate::allowed()) . ').')
+            : self::check('panel_gate', 'warn', 'Anyone can reach the panel\'s sign-in page', 'Attack tools probe sign-in pages. Limit the panel to your team\'s addresses (panel.allowed_ips in /etc/managehost/config.php), or put it behind Cloudflare Access. Webhooks and new servers enrolling still get through.');
         $idle = (int) Config::get('app.session_lifetime', 7200);
         $checks[] = $idle > self::SESSION_IDLE_MAX
             ? self::check('session_idle', 'warn', 'Idle sessions last ' . self::minutes($idle), 'An unattended browser stays signed in that long. 30 minutes or less is safer (15 for PCI): set app.session_lifetime in /etc/managehost/config.php.')
@@ -163,7 +166,7 @@ final class Checkup
     /** @return list<array<string, mixed>> */
     private function sites(): array
     {
-        $sites = $this->db->all("SELECT id, domain, php_version, waf_mode, php_lock, egress_mode, probe_mode, ssh_password_set FROM sites WHERE status IN ('active','suspended') ORDER BY domain");
+        $sites = $this->db->all("SELECT id, domain, php_version, waf_mode, php_lock, egress_mode, probe_mode, ssh_password_set, source_maps FROM sites WHERE status IN ('active','suspended') ORDER BY domain");
         if ($sites === []) {
             return [self::check('sites_none', 'info', 'No sites yet', 'Site checks appear once there are sites.')];
         }
@@ -179,6 +182,18 @@ final class Checkup
         $checks[] = $lock
             ? self::check('php_lock', 'warn', 'Sites that will run any PHP file', 'With the PHP lock on, a file planted through an upload or a vulnerable plugin can\'t run. Switch it on under each site\'s Security tab.', $list($lock))
             : self::check('php_lock', 'ok', 'Only deployed PHP files run', 'Every site has the PHP lock on.');
+
+        // Debug output gives away paths, queries, code and sometimes secrets (PCI DSS 6.2.4).
+        $debug = $this->db->all(
+            "SELECT s.domain, e.name, e.value FROM site_env e JOIN sites s ON s.id = e.site_id
+              WHERE s.status IN ('active','suspended') AND COALESCE(s.environment, 'production') = 'production' AND e.is_secret = 0
+                AND e.name IN ('APP_DEBUG','WP_DEBUG','WP_DEBUG_DISPLAY','DEBUG','DJANGO_DEBUG','SYMFONY_DEBUG')
+                AND LOWER(TRIM(e.value)) IN ('true','1','on','yes') ORDER BY s.domain"
+        );
+        $maps = array_filter($sites, static fn ($s) => (int) ($s['source_maps'] ?? 0) === 1);
+        $checks[] = $debug !== [] || $maps !== []
+            ? self::check('debug_output', 'warn', 'Live sites giving away how they work', 'Debug output shows visitors file paths, SQL and code; source maps hand over the app\'s source and every API route. Attack tools collect both first. Turn debug off on live sites (Environment tab) and stop serving source maps (Security tab). PHP errors are never shown on live sites either way.', [...array_map(static fn ($r) => "{$r['domain']}: {$r['name']}={$r['value']}", $debug), ...array_map(static fn ($s) => "{$s['domain']}: serves source maps", $maps)])
+            : self::check('debug_output', 'ok', 'Live sites don\'t show debug output or source maps', 'PHP errors go to the log, not to visitors.');
 
         $egress = array_filter($sites, static fn ($s) => $s['egress_mode'] !== 'enforce');
         $checks[] = $egress
@@ -289,6 +304,7 @@ final class Checkup
         $checks[] = $this->backupRefusals();
         $checks[] = $this->securityEvents();
         $checks[] = $this->compromised();
+        $checks[] = $this->contained();
         $checks[] = $this->logShipping();
         $checks[] = $this->schemaAlways();
         $checks[] = $this->dbCertificate();
@@ -337,6 +353,18 @@ final class Checkup
             return self::check('sites_compromised', 'ok', 'No site is marked compromised', '');
         }
         return self::check('sites_compromised', 'fail', count($rows) . ' site(s) marked compromised', 'Find how they got in (web shell, stolen password, vulnerable plugin), rotate the site\'s secrets, then mark it clean on the site\'s page.', array_map(static fn ($r) => "{$r['domain']} since {$r['compromised_at']}: {$r['compromised_reason']}", $rows));
+    }
+
+    /** Frozen sites and isolated servers: contained, and waiting for someone to finish the job. */
+    private function contained(): array
+    {
+        $rows = [
+            ...array_map(static fn ($r) => "site {$r['domain']} frozen since {$r['frozen_at']}: {$r['frozen_reason']}", $this->db->all('SELECT domain, frozen_at, frozen_reason FROM sites WHERE frozen_at IS NOT NULL ORDER BY frozen_at')),
+            ...array_map(static fn ($r) => "server {$r['name']} isolated since {$r['isolated_at']}: {$r['isolated_reason']}", $this->db->all('SELECT name, isolated_at, isolated_reason FROM servers WHERE isolated_at IS NOT NULL ORDER BY isolated_at')),
+        ];
+        return $rows === []
+            ? self::check('contained', 'ok', 'Nothing is frozen or isolated', '')
+            : self::check('contained', 'fail', count($rows) . ' site(s) or server(s) contained after a security event', 'Work through docs/INCIDENT-RESPONSE.md: find the way in, rebuild or clean, change secrets, then unfreeze or release on its page.', $rows);
     }
 
     /** Every server's logs leave it as they're written, and are kept off-site (PCI DSS 10.3.3, 10.5.1). */

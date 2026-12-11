@@ -4662,3 +4662,72 @@ test('integration (live): WordPress with WooCommerce installs, serves, is manage
     assert_same(302, $code, 'the old administrator can still sign in');
     @posix_kill((int) file_get_contents("{$fpmDir}/fpm.pid"), SIGTERM);
 });
+
+test('integration: containment freezes a site (databases read-only, deploys refused) and isolates a server (account locked, then released)', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $service = new DatabaseService($db, Itest::$queue);
+    [$dbId, $name, $user, $pw] = $service->create(Itest::$alice, 'contained', (int) $site['id'], (int) Itest::$alice['id']);
+    assert_same('done', Itest::work()['status']);
+    Itest::$root->exec("CREATE TABLE `{$name}`.notes (id INT AUTO_INCREMENT PRIMARY KEY, body VARCHAR(50))");
+    $app = static fn () => new PDO("mysql:host=127.0.0.1;dbname={$name}", $user, $pw, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $app()->exec("INSERT INTO notes (body) VALUES ('before')");
+    $access = new \ManageHost\Nodes\NodeAccess(Itest::$root, 'managehost_itest');
+    $containment = new \ManageHost\Security\Containment($db, Itest::$queue, $access);
+    try {
+        // A shell from the site's PHP: the site is frozen by itself.
+        $held = $app(); // a session open before the freeze is cut off
+        $db->query("INSERT INTO security_events (server_id, site_id, kind, severity, summary, event_key, occurred_at) VALUES (1, ?, 'site_shell', 'critical', 'PHP started a program', 'itest:freeze', ?)", [$site['id'], gmdate('Y-m-d H:i:s')]);
+        (new \ManageHost\Security\SecurityEvents($db))->enforce(null, null, $containment);
+        $row = $db->first('SELECT frozen_at, frozen_reason, compromised_at FROM sites WHERE id = ?', [$site['id']]);
+        assert_true($row['frozen_at'] !== null && $row['compromised_at'] !== null, json_encode($row));
+        assert_same(1, (int) $db->scalar('SELECT frozen FROM `databases` WHERE id = ?', [$dbId]));
+        Itest::work();
+        assert_throws(PDOException::class, fn () => $held->query('SELECT 1'), 'open sessions are killed');
+        assert_same('before', (string) $app()->query('SELECT body FROM notes')->fetchColumn(), 'still readable (evidence, exports)');
+        assert_throws(PDOException::class, fn () => $app()->exec("INSERT INTO notes (body) VALUES ('after')"), 'but not writable');
+        assert_true(\ManageHost\Security\Containment::deployBlocked($db, (int) $site['id']) !== null);
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => (new \ManageHost\Services\ConsoleService($db, Itest::$queue))->run($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), 'php -v', '', 30, (int) Itest::$admin['id']));
+        assert_true(!$containment->freezeSite((int) $site['id'], 'again', null), 'once');
+        assert_true(str_contains((string) $db->scalar("SELECT details FROM audit_log WHERE action = 'site.freeze' ORDER BY id DESC LIMIT 1"), '(automatic)'));
+
+        $containment->unfreezeSite((int) $site['id'], (int) Itest::$admin['id']);
+        Itest::work();
+        $app()->exec("INSERT INTO notes (body) VALUES ('after')");
+        assert_same(null, \ManageHost\Security\Containment::deployBlocked($db, (int) $site['id']));
+        assert_true($db->scalar('SELECT compromised_at FROM sites WHERE id = ?', [$site['id']]) !== null, 'still compromised until marked clean');
+
+        // Three destructive commands with nobody signed in: server 2 is isolated, then its account locked.
+        [$nodeDb] = itest_agent();
+        assert_same('1', (string) $nodeDb->scalar('SELECT 1'));
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $containment->isolateServer(1, 'x', null), 'never the control server');
+        $now = time();
+        foreach (['alice', null, null, null] as $i => $person) {
+            $db->query("INSERT INTO security_events (server_id, kind, severity, summary, person, event_key, occurred_at) VALUES (2, 'destructive', 'critical', 'Destructive command', ?, ?, ?)", [$person, "itest:destroy:{$i}", gmdate('Y-m-d H:i:s', $now)]);
+            (new \ManageHost\Security\SecurityEvents($db))->enforce(null, $now, $containment);
+            assert_same($i === 3, $db->scalar('SELECT isolated_at FROM servers WHERE id = 2') !== null, "after event {$i}");
+        }
+        assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'server.isolate' AND server_id = 2 AND status = 'queued'"));
+        assert_same(0, $containment->lockIsolated($now + 10), 'it gets time to cut itself off first');
+        assert_same(1, $containment->lockIsolated($now + \ManageHost\Security\Containment::LOCK_AFTER + 1));
+        assert_true($access->locked(2));
+        assert_throws(PDOException::class, fn () => $nodeDb->query('SELECT 1'), 'its open session is gone');
+        assert_same(0, $containment->lockIsolated($now + 999), 'once');
+
+        $containment->releaseServer(2, (int) Itest::$admin['id']);
+        Itest::work(); // server.unlock runs on the control server
+        assert_true(!$access->locked(2));
+        assert_same('failed', $db->scalar("SELECT status FROM jobs WHERE type = 'server.isolate' AND server_id = 2 ORDER BY id DESC LIMIT 1"));
+        assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'server.release' AND server_id = 2 AND status = 'queued'"));
+        [$nodeDb] = itest_agent();
+        assert_same('1', (string) $nodeDb->scalar('SELECT 1'), 'it can sign in again');
+    } finally {
+        $db->query("DELETE FROM jobs WHERE server_id = 2 AND type IN ('server.isolate','server.release') AND status = 'queued'");
+        $db->query("DELETE FROM security_events WHERE event_key LIKE 'itest:%'");
+        $db->query('UPDATE servers SET isolated_at = NULL, isolated_reason = NULL, isolated_locked_at = NULL WHERE id = 2');
+        $access->setLocked(2, false);
+        $db->query('UPDATE sites SET frozen_at = NULL, frozen_reason = NULL, compromised_at = NULL, compromised_reason = NULL WHERE id = ?', [$site['id']]);
+        $service->delete($db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]), (int) Itest::$admin['id']);
+        Itest::work();
+    }
+});

@@ -139,10 +139,26 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
   <?php endif; ?>
 </section>
 
+<section class="card" id="source-maps">
+  <?php $maps = !empty($site['source_maps']); ?>
+  <header class="card-head"><h3><?= icon('file') ?> Source maps</h3><?= status_badge($maps ? 'pending' : 'active', $maps ? 'Served' : 'Not served') ?></header>
+  <p class="small muted">Source maps (<code>.map</code> files) turn a site's minified JavaScript back into its original source, so anyone can read the app's code and every API route it calls. Attack tools download them first. They aren't served unless you choose to, for example while debugging a staging site.</p>
+  <?php if ($isAdmin): ?>
+    <form method="post" action="/sites/<?= $id ?>/waf/source-maps" class="inline-form mt">
+      <?= csrf_field() ?>
+      <?php if ($maps): ?>
+        <button class="btn btn-sm btn-primary" name="source_maps" value="0">Stop serving them</button>
+      <?php else: ?>
+        <button class="btn btn-sm" name="source_maps" value="1" data-confirm="Serve this site's source maps to everyone?">Serve them</button>
+      <?php endif; ?>
+    </form>
+  <?php endif; ?>
+</section>
+
 <section class="card flush" id="egress">
   <?php $em = (string) ($site['egress_mode'] ?? 'off'); $ticked = \ManageHost\Provisioning\Egress::services($site); ?>
   <header class="card-head pad"><h3><?= icon('globe') ?> Outbound connections</h3><?= status_badge($em === 'enforce' ? 'active' : ($em === 'observe' ? 'pending' : 'off'), ['enforce' => 'Allowlist enforced', 'observe' => 'Observing', 'off' => 'Off'][$em] ?? $em) ?></header>
-  <p class="pad-x small muted">Which outside services this site's code may connect to. An attacker who gets code running on a site usually sends what they find to a server of their own (ARTEX uses webhook.site). With the allowlist <strong>enforced</strong>, the site's PHP, queue workers and scheduler can reach only the services below (and their subdomains), this platform's own servers and private networks; any other connection is refused straight away. <strong>Observe</strong> records what the site connects to without refusing anything: run it for a few days first and check the list below. Deploys and the console can still download packages.</p>
+  <p class="pad-x small muted">Which outside services this site's code may connect to. An attacker who gets code running on a site usually sends what they find to a server of their own (attack tools often use services such as webhook.site). With the allowlist <strong>enforced</strong>, the site's PHP, queue workers and scheduler can reach only the services below (and their subdomains), this platform's own servers and private networks; any other connection is refused straight away. <strong>Observe</strong> records what the site connects to without refusing anything: run it for a few days first and check the list below. Deploys and the console can still download packages.</p>
   <?php if (!config('egress.enabled', true)): ?><div class="alert alert-warning">Outbound allowlists are switched off on this server (<code>egress.enabled</code>).</div><?php endif; ?>
   <?php if ($isAdmin): ?>
     <form method="post" action="/sites/<?= $id ?>/waf/egress" class="stack pad-x mt">

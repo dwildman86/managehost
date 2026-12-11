@@ -43,3 +43,14 @@ ALTER TABLE sites
 -- login uid). Unset for a site's PHP or a service.
 ALTER TABLE security_events
     ADD COLUMN person VARCHAR(64) NULL AFTER client_ip;
+
+-- A frozen site's database users may only read (DatabaseProvisioner).
+ALTER TABLE `databases`
+    ADD COLUMN frozen TINYINT(1) NOT NULL DEFAULT 0;
+
+-- When the isolated server's control-database account was locked.
+ALTER TABLE servers
+    ADD COLUMN isolated_locked_at DATETIME NULL;
+
+ALTER TABLE site_placements
+    MODIFY rotation_hold ENUM('joining','patching','manual','unhealthy','warming','warm','isolated') NULL;

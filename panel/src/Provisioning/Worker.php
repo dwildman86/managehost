@@ -260,6 +260,9 @@ final class Worker
             case 'site.unsuspend':
                 $this->node()->setSuspended($site, false);
                 break;
+            case 'site.freeze':
+                $this->node()->applyFrozen($site);
+                break;
             case 'site.vhost':
                 $this->node()->refreshVhost($site, isset($payload['htpasswd']) ? (string) $payload['htpasswd'] : null, !empty($payload['php_refresh']));
                 break;
@@ -486,6 +489,16 @@ final class Worker
                 // A console command held until its schema windows opened.
                 $this->db->query("UPDATE jobs SET run_after = NULL WHERE id = ? AND status = 'queued'", [(int) $payload['job_id']]);
                 break;
+            case 'server.isolate':
+                \ManageHost\Security\Isolation::apply($this->system, $this->db);
+                break;
+            case 'server.release':
+                \ManageHost\Security\Isolation::release($this->system);
+                break;
+            case 'server.unlock':
+                // Control: a released server's database account works again.
+                $this->nodeAccess()->setLocked((int) $payload['server_id'], false);
+                break;
             case 'database.delete':
                 $this->databases()->delete((int) $payload['database_id']);
                 break;
@@ -523,6 +536,11 @@ final class Worker
         $this->lastHeartbeat = time();
         $this->heartbeat ??= new Heartbeat($this->db, $this->mysqlAdmin(), $this->serverId, $this->control, $this->system);
         $this->heartbeat->beat();
+    }
+
+    private function nodeAccess(): \ManageHost\Nodes\NodeAccess
+    {
+        return new \ManageHost\Nodes\NodeAccess($this->mysqlPdo(), (string) Config::get('db.name', 'managehost'));
     }
 
     public function mysqlAdmin(): MysqlAdmin
@@ -642,6 +660,15 @@ final class Worker
                     fwrite(STDERR, "attack mode: {$e->getMessage()}\n");
                 }
             }
+            try {
+                // Isolated servers: their control database account is locked once they've had time to cut themselves off.
+                $locked = (new \ManageHost\Security\Containment($this->db, $this->queue, $this->nodeAccess()))->lockIsolated();
+                if ($locked > 0) {
+                    fwrite(STDOUT, "containment: locked {$locked} isolated server account(s)\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "containment: {$e->getMessage()}\n");
+            }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
             try {
                 if (($scan = \ManageHost\Security\VulnScan::startIfDue($this->db, $this->queue)) !== null) {
@@ -664,7 +691,11 @@ final class Worker
                 if (\ManageHost\Security\Canaries::enabled()) {
                     (new \ManageHost\Security\Canaries($this->db))->ensure();
                 }
-                $acted = (new \ManageHost\Security\SecurityEvents($this->db))->enforce(Config::get('cloudflare.api_token') ? new \ManageHost\Security\Firewall($this->db, $this->cf()) : null);
+                $acted = (new \ManageHost\Security\SecurityEvents($this->db))->enforce(
+                    Config::get('cloudflare.api_token') ? new \ManageHost\Security\Firewall($this->db, $this->cf()) : null,
+                    null,
+                    new \ManageHost\Security\Containment($this->db, $this->queue),
+                );
                 if ($acted > 0) {
                     fwrite(STDOUT, "security events: acted on {$acted}\n");
                 }

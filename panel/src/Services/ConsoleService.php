@@ -28,6 +28,9 @@ final class ConsoleService
         if ($site['status'] !== 'active') {
             throw new ValidationException(['command' => "The site is {$site['status']}: commands run only on active sites."]);
         }
+        if (($why = \ManageHost\Security\Containment::deployBlocked($this->db, (int) $site['id'])) !== null) {
+            throw new ValidationException(['command' => $why]);
+        }
         try {
             SiteCommand::resolve($command, (string) $site['php_version']);
         } catch (ProvisioningException $e) {

@@ -83,6 +83,8 @@ final class App
         $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);
         $r->get('/security/events', [Controllers\SecurityController::class, 'events'], $admin);
         $r->post('/sites/{id}/compromised/clear', [Controllers\SiteController::class, 'clearCompromised'], $admin);
+        $r->post('/sites/{id}/freeze', [Controllers\ContainmentController::class, 'freeze'], $admin);
+        $r->post('/sites/{id}/unfreeze', [Controllers\ContainmentController::class, 'unfreeze'], $admin);
         $r->get('/security/scans/{id}', [Controllers\SecurityController::class, 'showScan'], $admin);
         $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);
         $r->post('/firewall/ban', [Controllers\FirewallController::class, 'ban'], $admin);
@@ -111,6 +113,7 @@ final class App
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);
         $r->post('/sites/{id}/waf/probe', [Controllers\WafController::class, 'probe'], $admin);
         $r->post('/sites/{id}/waf/php-lock', [Controllers\WafController::class, 'phpLock'], $admin);
+        $r->post('/sites/{id}/waf/source-maps', [Controllers\WafController::class, 'sourceMaps'], $admin);
         $r->post('/sites/{id}/waf/egress', [Controllers\WafController::class, 'egress'], $admin);
         $r->post('/sites/{id}/waf/egress/allow', [Controllers\WafController::class, 'egressAllow'], $admin);
         $r->post('/sites/{id}/waf/exclusions/{exclusion}/delete', [Controllers\WafController::class, 'deleteExclusion'], $admin);
@@ -197,6 +200,8 @@ final class App
         $r->post('/servers/{id}/check', [Controllers\ServerController::class, 'check'], $admin);
         $r->post('/servers/{id}/patch', [Controllers\ServerController::class, 'patch'], $admin);
         $r->post('/servers/{id}/approve', [Controllers\ServerController::class, 'approve'], $admin);
+        $r->post('/servers/{id}/isolate', [Controllers\ContainmentController::class, 'isolate'], $admin);
+        $r->post('/servers/{id}/release', [Controllers\ContainmentController::class, 'release'], $admin);
         $r->post('/sites/{id}/servers', [Controllers\ServerController::class, 'addToSite'], $admin);
         $r->post('/sites/{id}/autoscale', [Controllers\ServerController::class, 'autoscale'], $admin);
         $r->post('/sites/{id}/servers/{server}/remove', [Controllers\ServerController::class, 'removeFromSite'], $admin);

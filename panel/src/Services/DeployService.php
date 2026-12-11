@@ -176,6 +176,9 @@ final class DeployService
         if (!in_array($site['status'], ['active', 'suspended'], true)) {
             throw new ValidationException(['deploy' => 'The site must finish provisioning before it can be deployed.']);
         }
+        if (($why = \ManageHost\Security\Containment::deployBlocked($this->db, (int) $site['id'])) !== null) {
+            throw new ValidationException(['deploy' => $why]);
+        }
         if ($commit !== null && !preg_match('/^[0-9a-f]{40}$/', $commit)) {
             throw new ValidationException(['deploy' => 'Invalid commit.']);
         }
@@ -207,6 +210,9 @@ final class DeployService
      */
     public function rollback(array $site, int $deploymentId, ?int $actorId): int
     {
+        if (($why = \ManageHost\Security\Containment::deployBlocked($this->db, (int) $site['id'])) !== null) {
+            throw new ValidationException(['deploy' => $why]);
+        }
         $target = $this->db->first("SELECT * FROM deployments WHERE id = ? AND site_id = ? AND status IN ('active','superseded')", [$deploymentId, $site['id']]);
         if ($target === null || !in_array($target['release_id'], $this->availableReleases($site), true)) {
             throw new ValidationException(['deploy' => 'That release is no longer available to roll back to.']);

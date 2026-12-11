@@ -72,6 +72,17 @@ final class WafController extends Controller
         return $this->redirect("/sites/{$site['id']}/waf#php-lock", $message);
     }
 
+    /** Admin: serve the site's *.map files, or not (the default). */
+    public function sourceMaps(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $on = $request->string('source_maps') === '1';
+        $this->db()->update('sites', ['source_maps' => $on ? 1 : 0], 'id = ?', [$site['id']]);
+        (new \ManageHost\Services\Placements($this->db()))->fanOut($this->jobs(), (int) $site['id'], 'site.vhost', [], Auth::id());
+        Auth::audit('site.source_maps', "{$site['domain']} " . ($on ? 'served' : 'not served'));
+        return $this->redirect("/sites/{$site['id']}/waf#source-maps", $on ? 'Source maps will be served, on every server.' : 'Source maps will no longer be served, on every server.');
+    }
+
     /** The site's outbound allowlist: mode, services and other hosts. */
     public function egress(Request $request): Response
     {

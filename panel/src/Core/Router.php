@@ -29,6 +29,12 @@ final class Router
     }
 
     /** @param array<string, mixed> $opts */
+    /** @return list<array{string, string, string, array<int, string>, array<string, mixed>}> method, pattern, regex, handler, options */
+    public function all(): array
+    {
+        return $this->routes;
+    }
+
     private function add(string $method, string $pattern, array $handler, array $opts): void
     {
         $regex = '#^' . preg_replace('#\{(\w+)\}#', '(?P<$1>[^/]+)', $pattern) . '$#';

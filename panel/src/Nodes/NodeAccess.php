@@ -146,6 +146,34 @@ final class NodeAccess
         $this->admin->exec('DROP DATABASE IF EXISTS ' . $this->q(self::schemaFor($this->mainSchema, $serverId)));
     }
 
+    /**
+     * Lock or unlock a node's account (isolating a server): a locked account
+     * can't sign in, and its open sessions are killed so they can't carry on.
+     */
+    public function setLocked(int $serverId, bool $locked): void
+    {
+        $user = self::userFor($serverId);
+        foreach ($this->admin->query('SELECT host FROM mysql.user WHERE user = ' . $this->admin->quote($user))->fetchAll(PDO::FETCH_COLUMN) as $host) {
+            $this->admin->exec('ALTER USER ' . $this->account($serverId, (string) $host) . ($locked ? ' ACCOUNT LOCK' : ' ACCOUNT UNLOCK'));
+        }
+        if ($locked) {
+            foreach ($this->admin->query('SELECT id FROM information_schema.processlist WHERE user = ' . $this->admin->quote($user))->fetchAll(PDO::FETCH_COLUMN) as $id) {
+                try {
+                    $this->admin->exec('KILL ' . (int) $id);
+                } catch (\PDOException) {
+                    // Gone already.
+                }
+            }
+        }
+    }
+
+    /** Whether every one of a node's accounts is locked (false when it has none). */
+    public function locked(int $serverId): bool
+    {
+        $rows = $this->admin->query("SELECT account_locked FROM mysql.user WHERE user = " . $this->admin->quote(self::userFor($serverId)))->fetchAll(PDO::FETCH_COLUMN);
+        return $rows !== [] && !in_array('N', $rows, true);
+    }
+
     /** @return list<string> */
     private function columns(string $table): array
     {

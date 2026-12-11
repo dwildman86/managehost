@@ -184,6 +184,17 @@ final class DatabaseProvisioner
     private function grant(array $row, string $account): void
     {
         $db = $row['name'];
+        if (!empty($row['frozen'])) {
+            // A frozen site (Containment): its app may read, nothing more, from its next statement on.
+            try {
+                $this->mysql->exec("REVOKE ALL PRIVILEGES ON `{$db}`.* FROM {$account}");
+            } catch (\PDOException) {
+                // It had no rights on the database yet.
+            }
+            $this->mysql->exec("GRANT SELECT, SHOW VIEW ON `{$db}`.* TO {$account}");
+            $this->killSessions((string) $row['db_user']);
+            return;
+        }
         if (self::open($row)) {
             $this->mysql->exec("GRANT ALL PRIVILEGES ON `{$db}`.* TO {$account}");
             return;
@@ -191,6 +202,20 @@ final class DatabaseProvisioner
         // Grant first, then take away: the app never loses its row rights in between.
         $this->mysql->exec('GRANT ' . self::RUNTIME_PRIVILEGES . " ON `{$db}`.* TO {$account}");
         $this->mysql->exec('REVOKE ' . self::SCHEMA_PRIVILEGES . " ON `{$db}`.* FROM {$account}");
+    }
+
+    /** End a user's connections: rights on a database are checked again only when a session starts using it. */
+    private function killSessions(string $user): void
+    {
+        $stmt = $this->mysql->prepare('SELECT id FROM information_schema.processlist WHERE user = ?');
+        $stmt->execute([$user]);
+        foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $id) {
+            try {
+                $this->mysql->exec('KILL ' . (int) $id);
+            } catch (\PDOException) {
+                // Already gone.
+            }
+        }
     }
 
     /** @return list<string> */
