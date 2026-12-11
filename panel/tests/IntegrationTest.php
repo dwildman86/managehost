@@ -4665,9 +4665,11 @@ test('integration (live): WordPress with WooCommerce installs, serves, is manage
 
 test('integration: containment freezes a site (databases read-only, deploys refused) and isolates a server (account locked, then released)', function () {
     $db = Itest::$db;
-    $site = $db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    // Any live site on the control server, whoever owns it by now.
+    $site = $db->first("SELECT s.* FROM sites s JOIN site_placements p ON p.site_id = s.id AND p.server_id = 1 WHERE s.status = 'active' AND s.user_id IS NOT NULL AND s.parent_site_id IS NULL ORDER BY s.id LIMIT 1");
+    $owner = $db->first('SELECT * FROM users WHERE id = ?', [$site['user_id']]);
     $service = new DatabaseService($db, Itest::$queue);
-    [$dbId, $name, $user, $pw] = $service->create(Itest::$alice, 'contained', (int) $site['id'], (int) Itest::$alice['id']);
+    [$dbId, $name, $user, $pw] = $service->create($owner, 'contained', (int) $site['id'], (int) Itest::$admin['id']);
     assert_same('done', Itest::work()['status']);
     Itest::$root->exec("CREATE TABLE `{$name}`.notes (id INT AUTO_INCREMENT PRIMARY KEY, body VARCHAR(50))");
     $app = static fn () => new PDO("mysql:host=127.0.0.1;dbname={$name}", $user, $pw, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
