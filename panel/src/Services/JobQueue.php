@@ -115,22 +115,76 @@ final class JobQueue
         });
     }
 
+    /**
+     * Add a line to a job's output. Lines are rows of their own (job_log_lines), folded into
+     * jobs.log once when the job stops: appending to jobs.log itself rewrote the whole log for
+     * every line, and MySQL's binary log kept every copy.
+     */
     public function log(int $jobId, string $line): void
     {
-        $this->db->query(
-            "UPDATE jobs SET log = CONCAT(COALESCE(log, ''), ?) WHERE id = ?",
-            ['[' . gmdate('H:i:s') . '] ' . $line . "\n", $jobId],
-        );
+        $line = '[' . gmdate('H:i:s') . '] ' . $line . "\n";
+        try {
+            $this->db->insert('job_log_lines', ['job_id' => $jobId, 'line' => $line]);
+        } catch (\PDOException) {
+            // A node whose database access predates job_log_lines (until mh node refresh-access).
+            $this->db->query("UPDATE jobs SET log = CONCAT(COALESCE(log, ''), ?) WHERE id = ?", [$line, $jobId]);
+        }
+    }
+
+    /** Move a job's waiting lines into jobs.log, in one write. */
+    public function fold(int $jobId): void
+    {
+        try {
+            $rows = $this->db->all('SELECT id, line FROM job_log_lines WHERE job_id = ? ORDER BY id', [$jobId]);
+        } catch (\PDOException) {
+            return; // no job_log_lines on this node yet: log() wrote to jobs.log directly
+        }
+        if ($rows === []) {
+            return;
+        }
+        $this->db->query("UPDATE jobs SET log = CONCAT(COALESCE(log, ''), ?) WHERE id = ?", [implode('', array_column($rows, 'line')), $jobId]);
+        $this->db->query('DELETE FROM job_log_lines WHERE job_id = ? AND id <= ?', [$jobId, (int) end($rows)['id']]);
+    }
+
+    /**
+     * A job row with its output so far: jobs.log plus any lines not folded in yet (a running job).
+     * @param array<string, mixed>|null $job
+     * @return array<string, mixed>|null
+     */
+    public static function withLog(Database $db, ?array $job): ?array
+    {
+        if ($job === null || !isset($job['id']) || !in_array($job['status'] ?? 'done', ['queued', 'running', 'failed'], true)) {
+            return $job;
+        }
+        $lines = $db->all('SELECT line FROM job_log_lines WHERE job_id = ? ORDER BY id', [(int) $job['id']]);
+        if ($lines !== []) {
+            $job['log'] = (string) ($job['log'] ?? '') . implode('', array_column($lines, 'line'));
+        }
+        return $job;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $jobs
+     * @return list<array<string, mixed>>
+     */
+    public static function withLogs(Database $db, array $jobs): array
+    {
+        return array_map(static fn (array $j): array => (array) self::withLog($db, $j), $jobs);
     }
 
     /** Replace a job's log with its output (log viewer results). */
     public function setOutput(int $jobId, string $output): void
     {
+        try {
+            $this->db->query('DELETE FROM job_log_lines WHERE job_id = ?', [$jobId]);
+        } catch (\PDOException) {
+        }
         $this->db->update('jobs', ['log' => $output], 'id = ?', [$jobId]);
     }
 
     public function complete(int $jobId): void
     {
+        $this->fold($jobId);
         $this->db->update('jobs', ['status' => 'done', 'finished_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$jobId]);
     }
 
@@ -138,6 +192,7 @@ final class JobQueue
     public function defer(int $jobId, int $seconds, string $reason): void
     {
         $this->log($jobId, "waiting {$seconds}s: {$reason}");
+        $this->fold($jobId);
         $this->db->query(
             "UPDATE jobs SET status = 'queued', attempts = GREATEST(attempts - 1, 0), run_after = UTC_TIMESTAMP() + INTERVAL ? SECOND WHERE id = ?",
             [max(1, $seconds), $jobId],
@@ -147,6 +202,7 @@ final class JobQueue
     public function fail(int $jobId, string $error, bool $retry): void
     {
         $this->log($jobId, 'ERROR: ' . $error . ($retry ? ' (will retry)' : ''));
+        $this->fold($jobId);
         $this->db->update('jobs', [
             'status' => $retry ? 'queued' : 'failed',
             'finished_at' => $retry ? null : gmdate('Y-m-d H:i:s'),
@@ -216,11 +272,18 @@ final class JobQueue
     /** Requeue jobs left "running" by a crashed worker on this server. */
     public function recoverStale(int $minutes = 30, ?int $serverId = null, bool $control = true): int
     {
+        $where = "status = 'running' AND started_at < (UTC_TIMESTAMP() - INTERVAL ? MINUTE)
+               AND (? IS NULL OR server_id = ? OR (? AND server_id IS NULL))";
+        $params = [$minutes, $serverId, $serverId, $control ? 1 : 0];
+        // After the lines the crashed run left, which are folded in when the job next stops.
+        try {
+            $this->db->query("INSERT INTO job_log_lines (job_id, line) SELECT id, '[recovered] worker stopped while running this job\n' FROM jobs WHERE {$where}", $params);
+        } catch (\PDOException) {
+            $this->db->query("UPDATE jobs SET log = CONCAT(COALESCE(log, ''), '[recovered] worker stopped while running this job\n') WHERE {$where}", $params);
+        }
         return $this->db->query(
-            "UPDATE jobs SET status = IF(attempts >= ?, 'failed', 'queued'), log = CONCAT(COALESCE(log, ''), '[recovered] worker stopped while running this job\n')
-             WHERE status = 'running' AND started_at < (UTC_TIMESTAMP() - INTERVAL ? MINUTE)
-               AND (? IS NULL OR server_id = ? OR (? AND server_id IS NULL))",
-            [self::MAX_ATTEMPTS, $minutes, $serverId, $serverId, $control ? 1 : 0],
+            "UPDATE jobs SET status = IF(attempts >= ?, 'failed', 'queued') WHERE {$where}",
+            [self::MAX_ATTEMPTS, ...$params],
         )->rowCount();
     }
 }

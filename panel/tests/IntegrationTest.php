@@ -1203,6 +1203,10 @@ test('integration: a second node joins with least-privilege TLS database access 
         $row = $db->first('SELECT * FROM jobs WHERE id = ?', [$job['id']]);
         assert_same('done', $row['status'], (string) $row['log']);
         assert_true(!str_contains((string) $row['payload'], 'BEGIN'), 'sealed certificate scrubbed from the payload');
+        assert_true(str_contains((string) $row['log'], '] '), 'the node\'s output lines are folded into jobs.log');
+        assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM job_log_lines WHERE job_id = ?', [$job['id']]), 'and none are left waiting');
+        $other = (int) $db->scalar('SELECT id FROM jobs WHERE server_id IS NULL OR server_id <> 2 ORDER BY id DESC LIMIT 1');
+        assert_throws(PDOException::class, fn () => $nodeDb->insert('job_log_lines', ['job_id' => $other, 'line' => 'forged']), 'a node writes output for its own jobs only');
     } finally {
         \ManageHost\Core\Config::set($control);
     }
@@ -4852,4 +4856,35 @@ test('integration: the sentinel reports the network IDS\'s alerts as security ev
         $db->query("DELETE FROM security_events WHERE kind = 'network'");
         exec('rm -rf ' . escapeshellarg($dir));
     }
+});
+
+
+test('integration: job output is stored a line at a time, shown while running and folded in once when the job stops', function () {
+    $db = Itest::$db;
+    $queue = new \ManageHost\Services\JobQueue($db);
+    $id = $queue->dispatch('site.command', ['x' => 1], null);
+    $db->update('jobs', ['status' => 'running'], 'id = ?', [$id]);
+    $queue->log($id, 'one');
+    $queue->log($id, 'two');
+    assert_same('', (string) $db->scalar('SELECT COALESCE(log, \'\') FROM jobs WHERE id = ?', [$id]), 'lines are not rewritten into jobs.log one by one');
+    $live = \ManageHost\Services\JobQueue::withLog($db, $db->first('SELECT * FROM jobs WHERE id = ?', [$id]));
+    assert_true(str_contains($live['log'], '] one') && str_contains($live['log'], '] two') && strpos($live['log'], 'one') < strpos($live['log'], 'two'), (string) $live['log']);
+    $queue->fail($id, 'boom', true);
+    $row = $db->first('SELECT * FROM jobs WHERE id = ?', [$id]);
+    assert_same('queued', $row['status']);
+    assert_true(str_contains((string) $row['log'], '] two') && str_contains((string) $row['log'], 'ERROR: boom (will retry)'), (string) $row['log']);
+    assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM job_log_lines WHERE job_id = ?', [$id]));
+    $queue->log($id, 'three');
+    $queue->complete($id);
+    $log = (string) $db->scalar('SELECT log FROM jobs WHERE id = ?', [$id]);
+    assert_true(str_ends_with($log, "] three\n") && substr_count($log, '] one') === 1, $log);
+    // A crashed run: its lines, then the recovery note, in order.
+    $db->update('jobs', ['status' => 'running', 'started_at' => gmdate('Y-m-d H:i:s', time() - 7200), 'attempts' => 1], 'id = ?', [$id]);
+    $queue->log($id, 'four');
+    assert_true($queue->recoverStale(30) >= 1);
+    $shown = (string) \ManageHost\Services\JobQueue::withLog($db, $db->first('SELECT * FROM jobs WHERE id = ?', [$id]))['log'];
+    assert_true(strpos($shown, '] four') < strpos($shown, '[recovered]'), $shown);
+    $db->query('DELETE FROM jobs WHERE id = ?', [$id]);
+    \ManageHost\Provisioning\Metrics::prune($db); // removes lines whose job is gone
+    assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM job_log_lines WHERE job_id = ?', [$id]));
 });

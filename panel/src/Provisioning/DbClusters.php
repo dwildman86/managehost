@@ -232,7 +232,7 @@ final class DbClusters
                 break;
 
             case 'error':
-                $failed = $this->db->first("SELECT type, log FROM jobs WHERE status = 'failed' AND type LIKE 'mysql.%' ORDER BY id DESC LIMIT 1");
+                $failed = JobQueue::withLog($this->db, $this->db->first("SELECT id, type, status, log FROM jobs WHERE status = 'failed' AND type LIKE 'mysql.%' ORDER BY id DESC LIMIT 1"));
                 $lines = $failed ? array_values(array_filter(explode("\n", trim((string) $failed['log'])))) : [];
                 $message = ($p['what'] ?? 'A step failed') . ($lines ? ': ' . end($lines) : '');
                 $this->db->update('db_clusters', ['status' => 'error', 'status_message' => mb_substr($message, 0, 500)], 'id = ?', [$clusterId]);

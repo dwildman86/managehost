@@ -645,6 +645,8 @@ MySQL writes every change to its binary logs, and on its own keeps them for 30 d
 
 The same file sets `binlog_row_image = NOBLOB`: a large value (a batch of logs, an email, an attachment) is written to the log when it changes, not again with every later change to its row.
 
+Job output is stored one line per row in `job_log_lines` and copied into the job's log in a single write when the job finishes, fails or waits. Before 0.38.6 each line rewrote the whole log so far, which made a long job write its output to the binary log thousands of times over (8 to 12 GB a day on a busy control server).
+
 ```bash
 mysql -N -e "SHOW BINARY LOGS" | awk '{n++; s+=$2} END {printf "%d binary logs, %.1f GB\n", n, s/1e9}'
 sudo MH_BINLOG_DAYS=7 mh self-update --force     # keep a different number of days (remembered)

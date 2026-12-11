@@ -33,6 +33,7 @@ final class WordPressController extends Controller
         }
         // While something runs, show it without having to pick it from the list.
         $job ??= $this->db()->first("SELECT id, status, log FROM jobs WHERE site_id = ? AND type = 'site.wordpress' AND status IN ('queued','running') ORDER BY id DESC LIMIT 1", [$site['id']]);
+        $job = \ManageHost\Services\JobQueue::withLog($this->db(), $job);
         return $this->view('sites/wordpress', [
             'title' => "{$site['domain']} · WordPress",
             'site' => $site,
