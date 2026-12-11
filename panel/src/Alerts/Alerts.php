@@ -183,6 +183,22 @@ final class Alerts
                 'Checked ' . $w['checked_at'] . ' UTC: ' . implode('; ', $lines) . '. Files that differ from wordpress.org can be a break-in: look before reinstalling the plugin or core.', "/sites/{$w['site_id']}/wordpress");
         }
 
+        // Checkout monitoring (PCI DSS 11.6.1): a checkout page that differs from its approved baseline.
+        foreach ($this->db->all("SELECT p.id, p.site_id, p.path, p.status, p.status_detail, p.last_checked_at, s.domain FROM checkout_pages p JOIN sites s ON s.id = p.site_id
+                                  WHERE p.status IN ('changed','target','error','review') AND s.status = 'active'") as $p) {
+            $where = "{$p['domain']}{$p['path']}";
+            $url = "/sites/{$p['site_id']}/checkout#page-{$p['id']}";
+            match ($p['status']) {
+                'target' => $add("checkout.target:{$p['id']}", 'checkout', 'critical', "Payment on {$where} doesn't go to the processor",
+                    "{$p['status_detail']}. This is how card skimming looks: check the page now.", $url),
+                'changed' => $add("checkout.changed:{$p['id']}", 'checkout', 'critical', "The checkout page {$where} has changed",
+                    "{$p['status_detail']}. If the change was yours (an update or a new plugin), approve the check as the new baseline; if not, treat it as a break-in.", $url),
+                'error' => $add("checkout.error:{$p['id']}", 'checkout', 'warning', "The checkout page {$where} couldn't be checked", (string) $p['status_detail'], $url),
+                default => $add("checkout.review:{$p['id']}", 'checkout', 'warning', "Approve a baseline for {$where}",
+                    'Checkout monitoring has recorded the page, but nothing is compared until an administrator approves a check as the baseline.', $url),
+            };
+        }
+
         $stuck = $this->db->first(
             "SELECT COUNT(*) AS n, MIN(type) AS type, MIN(COALESCE(run_after, created_at)) AS since FROM jobs
               WHERE status = 'queued' AND COALESCE(run_after, created_at) < ?

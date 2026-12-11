@@ -7,6 +7,7 @@ $tabs = [
     'environment' => ["{$base}/environment", 'key', 'Environment'],
     'wordpress' => ["{$base}/wordpress", 'wordpress', 'WordPress'],
     'waf' => ["{$base}/waf", 'shield', 'Firewall'],
+    'checkout' => ["{$base}/checkout", 'lock', 'Checkout'],
     'metrics' => ["{$base}/metrics", 'chart', 'Metrics'],
     'logs' => ["{$base}/logs", 'file', 'Logs'],
 ];

@@ -243,6 +243,9 @@ return [
         'disk_percent' => 90,                // disk use that raises an alert
         'replication_lag_seconds' => 300,    // standby lag that raises an alert
     ],
+    'checkout' => [
+        'check_hours' => 24,          // how often each monitored checkout page is fetched and compared (PCI asks for weekly or more)
+    ],
     // Web application firewall (ModSecurity + OWASP CRS). Per-site settings live on the site.
     'waf' => [
         'enabled' => true,

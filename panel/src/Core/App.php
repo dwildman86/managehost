@@ -122,6 +122,12 @@ final class App
         $r->post('/sites/{id}/waf/egress', [Controllers\WafController::class, 'egress'], $admin);
         $r->post('/sites/{id}/waf/egress/allow', [Controllers\WafController::class, 'egressAllow'], $admin);
         $r->post('/sites/{id}/waf/exclusions/{exclusion}/delete', [Controllers\WafController::class, 'deleteExclusion'], $admin);
+        $r->get('/sites/{id}/checkout', [Controllers\CheckoutController::class, 'show']);
+        $r->post('/sites/{id}/checkout/pages', [Controllers\CheckoutController::class, 'addPage'], $admin);
+        $r->post('/sites/{id}/checkout/pages/{page}/check', [Controllers\CheckoutController::class, 'check'], $admin);
+        $r->post('/sites/{id}/checkout/pages/{page}/delete', [Controllers\CheckoutController::class, 'removePage'], $admin);
+        $r->post('/sites/{id}/checkout/checks/{check}/approve', [Controllers\CheckoutController::class, 'approve'], $admin);
+        $r->post('/sites/{id}/checkout/csp', [Controllers\CheckoutController::class, 'csp'], $admin);
         $r->get('/sites/{id}/app', [Controllers\AppController::class, 'show']);
         $r->post('/sites/{id}/workers', [Controllers\AppController::class, 'saveWorker'], $admin);
         $r->post('/sites/{id}/workers/{worker}/delete', [Controllers\AppController::class, 'deleteWorker'], $admin);

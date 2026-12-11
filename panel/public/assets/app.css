@@ -204,6 +204,7 @@ input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible
 .check { display: flex; align-items: center; gap: 10px; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--primary); }
 .actions { display: flex; gap: 10px; justify-content: flex-end; }
+.actions-start { justify-content: flex-start; flex-wrap: wrap; }
 .inline-form { display: flex; gap: 8px; align-items: center; margin: 12px 0 0; }
 .inline-form input, .inline-form select { flex: 1; }
 .input-prefix { display: flex; align-items: stretch; }
