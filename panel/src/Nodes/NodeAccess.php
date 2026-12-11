@@ -68,6 +68,8 @@ final class NodeAccess
             'ssh_keys' => ["SELECT * FROM {$m}.`ssh_keys` WHERE site_id IN ({$placed})", 'SELECT'],
             'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status), DELETE'],
             'backups' => ["SELECT * FROM {$m}.`backups` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (status, storage_key, size_bytes, encrypted, error, finished_at), DELETE'],
+            // The backup keys of the accounts it hosts, sealed to its own key (BackupKeys).
+            'node_backup_keys' => ["SELECT * FROM {$m}.`node_backup_keys` WHERE server_id = {$n}", 'SELECT'],
             'deployments' => ["SELECT * FROM {$m}.`deployments` WHERE site_id IN ({$placed})", 'SELECT'],
             'deployment_nodes' => ["SELECT * FROM {$m}.`deployment_nodes` WHERE server_id = {$n}", 'SELECT, UPDATE (status, log, started_at, finished_at)'],
             'site_workers' => ["SELECT * FROM {$m}.`site_workers` WHERE site_id IN ({$placed})", 'SELECT'],

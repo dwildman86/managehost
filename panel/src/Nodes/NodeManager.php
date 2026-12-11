@@ -145,7 +145,9 @@ final class NodeManager
             // Site backups run on the server holding the site, so nodes need the backup target (never Cloudflare).
             // An enrolment bundle is served over the web, so it never carries the backup credentials:
             // the control worker sends them sealed to the node's key once it has approved it.
-            'backups' => $password !== null && (bool) Config::get('backups.enabled', false) ? Config::get('backups') : null,
+            // Never the platform key: a node encrypts with the keys of the accounts it hosts (BackupKeys),
+            // which the control worker sends it sealed.
+            'backups' => $password !== null && (bool) Config::get('backups.enabled', false) ? array_diff_key((array) Config::get('backups'), ['encryption_key' => true]) : null,
         ];
         return base64_encode(json_encode($bundle, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
     }

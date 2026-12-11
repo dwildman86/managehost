@@ -719,6 +719,8 @@ test('integration: encrypted S3 backup and restore of site files and databases',
     $backup = Itest::$db->first("SELECT * FROM backups WHERE site_id = ? ORDER BY id DESC", [$site['id']]);
     assert_same('done', $backup['status']);
     assert_same(1, (int) $backup['encrypted']);
+    $aliceKey = (string) Itest::$db->scalar('SELECT key_id FROM backup_keys WHERE user_id = ? AND retired_at IS NULL', [Itest::$alice['id']]);
+    assert_same($aliceKey, $backup['key_id'], 'encrypted with the customer\'s own key');
     assert_true(str_starts_with($backup['storage_key'], 'itest/panel.platform.test/sites/alice-shop.test/'), $backup['storage_key']);
     assert_true(str_ends_with($backup['storage_key'], '.tar.mhenc'));
 
@@ -727,7 +729,7 @@ test('integration: encrypted S3 backup and restore of site files and databases',
     $raw = tempnam(sys_get_temp_dir(), 'mhb');
     $s3->getFile($backup['storage_key'], $raw);
     $bytes = (string) file_get_contents($raw);
-    assert_true(str_starts_with($bytes, "MHBACKUP1\n") && !str_contains($bytes, 'manifest.json'), 'encrypted at rest');
+    assert_true(str_starts_with($bytes, "MHBACKUP2\n") && !str_contains($bytes, 'manifest.json'), 'encrypted at rest');
     unlink($raw);
 
     // Damage things, then restore.
@@ -911,7 +913,9 @@ test('integration: site.delete removes everything and archives files', function 
     assert_same([], glob('/srv/mh-test/backups/alice-shop.test-*.tar.gz') ?: [], 'no plain archive');
     assert_same('600', sprintf('%o', fileperms($archives[0]) & 0777), 'archive is root-only');
     $plainTar = '/srv/mh-test/deleted-check.tar.gz';
-    (new \ManageHost\Backup\Encryptor((string) Config::get('backups.encryption_key')))->decryptFile($archives[0], $plainTar);
+    $archiveKey = \ManageHost\Backup\Encryptor::keyIdOf($archives[0]);
+    assert_same((string) Itest::$db->scalar('SELECT key_id FROM backup_keys WHERE user_id = ? AND retired_at IS NULL', [$site['user_id']]), $archiveKey, 'archived with the owner\'s backup key');
+    (new \ManageHost\Backup\BackupKeys(Itest::$db))->encryptorById($archiveKey)->decryptFile($archives[0], $plainTar);
     exec('tar -tzf ' . escapeshellarg($plainTar) . ' 2>&1', $listing, $tarCode);
     assert_same(0, $tarCode, 'archive decrypts to a readable tar');
     assert_true(in_array($site['system_user'] . '/public/', $listing, true), 'archive holds the site home');
@@ -958,6 +962,7 @@ test('integration: a second node joins with least-privilege TLS database access 
     $nodeConfig = eval('?>' . $joined['config']);
     assert_same(['server_id' => 2, 'role' => 'node', 'name' => 'web2'], $nodeConfig['node']);
     assert_true(!isset($nodeConfig['cloudflare']), 'nodes never receive Cloudflare credentials');
+    assert_true(!isset($nodeConfig['backups']['encryption_key']), 'nodes never receive the platform backup key');
     assert_true(str_contains($joined['ca'], 'BEGIN CERTIFICATE'), 'bundle carries the control database CA');
     file_put_contents('/srv/mh-test/keys/control-ca.pem', $joined['ca']);
 
@@ -1047,6 +1052,54 @@ test('integration: a second node joins with least-privilege TLS database access 
     } finally {
         \ManageHost\Core\Config::set($control);
     }
+
+    // Backup keys: node 2 holds Bob's (his site is there), never Alice's (hers aren't).
+    $keys = new \ManageHost\Backup\BackupKeys($db);
+    $keys->sync();
+    $bobKey = $keys->ensure((int) Itest::$bob['id']);
+    $aliceKey = $keys->ensure((int) Itest::$alice['id']);
+    $keys->sync();
+    $on2 = $db->all('SELECT key_id, user_id, active FROM node_backup_keys WHERE server_id = 2');
+    assert_same([[$bobKey['key_id'], (int) Itest::$bob['id'], 1]], array_map(fn ($r) => [$r['key_id'], (int) $r['user_id'], (int) $r['active']], $on2));
+    $aliceOn1 = (bool) $db->scalar('SELECT 1 FROM site_placements p JOIN sites s ON s.id = p.site_id WHERE p.server_id = 1 AND s.user_id = ?', [Itest::$alice['id']]);
+    assert_same($aliceOn1, (bool) $db->scalar('SELECT 1 FROM node_backup_keys WHERE server_id = 1 AND key_id = ?', [$aliceKey['key_id']]), 'the control server holds Alice\'s key exactly when it holds her sites');
+    $plainFile = '/srv/mh-test/key-check.txt';
+    file_put_contents($plainFile, 'bob backup');
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($control, ['node' => ['server_id' => 2, 'role' => 'node'], 'paths' => ['node_key' => '/srv/mh-test/keys/node2.key', 'vault_key' => '/nonexistent/vault.key']]));
+    try {
+        $nodeKeys = new \ManageHost\Backup\BackupKeys($nodeDb);
+        $enc = $nodeKeys->encryptorFor((int) Itest::$bob['id']);
+        assert_same($bobKey['key_id'], $enc->keyId);
+        $enc->encryptFile($plainFile, "{$plainFile}.mhenc");
+        assert_throws(\ManageHost\Backup\KeyNotReady::class, fn () => $nodeKeys->encryptorFor((int) Itest::$alice['id']));
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $nodeKeys->encryptorById($aliceKey['key_id']));
+        assert_throws(PDOException::class, fn () => $nodeDb->all('SELECT * FROM managehost_itest.backup_keys'), 'nodes never see the vault copies');
+        assert_same(1, count($nodeDb->all('SELECT * FROM node_backup_keys')), 'a node sees only its own key copies');
+    } finally {
+        \ManageHost\Core\Config::set($control);
+    }
+    // The control server opens it with the vault (downloads); a rotated key still opens older backups.
+    $keys->encryptorById($bobKey['key_id'])->decryptFile("{$plainFile}.mhenc", "{$plainFile}.out");
+    assert_same('bob backup', file_get_contents("{$plainFile}.out"));
+    $newKey = $keys->rotate((int) Itest::$bob['id']);
+    $keys->sync();
+    assert_same([[$bobKey['key_id'], 0], [$newKey['key_id'], 1]], array_map(fn ($r) => [$r['key_id'], (int) $r['active']], $db->all('SELECT key_id, active FROM node_backup_keys WHERE server_id = 2 ORDER BY active')));
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($control, ['node' => ['server_id' => 2, 'role' => 'node'], 'paths' => ['node_key' => '/srv/mh-test/keys/node2.key', 'vault_key' => '/nonexistent/vault.key']]));
+    try {
+        $nodeKeys = new \ManageHost\Backup\BackupKeys($nodeDb);
+        assert_same($newKey['key_id'], $nodeKeys->encryptorFor((int) Itest::$bob['id'])->keyId, 'new backups use the new key');
+        $nodeKeys->encryptorById($bobKey['key_id'])->decryptFile("{$plainFile}.mhenc", "{$plainFile}.out2");
+        assert_same('bob backup', file_get_contents("{$plainFile}.out2"));
+    } finally {
+        \ManageHost\Core\Config::set($control);
+    }
+    // A copy a server shouldn't have (or one sealed to a key it no longer has) is withdrawn or replaced.
+    $db->insert('node_backup_keys', ['server_id' => 2, 'key_id' => $aliceKey['key_id'], 'user_id' => Itest::$alice['id'], 'active' => 1, 'sealed' => 'x', 'server_key' => 'x', 'updated_at' => gmdate('Y-m-d H:i:s')]);
+    $db->update('node_backup_keys', ['server_key' => 'stale'], 'server_id = 2 AND key_id = ?', [$newKey['key_id']]);
+    $r = $keys->sync();
+    assert_same([1, 1], [$r['added'], $r['removed']]);
+    assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM node_backup_keys WHERE server_id = 2 AND key_id = ?', [$aliceKey['key_id']]));
+    array_map('unlink', glob("{$plainFile}*") ?: []);
 
     // A node can't be retired while it serves sites.
     assert_throws(RuntimeException::class, fn () => $manager->retire(2));

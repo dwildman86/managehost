@@ -112,6 +112,14 @@ final class Checkup
             ? self::check('backups_encrypted', 'fail', 'Unencrypted backups', 'These were uploaded without encryption, so the storage provider can read them. Set backups.encryption_key in /etc/managehost/secrets.php on every server (mh backup key).', $plain, '/backups')
             : self::check('backups_encrypted', 'ok', 'Backups are encrypted before upload', 'The storage provider only ever sees ciphertext.');
 
+        // Per-customer keys: a site backup made with the platform key can be read by any server holding it.
+        $shared = array_column($this->db->all(
+            "SELECT DISTINCT label FROM backups WHERE kind = 'site' AND status = 'done' AND encrypted = 1 AND key_id IS NULL AND finished_at > UTC_TIMESTAMP() - INTERVAL 2 DAY ORDER BY label",
+        ), 'label');
+        $checks[] = $shared
+            ? self::check('backup_keys', 'warn', 'Site backups still made with the platform key', 'Each account\'s backups should use its own key. These servers haven\'t received their accounts\' keys yet: check the control worker is running (mh backup keys sync).', $shared, '/backups')
+            : self::check('backup_keys', 'ok', 'Each account\'s backups use its own key', 'A server only holds the keys of the accounts whose sites it hosts.');
+
         // A backup is only as good as a restore: has each live site been test-restored lately?
         $untested = array_column($this->db->all(
             "SELECT s.domain FROM sites s WHERE s.status = 'active' AND s.environment = 'production'

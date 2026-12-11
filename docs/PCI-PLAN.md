@@ -87,7 +87,7 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 | Gap | Fix |
 |---|---|
 | Nodes connect to the control database with `ssl_verify => false` | Verify the certificate against the platform CA. Consider X.509 client certificates (`REQUIRE X509`) instead of passwords. |
-| One global backup key and one set of S3 credentials, copied to every node | A key and bucket prefix (or bucket) for each customer, sealed to that customer's nodes only. The S3 credentials can only write under that prefix. |
+| One global backup key and one set of S3 credentials, copied to every node | **Keys done:** each account's backups use its own key, sealed only to the servers hosting it; new nodes get no platform key (docs/OPERATIONS.md). **Still to do:** per-customer bucket or prefix with S3 credentials limited to it (depends on the storage provider's access policies). |
 | ~~Deleting a site leaves an unencrypted tar in `/var/backups/managehost`~~ | **Done:** encrypted as it's written, and expires after 30 days (docs/OPERATIONS.md). |
 | The `egress_peers` view shows every node every server's IP | Limit it to the node's own customer and the control server. |
 | Katapult nodes approve themselves with a single-use token | In PCI mode, an admin approves every node. |

@@ -405,7 +405,11 @@ final class Worker
                 (new WordPress($this->db, $this->system, $this->queue))->run($site, (string) ($payload['op'] ?? ''), (array) ($payload['params'] ?? []));
                 break;
             case 'site.backup':
-                \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite($site, 'manual');
+                try {
+                    \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->backupSite($site, 'manual');
+                } catch (\ManageHost\Backup\KeyNotReady $e) {
+                    throw new DeferJob(30, $e->getMessage());
+                }
                 break;
             case 'backup.prepare_download':
                 \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->prepareDownload((int) $payload['download_id']);
@@ -589,6 +593,15 @@ final class Worker
                 }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
+            try {
+                // Each server gets the backup keys of the accounts it hosts, and loses the rest.
+                $keys = (new \ManageHost\Backup\BackupKeys($this->db))->sync();
+                if ($keys['added'] || $keys['removed']) {
+                    fwrite(STDOUT, "backup keys: sent {$keys['added']}, withdrew {$keys['removed']}\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "backup keys: {$e->getMessage()}\n");
+            }
             try {
                 $gone = (new \ManageHost\Backup\BackupDownloads($this->db))->expire();
                 if ($gone > 0) {

@@ -103,6 +103,37 @@ Frequent backups and extended retention use more storage: roughly 4× the full b
 
 **Keep the encryption key offline.** If the server is lost, the key is the only way to read the backups.
 
+### Encryption keys: one per customer
+
+Each account's site backups are encrypted with a **key of its own**. A server only holds the keys of the accounts whose sites it hosts, so a compromised server can't read anyone else's backups.
+
+- **Where the keys live:** each key is kept in the panel database, sealed to the control server's vault (`/etc/managehost/vault.key`). The control worker seals a copy to each server's own key for every account with a site on that server. It takes the copy away again when the server no longer hosts that account, within a minute of any change. New servers that join are not given the platform key at all.
+- **What uses which key:**
+  - site backups, restores, downloads, restore tests and deleted-site archives use the account's key;
+  - the server backup (panel database and config) uses the **platform key** (`backups.encryption_key`);
+  - site backups made before this change also use the platform key and still open as before.
+- **The file says which key it needs.** It starts `MHBACKUP2` followed by the key's id, and the panel records the id too (`backups.key_id`).
+
+```bash
+mh backup keys list                 # each account's keys: active or retired, servers holding a copy, backups made with it
+mh backup keys rotate <account id>  # a new key for new backups; older keys stay to open older backups
+mh backup keys sync                 # send or withdraw copies now (the control worker does this every minute)
+mh backup keys export <key id>      # print one key, to keep offline (audited)
+mh backup decrypt <file> <out.tar>  # picks the right key itself; --key=BASE64 to give one by hand
+```
+
+**Recovering after losing the control server.** The platform key opens the server backup. Its `config.tar.gz` holds `/etc/managehost`, including `vault.key`, and its database dump holds the sealed customer keys. So keeping the platform key offline is enough to recover every customer's backups:
+
+1. Decrypt the server backup with `mh backup decrypt … --key=<platform key>`.
+2. Restore `/etc/managehost` and the panel database.
+3. `mh backup decrypt` then opens any site backup.
+
+To hand one customer their own backups without the rest, `mh backup keys export` prints just that customer's key.
+
+The Security checkup warns when site backups are still being made with the platform key.
+
+**Existing servers** still have the platform key in their configuration, which they need only for site backups made before this change. Once those backups have expired (`retention_days`, or a year with extended retention), remove `encryption_key` from `backups` in each node's `/etc/managehost/config.php`. The control server keeps it for the server backup.
+
 ### Downloading a backup
 
 On a site's page, **Backups → Download** next to a finished backup prepares a copy someone can keep.

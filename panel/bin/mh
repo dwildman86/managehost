@@ -12,7 +12,8 @@ declare(strict_types=1);
  *   mh panel-ssl                       Issue the panel's Origin CA cert + DNS record and write its vhost (root)
  *   mh cloudflare-ips                  Refresh Cloudflare IP ranges for nginx real_ip and the firewall (root)
  *   mh check                           Check config, database and the Cloudflare token
- *   mh backup run|site <id>|server|prune|test|key|decrypt <in> <out>
+ *   mh backup run|site <id>|server|prune|test|key|decrypt <in> <out> [--key=]
+ *   mh backup keys list|sync|rotate <account id>|export <key id>
  *                                      Off-site backups to S3 (root)
  *   mh firewall ban <ip> [--reason=] [--ttl=seconds] [--source=fail2ban] | unban <ip> [--source=] | expire | reconcile | list
  *                                      Platform-wide IP bans enforced at Cloudflare's edge
@@ -616,9 +617,51 @@ try {
             }
             if ($sub === 'decrypt') {
                 requireConfig();
-                [$in, $outFile] = [$args[1] ?? fail('usage: mh backup decrypt <file.tar.mhenc> <out.tar>'), $args[2] ?? fail('missing output path')];
-                (new \ManageHost\Backup\Encryptor((string) Config::get('backups.encryption_key', '')))->decryptFile($in, $outFile);
-                out("decrypted to {$outFile}");
+                [$in, $outFile] = [$args[1] ?? fail('usage: mh backup decrypt <file.tar.mhenc> <out.tar> [--key=BASE64]'), $args[2] ?? fail('missing output path')];
+                // The file says which key it needs: a customer's (from the panel database, opened
+                // with the vault) or the platform key. --key gives one by hand (disaster recovery).
+                $keyId = \ManageHost\Backup\Encryptor::keyIdOf($in);
+                $given = (string) ($opts['key'] ?? '');
+                $encryptor = match (true) {
+                    $given !== '' => new \ManageHost\Backup\Encryptor($given, $keyId),
+                    $keyId !== null => (new \ManageHost\Backup\BackupKeys(Database::connection()))->encryptorById($keyId),
+                    default => new \ManageHost\Backup\Encryptor((string) Config::get('backups.encryption_key', '')),
+                };
+                $encryptor->decryptFile($in, $outFile);
+                out("decrypted to {$outFile}" . ($keyId !== null ? " (key {$keyId})" : ' (platform key)'));
+                break;
+            }
+            if ($sub === 'keys') {
+                requireConfig();
+                $db = Database::connection();
+                $keys = new \ManageHost\Backup\BackupKeys($db);
+                switch ($args[1] ?? 'list') {
+                    case 'list':
+                        foreach ($keys->list() as $k) {
+                            out(sprintf('%-22s %-28s %s%s · on %d server(s) · %d backup(s)', $k['key_id'], mb_substr((string) ($k['account'] ?? '(deleted account)'), 0, 28), $k['created_at'], $k['retired_at'] ? " · retired {$k['retired_at']}" : ' · active', (int) $k['servers'], (int) $k['backups']));
+                        }
+                        break;
+                    case 'sync':
+                        $r = $keys->sync();
+                        out("sent {$r['added']}, withdrew {$r['removed']}");
+                        break;
+                    case 'rotate':
+                        $userId = (int) ($args[2] ?? 0);
+                        $db->scalar('SELECT 1 FROM users WHERE id = ?', [$userId]) || fail('usage: mh backup keys rotate <account id>');
+                        $new = $keys->rotate($userId);
+                        $r = $keys->sync();
+                        $db->insert('audit_log', ['user_id' => null, 'action' => 'backup.key_rotate', 'details' => "account #{$userId}: {$new['key_id']}", 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                        out("new key {$new['key_id']} for account #{$userId}; older keys are kept to open older backups (sent to {$r['added']} server copy(ies))");
+                        break;
+                    case 'export':
+                        $keyId = (string) ($args[2] ?? fail('usage: mh backup keys export <key id>'));
+                        $sealed = $db->scalar('SELECT sealed FROM backup_keys WHERE key_id = ?', [$keyId]) ?: fail("no key {$keyId}");
+                        $db->insert('audit_log', ['user_id' => null, 'action' => 'backup.key_export', 'details' => $keyId, 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                        out(\ManageHost\Nodes\Sealer::fromVault((string) $sealed));
+                        break;
+                    default:
+                        fail('usage: mh backup keys list|sync|rotate <account id>|export <key id>');
+                }
                 break;
             }
             requireConfig();
@@ -658,7 +701,7 @@ try {
                     out('encryption: ' . (Config::get('backups.encryption_key') ? 'on' : 'OFF — set backups.encryption_key'));
                     break;
                 default:
-                    fail('usage: mh backup run|site <id>|server|prune|test|key|decrypt <in> <out>');
+                    fail('usage: mh backup run|site <id>|server|prune|test|key|keys|decrypt <in> <out>');
             }
             break;
 

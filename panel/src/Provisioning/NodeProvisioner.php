@@ -86,7 +86,7 @@ final class NodeProvisioner
             $home = Paths::siteHome($user);
             // A restore test's copy came from a backup that still exists: nothing to keep.
             if ($archive && is_dir($home) && Config::get('sites.backup_on_delete', true) && ($site['environment'] ?? '') !== 'restore_test') {
-                $archive = $this->archiveEncrypted(['tar', '--one-file-system', '-czf', '-', '-C', Paths::sitesRoot(), $user], "{$domain}-" . gmdate('Ymd-His'));
+                $archive = $this->archiveEncrypted(['tar', '--one-file-system', '-czf', '-', '-C', Paths::sitesRoot(), $user], "{$domain}-" . gmdate('Ymd-His'), $site['user_id'] !== null ? (int) $site['user_id'] : null);
                 $this->system->log("archived site files, encrypted, to {$archive}");
             }
             if ($purgeStorage) { // also cleans up after a move to the storage that didn't finish
@@ -417,13 +417,21 @@ final class NodeProvisioner
      * archives are removed after sites.delete_archive_days (pruneArchives).
      * @param list<string> $command
      */
-    private function archiveEncrypted(array $command, string $name): string
+    private function archiveEncrypted(array $command, string $name, ?int $ownerId = null): string
     {
+        // The owner's backup key when this server holds it, else the platform key.
+        $encryptor = null;
+        if ($ownerId !== null) {
+            try {
+                $encryptor = (new \ManageHost\Backup\BackupKeys($this->db))->encryptorFor($ownerId);
+            } catch (\ManageHost\Backup\KeyNotReady) {
+            }
+        }
         $key = (string) Config::get('backups.encryption_key', '');
-        if ($key === '') {
+        if ($encryptor === null && $key === '') {
             throw new ProvisioningException('Not deleting: there is no backups.encryption_key in /etc/managehost/secrets.php to encrypt the archive with. Add one (mh backup key), or set sites.backup_on_delete to false to delete without an archive.');
         }
-        $encryptor = new \ManageHost\Backup\Encryptor($key);
+        $encryptor ??= new \ManageHost\Backup\Encryptor($key);
         $this->system->ensureDir(Paths::backups(), 0700, 'root', 'root');
         $final = Paths::backups() . "/{$name}.tar.gz.mhenc";
         $partial = "{$final}.partial";
