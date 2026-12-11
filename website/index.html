@@ -303,6 +303,15 @@ php artisan migrate --force</pre>
           <h3>Only Cloudflare reaches us.</h3>
           <p>Ports 80 and 443 accept Cloudflare and nothing else, and every connection needs Cloudflare's client certificate. Rate limits, exploit-probe rules and AI-crawler blocking are set on every zone.</p>
         </article>
+
+        <article class="card span-3 reveal" data-spotlight>
+          <p class="label">If someone gets in</p>
+          <h3>Seen in a second. Contained before they can do much.</h3>
+          <p>Your releases are read-only to your own app, and its PHP can't start programs. A sentinel and network intrusion detection on every server, plus decoy credentials beside every site, raise the alarm the moment something's wrong, and a site with a web shell is frozen automatically. Servers can't delete backups, and every database can be put back to any second of the last seven days.</p>
+<pre class="term small"><span class="t">02:14:07</span> <span class="bad">alert</span>  shop.example: PHP started /bin/sh
+<span class="t">02:14:07</span> <span class="ok">shop.example frozen · databases read-only · engineers alerted</span>
+<span class="t">02:14:08</span> <span class="ok">203.0.113.40 banned at Cloudflare, every site</span></pre>
+        </article>
       </div>
       <p class="more reveal"><a class="btn btn-ghost" href="platform.html">The full technical tour <span class="arrow" aria-hidden="true">→</span></a> <a class="btn btn-ghost" href="security.html">Security &amp; post-quantum <span class="arrow" aria-hidden="true">→</span></a></p>
     </div>
@@ -400,7 +409,8 @@ php artisan migrate --force</pre>
             <li>One production environment on our hardened shared platform</li>
             <li>Git deploys, workers, scheduler and Redis</li>
             <li>A web application firewall, tuned to your application</li>
-            <li>Nightly encrypted off-site backups</li>
+            <li>Nightly encrypted off-site backups, and database recovery to any second of the last 7 days</li>
+            <li>Break-in alarms and automatic containment</li>
             <li>Weekly security patching</li>
             <li>Business-hours support from an engineer</li>
           </ul>
