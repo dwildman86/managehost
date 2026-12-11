@@ -45,6 +45,10 @@ declare(strict_types=1);
  *   mh integrity check | accept [--reason=] | status   File integrity monitoring with AIDE (root)
  *   mh malware scan [--full] | status | ignore <path>   ClamAV scan of the sites' files (root)
  *   mh host-scan                       Both of the above, then report to the panel (daily timer, root)
+ *   mh sentinel [--once]               Watch the audit log, plant decoy credentials, send logs off the server (service, root)
+ *   mh logs fetch --server=<id> [--since=] [--until=] [--source=] [--grep=]
+ *                                      Read a server's logs back from the control server and its archives (control)
+ *   mh logs archive [--force] | prune  Pack waiting logs into the backup bucket now / remove those past retention (control)
  *   mh vulnscan run | list | show <id> Internal vulnerability scans: packages, dependencies, network (control)
  *   mh db-grants                      Re-apply app database users' rights (table changes only in deploy windows) (root)
  *   mh db-tls status | setup [--renew] The control database's certificate from the platform CA; nodes verify it (root)
@@ -402,6 +406,19 @@ try {
                     $failed = true;
                 }
             }
+            if ($command === 'host-scan') {
+                // An attack agent's tooling on this server (AttackTools).
+                $found = \ManageHost\Security\AttackTools::scan(new System());
+                out('attack tools: ' . ($found === [] ? 'none found' : count($found) . ' sign(s)'));
+                foreach ($found as $f) {
+                    out("  {$f}");
+                    try {
+                        (new \ManageHost\Security\SecurityEvents(Database::connection()))->record(\ManageHost\Services\Placements::localServerId(), null, 'attack_tool', 'critical', 'Attack tooling found on this server', ucfirst($f) . '. Find who started it (an intruder, or a customer attacking others from our server) and stop it.', 'attack_tool:' . md5($f) . ':' . gmdate('Ymd'));
+                    } catch (\Throwable $e) {
+                        out("  (could not report to the panel: {$e->getMessage()})");
+                    }
+                }
+            }
             if ($sub !== 'status') {
                 $report();
             }
@@ -445,6 +462,90 @@ try {
             requireConfig();
             $provisioner = new \ManageHost\Provisioning\DatabaseProvisioner(Database::connection(), adminPdo(), new System(static fn (string $l) => out("  {$l}")));
             out('rights applied to ' . $provisioner->applyAll(\ManageHost\Services\Placements::localServerId()) . ' database(s)');
+            break;
+
+        case 'sentinel':
+            // managehost-sentinel.service: audit log, decoy credentials (SecuritySentinel, Canaries).
+            requireRoot();
+            requireConfig();
+            $db = Database::connection();
+            $serverId = \ManageHost\Services\Placements::localServerId();
+            $sentinel = new \ManageHost\Security\SecuritySentinel($db, $serverId);
+            $system = new System(static fn (string $l) => out("  {$l}"));
+            $once = in_array('--once', $args, true);
+            $started = time();
+            $shipper = new \ManageHost\Security\LogShipper($db, $serverId, \ManageHost\Services\Placements::isControl());
+            $lastCanary = $lastPlant = $lastShip = 0;
+            do {
+                try {
+                    $n = $sentinel->follow();
+                    if ((time() - $lastShip >= 5 || $once) && \ManageHost\Security\LogShipper::enabled()) {
+                        // After the audit log is read, so a shell's alert goes first.
+                        $shipper->ship();
+                        $lastShip = time();
+                    }
+                    if (time() - $lastCanary >= 15 || $once) {
+                        $n += $sentinel->watchCanaries(adminPdo());
+                        $lastCanary = time();
+                    }
+                    if ((time() - $lastPlant >= 300 || $once) && \ManageHost\Security\Canaries::enabled()) {
+                        Config::reloadIfChanged();
+                        $planted = (new \ManageHost\Security\Canaries($db))->plant($serverId, adminPdo(), $system);
+                        if ($planted > 0) {
+                            out("planted decoy credentials for {$planted} site(s)");
+                        }
+                        $lastPlant = time();
+                    }
+                    if ($n > 0) {
+                        out("{$n} security event(s) reported");
+                    }
+                } catch (\Throwable $e) {
+                    // systemd starts it again (with a fresh database connection).
+                    fwrite(STDERR, "sentinel: {$e->getMessage()}\n");
+                    $once || sleep(10);
+                    exit(1);
+                }
+                if (!$once) {
+                    sleep(1);
+                }
+                // Start afresh now and then (systemd restarts it), so a new release's code is used.
+            } while (!$once && time() - $started < 6 * 3600);
+            break;
+
+        case 'logs':
+            // Logs off the server (LogShipper on every server, LogArchive here).
+            requireConfig();
+            requireControl();
+            $db = Database::connection();
+            $sub = $args[0] ?? 'fetch';
+            $s3 = Config::get('backups.enabled', false) ? \ManageHost\Backup\S3Client::fromConfig((array) Config::get('backups.s3', [])) : null;
+            $archive = \ManageHost\Security\LogArchive::fromConfig($db, $s3);
+            if ($sub === 'archive') {
+                $s3 !== null || fail('off-site backups are off: logs stay in the control database (backups.enabled)');
+                out('archives written: ' . $archive->run(null, isset($opts['force'])));
+                break;
+            }
+            if ($sub === 'prune') {
+                out('archives removed: ' . $archive->prune());
+                break;
+            }
+            if ($sub !== 'fetch') {
+                fail('usage: mh logs fetch --server=<id> [--since=] [--until=] [--source=] [--grep=] | archive [--force] | prune');
+            }
+            $server = (int) ($opts['server'] ?? 0);
+            $server > 0 || fail('usage: mh logs fetch --server=<id> [--since="2026-01-31 10:00"] [--until=] [--source=audit|auth|site:<domain>:*|…] [--grep=<regex>]');
+            $since = isset($opts['since']) ? (strtotime((string) $opts['since'] . ' UTC') ?: fail('--since: not a date')) : time() - 3600;
+            $until = isset($opts['until']) ? (strtotime((string) $opts['until'] . ' UTC') ?: fail('--until: not a date')) : time();
+            $grep = isset($opts['grep']) ? '~' . str_replace('~', '\\~', (string) $opts['grep']) . '~' : null;
+            if ($grep !== null && @preg_match($grep, '') === false) {
+                fail('--grep: not a valid regular expression');
+            }
+            $n = $archive->fetch($server, $since, $until, isset($opts['source']) ? (string) $opts['source'] : null, static function (string $source, string $line) use ($grep): void {
+                if ($grep === null || preg_match($grep, $line)) {
+                    echo "{$source}\t{$line}\n";
+                }
+            });
+            fwrite(STDERR, "{$n} line(s) from server #{$server}, " . gmdate('Y-m-d H:i', $since) . ' to ' . gmdate('Y-m-d H:i', $until) . " UTC (times are when each chunk was sent)\n");
             break;
 
         case 'db-tls':
@@ -795,15 +896,23 @@ try {
                 requireConfig();
                 requireControl();
                 $db = Database::connection();
-                $broker = new \ManageHost\Backup\BackupBroker($db, \ManageHost\Backup\S3Client::fromConfig((array) Config::get('backups.s3', [])));
+                $s3 = \ManageHost\Backup\S3Client::fromConfig((array) Config::get('backups.s3', []));
+                $broker = new \ManageHost\Backup\BackupBroker($db, $s3);
+                $archive = \ManageHost\Security\LogArchive::fromConfig($db, $s3);
                 $once = in_array('--once', $args, true);
-                $lastHousekeeping = 0;
+                $lastHousekeeping = $lastArchive = 0;
                 $started = time();
                 do {
                     Config::reloadIfChanged();
                     $broker->runOnce();
+                    if (time() - $lastArchive >= 60 || $once) {
+                        // Every server's logs, packed into the bucket hourly (LogShipper, LogArchive).
+                        $archive->run();
+                        $lastArchive = time();
+                    }
                     if (time() - $lastHousekeeping >= 3600) {
                         $broker->housekeeping();
+                        $archive->prune();
                         $lastHousekeeping = time();
                     }
                     if (!$once) {

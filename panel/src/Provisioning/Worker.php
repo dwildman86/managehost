@@ -652,6 +652,18 @@ final class Worker
                 fwrite(STDERR, "backup keys: {$e->getMessage()}\n");
             }
             try {
+                // Decoy credentials for every site, and what happens when one is used.
+                if (\ManageHost\Security\Canaries::enabled()) {
+                    (new \ManageHost\Security\Canaries($this->db))->ensure();
+                }
+                $acted = (new \ManageHost\Security\SecurityEvents($this->db))->enforce(Config::get('cloudflare.api_token') ? new \ManageHost\Security\Firewall($this->db, $this->cf()) : null);
+                if ($acted > 0) {
+                    fwrite(STDOUT, "security events: acted on {$acted}\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "security events: {$e->getMessage()}\n");
+            }
+            try {
                 $gone = (new \ManageHost\Backup\BackupDownloads($this->db))->expire();
                 if ($gone > 0) {
                     fwrite(STDOUT, "backup downloads: removed {$gone} expired file(s)\n");
@@ -700,6 +712,11 @@ final class Worker
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);
+                \ManageHost\Security\SecurityEvents::prune($this->db);
+                if (!Config::get('backups.enabled', false)) {
+                    // No bucket to archive logs to: they are kept here for the retention period.
+                    (new \ManageHost\Security\LogArchive($this->db, null, null))->prune();
+                }
                 $this->db->query("UPDATE db_imports SET token_hash = NULL WHERE token_hash IS NOT NULL AND status IN ('done','failed','cancelled')");
             }
         } catch (\Throwable $e) {

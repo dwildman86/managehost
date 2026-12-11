@@ -168,6 +168,15 @@ final class SiteController extends Controller
         return $this->redirect("/sites/{$site['id']}", 'Going live: pointing the domain\'s DNS at this site. Cloudflare usually takes a few seconds.');
     }
 
+    /** An admin has found and closed the way in. */
+    public function clearCompromised(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $this->db()->update('sites', ['compromised_at' => null, 'compromised_reason' => null], 'id = ?', [$site['id']]);
+        Auth::audit('site.compromised_clear', (string) $site['domain']);
+        return $this->redirect("/sites/{$site['id']}", "{$site['domain']} is marked clean.");
+    }
+
     public function moveToNetwork(Request $request): Response
     {
         $site = Access::site((int) $request->param('id'));

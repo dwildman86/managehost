@@ -287,6 +287,9 @@ final class Checkup
         $checks[] = $hostCheck('db_tls', 'db_tls', 'no', 'warn', 'Nodes that don\'t verify the control database\'s certificate', 'Their database connection is encrypted but not checked, so it could be intercepted. Run on the control server: mh db-tls setup', 'Nodes verify the control database\'s certificate');
         $checks[] = $hostCheck('backup_credentials', 'backup_credentials', 'yes', 'fail', 'Servers holding the backup storage credentials', 'With them, anyone with root on that server could delete every backup. Run on it: mh backup scrub-credentials (update.sh does this), then rotate the S3 access key and set the new one on the control server only.', 'Only the control server holds the backup storage credentials');
         $checks[] = $this->backupRefusals();
+        $checks[] = $this->securityEvents();
+        $checks[] = $this->compromised();
+        $checks[] = $this->logShipping();
         $checks[] = $this->schemaAlways();
         $checks[] = $this->dbCertificate();
         $checks[] = $this->vulnScans();
@@ -313,6 +316,51 @@ final class Checkup
             return self::check('backup_refusals', 'ok', 'No server asked for backups it may not have', '', [], '/audit');
         }
         return self::check('backup_refusals', 'fail', 'Servers asked for backups they may not have', 'The control server refused these requests in the last 7 days. A server asking to read another account\'s backups, or to upload over an existing one, may have been taken over: check it.', array_map(static fn ($r) => "{$r['created_at']}: {$r['details']}", $rows), '/audit');
+    }
+
+    /** What the sentinels, canaries and host scans reported in the last 7 days. */
+    private function securityEvents(): array
+    {
+        $rows = (new SecurityEvents($this->db))->recent(7);
+        if ($rows === []) {
+            return self::check('security_events', 'ok', 'No security events in the last 7 days', 'Nothing started a program from site PHP, ran a destructive command, used decoy credentials or brought attack tools.', [], '/security/events');
+        }
+        $critical = count(array_filter($rows, static fn ($r) => $r['severity'] === 'critical'));
+        return self::check('security_events', $critical > 0 ? 'fail' : 'warn', $critical > 0 ? "{$critical} critical security event(s) in the last 7 days" : count($rows) . ' security warning(s) in the last 7 days', 'Each one is something that never happens in normal running. Look at the server and site named.', array_map(static fn ($r) => "{$r['occurred_at']} · " . ($r['server_name'] ?? "server #{$r['server_id']}") . " · {$r['summary']}", array_slice($rows, 0, 20)), '/security/events');
+    }
+
+    /** Sites whose decoy credentials were used, or whose PHP started a program. */
+    private function compromised(): array
+    {
+        $rows = $this->db->all('SELECT id, domain, compromised_at, compromised_reason FROM sites WHERE compromised_at IS NOT NULL ORDER BY compromised_at DESC');
+        if ($rows === []) {
+            return self::check('sites_compromised', 'ok', 'No site is marked compromised', '');
+        }
+        return self::check('sites_compromised', 'fail', count($rows) . ' site(s) marked compromised', 'Find how they got in (web shell, stolen password, vulnerable plugin), rotate the site\'s secrets, then mark it clean on the site\'s page.', array_map(static fn ($r) => "{$r['domain']} since {$r['compromised_at']}: {$r['compromised_reason']}", $rows));
+    }
+
+    /** Every server's logs leave it as they're written, and are kept off-site (PCI DSS 10.3.3, 10.5.1). */
+    private function logShipping(): array
+    {
+        if (!LogShipper::enabled()) {
+            return self::check('log_shipping', 'fail', 'Logs stay on each server', 'Someone who takes a server over can erase its logs. Set logs.ship to true in config.php.');
+        }
+        $now = time();
+        $problems = [];
+        foreach ($this->db->all("SELECT id, name FROM servers WHERE status = 'active' ORDER BY id") as $s) {
+            $last = LogArchive::lastSeen($this->db, (int) $s['id']);
+            if ($last === null || strtotime("{$last} UTC") < $now - 900) {
+                $problems[] = "{$s['name']}: " . ($last === null ? 'has never sent its logs' : "nothing since {$last} UTC");
+            }
+        }
+        if ($problems !== []) {
+            return self::check('log_shipping', 'fail', 'Servers not sending their logs', 'Each server sends its logs to the control server within seconds (managehost-sentinel). Check `systemctl status managehost-sentinel` on these; update.sh installs it.', $problems, '/servers');
+        }
+        $failed = $this->db->all("SELECT server_id, error, created_at FROM log_archives WHERE status = 'failed' AND created_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY ORDER BY id DESC LIMIT 5");
+        if (!Config::get('backups.enabled', false) || $failed !== []) {
+            return self::check('log_shipping', 'warn', 'Logs reach the control server but aren\'t archived off-site', $failed !== [] ? 'Packing them into the backup bucket failed (they are kept and tried again):' : 'Turn on off-site backups: the control server then archives every server\'s logs to the bucket each hour and keeps them for ' . LogArchive::retentionDays() . ' days.', array_map(static fn ($f) => "server #{$f['server_id']} at {$f['created_at']}: {$f['error']}", $failed), '/backups');
+        }
+        return self::check('log_shipping', 'ok', 'Logs leave every server as they\'re written', 'Each server sends its security and site logs to the control server within seconds, where it can\'t change or remove them; they are archived to the backup bucket hourly and kept for ' . LogArchive::retentionDays() . ' days.');
     }
 
     // ------------------------------------------------------------ helpers

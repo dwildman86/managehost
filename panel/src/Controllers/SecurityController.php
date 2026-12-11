@@ -21,6 +21,11 @@ final class SecurityController extends Controller
         ]);
     }
 
+    public function events(Request $request): Response
+    {
+        return $this->view('security-events', ['title' => 'Security events', 'events' => (new \ManageHost\Security\SecurityEvents($this->db()))->recent(30)]);
+    }
+
     public function scan(Request $request): Response
     {
         try {

@@ -61,6 +61,17 @@ $isAdmin = $user['role'] === 'admin';
 </section>
 <?php endif; ?>
 
+<?php if (!empty($site['compromised_at'])): ?>
+  <div class="alert alert-error">
+    <strong>This site looks compromised</strong> (since <?= e($site['compromised_at']) ?> UTC): <?= e((string) $site['compromised_reason']) ?>.
+    Find how they got in (a web shell, a stolen password, a vulnerable plugin), remove it, and change the site's passwords and keys.
+    <?php if (($user['role'] ?? '') === 'admin'): ?>
+    <form method="post" action="/sites/<?= (int) $site['id'] ?>/compromised/clear" class="inline" data-confirm="Mark <?= e($site['domain']) ?> as clean? Do this once the intruder's way in is closed and the secrets are changed.">
+      <?= csrf_field() ?><button class="btn btn-sm">Mark as clean</button>
+    </form>
+    <?php endif; ?>
+  </div>
+<?php endif; ?>
 <?php if ($site['status'] === 'error' && $site['status_message']): ?>
   <div class="alert alert-error"><strong>Provisioning failed:</strong> <?= e($site['status_message']) ?></div>
 <?php endif; ?>

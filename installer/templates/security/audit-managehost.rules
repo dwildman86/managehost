@@ -43,3 +43,8 @@
 # Failed attempts to open files (10.2.1.4)
 -a always,exit -F arch=b64 -S open,openat,openat2 -F exit=-EACCES -F auid>=1000 -F auid!=unset -k mh-access-denied
 -a always,exit -F arch=b64 -S open,openat,openat2 -F exit=-EPERM -F auid>=1000 -F auid!=unset -k mh-access-denied
+
+# Programs run as a site's own user (uid 100000 + site id): mh-sentinel reports
+# anything started by site PHP (it can't run commands) and destructive commands.
+-a always,exit -F arch=b64 -S execve -F uid>=100001 -F uid<=199999 -k mh-site-exec
+-a always,exit -F arch=b32 -S execve -F uid>=100001 -F uid<=199999 -k mh-site-exec

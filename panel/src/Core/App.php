@@ -81,6 +81,8 @@ final class App
 
         $r->get('/security', [Controllers\SecurityController::class, 'checkup'], $admin);
         $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);
+        $r->get('/security/events', [Controllers\SecurityController::class, 'events'], $admin);
+        $r->post('/sites/{id}/compromised/clear', [Controllers\SiteController::class, 'clearCompromised'], $admin);
         $r->get('/security/scans/{id}', [Controllers\SecurityController::class, 'showScan'], $admin);
         $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);
         $r->post('/firewall/ban', [Controllers\FirewallController::class, 'ban'], $admin);
@@ -131,6 +133,10 @@ final class App
         $r->post('/hooks/stripe', [Controllers\BillingController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false]);
         // A new cloud server setting itself up: authenticated by its single-use token and address.
         $open = ['auth' => false, 'csrf' => false, 'session' => false];
+        // Decoy credentials planted beside sites' files point here: any request is an intruder using them.
+        foreach (['/c/{token}', '/c/{token}/{a}', '/c/{token}/{a}/{b}', '/c/{token}/{a}/{b}/{c}', '/c/{token}/{a}/{b}/{c}/{d}'] as $decoy) {
+            $r->any($decoy, [Controllers\CanaryController::class, 'hit'], $open);
+        }
         // The database's server fetching an uploaded SQL file: token + its own address.
         $r->get('/imports/{id}/download', [Controllers\ImportController::class, 'download'], $open);
         $r->get('/enrol/{server}/{token}/package', [Controllers\EnrolController::class, 'package'], $open);

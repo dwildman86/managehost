@@ -44,6 +44,15 @@ return [
         // Passkeys: defaults to the panel domain / https://<panel domain>.
         'webauthn_rp_id' => null,
         'webauthn_origins' => [],
+        // Decoy credentials beside every site's files; any use alerts, bans and marks the site compromised.
+        'canaries' => true,
+    ],
+    // Logs off the server (docs/OPERATIONS.md, Security): every server sends its security and
+    // site logs to the control server as they're written; archived hourly to the backup bucket.
+    'logs' => [
+        'ship' => true,
+        'site_logs' => true,          // each site's access and error logs too
+        'retention_days' => 365,      // PCI DSS 10.5.1: a year, three months of it at hand
     ],
     // This server's identity in the cluster. The installer's control server is #1.
     'node' => [

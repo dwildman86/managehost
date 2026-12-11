@@ -86,6 +86,12 @@ final class NodeAccess
             'egress_events' => ["SELECT * FROM {$m}.`egress_events` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (hits, last_seen, host, mode)'],
             // The platform's own servers, which every site may reach even with an outbound allowlist.
             'egress_peers' => ["SELECT id, public_ipv4, public_ipv6, private_ip FROM {$m}.`servers`", 'SELECT'],
+            // Its own security events (SecuritySentinel); the control server alerts and bans.
+            'security_events' => ["SELECT * FROM {$m}.`security_events` WHERE server_id = {$n}", 'SELECT, INSERT (server_id, site_id, kind, severity, summary, detail, client_ip, event_key, occurred_at)'],
+            // The decoy credentials it plants beside its sites' files (Canaries).
+            // Its logs, as they are written (LogShipper): it can add, never read back, change or remove.
+            'log_chunks' => ["SELECT id, server_id, source, line_count, bytes, gz, sha256, first_at FROM {$m}.`log_chunks` WHERE server_id = {$n}", 'INSERT (server_id, source, line_count, bytes, gz, sha256, first_at)'],
+            'canaries' => ["SELECT id, site_id, kind, value FROM {$m}.`canaries` WHERE site_id IN ({$placed})", 'SELECT'],
             'probe_alerts' => ["SELECT * FROM {$m}.`probe_alerts` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (action)'],
             'db_imports' => ["SELECT * FROM {$m}.`db_imports` WHERE server_id = {$n}", 'SELECT, UPDATE (status, processed_bytes, statements, error, started_at, finished_at, updated_at)'],
             'patch_runs' => ["SELECT * FROM {$m}.`patch_runs` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],

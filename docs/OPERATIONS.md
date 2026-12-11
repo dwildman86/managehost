@@ -333,7 +333,7 @@ A customer can have several people who sign in. Add them under **People who can 
 | People and sign-in | <ul><li>Administrators with no second factor, or only one device</li><li>Administrator accounts unused for 90 days</li><li>Customers who can sign in</li><li>How long idle sessions last</li></ul> |
 | Backups | <ul><li>Off-site backups switched on</li><li>Sites without a successful backup in the last 26 hours</li><li>Backups that failed in the last day</li><li>Backups uploaded without encryption</li></ul> |
 | Sites | <ul><li>The web application firewall only detecting instead of blocking</li><li>The PHP lock off</li><li>No outbound allowlist being enforced</li><li>SFTP passwords</li><li>PHP versions near or past the end of security fixes</li><li>WordPress files that don't match WordPress.org</li><li>WordPress updates waiting</li></ul> |
-| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li><li>Malware found in sites' files, scans not running, or old virus signatures</li><li>Files changed outside an update, or integrity checks not running</li><li>auditd or its rules not running</li><li>Nodes not verifying the control database's certificate, and that certificate expiring</li><li>No vulnerability scan in three months, or critical and high findings in the last one</li></ul> |
+| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li><li>Malware found in sites' files, scans not running, or old virus signatures</li><li>Files changed outside an update, or integrity checks not running</li><li>auditd or its rules not running</li><li>Nodes not verifying the control database's certificate, and that certificate expiring</li><li>No vulnerability scan in three months, or critical and high findings in the last one</li><li>Servers asking for backups they may not have</li><li>Security events in the last 7 days, and sites marked compromised</li><li>Servers not sending their logs, or logs not archived off-site</li></ul> |
 
 Each server reports the SSH, clock, firewall and fail2ban settings with its update check, every six hours, and again after its daily scan. Until a server has reported, those checks show as *Consider* with "Not reported yet". Site SFTP accounts are set separately from the main SSH settings: they show under *Sites*.
 
@@ -379,7 +379,59 @@ Every check also runs `dpkg --verify`. So a packaged program changed behind apt'
 
 `clamscan` loads the whole signature database, about 1.2 GB of memory. A server with less than `security.malware_min_memory_mb` free (default 1500) skips the scan, and the checkup says so. Files larger than `security.malware_max_file_mb` (default 25) aren't scanned.
 
-**Keeping the logs.** auditd keeps its own logs on the server (`/var/log/audit/`, rotated). PCI needs 12 months of logs held off the server; that comes with log shipping (docs/PCI-PLAN.md).
+**Keeping the logs.** auditd keeps its own logs on the server (`/var/log/audit/`, rotated). Each server also sends them to the control server as they're written: see *Logs off the server* below.
+
+## Watching for break-ins: the sentinel and decoy credentials
+
+`managehost-sentinel` runs on every server. Each second it reads the new lines of the audit log; every few seconds it sends the server's logs to the control server; every 15 seconds it checks the decoy database accounts. Everything it finds is a *security event*: listed under **Security checkup → Security events** (`/security/events`), emailed to administrators straight away, and kept for a year.
+
+| Event | What it means | What happens |
+|---|---|---|
+| **A site's PHP started a program** | Site PHP pools can't run commands, so a shell or other program whose parent is PHP-FPM means someone got round that: a web shell or an exploit. `mail()` running sendmail is the one exception. | Critical alert; the site is marked compromised |
+| **Destructive command** | Formatting or wiping a disk (`mkfs`, `wipefs`), `dd` onto a disk, `shred`, flushing the firewall (`iptables -F`, `nft flush ruleset`), `kill -9 -1`, or `rm -r` of a system folder, the sites folder or a site's home, `public`, `shared` or `releases`. `rm` counts when a site user or someone signed in runs it, not ManageHost's own clean-up. | Critical alert |
+| **Tables dropped** | A `DROP TABLE` or `TRUNCATE` in a database's binary log outside a restore or import. While the database's deploy window is open, or for apps that change their own tables, it's a warning. | Critical alert (or warning) |
+| **Decoy credentials used** | See below | Critical alert; the site is marked compromised; the address is banned on every site for 30 days |
+| **Attack tools** | The daily host scan found a listener on port 8787 or 8788, a mitmproxy certificate authority, or a process sending its traffic through a proxy that trusts one. | Critical alert |
+
+**Decoy credentials.** Each site gets a `shared/.env.backup` that looks like an old copy of its settings. It's readable by the site and its PHP, but nothing reads it in normal running. It holds:
+- a database user (`svc_backup_<site id>`) that can sign in but has no rights;
+- a cloud storage key whose endpoint is a decoy address on the panel (`/c/<token>`);
+- a panel address and password.
+
+Any use of them means someone has read the site's files. The panel's sign-in page gives the same "wrong password" answer as for any other account, so nobody can tell. Turn them off with `security.canaries = false`.
+
+**A site marked compromised** shows a red banner on its page and fails the security checkup until an administrator marks it clean (**Mark as clean** on the site's page; recorded in the audit log). Before you do:
+1. Find how they got in: a web shell, a stolen password or a vulnerable plugin.
+2. Clean or restore the site.
+3. Rotate the site's secrets.
+
+```bash
+systemctl status managehost-sentinel     # on each server
+mh sentinel --once                       # one round in the foreground
+ausearch -k mh-site-exec                 # programs started by site users
+ausearch -k mh-destructive               # disk, firewall and process-killing tools
+```
+
+## Logs off the server
+
+Someone who takes over a server can't erase what was logged there, because the logs have already left (PCI DSS 10.3.3). Every few seconds, each server's sentinel sends the new lines of these logs to the control server:
+- the audit log, `auth.log` and fail2ban's log;
+- nginx's error log, the WAF's audit log, the probe monitor's alerts and the outbound allowlist's lookups;
+- the panel's sign-in log;
+- each site's `access.log` and `error.log` (`logs.site_logs`);
+- on the control server, the panel's audit trail.
+
+Each server's database account can add log chunks but not read, change or remove them, and it can't pose as another server. A chunk with no lines goes every five minutes as a heartbeat. A server that stops sending for 15 minutes raises a critical alert: its sentinel is stopped, or someone stopped it.
+
+Every hour the control server packs each server's chunks into one archive in the backup bucket and removes them from its database. Archives are encrypted with the platform backup key (`backups.encryption_key`), each chunk carries a SHA-256 hash that's checked on reading, and they're kept for `logs.retention_days` (default 365). Without off-site backups, the chunks stay in the control database for that long instead, and the checkup warns.
+
+```bash
+mh logs fetch --server=2 --since="2026-12-01 09:00" --until="2026-12-01 10:00" --source=auth
+mh logs fetch --server=3 --source='site:shop.example.com:*' --grep='POST /wp-login'
+mh logs archive --force                  # pack what's waiting now
+```
+
+Each line is printed as `<source><tab><line>`. The time filter works on when each chunk was sent, so widen it by a minute or two. The archive objects are under `<prefix>/<panel domain>/logs/server-<id>/` in the bucket. Like backups, servers can't delete them: only the control server holds the storage credentials.
 
 ## Vulnerability scans
 
