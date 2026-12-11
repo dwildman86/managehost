@@ -26,6 +26,22 @@ final class PanelGate
         return self::allowed() !== [];
     }
 
+    /**
+     * The whole gate: the address list, then Cloudflare Access when it's set
+     * up (the server itself is let through for its own health checks).
+     * @param array<string, mixed> $server
+     */
+    public static function admits(string $ip, array $server): bool
+    {
+        if (!self::allows($ip)) {
+            return false;
+        }
+        if (!CloudflareAccess::enabled() || in_array($ip, ['127.0.0.1', '::1'], true)) {
+            return true;
+        }
+        return CloudflareAccess::identity($server) !== null;
+    }
+
     public static function allows(string $ip): bool
     {
         $list = self::allowed();

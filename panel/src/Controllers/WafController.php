@@ -72,6 +72,22 @@ final class WafController extends Controller
         return $this->redirect("/sites/{$site['id']}/waf#php-lock", $message);
     }
 
+    /** Admin: make the site's releases read-only to it (git deploys), or not. */
+    public function codeLock(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        if (empty($site['deploy_repo'])) {
+            return $this->redirect("/sites/{$site['id']}/waf#code-lock", 'The code lock is for sites deployed from git.', 'error');
+        }
+        $on = $request->string('code_lock') === '1';
+        $this->db()->update('sites', ['code_lock' => $on ? 1 : 0], 'id = ?', [$site['id']]);
+        (new \ManageHost\Services\Placements($this->db()))->fanOut($this->jobs(), (int) $site['id'], 'site.code_lock', [], Auth::id());
+        Auth::audit('site.code_lock', "{$site['domain']} " . ($on ? 'on' : 'off'));
+        return $this->redirect("/sites/{$site['id']}/waf#code-lock", $on
+            ? 'Code lock on: the site\'s releases become read-only to it, on every server.'
+            : 'Code lock off: the site can change its own files again.');
+    }
+
     /** Admin: serve the site's *.map files, or not (the default). */
     public function sourceMaps(Request $request): Response
     {

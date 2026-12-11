@@ -260,6 +260,9 @@ final class Worker
             case 'site.unsuspend':
                 $this->node()->setSuspended($site, false);
                 break;
+            case 'site.code_lock':
+                (new \ManageHost\Security\CodeLock($this->system))->apply($site);
+                break;
             case 'site.freeze':
                 $this->node()->applyFrozen($site);
                 break;

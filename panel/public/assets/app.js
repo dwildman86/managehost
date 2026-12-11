@@ -138,6 +138,7 @@
     const postJson = async (url, body) => {
       const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': csrf() }, body: JSON.stringify(body || {}) });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && data.confirm) { location.href = data.confirm; throw new Error(data.error); }
       if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
       return data;
     };
@@ -187,8 +188,8 @@
     }));
 
     let conditional = null; // the pending autofill request, if any
-    const passkeyLogin = async (mediation) => {
-      const opts = await postJson('/webauthn/login/options');
+    const passkeyLogin = async (mediation, base = '/webauthn/login') => {
+      const opts = await postJson(`${base}/options`);
       opts.challenge = toBuf(opts.challenge);
       opts.allowCredentials = (opts.allowCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) }));
       const req = { publicKey: opts };
@@ -196,7 +197,7 @@
       const cred = await navigator.credentials.get(req);
       const r = cred.response;
       try {
-        const result = await postJson('/webauthn/login', { credential: { id: cred.id, rawId: toB64u(cred.rawId), type: cred.type, response: {
+        const result = await postJson(base, { credential: { id: cred.id, rawId: toB64u(cred.rawId), type: cred.type, response: {
           clientDataJSON: toB64u(r.clientDataJSON), authenticatorData: toB64u(r.authenticatorData), signature: toB64u(r.signature),
           userHandle: r.userHandle ? toB64u(r.userHandle) : null } } });
         store.set('mh-passkey', '1');
@@ -209,7 +210,7 @@
     $$('[data-passkey-login]').forEach((btn) => btn.addEventListener('click', async () => {
       btn.disabled = true;
       if (conditional) { conditional.abort(); conditional = null; }
-      try { await passkeyLogin(false); } catch (err) { showError(btn, err); btn.disabled = false; }
+      try { await passkeyLogin(false, btn.dataset.passkeyLogin || '/webauthn/login'); } catch (err) { showError(btn, err); btn.disabled = false; }
     }));
     // Passkey autofill: offered in the email field's suggestions on the sign-in page.
     const emailField = $('input[autocomplete~="webauthn"]');

@@ -4733,3 +4733,54 @@ test('integration: containment freezes a site (databases read-only, deploys refu
         Itest::work();
     }
 });
+
+test('integration: the code lock makes a git site\'s releases read-only to it, new ones from their build, and can be lifted', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    assert_true(!empty($site['deploy_repo']), 'a git site');
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    $user = (string) $site['system_user'];
+    $as = static function (string $who, string $script): int {
+        exec('runuser -u ' . escapeshellarg($who) . ' -- sh -c ' . escapeshellarg($script) . ' 2>/dev/null', $out, $code);
+        return $code;
+    };
+    $placements = new \ManageHost\Services\Placements($db);
+    try {
+        $db->update('sites', ['code_lock' => 1], 'id = ?', [$site['id']]);
+        $placements->fanOut(Itest::$queue, (int) $site['id'], 'site.code_lock', [], null);
+        assert_same('done', Itest::work()['status']);
+        $current = $home . '/' . readlink("{$home}/current");
+        assert_true(\ManageHost\Security\CodeLock::sealed($current));
+        assert_same(0, $as($user, "cat {$home}/current/public/index.php >/dev/null"), 'the site reads its code');
+        assert_same(0, $as('www-data', "cat {$home}/current/public/index.php >/dev/null"), 'nginx reads it');
+        assert_true($as($user, "echo '<?php evil();' >> {$home}/current/public/index.php") !== 0, 'but can\'t change it');
+        assert_true($as($user, "echo x > {$home}/current/public/shell.php") !== 0, 'or add to it');
+        assert_true($as($user, "rm -f {$home}/current/public/index.php") !== 0, 'or delete from it');
+        assert_true($as($user, "chmod u+w {$home}/current/public/index.php") !== 0, 'or take it back');
+        assert_same(0, $as($user, "echo ok > {$home}/current/storage/written.txt"), 'shared paths stay writable');
+        assert_same($user, posix_getpwuid(fileowner("{$home}/shared/storage/written.txt"))['name'], 'and stay the site\'s');
+
+        // A new release is sealed from its build, after its build commands ran as the site.
+        $db->update('sites', ['build_commands' => 'echo built > public/build.txt'], 'id = ?', [$site['id']]);
+        itest_repo_commit('Locked release', ['public/index.php' => "<?php echo 'locked';\n"]);
+        $d = (new \ManageHost\Services\DeployService($db, Itest::$queue))->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), null);
+        Itest::work();
+        assert_same('active', $db->scalar('SELECT status FROM deployments WHERE id = ?', [$d]), (string) $db->scalar('SELECT log FROM deployment_nodes WHERE deployment_id = ?', [$d]));
+        $current = $home . '/' . readlink("{$home}/current");
+        assert_true(\ManageHost\Security\CodeLock::sealed($current));
+        assert_same("built\n", file_get_contents("{$current}/public/build.txt"));
+        assert_true($as($user, "echo x > {$home}/current/public/build.txt") !== 0);
+
+        // Off again: the site owns its releases.
+        $db->update('sites', ['code_lock' => 0], 'id = ?', [$site['id']]);
+        $placements->fanOut(Itest::$queue, (int) $site['id'], 'site.code_lock', [], null);
+        assert_same('done', Itest::work()['status']);
+        assert_true(!\ManageHost\Security\CodeLock::sealed($current));
+        assert_same(0, $as($user, "echo x > {$home}/current/public/build.txt"));
+    } finally {
+        $db->update('sites', ['code_lock' => 0, 'build_commands' => null], 'id = ?', [$site['id']]);
+        $placements->fanOut(Itest::$queue, (int) $site['id'], 'site.code_lock', [], null);
+        Itest::work();
+        @unlink("{$home}/shared/storage/written.txt");
+    }
+});

@@ -139,6 +139,24 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
   <?php endif; ?>
 </section>
 
+<section class="card" id="code-lock">
+  <?php $sealed = !empty($site['code_lock']); ?>
+  <header class="card-head"><h3><?= icon('lock') ?> Code lock</h3><?= status_badge($sealed ? 'active' : 'off', $sealed ? 'Read-only' : 'Off') ?></header>
+  <p class="small muted">With the code lock on, each release is read-only once it's built: the site's PHP can read its code but can't change, add or delete a file in it, so an exploit can't edit the app or hide a backdoor in it. Only the shared paths (<?= e(implode(', ', array_filter(preg_split('/[\s,]+/', trim((string) $site['shared_paths'])) ?: [])) ?: 'none') ?>) stay writable. Anything the app writes at run time must be in one of them; caches built by your build or release commands are fine. Console commands that write to the code (installing packages, say) fail while it's on.</p>
+  <?php if (empty($site['deploy_repo'])): ?>
+    <p class="small muted">For sites deployed from git.</p>
+  <?php elseif ($isAdmin): ?>
+    <form method="post" action="/sites/<?= $id ?>/waf/code-lock" class="inline-form mt">
+      <?= csrf_field() ?>
+      <?php if ($sealed): ?>
+        <button class="btn btn-sm" name="code_lock" value="0" data-confirm="Let this site change its own code again?">Turn off</button>
+      <?php else: ?>
+        <button class="btn btn-sm btn-primary" name="code_lock" value="1"><?= icon('lock') ?> Turn on</button>
+      <?php endif; ?>
+    </form>
+  <?php endif; ?>
+</section>
+
 <section class="card" id="source-maps">
   <?php $maps = !empty($site['source_maps']); ?>
   <header class="card-head"><h3><?= icon('file') ?> Source maps</h3><?= status_badge($maps ? 'pending' : 'active', $maps ? 'Served' : 'Not served') ?></header>

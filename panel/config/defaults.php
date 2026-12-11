@@ -12,6 +12,7 @@ return [
         'debug' => false,
         'secure_cookies' => true,
         'session_lifetime' => 7200,
+        'session_max' => 43200,       // a session ends 12 hours after sign-in, however busy (0: no limit)
         'auth_log' => '/var/log/managehost/panel-auth.log',
         'maintenance_file' => '/var/lib/managehost-state/maintenance',
         'update_status_file' => '/var/lib/managehost-state/update-status.json',
@@ -46,6 +47,9 @@ return [
         'webauthn_origins' => [],
         // Decoy credentials beside every site's files; any use alerts, bans and marks the site compromised.
         'canaries' => true,
+        // Dangerous actions (deletes, restores, unfreezing, team changes, the console...) ask for a passkey
+        // or authenticator code again unless the person confirmed in the last this-many minutes.
+        'confirm_minutes' => 10,
         // Containment (docs/INCIDENT-RESPONSE.md). Freeze a site by itself when its PHP starts a
         // program or its decoy database login is used; isolate a server when three destructive
         // commands run on it within ten minutes with nobody signed in.
@@ -65,6 +69,9 @@ return [
     // Empty: everyone. Webhooks, enrolment and decoy routes stay open (docs/OPERATIONS.md).
     'panel' => [
         'allowed_ips' => [],
+        // Cloudflare Access in front of the panel (docs/OPERATIONS.md, Panel access gate): every request must
+        // carry a valid Access token, e.g. ['team_domain' => 'yourteam.cloudflareaccess.com', 'aud' => ['<application audience tag>']].
+        'access' => ['team_domain' => '', 'aud' => []],
     ],
     // Adding up probing across every site and server (docs/OPERATIONS.md, Security).
     'correlation' => [

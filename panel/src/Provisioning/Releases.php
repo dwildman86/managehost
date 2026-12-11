@@ -82,6 +82,11 @@ final class Releases
             $docroot = trim((string) $site['docroot'], '/');
             $phpFiles = \ManageHost\Security\PhpLock::scan($docroot === '' || $docroot === '.' ? $dir : "{$dir}/{$docroot}");
             $this->system->writeFile(\ManageHost\Security\PhpLock::listFile($home, $releaseId), \ManageHost\Security\PhpLock::encode($phpFiles), 0644, 'root', 'root');
+            if (!empty($site['code_lock'])) {
+                // Read-only from here on: built, before it takes any traffic.
+                (new \ManageHost\Security\CodeLock($this->system))->seal($dir, $user);
+                $this->system->log('build: release sealed (code lock)');
+            }
             $this->markNode($deploymentId, 'built', $this->buildLog . "release {$releaseId} built\n");
         } catch (\Throwable $e) {
             $this->markNode($deploymentId, 'failed', $this->buildLog . $e->getMessage() . "\n");
