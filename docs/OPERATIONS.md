@@ -274,7 +274,7 @@ A customer can have several people who sign in. Add them under **People who can 
 | People and sign-in | <ul><li>Administrators with no second factor, or only one device</li><li>Administrator accounts unused for 90 days</li><li>Customers who can sign in</li><li>How long idle sessions last</li></ul> |
 | Backups | <ul><li>Off-site backups switched on</li><li>Sites without a successful backup in the last 26 hours</li><li>Backups that failed in the last day</li><li>Backups uploaded without encryption</li></ul> |
 | Sites | <ul><li>The web application firewall only detecting instead of blocking</li><li>The PHP lock off</li><li>No outbound allowlist being enforced</li><li>SFTP passwords</li><li>PHP versions near or past the end of security fixes</li><li>WordPress files that don't match WordPress.org</li><li>WordPress updates waiting</li></ul> |
-| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li><li>Malware found in sites' files, scans not running, or old virus signatures</li><li>Files changed outside an update, or integrity checks not running</li><li>auditd or its rules not running</li><li>Nodes not verifying the control database's certificate, and that certificate expiring</li></ul> |
+| Servers | <ul><li>Servers not reporting in</li><li>Security updates waiting</li><li>Reboots pending</li><li>Automatic patching off</li><li>The firewall (ufw) off</li><li>fail2ban not running</li><li>SSH accepting passwords for your team, or root signing in with a password</li><li>Clocks not synchronised</li><li>Malware found in sites' files, scans not running, or old virus signatures</li><li>Files changed outside an update, or integrity checks not running</li><li>auditd or its rules not running</li><li>Nodes not verifying the control database's certificate, and that certificate expiring</li><li>No vulnerability scan in three months, or critical and high findings in the last one</li></ul> |
 
 Each server reports the SSH, clock, firewall and fail2ban settings with its update check, every six hours, and again after its daily scan. Until a server has reported, those checks show as *Consider* with "Not reported yet". Site SFTP accounts are set separately from the main SSH settings: they show under *Sites*.
 
@@ -321,6 +321,45 @@ Every check also runs `dpkg --verify`. So a packaged program changed behind apt'
 `clamscan` loads the whole signature database, about 1.2 GB of memory. A server with less than `security.malware_min_memory_mb` free (default 1500) skips the scan, and the checkup says so. Files larger than `security.malware_max_file_mb` (default 25) aren't scanned.
 
 **Keeping the logs.** auditd keeps its own logs on the server (`/var/log/audit/`, rotated). PCI needs 12 months of logs held off the server; that comes with log shipping (docs/PCI-PLAN.md).
+
+## Vulnerability scans
+
+PCI DSS 11.3.1 asks for an internal vulnerability scan at least every three months, and a rescan after fixing anything high-risk. ManageHost scans every `security.vuln_scan_days` (default 30). To scan now, use **Security checkup → Vulnerability scans → Scan now**, or run `mh vulnscan run`.
+
+A scan has three parts:
+
+| Part | Runs on | What it checks |
+|---|---|---|
+| Packages | every server | Installed packages against Ubuntu's security notices (USN OVAL data from security-metadata.canonical.com, evaluated by OpenSCAP). An authenticated scan: it reads what is actually installed. |
+| Dependencies | every server | `composer audit` of each site's `composer.lock` against the Packagist advisory database. It only reads the lock file: plugins and scripts are off. |
+| Network | the control server | nmap of every server's public and private addresses: open TCP ports and the TLS versions and ciphers on each. |
+
+**How findings are ranked:**
+- **Packages** use Ubuntu's own priority for the notice, which weighs how the flaw can be reached on Ubuntu. The highest CVSS score is shown alongside. This is the risk ranking for requirement 6.3.1: put it in the policies.
+- **Dependencies** use the advisory's severity.
+- **Network:**
+  - *high*: a service that should never be exposed (Telnet, FTP, Redis, Memcached…), or TLS 1.0/1.1;
+  - *medium*: any port not in `security.scan_expected_ports` (default 22, 80, 443, 3306), or weak ciphers.
+
+Each scan's page lists the findings and how to fix each, plus how many findings from the previous scan are gone. The checkup turns red when:
+- the last scan found anything critical or high;
+- no scan has finished in three months.
+
+Administrators are emailed when a scan finds critical or high issues. Most package findings are fixed by security updates: the patch window, or **Servers → Update now**. A notice fixed only in Ubuntu Pro (ESM) says so. Scans are kept for two years as evidence.
+
+```bash
+mh vulnscan run               # start one
+mh vulnscan list              # recent scans and their totals
+mh vulnscan show <id>         # each server's result and every finding
+```
+
+Settings (in `config.php`, under `security`):
+- `vuln_scan_days`: how often scans run (0 turns the schedule off);
+- `scan_expected_ports`: ports that are meant to be open;
+- `scan_ports`: the ports nmap checks (default all, `1-65535`);
+- `oval_url`: where the security data comes from.
+
+The external quarterly scans by an Approved Scanning Vendor (11.3.2) and the yearly penetration test (11.4) are still needed: this doesn't replace them.
 
 ## SFTP / SSH
 

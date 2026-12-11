@@ -104,6 +104,8 @@ function job_label(string $type): string
         'mysql.firewall' => 'Open database firewall',
         'server.dbproxy' => 'Update local database endpoint',
         'node.db_tls' => 'Verify the control database certificate',
+        'vulnscan.host' => 'Vulnerability scan of a server',
+        'vulnscan.finish' => 'Network scan and scan results',
         'database.allow_hosts' => 'Allow app servers to the database',
         'site.app_sync' => 'Plan workers, scheduler and Redis',
         'site.activated' => 'Mark site live',

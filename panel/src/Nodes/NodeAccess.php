@@ -85,6 +85,9 @@ final class NodeAccess
             'probe_alerts' => ["SELECT * FROM {$m}.`probe_alerts` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (action)'],
             'db_imports' => ["SELECT * FROM {$m}.`db_imports` WHERE server_id = {$n}", 'SELECT, UPDATE (status, processed_bytes, statements, error, started_at, finished_at, updated_at)'],
             'patch_runs' => ["SELECT * FROM {$m}.`patch_runs` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            // Vulnerability scans: its own results, for its own sites only.
+            'vuln_scan_hosts' => ["SELECT * FROM {$m}.`vuln_scan_hosts` WHERE server_id = {$n}", 'SELECT, UPDATE (status, advisories, detail, finished_at)'],
+            'vuln_findings' => ["SELECT * FROM {$m}.`vuln_findings` WHERE server_id = {$n} AND (site_id IS NULL OR site_id IN ({$placed}))", 'SELECT, INSERT, DELETE'],
         ];
     }
 

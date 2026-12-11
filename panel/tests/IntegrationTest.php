@@ -1917,6 +1917,77 @@ test('integration: rolling patches drain highly available sites, wait for reboot
     $db->update('servers', ['auto_patch' => 'off'], 'id = 2');
 });
 
+test('integration: a vulnerability scan checks every server\'s packages, the sites\' dependencies and the network', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    $base = '/srv/mh-test/vulnscan-' . bin2hex(random_bytes(3));
+    Config::set(Config::merge($saved, [
+        'paths' => ['vulnscan' => $base],
+        'security' => ['scan_ports' => '22,80,443,3306,5099', 'scan_expected_ports' => [22, 80, 443, 3306]],
+    ]));
+    // A site with a dependency that has published advisories.
+    $alice = $db->first("SELECT s.* FROM sites s JOIN site_placements p ON p.site_id = s.id WHERE p.server_id = 1 AND s.system_user IS NOT NULL AND s.status = 'active' ORDER BY s.id LIMIT 1");
+    $home = \ManageHost\Provisioning\Paths::siteHome((string) $alice['system_user']);
+    $dir = is_link("{$home}/current") ? "{$home}/current" : (is_dir("{$home}/public") ? "{$home}/public" : $home);
+    $hadLock = is_file("{$dir}/composer.lock");
+    if (!$hadLock) {
+        file_put_contents("{$dir}/composer.json", '{"require":{"guzzlehttp/guzzle":"7.4.0"}}');
+        file_put_contents("{$dir}/composer.lock", '{"_readme":[],"content-hash":"x","packages":[{"name":"guzzlehttp/guzzle","version":"7.4.0","type":"library"}],"packages-dev":[],"aliases":[],"minimum-stability":"stable","stability-flags":[],"prefer-stable":false,"prefer-lowest":false,"platform":[],"platform-dev":[],"plugin-api-version":"2.6.0"}');
+    }
+    // Something listening that the platform doesn't use.
+    $listener = proc_open([PHP_BINARY, '-S', '127.0.0.1:5099', '-t', '/tmp'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
+    usleep(300000);
+    try {
+        [$nodeDb, $agent] = itest_agent();
+        $control = new \ManageHost\Provisioning\Worker($db, Itest::$queue, new AptTestSystem(), Itest::$cf->client(), Itest::$root, 1, true);
+        $id = \ManageHost\Security\VulnScan::start($db, Itest::$queue, 'manual', (int) Itest::$admin['id']);
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Security\VulnScan::start($db, Itest::$queue, 'manual', null), 'one scan at a time');
+        $servers = array_map('intval', array_column($db->all('SELECT server_id FROM vuln_scan_hosts WHERE scan_id = ? ORDER BY server_id', [$id]), 'server_id'));
+        assert_true(in_array(1, $servers, true) && in_array(2, $servers, true), 'every server is scanned');
+
+        // A node writes only its own findings, for its own sites.
+        assert_throws(PDOException::class, fn () => $nodeDb->insert('vuln_findings', ['scan_id' => $id, 'server_id' => 1, 'kind' => 'package', 'severity' => 'low', 'ref' => 'x', 'title' => 'x']), 'not another server\'s');
+        assert_throws(PDOException::class, fn () => $nodeDb->insert('vuln_findings', ['scan_id' => $id, 'server_id' => 2, 'site_id' => (int) $alice['id'], 'kind' => 'dependency', 'severity' => 'low', 'ref' => 'x', 'title' => 'x']), 'not for a site it doesn\'t host');
+        assert_throws(PDOException::class, fn () => $nodeDb->query("UPDATE vuln_scans SET critical = 0 WHERE id = {$id}"), 'nor the scan\'s totals');
+
+        itest_cluster_work($agent, $control);
+        $scan = $db->first('SELECT * FROM vuln_scans WHERE id = ?', [$id]);
+        assert_same('done', $scan['status'], (string) $scan['error']);
+        foreach ($db->all('SELECT * FROM vuln_scan_hosts WHERE scan_id = ?', [$id]) as $h) {
+            assert_same('done', $h['status'], "server {$h['server_id']}: {$h['detail']}");
+            assert_true($h['advisories'] !== null, 'packages were checked against Ubuntu\'s notices');
+        }
+        $deps = $db->all("SELECT * FROM vuln_findings WHERE scan_id = ? AND kind = 'dependency' AND site_id = ?", [$id, $alice['id']]);
+        assert_true($deps !== [], 'guzzle 7.4.0 has published advisories');
+        assert_true(str_contains($deps[0]['title'], 'guzzlehttp/guzzle') && str_contains((string) $deps[0]['fix'], 'composer update'));
+        $port = $db->first("SELECT * FROM vuln_findings WHERE scan_id = ? AND kind = 'network' AND ref = 'port 5099'", [$id]);
+        assert_true($port !== null, 'the unexpected listener is reported');
+        assert_same('medium', $port['severity']);
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM vuln_findings WHERE scan_id = ? AND kind = 'network' AND ref = 'port 3306'", [$id]), 'expected ports are fine');
+        $total = (int) $db->scalar('SELECT COUNT(*) FROM vuln_findings WHERE scan_id = ?', [$id]);
+        assert_same($total, (int) $scan['critical'] + (int) $scan['high'] + (int) $scan['medium'] + (int) $scan['low'], 'totals add up');
+
+        // The checkup and the schedule.
+        $byKey = array_column(array_merge(...array_column((new \ManageHost\Security\Checkup($db))->run()['sections'], 'checks')), null, 'key');
+        assert_same((int) $scan['critical'] + (int) $scan['high'] > 0 ? 'fail' : 'ok', $byKey['vuln_scan']['status']);
+        assert_same(null, \ManageHost\Security\VulnScan::startIfDue($db, Itest::$queue), 'not due again for a month');
+        $db->query('UPDATE vuln_scans SET started_at = started_at - INTERVAL 40 DAY WHERE id = ?', [$id]);
+        $next = \ManageHost\Security\VulnScan::startIfDue($db, Itest::$queue);
+        assert_true($next !== null, 'due after 30 days');
+        assert_same('schedule', $db->scalar('SELECT trigger_type FROM vuln_scans WHERE id = ?', [$next]));
+        $db->query("DELETE FROM jobs WHERE type LIKE 'vulnscan.%' AND status = 'queued'");
+        $db->query('DELETE FROM vuln_scans WHERE id = ?', [$next]);
+    } finally {
+        proc_terminate($listener);
+        if (!$hadLock) {
+            @unlink("{$dir}/composer.json");
+            @unlink("{$dir}/composer.lock");
+        }
+        Config::set($saved);
+        exec('rm -rf ' . escapeshellarg($base));
+    }
+});
+
 test('integration: adding a server to a live site installs and deploys it before it takes traffic; removing drains first', function () {
     $db = Itest::$db;
     [, $agent] = itest_agent();

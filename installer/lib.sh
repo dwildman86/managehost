@@ -179,10 +179,12 @@ install_waf_packages() {
 }
 
 # PCI DSS basics on every server: chrony (time sync), auditd (audit trail),
-# AIDE (file integrity) and ClamAV (malware in sites' files). Without recommended
+# AIDE (file integrity), ClamAV (malware in sites' files) and the vulnerability scan tools. Without recommended
 # packages: AIDE's would add a mail server. MH_SECURITY_TOOLS=no skips them.
 install_security_tools() {
-    local pkgs=(chrony auditd aide clamav clamav-freshclam) missing=() p
+    # OpenSCAP for the vulnerability scans on every server; nmap only on the control server (MH_ROLE).
+    local pkgs=(chrony auditd aide clamav clamav-freshclam openscap-scanner bzip2) missing=() p
+    [[ "${MH_ROLE:-control}" == "node" ]] || pkgs+=(nmap)
     [[ "${MH_SECURITY_TOOLS:-yes}" == "yes" ]] || return 0
     for p in "${pkgs[@]}"; do
         dpkg -s "$p" > /dev/null 2>&1 || missing+=("$p")

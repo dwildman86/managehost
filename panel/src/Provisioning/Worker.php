@@ -28,7 +28,7 @@ final class Worker
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
         'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
-        'backup.restore_test_done', 'backup.restore_test_failed',
+        'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish',
     ];
 
     private bool $stop = false;
@@ -377,6 +377,12 @@ final class Worker
             case 'mysql.firewall':
                 $this->firewallMysql(array_map('strval', (array) ($payload['allow'] ?? [])));
                 break;
+            case 'vulnscan.host':
+                $this->queue->setOutput((int) $job['id'], (new \ManageHost\Security\VulnScan($this->db, $this->system))->host((int) $payload['scan_id'], $this->serverId));
+                break;
+            case 'vulnscan.finish':
+                (new \ManageHost\Security\VulnScan($this->db, $this->system))->finish((int) $payload['scan_id']);
+                break;
             case 'node.db_tls':
                 if ($this->control) {
                     $this->queue->setOutput((int) $job['id'], 'the control server connects locally; nothing to do');
@@ -600,6 +606,13 @@ final class Worker
                 }
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
+            try {
+                if (($scan = \ManageHost\Security\VulnScan::startIfDue($this->db, $this->queue)) !== null) {
+                    fwrite(STDOUT, "vulnerability scan #{$scan} started (scheduled)\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "vulnerability scan: {$e->getMessage()}\n");
+            }
             try {
                 // Each server gets the backup keys of the accounts it hosts, and loses the rest.
                 $keys = (new \ManageHost\Backup\BackupKeys($this->db))->sync();

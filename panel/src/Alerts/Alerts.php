@@ -235,6 +235,9 @@ final class Alerts
         ) as $t) {
             $add("restore_test.problem:{$t['id']}", 'backup', 'critical', "A restore test of {$t['domain']} doesn't work", (string) $t['verdict_note'], "/sites/{$t['site_id']}#restore-test");
         }
+        foreach ($this->db->all("SELECT id, critical, high FROM vuln_scans WHERE status = 'done' AND finished_at >= ? AND critical + high > 0", [$since]) as $v) {
+            $add("vulnscan:{$v['id']}", 'security', (int) $v['critical'] > 0 ? 'critical' : 'warning', "Vulnerability scan: {$v['critical']} critical, {$v['high']} high", 'PCI DSS asks for these to be fixed and the scan run again until it is clean. Most are fixed by installing security updates.', "/security/scans/{$v['id']}");
+        }
         foreach ($this->db->all("SELECT id, domain, redis_failover_at FROM sites WHERE redis_failover_at >= ?", [$since]) as $r) {
             $add("redis.failover:{$r['id']}:" . strtotime((string) $r['redis_failover_at'] . ' UTC'), 'redis', 'warning', "Redis for {$r['domain']} failed over", "A replica was promoted at {$r['redis_failover_at']} UTC.", "/sites/{$r['id']}/app");
         }

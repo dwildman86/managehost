@@ -121,8 +121,9 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 | 6.3.3: critical patches within a month | Weekly security updates, rolling | Already meets it; record it as evidence |
 
 ### Testing (requirement 11)
-- **11.3.1:** internal vulnerability scans every quarter, e.g. OpenVAS from the control
-  server.
+- ~~**11.3.1:** internal vulnerability scans every quarter~~ **Done:** authenticated package scans
+  against Ubuntu's notices, Composer dependency audits, and a network scan from the control server,
+  every 30 days and on demand, with ranked findings, rescans and alerts (docs/OPERATIONS.md).
 - **11.3.2:** external scans every quarter by an Approved Scanning Vendor (ASV), for each
   PCI customer's IPs and domains.
 - **11.4:** a penetration test every year, and after big changes.
@@ -174,7 +175,7 @@ choices:
 3. **Operations (about 2–3 weeks):**
    - ~~chrony, auditd, AIDE and ClamAV in the installer~~ (done);
    - log shipping to write-once storage and the SIEM;
-   - internal scanning.
+   - ~~internal scanning~~ (done).
 4. **Checkout monitoring (about 2 weeks):** the script, header and payment-target watcher, and CSP
    reporting.
 5. **Paperwork (alongside the above):**

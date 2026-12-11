@@ -196,7 +196,7 @@ fail_point() { [[ "${MH_UPDATE_SIMULATE_FAILURE:-}" == "$1" ]] && rollback "simu
 step "Updating v${OLD_VERSION} → v${NEW_VERSION}"
 ensure_packages supervisor redis-server acl python3 nftables dnsmasq-base
 install_waf_packages
-install_security_tools
+MH_ROLE="$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null || echo control)" install_security_tools
 ensure_composer
 ensure_wpcli
 ensure_runtime_dirs

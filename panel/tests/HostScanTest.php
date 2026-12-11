@@ -84,3 +84,64 @@ test('host checks: integrity and malware states, including stale results', funct
     assert_same('skipped', HostChecks::malware(['status' => 'skipped', 'checked_at' => '2026-12-11T03:00:00Z', 'error' => 'Only 800 MB'], 'current', $now)['malware']);
     assert_same('off', HostChecks::malware(false, 'off', $now)['malware']);
 });
+
+test('vulnerability scan: OVAL definitions that apply become ranked findings', function () {
+    $xml = <<<'XML'
+<?xml version="1.0"?>
+<oval_definitions xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5"><definitions>
+  <definition id="oval:com.ubuntu.noble:def:1" class="patch"><metadata><title>USN-9000-1 -- OpenSSL vulnerabilities</title>
+    <description>It was discovered that OpenSSL mishandled things. (CVE-2026-1)  Update Instructions:  Run `sudo pro fix USN-9000-1`</description>
+    <advisory><severity>High</severity><cve priority="high" cvss_score="7.5">CVE-2026-1</cve><cve priority="medium" cvss_score="5.3">CVE-2026-2</cve></advisory></metadata>
+    <criteria><criterion test_ref="t1" comment="openssl source package in noble, is affected and has been fixed (note: '3.0.13-0ubuntu3.5')." /></criteria></definition>
+  <definition id="oval:com.ubuntu.noble:def:2" class="patch"><metadata><title>USN-9001-1 -- libheif vulnerability</title><description>DoS.</description>
+    <advisory><severity>Medium</severity><cve cvss_score="6.5">CVE-2026-3</cve></advisory></metadata>
+    <criteria><criterion test_ref="t2" comment="libheif source package in esm-apps/noble, is affected and has been fixed." /></criteria></definition>
+  <definition id="oval:com.ubuntu.noble:def:3" class="patch"><metadata><title>USN-9002-1 -- not installed</title><advisory><severity>Critical</severity></advisory></metadata></definition>
+</definitions></oval_definitions>
+XML;
+    $file = tempnam(sys_get_temp_dir(), 'oval');
+    file_put_contents($file, $xml);
+    $true = \ManageHost\Security\VulnScan::parseOscap("Definition oval:com.ubuntu.noble:def:3: false\nDefinition oval:com.ubuntu.noble:def:2: true\nDefinition oval:com.ubuntu.noble:def:1: true\nEvaluation done.\n");
+    assert_same(['oval:com.ubuntu.noble:def:2', 'oval:com.ubuntu.noble:def:1'], array_keys($true));
+    $found = \ManageHost\Security\VulnScan::ovalFindings($file, $true);
+    unlink($file);
+    assert_same(2, count($found));
+    assert_same(['high', 'USN-9000-1', 'OpenSSL vulnerabilities (openssl)', 7.5], [$found[0]['severity'], $found[0]['ref'], $found[0]['title'], $found[0]['cvss']], 'high first');
+    assert_true(str_contains($found[0]['detail'], 'CVE-2026-1, CVE-2026-2') && !str_contains($found[0]['detail'], 'pro fix'));
+    assert_same('medium', $found[1]['severity']);
+    assert_true(str_contains($found[1]['fix'], 'Ubuntu Pro'), 'ESM-only fixes say so');
+    assert_same('low', \ManageHost\Security\VulnScan::ubuntuSeverity('Negligible'));
+    assert_same('medium', \ManageHost\Security\VulnScan::ubuntuSeverity('Untriaged'));
+});
+
+test('vulnerability scan: composer audit findings', function () {
+    $json = '{"advisories":{"guzzlehttp/guzzle":[{"advisoryId":"PKSA-1","packageName":"guzzlehttp/guzzle","affectedVersions":"<7.4.5","title":"Cookie leak","cve":"CVE-2022-31042","link":"https://example.test/a","severity":"high"},{"advisoryId":"PKSA-2","title":"Other","cve":null,"severity":null}]},"abandoned":[]}';
+    $found = \ManageHost\Security\VulnScan::parseComposerAudit($json);
+    assert_same(['high', 'CVE-2022-31042', 'Cookie leak (guzzlehttp/guzzle)'], [$found[0]['severity'], $found[0]['ref'], $found[0]['title']]);
+    assert_same(['medium', 'PKSA-2'], [$found[1]['severity'], $found[1]['ref']], 'unknown severity counts as medium');
+    assert_same([], \ManageHost\Security\VulnScan::parseComposerAudit('{"advisories":[]}'));
+    assert_same(null, \ManageHost\Security\VulnScan::parseComposerAudit('Composer could not find a composer.json'));
+});
+
+test('vulnerability scan: nmap results judged against the ports the platform uses', function () {
+    $xml = <<<'XML'
+Starting Nmap
+<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun><host><address addr="192.0.2.10" addrtype="ipv4"/><ports>
+<port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="9.6p1"/></port>
+<port protocol="tcp" portid="443"><state state="open"/><service name="https" product="nginx"/>
+  <script id="ssl-enum-ciphers"><table key="TLSv1.2"></table><table key="TLSv1.3"></table><elem key="least strength">A</elem></script></port>
+<port protocol="tcp" portid="8443"><state state="open"/><service name="https-alt"/>
+  <script id="ssl-enum-ciphers"><table key="TLSv1.0"></table><table key="TLSv1.2"></table><elem key="least strength">C</elem></script></port>
+<port protocol="tcp" portid="6379"><state state="open"/><service name="redis" product="Redis key-value store"/></port>
+<port protocol="tcp" portid="25"><state state="filtered"/></port>
+</ports></host></nmaprun>
+XML;
+    $parsed = \ManageHost\Security\VulnScan::parseNmap($xml);
+    assert_same(['192.0.2.10'], array_keys($parsed));
+    assert_same([22, 443, 8443, 6379], array_column($parsed['192.0.2.10'], 'port'), 'only open ports');
+    $f = \ManageHost\Security\VulnScan::networkFindings($parsed['192.0.2.10'], [22, 80, 443, 3306]);
+    $summary = array_map(static fn ($x) => "{$x['severity']} {$x['ref']}", $f);
+    assert_same(['medium port 8443', 'high tls 8443', 'high port 6379'], $summary);
+    assert_same([], \ManageHost\Security\VulnScan::parseNmap('nmap: failed'));
+});

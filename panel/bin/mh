@@ -45,6 +45,7 @@ declare(strict_types=1);
  *   mh integrity check | accept [--reason=] | status   File integrity monitoring with AIDE (root)
  *   mh malware scan [--full] | status | ignore <path>   ClamAV scan of the sites' files (root)
  *   mh host-scan                       Both of the above, then report to the panel (daily timer, root)
+ *   mh vulnscan run | list | show <id> Internal vulnerability scans: packages, dependencies, network (control)
  *   mh db-tls status | setup [--renew] The control database's certificate from the platform CA; nodes verify it (root)
  *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
  *                                      Network file storage (NFS, e.g. Krystal File Storage) for shared paths (root)
@@ -404,6 +405,37 @@ try {
                 $report();
             }
             exit($failed ? 1 : 0);
+
+        case 'vulnscan':
+            requireConfig();
+            requireControl();
+            $db = Database::connection();
+            $sub = $args[0] ?? 'list';
+            if ($sub === 'run') {
+                try {
+                    $id = \ManageHost\Security\VulnScan::start($db, new JobQueue($db), 'manual', null);
+                } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+                    fail($e->getMessage());
+                }
+                $db->insert('audit_log', ['user_id' => null, 'action' => 'vulnscan.start', 'details' => "scan #{$id}", 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                out("scan #{$id} started; the workers run it. Follow it with: mh vulnscan show {$id}");
+            } elseif ($sub === 'list') {
+                foreach ($db->all('SELECT * FROM vuln_scans ORDER BY id DESC LIMIT 20') as $s) {
+                    out(sprintf('#%-5d %s  %-8s %-9s %s', $s['id'], $s['started_at'], $s['trigger_type'], $s['status'], $s['status'] === 'done' ? "{$s['critical']} critical, {$s['high']} high, {$s['medium']} medium, {$s['low']} low" : ''));
+                }
+            } elseif ($sub === 'show') {
+                $scan = $db->first('SELECT * FROM vuln_scans WHERE id = ?', [(int) ($args[1] ?? 0)]) ?? fail('usage: mh vulnscan show <id>');
+                out("scan #{$scan['id']}: {$scan['status']}, started {$scan['started_at']}" . ($scan['error'] ? " ({$scan['error']})" : ''));
+                foreach ($db->all('SELECT h.*, s.name FROM vuln_scan_hosts h JOIN servers s ON s.id = h.server_id WHERE h.scan_id = ?', [$scan['id']]) as $h) {
+                    out("  {$h['name']}: {$h['status']}" . ($h['detail'] ? " - {$h['detail']}" : ''));
+                }
+                foreach ($db->all("SELECT f.*, s.name FROM vuln_findings f JOIN servers s ON s.id = f.server_id WHERE f.scan_id = ? ORDER BY FIELD(f.severity, 'critical','high','medium','low'), f.cvss DESC", [$scan['id']]) as $f) {
+                    out(sprintf('  %-8s %-10s %-16s %s', $f['severity'], $f['name'], $f['ref'], $f['title']));
+                }
+            } else {
+                fail('usage: mh vulnscan run | list | show <id>');
+            }
+            break;
 
         case 'db-tls':
             requireRoot();

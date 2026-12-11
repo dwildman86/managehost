@@ -214,7 +214,7 @@ step "Installing Nginx"
 apt-get install -y -qq nginx > /dev/null
 ok "$(nginx -v 2>&1)"
 install_waf_packages
-install_security_tools
+MH_ROLE="$([[ -n "${JOIN}" ]] && echo node || echo control)" install_security_tools
 
 # ----------------------------------------------------------------------- PHP
 # A version missing from the PHP repository for this release (say, a brand-new one) is

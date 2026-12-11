@@ -83,6 +83,19 @@ final class Checkup
         return $checks;
     }
 
+    private function vulnScans(): array
+    {
+        $last = $this->db->first("SELECT * FROM vuln_scans WHERE status = 'done' ORDER BY id DESC LIMIT 1");
+        if ($last === null || strtotime($last['finished_at'] . ' UTC') < time() - 90 * 86400) {
+            return self::check('vuln_scan', 'fail', $last === null ? 'No vulnerability scan has been run' : 'No vulnerability scan for over three months', 'PCI DSS 11.3.1 asks for an internal scan at least every three months. Start one below (Vulnerability scans → Scan now).', [], '/security#scans');
+        }
+        if ((int) $last['critical'] + (int) $last['high'] > 0) {
+            $top = $this->db->all("SELECT f.ref, f.title, s.name FROM vuln_findings f JOIN servers s ON s.id = f.server_id WHERE f.scan_id = ? AND f.severity IN ('critical','high') ORDER BY FIELD(f.severity, 'critical','high'), f.cvss DESC LIMIT 10", [$last['id']]);
+            return self::check('vuln_scan', 'fail', "The last vulnerability scan found {$last['critical']} critical and {$last['high']} high", 'Fix them (most are security updates), then scan again until it is clean.', array_map(static fn ($f) => "{$f['name']}: {$f['ref']} {$f['title']}", $top), "/security/scans/{$last['id']}");
+        }
+        return self::check('vuln_scan', 'ok', 'The last vulnerability scan found nothing critical or high', 'Finished ' . gmdate('j M Y', (int) strtotime($last['finished_at'] . ' UTC')) . '.', [], "/security/scans/{$last['id']}");
+    }
+
     private function dbCertificate(): array
     {
         $pem = @file_get_contents(\ManageHost\Nodes\DbTls::dir() . '/server-cert.pem');
@@ -273,6 +286,7 @@ final class Checkup
         $checks[] = $hostCheck('audit_rules', 'audit_rules', 'no', 'warn', 'Servers without ManageHost\'s audit rules', 'Run: augenrules --load (update.sh installs the rules).', 'Audit rules are loaded everywhere');
         $checks[] = $hostCheck('db_tls', 'db_tls', 'no', 'warn', 'Nodes that don\'t verify the control database\'s certificate', 'Their database connection is encrypted but not checked, so it could be intercepted. Run on the control server: mh db-tls setup', 'Nodes verify the control database\'s certificate');
         $checks[] = $this->dbCertificate();
+        $checks[] = $this->vulnScans();
         return $checks;
     }
 
