@@ -24,6 +24,9 @@ The control server checks the platform every minute and emails administrators wh
 | An API, opted-out or snoozed zone looks under attack (not switched; at most hourly) | event | critical |
 | A zone left I'm Under Attack | event | warning |
 | Cloudflare's edge is blocking or challenging far more of a zone's requests than usual ([CLOUDFLARE.md](CLOUDFLARE.md#edge-security-analytics)) | condition | warning |
+| A new application error (fatal or error) on a site, with the page and the release it first appeared in ([ERRORS.md](ERRORS.md)) | event | warning |
+| An error marked resolved has happened again | event | warning |
+| An error is happening far more than usual (at least `apm.spike_min` an hour, `apm.spike_factor` times its usual rate) | condition | warning |
 
 **Conditions** are emailed when they start, again every `alerts.repeat_hours` (6) while they last, and once more when they clear. A condition that clears before anyone was emailed stays quiet. **Events** are emailed once.
 

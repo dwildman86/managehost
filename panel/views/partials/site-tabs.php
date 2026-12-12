@@ -9,6 +9,7 @@ $tabs = [
     'waf' => ["{$base}/waf", 'shield', 'Firewall'],
     'checkout' => ["{$base}/checkout", 'lock', 'Checkout'],
     'metrics' => ["{$base}/metrics", 'chart', 'Metrics'],
+    'errors' => ["{$base}/errors", 'bug', 'Errors'],
     'logs' => ["{$base}/logs", 'file', 'Logs'],
 ];
 if (!\ManageHost\Provisioning\AppPresets::isWordPress($site) && (!empty($site['deploy_repo']) || \ManageHost\Provisioning\AppPresets::of($site) !== null)) {

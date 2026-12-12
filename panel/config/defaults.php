@@ -250,6 +250,14 @@ return [
         'send_hour' => 7,             // UTC hour on the 1st from which reports are made and sent
         'from' => '',                 // sender address; empty: alerts.from
     ],
+    // Application errors and endpoint performance. See docs/ERRORS.md.
+    'apm' => [
+        'errors' => true,             // read sites' PHP error logs and Laravel's storage/logs into issues
+        'alerts' => true,             // email new errors, errors that come back, and spikes (fatal errors and errors only)
+        'spike_min' => 100,           // an issue is spiking at this many an hour...
+        'spike_factor' => 10,         // ...and this many times its usual hourly rate
+        'route_days' => 30,           // how long requests by route are kept
+    ],
     // Cloudflare edge security analytics (needs Zone · Analytics : Read on the API token). See docs/CLOUDFLARE.md.
     'edge' => [
         'enabled' => true,

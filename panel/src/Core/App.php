@@ -106,6 +106,9 @@ final class App
         $r->get('/deployments/{id}', [Controllers\DeployController::class, 'deployment']);
         $r->get('/sites/{id}/metrics', [Controllers\ObserveController::class, 'metrics']);
         $r->get('/sites/{id}/logs', [Controllers\ObserveController::class, 'logs']);
+        $r->get('/sites/{id}/errors', [Controllers\ErrorController::class, 'index']);
+        $r->get('/sites/{id}/errors/{issue}', [Controllers\ErrorController::class, 'show']);
+        $r->post('/sites/{id}/errors/{issue}/status', [Controllers\ErrorController::class, 'status']);
         $r->get('/sites/{id}/console', [Controllers\ConsoleController::class, 'show'], $admin);
         $r->post('/sites/{id}/console', [Controllers\ConsoleController::class, 'run'], $adminConfirm);
         $r->get('/sites/{id}/wordpress', [Controllers\WordPressController::class, 'show']);

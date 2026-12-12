@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace ManageHost\Provisioning;
 
+use ManageHost\Apm\Routes;
 use ManageHost\Core\Config;
 use ManageHost\Core\Database;
 use ManageHost\Services\Placements;
@@ -13,14 +14,17 @@ use ManageHost\Services\Placements;
  *  - traffic from the nginx access log (read incrementally from a saved offset):
  *    requests, status classes, bytes out, p50/p95 response time;
  *  - CPU (delta of the site user's process CPU time) and memory (RSS);
- *  - disk use of the site's home (every 15 minutes).
+ *  - disk use of the site's home (every 15 minutes);
+ *  - requests by route, an hour at a time (route_stats, Apm\Routes);
+ *  - new PHP and Laravel errors (AppLogs), named by the page that failed.
  *
  * Rows go to site_metrics through the node's restricted database view, so a
  * server only ever writes its own numbers.
  */
 final class Metrics
 {
-    private const LINE = '/^\S+ - \S+ \[([^\]]+)\] "[^"]*" (\d{3}) (\d+) "[^"]*" "[^"]*"(?: cf_ray=\S*)? rt=([\d.]+)/';
+    /** The managehost log format; urt= ($upstream_response_time) is newer, so it is optional. */
+    private const LINE = '/^\S+ - \S+ \[([^\]]+)\] "(?:([A-Z]{1,10}) (\S+)[^"]*|[^"]*)" (\d{3}) (\d+) "[^"]*" "[^"]*"(?: cf_ray=\S*)? rt=([\d.]+)(?: urt=(-|[\d.,: ]+))?/';
     private const MAX_BYTES_PER_RUN = 50_000_000;
 
     public function __construct(private readonly Database $db, private readonly System $system)
@@ -57,7 +61,11 @@ final class Metrics
         $statePath = "{$stateDir}/{$user}.json";
         $state = json_decode((string) @file_get_contents($statePath), true) ?: [];
 
-        $buckets = $this->readAccessLog("{$home}/logs/access.log", $state);
+        $routes = [];
+        $failures = [];
+        $seen = is_array($state['routes_seen'] ?? null) ? $state['routes_seen'] : [];
+        $buckets = $this->readAccessLog("{$home}/logs/access.log", $state, $routes, $seen, $failures);
+        $state['routes_seen'] = $seen;
 
         // CPU: delta of the user's cumulative CPU ticks since the last run.
         [$ticks, $rssKb] = self::processUsage($user);
@@ -97,15 +105,43 @@ final class Metrics
                 ],
             );
         }
+        $this->storeRoutes($siteId, $serverId, $routes);
+        if (Config::get('apm.errors', true)) {
+            try {
+                (new AppLogs($this->db, $this->system))->collectSite($siteId, $user, $serverId, $state, $failures);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "errors {$user}: {$e->getMessage()}\n");
+            }
+        }
         file_put_contents($statePath, json_encode($state));
+    }
+
+    /** @param array<string, array<string, mixed>> $routes */
+    private function storeRoutes(int $siteId, int $serverId, array $routes): void
+    {
+        foreach ($routes as $r) {
+            $h = $r['h'];
+            $this->db->query(
+                'INSERT INTO route_stats (site_id, server_id, hour, method, route, requests, s4xx, s5xx, total_ms, php_ms, php_requests, max_ms, h0, h1, h2, h3, h4, h5, h6, h7)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE requests = requests + VALUES(requests), s4xx = s4xx + VALUES(s4xx), s5xx = s5xx + VALUES(s5xx),
+                    total_ms = total_ms + VALUES(total_ms), php_ms = php_ms + VALUES(php_ms), php_requests = php_requests + VALUES(php_requests),
+                    max_ms = GREATEST(max_ms, VALUES(max_ms)), h0 = h0 + VALUES(h0), h1 = h1 + VALUES(h1), h2 = h2 + VALUES(h2), h3 = h3 + VALUES(h3),
+                    h4 = h4 + VALUES(h4), h5 = h5 + VALUES(h5), h6 = h6 + VALUES(h6), h7 = h7 + VALUES(h7)',
+                [$siteId, $serverId, $r['hour'], $r['method'], $r['route'], $r['requests'], $r['s4xx'], $r['s5xx'], $r['total_ms'], $r['php_ms'], $r['php_requests'], $r['max_ms'], ...$h],
+            );
+        }
     }
 
     /**
      * Read new access-log lines since the saved offset (handles rotation).
      * @param array<string, mixed> $state updated in place
+     * @param array<string, array<string, mixed>> $routes requests by hour and route (Apm\Routes::add), filled in
+     * @param array{hour?: string, routes?: array<string, true>} $seen routes kept this hour, updated in place
+     * @param array<int, string> $failures unix second => "METHOD path" of 5xx answers, filled in
      * @return array<string, list<array{0: int, 1: float, 2: int}>> minute => [status, seconds, bytes]
      */
-    private function readAccessLog(string $path, array &$state): array
+    private function readAccessLog(string $path, array &$state, array &$routes = [], array &$seen = [], array &$failures = []): array
     {
         clearstatcache(true, $path);
         $stat = is_link($path) ? false : @stat($path);
@@ -133,7 +169,15 @@ final class Metrics
             if (preg_match(self::LINE, $line, $m)) {
                 $ts = \DateTimeImmutable::createFromFormat('d/M/Y:H:i:s O', $m[1]);
                 if ($ts !== false) {
-                    $buckets[gmdate('Y-m-d H:i:00', $ts->getTimestamp())][] = [(int) $m[2], (float) $m[4], (int) $m[3]];
+                    $at = $ts->getTimestamp();
+                    $status = (int) $m[4];
+                    $buckets[gmdate('Y-m-d H:i:00', $at)][] = [$status, (float) $m[6], (int) $m[5]];
+                    if (($m[2] ?? '') !== '') {
+                        Routes::add($routes, $seen, $at, $m[2], $m[3], $status, (float) $m[6], Routes::upstreamSeconds($m[7] ?? null));
+                        if ($status >= 500 && count($failures) < 5000) {
+                            $failures[$at] = $m[2] . ' ' . mb_substr(explode('?', $m[3], 2)[0], 0, 400);
+                        }
+                    }
                 }
             }
             if ($read >= self::MAX_BYTES_PER_RUN) {
