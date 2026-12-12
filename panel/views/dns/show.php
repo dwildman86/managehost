@@ -111,6 +111,15 @@ $short = static function (string $name) use ($zone): string {
   <p class="hint">Rules you create yourself in the Cloudflare dashboard are kept. The Free plan allows 5 custom rules and 1 rate-limiting rule per zone.</p>
 </section>
 
+<section class="card" id="edge">
+  <header class="card-head"><h3><?= icon('activity') ?> Stopped at the edge</h3><a class="btn" href="/dns/<?= (int) $zone['id'] ?>/edge">Rules, addresses and events</a></header>
+  <?php if (!empty($zone['edge_message'])): ?>
+    <p class="muted small"><?= e($zone['edge_message']) ?>.</p>
+  <?php else: ?>
+    <p class="muted">Last 24 hours: <strong><?= number_format((int) ($edge['blocked'] ?? 0)) ?></strong> requests blocked and <strong><?= number_format((int) ($edge['challenged'] ?? 0)) ?></strong> challenged by Cloudflare<?= empty($zone['edge_synced_until']) ? ' (nothing read from Cloudflare yet)' : '' ?>.</p>
+  <?php endif; ?>
+</section>
+
 <section class="card">
   <header class="card-head"><h3>Add record</h3></header>
   <form method="post" action="/dns/<?= (int) $zone['id'] ?>/records" class="record-form" data-record-form>

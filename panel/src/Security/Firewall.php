@@ -113,7 +113,7 @@ final class Firewall
     }
 
     /** Automatic bans: each one for an address lasts twice as long as the one before. */
-    public const ESCALATING = ['waf', 'probe', 'canary', 'correlation'];
+    public const ESCALATING = ['waf', 'probe', 'canary', 'correlation', 'edge'];
     /** Strikes are forgotten after this long without a ban. */
     public const STRIKE_MEMORY = 30 * 86400;
     public const MAX_BAN = 30 * 86400;

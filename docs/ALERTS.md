@@ -23,6 +23,7 @@ The control server checks the platform every minute and emails administrators wh
 | A zone switched to I'm Under Attack automatically, or Cloudflare refused the switch ([CLOUDFLARE.md](CLOUDFLARE.md#automatic-im-under-attack-mode)) | event | critical |
 | An API, opted-out or snoozed zone looks under attack (not switched; at most hourly) | event | critical |
 | A zone left I'm Under Attack | event | warning |
+| Cloudflare's edge is blocking or challenging far more of a zone's requests than usual ([CLOUDFLARE.md](CLOUDFLARE.md#edge-security-analytics)) | condition | warning |
 
 **Conditions** are emailed when they start, again every `alerts.repeat_hours` (6) while they last, and once more when they clear. A condition that clears before anyone was emailed stays quiet. **Events** are emailed once.
 

@@ -243,6 +243,17 @@ return [
         'disk_percent' => 90,                // disk use that raises an alert
         'replication_lag_seconds' => 300,    // standby lag that raises an alert
     ],
+    // Cloudflare edge security analytics (needs Zone · Analytics : Read on the API token). See docs/CLOUDFLARE.md.
+    'edge' => [
+        'enabled' => true,
+        'keep_days' => 90,            // counts and sampled events
+        'ban_zones' => 3,             // blocked at the edge on this many zones...
+        'ban_window_minutes' => 60,   // ...within this long, with at least ban_min_events requests, is banned everywhere
+        'ban_min_events' => 10,
+        'ban_minutes' => 1440,        // first ban; doubles each time the address comes back
+        'spike_min_events' => 500,    // blocks and challenges in a 15-minute bucket that can be a spike...
+        'spike_factor' => 10,         // ...at this many times the zone's normal bucket
+    ],
     'checkout' => [
         'check_hours' => 24,          // how often each monitored checkout page is fetched and compared (PCI asks for weekly or more)
     ],

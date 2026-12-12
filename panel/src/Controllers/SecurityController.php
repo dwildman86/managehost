@@ -9,6 +9,7 @@ use ManageHost\Core\Request;
 use ManageHost\Core\Response;
 use ManageHost\Provisioning\ProvisioningException;
 use ManageHost\Security\Checkup;
+use ManageHost\Security\EdgeAnalytics;
 use ManageHost\Security\VulnScan;
 
 final class SecurityController extends Controller
@@ -19,6 +20,14 @@ final class SecurityController extends Controller
         return $this->view('security', ['title' => 'Security checkup'] + (new Checkup($db))->run() + [
             'scans' => $db->all('SELECT * FROM vuln_scans ORDER BY id DESC LIMIT 8'),
         ]);
+    }
+
+    /** Every zone's edge security, next to what reached the servers. */
+    public function edge(Request $request): Response
+    {
+        $edge = new EdgeAnalytics($this->db());
+        $range = array_key_exists($request->string('range'), EdgeAnalytics::RANGES) ? $request->string('range') : '24h';
+        return $this->view('security-edge', ['title' => 'Edge security', 'o' => $edge->overview(null, $range), 'p' => $edge->platform($range), 'problem' => $edge->problem()]);
     }
 
     public function events(Request $request): Response

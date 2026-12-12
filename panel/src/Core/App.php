@@ -72,6 +72,7 @@ final class App
 
         $r->get('/dns', [Controllers\DnsController::class, 'index']);
         $r->get('/dns/{id}', [Controllers\DnsController::class, 'show']);
+        $r->get('/dns/{id}/edge', [Controllers\DnsController::class, 'edge']);
         $r->post('/dns/{id}/records', [Controllers\DnsController::class, 'store']);
         $r->post('/dns/{id}/records/{record}/proxy', [Controllers\DnsController::class, 'toggleProxy']);
         $r->post('/dns/{id}/records/{record}/delete', [Controllers\DnsController::class, 'destroy']);
@@ -84,6 +85,7 @@ final class App
 
         $r->get('/security', [Controllers\SecurityController::class, 'checkup'], $admin);
         $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);
+        $r->get('/security/edge', [Controllers\SecurityController::class, 'edge'], $admin);
         $r->get('/security/events', [Controllers\SecurityController::class, 'events'], $admin);
         $r->post('/sites/{id}/compromised/clear', [Controllers\SiteController::class, 'clearCompromised'], $adminConfirm);
         $r->post('/sites/{id}/freeze', [Controllers\ContainmentController::class, 'freeze'], $admin);

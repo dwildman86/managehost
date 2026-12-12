@@ -11,6 +11,7 @@ use ManageHost\Core\HttpException;
 use ManageHost\Core\Request;
 use ManageHost\Core\Response;
 use ManageHost\Core\ValidationException;
+use ManageHost\Security\EdgeAnalytics;
 use ManageHost\Services\DnsService;
 
 final class DnsController extends Controller
@@ -50,6 +51,24 @@ final class DnsController extends Controller
             'types' => DnsService::TYPES,
             'managedIds' => $this->managedRecordIds((int) $zone['id']),
             'security' => \ManageHost\Security\SecurityManager::settingsFor($zone),
+            'edge' => $this->db()->first(
+                "SELECT COALESCE(SUM(CASE WHEN action IN ('block','drop','connection_close','force_connection_close','deny') THEN events END), 0) AS blocked,
+                        COALESCE(SUM(CASE WHEN action LIKE '%challenge' THEN events END), 0) AS challenged
+                   FROM edge_counts WHERE zone_id = ? AND bucket >= ?",
+                [$zone['id'], gmdate('Y-m-d H:i:s', time() - 86400)],
+            ),
+        ]);
+    }
+
+    /** What Cloudflare's edge stopped on this zone. */
+    public function edge(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        $range = array_key_exists($request->string('range'), EdgeAnalytics::RANGES) ? $request->string('range') : '24h';
+        return $this->view('dns/edge', [
+            'title' => "Edge security · {$zone['name']}",
+            'zone' => $zone,
+            'o' => (new EdgeAnalytics($this->db()))->overview((int) $zone['id'], $range),
         ]);
     }
 

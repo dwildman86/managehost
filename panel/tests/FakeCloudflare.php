@@ -38,6 +38,12 @@ final class FakeCloudflare
     /** Reject rules that use cf.client.bot (a plan without verified-bot detection). */
     public bool $verifiedBotUnsupported = false;
     public bool $lbEntitled = true;
+    /** Security events per zone for the GraphQL API (firewallEventsAdaptive). @var array<string, list<array<string, mixed>>> */
+    public array $firewallEvents = [];
+    /** An error every GraphQL query answers with, e.g. a missing permission. */
+    public ?string $graphqlError = null;
+    /** Fields the GraphQL API refuses, as some plans do. @var list<string> */
+    public array $graphqlUnknownFields = [];
     /** Phases that reject writes, to simulate plan limits. @var list<string> */
     public array $failPhases = [];
     private mixed $caKey = null;
@@ -67,6 +73,26 @@ final class FakeCloudflare
         $ok = static fn ($result, array $info = []) => [200, json_encode(['success' => true, 'errors' => [], 'result' => $result, 'result_info' => $info + ['total_pages' => 1]])];
         $err = static fn (int $status, int $code, string $msg) => [$status, json_encode(['success' => false, 'errors' => [['code' => $code, 'message' => $msg]], 'result' => null])];
 
+        if ($method === 'POST' && $path === '/graphql') {
+            if ($this->graphqlError !== null) {
+                return [200, json_encode(['data' => null, 'errors' => [['message' => $this->graphqlError]]])];
+            }
+            foreach ($this->graphqlUnknownFields as $f) {
+                if (preg_match('/\\b' . preg_quote($f, '/') . '\\b/', (string) $body['query'])) {
+                    return [200, json_encode(['data' => null, 'errors' => [['message' => "unknown field \"{$f}\""]]])];
+                }
+            }
+            $v = $body['variables'];
+            $f = $v['filter'];
+            $rows = array_values(array_filter($this->firewallEvents[$v['zone']] ?? [], static function ($e) use ($f): bool {
+                $t = strtotime($e['datetime']);
+                return (!isset($f['datetime_geq']) || $t >= strtotime($f['datetime_geq']))
+                    && (!isset($f['datetime_gt']) || $t > strtotime($f['datetime_gt']))
+                    && (!isset($f['datetime_lt']) || $t < strtotime($f['datetime_lt']));
+            }));
+            usort($rows, static fn ($a, $b) => strcmp($a['datetime'], $b['datetime']));
+            return [200, json_encode(['data' => ['viewer' => ['zones' => [['firewallEventsAdaptive' => array_slice($rows, 0, (int) $v['limit'])]]]], 'errors' => null])];
+        }
         if ($method === 'GET' && $path === '/zones') {
             $found = array_values(array_filter($this->zones, fn ($z) => !isset($query['name']) || $z['name'] === $query['name']));
             return $ok($found);
