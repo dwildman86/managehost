@@ -86,6 +86,23 @@ final class SecurityManager
     ];
     /** Search-engine crawlers scrapers like to pretend to be: blocked unless Cloudflare verifies them. */
     public const IMPERSONATED_BOTS = ['googlebot', 'bingbot', 'applebot', 'duckduckbot', 'yandexbot', 'baiduspider', 'slurp'];
+    /**
+     * Networks where commercial VPNs and most rented servers live: VPN exits, proxies and
+     * scripted traffic come from here, people at home or on their phones almost never do.
+     * The big clouds (AWS, Google, Azure) are left out on purpose: payment providers, uptime
+     * monitors and webhooks send from them. Chosen per zone: off, challenge or block.
+     */
+    public const VPN_ASNS = [
+        9009 => 'M247 (used by many VPNs)', 60068 => 'Datacamp / CDN77', 212238 => 'Datacamp', 136787 => 'Tefincom (NordVPN)',
+        207137 => 'PacketHub (NordVPN)', 39351 => '31173 Services (Mullvad)', 62371 => 'Proton', 137409 => 'GSL Networks',
+        62240 => 'Clouvider', 16276 => 'OVHcloud', 24940 => 'Hetzner', 213230 => 'Hetzner Cloud', 14061 => 'DigitalOcean',
+        63949 => 'Akamai Connected Cloud (Linode)', 20473 => 'Vultr', 60781 => 'Leaseweb', 51167 => 'Contabo',
+        12876 => 'Scaleway', 49981 => 'WorldStream', 202425 => 'IP Volume',
+    ];
+    /** Cloudflare's country code for Tor exit nodes. */
+    public const TOR_COUNTRY = 'T1';
+    public const NETWORK_ACTIONS = ['off', 'challenge', 'block'];
+
     public const LOGIN_PATHS = ['/wp-login.php', '/xmlrpc.php', '/administrator/index.php', '/user/login', '/admin/login', '/login'];
 
     private const DEFAULTS = [
@@ -113,6 +130,8 @@ final class SecurityManager
         'block_asns' => [],          // networks (AS numbers) to block
         'challenge_asns' => [132203], // networks to challenge (website profile): Tencent Cloud, a steady source of disguised bots
         'auto_under_attack' => true, // switch to "I'm Under Attack" automatically when the zone's sites look attacked (AttackMode)
+        'tor' => 'challenge',          // Tor exit nodes: off, challenge or block
+        'vpn_networks' => 'challenge', // VPN and hosting networks (VPN_ASNS): off, challenge or block
     ];
 
     /** What the API profile changes from the website defaults. */
@@ -128,6 +147,8 @@ final class SecurityManager
         'ai_labyrinth' => false,     // API responses aren't HTML pages
         'challenge_asns' => [],
         'auto_under_attack' => false, // a challenge page would break API clients
+        'tor' => 'off',
+        'vpn_networks' => 'off',     // API clients and webhooks often run on these networks
     ];
 
     public function __construct(private readonly Database $db, private readonly Client $cf)
@@ -191,6 +212,13 @@ final class SecurityManager
             return array_values($out);
         };
         $profile = in_array($input['profile'] ?? 'website', self::PROFILES, true) ? (string) ($input['profile'] ?? 'website') : 'website';
+        $network = static function (string $k) use ($input, $profile): string {
+            $v = (string) ($input[$k] ?? 'off');
+            if (!in_array($v, self::NETWORK_ACTIONS, true)) {
+                throw new ValidationException([$k => 'Choose off, challenge or block.']);
+            }
+            return $profile === 'api' && $v === 'challenge' ? 'off' : $v; // API clients can't solve a challenge
+        };
         $level = (string) ($input['security_level'] ?? ($profile === 'api' ? 'essentially_off' : 'medium'));
         if (!in_array($level, self::LEVELS, true)) {
             throw new ValidationException(['security_level' => 'Choose a security level.']);
@@ -242,6 +270,8 @@ final class SecurityManager
                 'block_asns' => $asns('block_asns'),
                 'challenge_asns' => [],
                 'auto_under_attack' => false,
+                'tor' => $network('tor'),
+                'vpn_networks' => $network('vpn_networks'),
             ];
         }
 
@@ -270,6 +300,8 @@ final class SecurityManager
             'block_asns' => $asns('block_asns'),
             'challenge_asns' => $asns('challenge_asns'),
             'auto_under_attack' => $bool('auto_under_attack'),
+            'tor' => $network('tor'),
+            'vpn_networks' => $network('vpn_networks'),
         ];
     }
 
@@ -337,6 +369,15 @@ final class SecurityManager
         if ($s['block_asns'] ?? []) {
             $block[] = '(ip.src.asnum in {' . implode(' ', array_map('intval', $s['block_asns'])) . '})';
         }
+        $tor = (string) ($s['tor'] ?? 'off');
+        $vpn = (string) ($s['vpn_networks'] ?? 'off');
+        $vpnExpr = '(ip.src.asnum in {' . implode(' ', array_keys(self::VPN_ASNS)) . '})';
+        if ($tor === 'block') {
+            $block[] = '(ip.src.country eq "' . self::TOR_COUNTRY . '")';
+        }
+        if ($vpn === 'block') {
+            $block[] = $vpnExpr;
+        }
         if ($block) {
             $rules[] = self::rule('geo_block', 'Blocked countries and networks', implode(' or ', $block), 'block');
         }
@@ -353,11 +394,17 @@ final class SecurityManager
             if ($s['challenge_empty_ua']) {
                 $challenge[] = '(http.user_agent eq "")';
             }
+            if ($tor === 'challenge') {
+                $challenge[] = '(ip.src.country eq "' . self::TOR_COUNTRY . '")';
+            }
+            if ($vpn === 'challenge') {
+                $challenge[] = $vpnExpr;
+            }
         }
         if ($challenge) {
             // Verified bots (search engines) are let through, where the plan can tell them apart.
             $expr = '(' . implode(' or ', $challenge) . ')' . ($verifiedBotField ? ' and not cf.client.bot' : '');
-            $rules[] = self::rule('challenge', 'Challenged countries, networks and empty user agents', $expr, 'managed_challenge');
+            $rules[] = self::rule('challenge', 'Challenged countries, networks, Tor, VPNs and empty user agents', $expr, 'managed_challenge');
         }
         return $rules;
     }

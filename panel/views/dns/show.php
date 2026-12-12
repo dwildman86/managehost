@@ -92,6 +92,16 @@ $short = static function (string $name) use ($zone): string {
         <?php endforeach; ?>
       </select><?= field_error($errors, 'security_level') ?>
     </label>
+    <?php foreach (['tor' => ['Tor', 'Visitors using the Tor network (Cloudflare marks its exit nodes).'], 'vpn_networks' => ['VPNs and hosting networks', 'The networks most VPNs and rented servers use: ' . implode(', ', array_values(array_unique(array_map(static fn ($n) => preg_replace('/ \\(.*\\)$/', '', $n), \ManageHost\Security\SecurityManager::VPN_ASNS)))) . '. A challenge is a one-second check a person passes; scripts don\'t. Big clouds (AWS, Google, Azure) are left out so payment webhooks and monitors still reach the sites. Residential VPNs can\'t be told apart.']] as $k => [$label, $hint]): ?>
+    <label class="field"><span><?= e($label) ?></span>
+      <select name="<?= $k ?>">
+        <?php foreach (['challenge' => 'Challenge', 'block' => 'Block', 'off' => 'Allow'] as $v => $l): ?>
+          <option value="<?= $v ?>" <?= ($security[$k] ?? 'off') === $v ? 'selected' : '' ?> <?= $v === 'challenge' ? 'data-challenges' : '' ?>><?= $l ?></option>
+        <?php endforeach; ?>
+      </select>
+      <small class="hint"><?= e($hint) ?><span data-profile="api"> On the API profile, Challenge counts as Allow.</span></small><?= field_error($errors, $k) ?>
+    </label>
+    <?php endforeach; ?>
     <label class="field"><span>Block countries</span><input name="block_countries" value="<?= e(implode(', ', $security['block_countries'])) ?>" placeholder="e.g. KP, IR"><?= field_error($errors, 'block_countries') ?></label>
     <label class="field" data-profile="website"><span>Challenge countries</span><input name="challenge_countries" value="<?= e(implode(', ', $security['challenge_countries'])) ?>" placeholder="two-letter codes"><?= field_error($errors, 'challenge_countries') ?></label>
     <label class="field"><span>Block networks</span><input name="block_asns" value="<?= e(implode(', ', array_map(static fn ($a) => 'AS' . $a, $security['block_asns'] ?? []))) ?>" placeholder="AS numbers, e.g. AS132203"><?= field_error($errors, 'block_asns') ?></label>
