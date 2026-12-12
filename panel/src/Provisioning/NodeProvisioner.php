@@ -730,6 +730,12 @@ final class NodeProvisioner
 
         WordPress::writeConfig($this->system, $site);
 
+        $cspLog = '';
+        if (!$suspended && ($site['checkout_csp_mode'] ?? 'off') !== 'off' && CspReports::ready()) {
+            $this->system->ensureDir(dirname(CspReports::log()), 0750, 'root', 'adm');
+            $cspLog = CspReports::log();
+        }
+
         $config = Templates::render('nginx-site.conf', [
             'domain' => $site['domain'],
             'serverNames' => $names,
@@ -751,6 +757,9 @@ final class NodeProvisioner
             'phpAllow' => $suspended ? null : $this->phpAllow($site),
             'phpMapVar' => \ManageHost\Security\PhpLock::mapVar((int) $site['id']),
             'sourceMaps' => !empty($site['source_maps']),
+            'csp' => $suspended ? null : \ManageHost\Security\CheckoutMonitor::vhostCsp($site),
+            'cspVar' => 'mh_csp_' . (int) $site['id'],
+            'cspLog' => $cspLog,
         ]);
 
         $path = Paths::nginxSite($site['domain']);

@@ -84,6 +84,8 @@ final class NodeAccess
             // Its own database cluster's settings (lease fencing), never the replication password.
             'db_clusters' => ["SELECT id, name, primary_server_id, status, auto_failover, failover_after_seconds, max_lag_seconds FROM {$m}.`db_clusters` WHERE id = (SELECT db_cluster_id FROM {$m}.`servers` WHERE id = {$n})", 'SELECT'],
             'waf_exclusions' => ["SELECT * FROM {$m}.`waf_exclusions` WHERE site_id IN ({$placed})", 'SELECT'],
+            // Content-Security-Policy reports for checkout pages (CspReports).
+            'csp_reports' => ["SELECT * FROM {$m}.`csp_reports` WHERE server_id = {$n}", 'SELECT, INSERT'],
             'waf_events' => ["SELECT * FROM {$m}.`waf_events` WHERE server_id = {$n}", 'SELECT, INSERT'],
             'egress_events' => ["SELECT * FROM {$m}.`egress_events` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (hits, last_seen, host, mode)'],
             // The platform's own servers, which every site may reach even with an outbound allowlist.

@@ -28,7 +28,7 @@ final class Worker
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
         'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
-        'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish', 'site.deploy_build', 'job.unhold',
+        'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish', 'site.deploy_build', 'job.unhold', 'checkout.check',
     ];
 
     private bool $stop = false;
@@ -392,6 +392,9 @@ final class Worker
             case 'vulnscan.host':
                 $this->queue->setOutput((int) $job['id'], (new \ManageHost\Security\VulnScan($this->db, $this->system))->host((int) $payload['scan_id'], $this->serverId));
                 break;
+            case 'checkout.check':
+                $this->queue->setOutput((int) $job['id'], (new \ManageHost\Security\CheckoutMonitor($this->db, $this->queue))->check((int) $payload['page_id'], (string) ($payload['trigger'] ?? 'scheduled')));
+                break;
             case 'vulnscan.finish':
                 (new \ManageHost\Security\VulnScan($this->db, $this->system))->finish((int) $payload['scan_id']);
                 break;
@@ -606,6 +609,11 @@ final class Worker
                 fwrite(STDERR, "waf events: {$e->getMessage()}\n");
             }
             try {
+                (new CspReports($this->db))->collect($this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "csp reports: {$e->getMessage()}\n");
+            }
+            try {
                 $egress = new Egress($this->db, $this->system);
                 $did = $egress->apply($this->serverId);
                 if ($did !== '') {
@@ -676,6 +684,14 @@ final class Worker
                 fwrite(STDERR, "containment: {$e->getMessage()}\n");
             }
             (new Patching($this->db, $this->queue, $this->system))->schedule();
+            try {
+                $due = (new \ManageHost\Security\CheckoutMonitor($this->db, $this->queue))->queueDue();
+                if ($due > 0) {
+                    fwrite(STDOUT, "checkout monitoring: checking {$due} page(s)\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "checkout monitoring: {$e->getMessage()}\n");
+            }
             try {
                 if (($scan = \ManageHost\Security\VulnScan::startIfDue($this->db, $this->queue)) !== null) {
                     fwrite(STDOUT, "vulnerability scan #{$scan} started (scheduled)\n");
@@ -754,6 +770,7 @@ final class Worker
             if ((int) gmdate('i') === 7) {
                 Metrics::prune($this->db);
                 WafEvents::prune($this->db);
+                \ManageHost\Security\CheckoutMonitor::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);

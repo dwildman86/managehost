@@ -114,7 +114,7 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 |---|---|---|
 | 5.2 / 5.3: anti-malware | **Done:** ClamAV scans sites' files daily (changed files) and weekly (everything), with signatures kept current; findings go to the checkup and alerts | Record the scan schedule and the response steps in the policies |
 | 6.4.1 / 6.4.2: protect public web apps | ModSecurity, defaulting to detect | Blocking mode, always, in PCI mode |
-| SAQ A eligibility: the site can't be used to attack the payment page (6.4.3 and 11.6.1 are the model for this) | Nothing | **New feature: checkout monitoring.** For each site, list the pages that link to or frame the payment page. A check fetches them at least weekly, records every script, its hash, the security headers and where the payment link or iframe points, and alerts if any of these change or the payment target isn't the processor. It also sends a Content-Security-Policy with a report endpoint. This is the evidence an SAQ A merchant needs, and it's worth selling. |
+| SAQ A eligibility: the site can't be used to attack the payment page (6.4.3 and 11.6.1 are the model for this) | **Done: checkout monitoring** (docs/OPERATIONS.md): daily checks of each checkout page's scripts, hashes, security headers and payment targets against an approved baseline, with alerts; a per-page Content-Security-Policy with on-site reporting | Was: **New feature: checkout monitoring.** For each site, list the pages that link to or frame the payment page. A check fetches them at least weekly, records every script, its hash, the security headers and where the payment link or iframe points, and alerts if any of these change or the payment target isn't the processor. It also sends a Content-Security-Policy with a report endpoint. This is the evidence an SAQ A merchant needs, and it's worth selling. |
 | 11.5.2: detect changes to critical files | PhpLock and WordPress checksums, both optional. **AIDE for system files (done):** daily, with alerts | PhpLock and WordPress checksums always on in PCI mode |
 | 1.2 / 1.4: firewall and network | ufw default deny; outbound allowlist optional and doesn't cover DNS | Outbound allowlist always on; DNS restricted to the platform resolver; network and data-flow diagrams written up (1.2.3, 1.2.4) |
 | 2.2: hardening standards | The installer does it, but it isn't written down | A written hardening standard, checked against CIS Ubuntu Level 1 |
@@ -154,7 +154,7 @@ choices:
 - MFA for everyone;
 - no SSH passwords;
 - per-customer backup keys;
-- checkout monitoring available;
+- checkout monitoring available (done: the Checkout tab on each site);
 - a **Compliance** page that shows each control's state and exports evidence: settings,
   scan results, patch history, audit log extracts.
 
@@ -176,8 +176,8 @@ choices:
    - ~~chrony, auditd, AIDE and ClamAV in the installer~~ (done);
    - log shipping to write-once storage and the SIEM;
    - ~~internal scanning~~ (done).
-4. **Checkout monitoring (about 2 weeks):** the script, header and payment-target watcher, and CSP
-   reporting.
+4. ~~**Checkout monitoring (about 2 weeks):** the script, header and payment-target watcher, and CSP
+   reporting.~~ (done)
 5. **Paperwork (alongside the above):**
    - policies;
    - the hardening standard;

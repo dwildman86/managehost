@@ -593,6 +593,36 @@ Settings (in `config.php`, under `security`):
 
 The external quarterly scans by an Approved Scanning Vendor (11.3.2) and the yearly penetration test (11.4) are still needed: this doesn't replace them.
 
+## Checkout monitoring
+
+For sites that take card payments on the processor's own page or in its iframe (SAQ A). PCI DSS 6.4.3 and 11.6.1 ask the merchant to keep a list of the scripts on the pages that lead to payment, and to be alerted when those pages or their security headers change. The **Checkout** tab on each site does this.
+
+**Adding a page.** Enter its path (for example `/checkout/` or `/basket/`) and the processor: Stripe, PayPal, Square or GoCardless, or another one with its hosts listed. Add every page that links to, redirects to or frames the payment page.
+
+**Each check.** The control server fetches the page every 24 hours (`checkout.check_hours`), and when you press **Check now**. It goes through Cloudflare, as a visitor would. It records:
+
+- every script on the page (`<script src>`, inline scripts, module preloads). Each external script is downloaded and its SHA-256 hash kept. Inline scripts are hashed after long token-like strings and timestamps are blanked, so a new nonce on each visit isn't counted as a change;
+- the security headers: Content-Security-Policy (and report-only), HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy and Permissions-Policy;
+- where payment iframes, off-site forms and payment links point.
+
+The fetcher only follows `https://` addresses that resolve to public IPs. It never follows redirects.
+
+**Baseline.** The first check waits for an administrator to approve it. Once approved, its scripts are the page's authorised list. A later check that differs raises a **critical alert** that says what changed: a new, removed or changed script, a header that changed, or a payment target added or gone. If the change was yours (a plugin or theme update), look through the check and approve it as the new baseline. If it wasn't, treat it as a break-in (see the incident runbook).
+
+**Wrong payment target.** If an iframe, form or payment link points anywhere other than the processor's hosts, it is a separate critical alert. A check like that can't be approved.
+
+**Content-Security-Policy.** In the same tab, the policy can be **off**, **report only** or **enforced**. It is sent on the monitored paths only, and built from the approved scripts' origins and the processor's hosts:
+
+- `script-src` lists those origins. It adds `'unsafe-inline'` when the page has inline scripts, as WordPress and WooCommerce pages do;
+- `frame-src` and `form-action` cover the processor and the page's own site;
+- `object-src` is `'none'` and `base-uri` is `'self'`.
+
+Browsers report violations to the site itself, at `/.well-known/mh-csp-report`. nginx logs each report to `/var/log/managehost/csp-reports.log`; it never reaches the site's code, and the WAF doesn't inspect it. Reports are rate-limited per address. The worker on each server records them, and they appear in the tab for 90 days.
+
+Start with report only. Enforce once a week or two passes with no reports from scripts that should be there.
+
+Checks are kept for 400 days, which gives 12 months of evidence. Baselines are kept for as long as the page is monitored.
+
 ## SFTP / SSH
 
 - Access is set per site on its page (*Off*, *SFTP only*, or *SFTP + shell*). Only admins can choose shell.

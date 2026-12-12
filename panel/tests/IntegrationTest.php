@@ -4888,3 +4888,115 @@ test('integration: job output is stored a line at a time, shown while running an
     \ManageHost\Provisioning\Metrics::prune($db); // removes lines whose job is gone
     assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM job_log_lines WHERE job_id = ?', [$id]));
 });
+
+test('integration: checkout monitoring records a page, compares it with its baseline, and nginx sends the policy and takes reports', function () {
+    $db = Itest::$db;
+    $id = Itest::sites()->create(Itest::$bob, 'bob-pay.test', Itest::$php, false, (int) Itest::$admin['id']);
+    Itest::work();
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same('active', $site['status']);
+    $db->update('zones', ['aop_enabled' => 0], 'id = ?', [$site['zone_id']]);
+
+    $html = '<html><head><script src="https://js.stripe.com/v3/"></script><script>var t = {"nonce":"0a1b2c3d4e"};</script></head>'
+        . '<body><iframe src="https://js.stripe.com/v3/card.html"></iframe></body></html>';
+    $served = ['https://bob-pay.test/checkout/' => $html, 'https://js.stripe.com/v3/' => 'stripe();'];
+    $fetch = static function (string $url, int $max) use (&$served): array {
+        return isset($served[$url]) ? ['status' => 200, 'headers' => ['x-frame-options' => 'SAMEORIGIN'], 'body' => $served[$url]] : ['status' => 404, 'headers' => [], 'body' => ''];
+    };
+    $monitor = new \ManageHost\Security\CheckoutMonitor($db, Itest::$queue, $fetch);
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $monitor->addPage($site, '/checkout/', 'other', '', null), 'another processor needs its hosts');
+    $page = $monitor->addPage($site, 'https://bob-pay.test/checkout/', 'stripe', '', (int) Itest::$admin['id']);
+    assert_same('/checkout/', $page['path']);
+    assert_true((bool) $db->scalar("SELECT 1 FROM jobs WHERE type = 'checkout.check' AND status = 'queued' AND site_id = ?", [$id]), 'the first check is queued on the control server');
+    $db->query("DELETE FROM jobs WHERE type = 'checkout.check' AND status = 'queued'"); // run with the stand-in fetcher instead
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $monitor->setCspMode($site, 'enforce', null), 'no enforcing without a baseline');
+
+    $monitor->check((int) $page['id'], 'manual');
+    $page = $db->first('SELECT * FROM checkout_pages WHERE id = ?', [$page['id']]);
+    assert_same('review', $page['status'], (string) $page['status_detail']);
+    $alerts = (new \ManageHost\Alerts\Alerts($db))->conditions(time());
+    assert_true(in_array("checkout.review:{$page['id']}", array_column($alerts, 'key'), true), 'an alert asks for a baseline');
+    $monitor->approve((int) $page['last_check_id'], (int) Itest::$admin['id']);
+    $monitor->check((int) $page['id']);
+    $served['https://bob-pay.test/checkout/'] = str_replace('0a1b2c3d4e', '9f8e7d6c5b', $html);
+    $monitor->check((int) $page['id']);
+    assert_same('ok', $db->scalar('SELECT status FROM checkout_pages WHERE id = ?', [$page['id']]), 'a new nonce is not a change');
+
+    // The policy, sent by nginx on the checkout page only, with reports taken by the site.
+    $monitor->setCspMode($db->first('SELECT * FROM sites WHERE id = ?', [$id]), 'report', (int) Itest::$admin['id']);
+    $job = Itest::work();
+    assert_same('done', $job['status'], (string) $job['log']);
+    $vhost = (string) file_get_contents('/etc/nginx/managehost/sites/bob-pay.test.conf');
+    assert_true(str_contains($vhost, 'location = /.well-known/mh-csp-report'), $vhost);
+    exec('(pgrep -x nginx >/dev/null && nginx -s reload || nginx) 2>&1', $o);
+    usleep(600000);
+    $request = static function (string $path, string $method = 'GET', string $body = '', string $type = ''): array {
+        $headers = [];
+        $ch = curl_init('https://bob-pay.test' . $path);
+        curl_setopt_array($ch, [CURLOPT_RESOLVE => ['bob-pay.test:443:127.0.0.1'], CURLOPT_NOPROXY => '*', CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_CUSTOMREQUEST => $method, CURLOPT_TIMEOUT => 10, CURLOPT_USERAGENT => 'itest-browser/1.0',
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$headers): int {
+                if (str_contains($line, ':')) {
+                    [$k, $v] = explode(':', $line, 2);
+                    $headers[strtolower(trim($k))] = trim($v);
+                }
+                return strlen($line);
+            }] + ($body !== '' ? [CURLOPT_POSTFIELDS => $body, CURLOPT_HTTPHEADER => ["Content-Type: {$type}"]] : []));
+        curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        return [$code, $headers];
+    };
+    [, $h] = $request('/checkout/?step=2');
+    $policy = $h['content-security-policy-report-only'] ?? '';
+    assert_true(str_contains($policy, 'script-src') && str_contains($policy, 'https://js.stripe.com') && str_contains($policy, "'unsafe-inline'") && str_contains($policy, 'report-uri /.well-known/mh-csp-report'), $policy . "\n" . json_encode($h));
+    assert_same('mh-csp="https://bob-pay.test/.well-known/mh-csp-report"', $h['reporting-endpoints'] ?? '');
+    [, $h] = $request('/');
+    assert_true(!isset($h['content-security-policy-report-only']) && !isset($h['reporting-endpoints']), 'other pages get no policy');
+    [, $h] = $request('/checkout-old/');
+    assert_true(!isset($h['content-security-policy-report-only']), 'only the exact path');
+
+    $log = \ManageHost\Provisioning\CspReports::log();
+    @mkdir(dirname($log), 0750, true);
+    (new \ManageHost\Provisioning\CspReports($db))->collect(1, null, '/srv/mh-test/csp-state.json'); // starts where the log is
+    $report = json_encode(['csp-report' => ['document-uri' => 'https://bob-pay.test/checkout/', 'effective-directive' => 'script-src-elem', 'blocked-uri' => 'https://evil.example/skim.js', 'disposition' => 'report']]);
+    [$code] = $request('/.well-known/mh-csp-report', 'POST', $report, 'application/csp-report');
+    assert_same(204, $code);
+    [$code] = $request('/.well-known/mh-csp-report');
+    assert_same(403, $code, 'reports are POSTs only');
+    usleep(300000);
+    assert_same(1, (new \ManageHost\Provisioning\CspReports($db))->collect(1, null, '/srv/mh-test/csp-state.json'));
+    $row = $db->first('SELECT * FROM csp_reports WHERE site_id = ? ORDER BY id DESC LIMIT 1', [$id]);
+    assert_same('https://evil.example/skim.js', $row['blocked_uri']);
+    assert_same('itest-browser/1.0', $row['user_agent']);
+
+    // A skimmer: a new script, then payment sent elsewhere.
+    $served['https://bob-pay.test/checkout/'] = str_replace('</head>', '<script src="https://cdn.evil.example/s.js"></script></head>', $html);
+    $served['https://cdn.evil.example/s.js'] = 'steal();';
+    $monitor->check((int) $page['id']);
+    $page = $db->first('SELECT * FROM checkout_pages WHERE id = ?', [$page['id']]);
+    assert_same('changed', $page['status']);
+    assert_true(str_contains((string) $page['status_detail'], 'new script https://cdn.evil.example/s.js'), (string) $page['status_detail']);
+    $served['https://bob-pay.test/checkout/'] = str_replace('https://js.stripe.com/v3/card.html', 'https://pay.evil.example/card.html', $html);
+    $monitor->check((int) $page['id']);
+    $page = $db->first('SELECT * FROM checkout_pages WHERE id = ?', [$page['id']]);
+    assert_same('target', $page['status']);
+    $keys = array_column((new \ManageHost\Alerts\Alerts($db))->conditions(time()), 'severity', 'key');
+    assert_same('critical', $keys["checkout.target:{$page['id']}"] ?? null);
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $monitor->approve((int) $page['last_check_id'], (int) Itest::$admin['id']), 'a check that pays someone else is never approved');
+    $served['https://bob-pay.test/checkout/'] = $html;
+    $monitor->check((int) $page['id']);
+    assert_same('ok', $db->scalar('SELECT status FROM checkout_pages WHERE id = ?', [$page['id']]));
+
+    // Enforced, then gone with the page.
+    $monitor->setCspMode($db->first('SELECT * FROM sites WHERE id = ?', [$id]), 'enforce', null);
+    Itest::work();
+    exec('nginx -s reload');
+    usleep(600000);
+    [, $h] = $request('/checkout/');
+    assert_true(str_contains($h['content-security-policy'] ?? '', 'frame-src'), json_encode($h));
+    $monitor->removePage($page, null);
+    Itest::work();
+    assert_true(!str_contains((string) file_get_contents('/etc/nginx/managehost/sites/bob-pay.test.conf'), 'mh_csp'), 'no pages, no policy');
+    assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM checkout_checks WHERE page_id = ?', [$page['id']]));
+});

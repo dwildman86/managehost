@@ -19,6 +19,9 @@
  * @var list<string>|null $phpAllow  the only PHP files that run (null: any)
  * @var string $phpMapVar
  * @var bool $sourceMaps  serve *.map files (off: they hand over the app's source and API map)
+ * @var array{header: string, paths: list<string>, policy: string}|null $csp  checkout pages' policy, base64 (CheckoutMonitor::vhostCsp)
+ * @var string $cspVar
+ * @var string $cspLog  where browsers' violation reports are logged ('' when nginx can't take them)
  */
 $preset ??= ['deny_dirs' => [], 'deny_files' => [], 'nocache_static' => [], 'nocache_php' => []];
 $lit = static fn (string $name): string => preg_match('/^[A-Za-z0-9._-]+$/', $name) ? $name : throw new \InvalidArgumentException('bad preset path');
@@ -36,6 +39,12 @@ $probeLog ??= '';
 $phpAllow ??= null;
 $phpMapVar ??= '';
 $phpLocked = $phpAllow !== null && preg_match('/^mh_php_\d+$/', $phpMapVar) === 1;
+$csp ??= null;
+$cspVar ??= '';
+$cspLog ??= '';
+$cspPolicy = $csp !== null ? (string) base64_decode($csp['policy'], true) : '';
+$cspOn = $csp !== null && preg_match('/^mh_csp_\d+$/', $cspVar) === 1 && preg_match(\ManageHost\Security\CheckoutMonitor::SAFE_POLICY, $cspPolicy) === 1
+    && in_array($csp['header'], ['Content-Security-Policy', 'Content-Security-Policy-Report-Only'], true);
 $names = implode(' ', $serverNames);
 ?>
 # Managed by ManageHost — changes will be overwritten.
@@ -48,6 +57,20 @@ map $uri $<?= $phpMapVar ?> {
 <?php foreach ($phpAllow as $u): if (\ManageHost\Security\PhpLock::safe($u)): ?>
     <?= $u ?> 1;
 <?php endif; endforeach; ?>
+}
+<?php endif; ?>
+<?php if ($cspOn): ?>
+
+# Checkout monitoring: the Content-Security-Policy for the checkout pages only.
+map $request_uri $<?= $cspVar ?> {
+    default "";
+<?php foreach ($csp['paths'] as $path): if (\ManageHost\Security\CheckoutMonitor::safePath($path)): ?>
+    "~<?= \ManageHost\Security\CheckoutMonitor::pathRegex($path) ?>" "<?= $cspPolicy ?>";
+<?php endif; endforeach; ?>
+}
+map $<?= $cspVar ?> $<?= $cspVar ?>_ep {
+    ""      "";
+    default 'mh-csp="https://$host<?= \ManageHost\Security\CheckoutMonitor::REPORT_PATH ?>"';
 }
 <?php endif; ?>
 
@@ -103,6 +126,10 @@ server {
     modsecurity on;
     modsecurity_rules_file <?= $wafRules ?>;
 <?php endif; ?>
+<?php if ($cspOn): ?>
+    add_header <?= $csp['header'] ?> $<?= $cspVar ?> always;
+    add_header Reporting-Endpoints $<?= $cspVar ?>_ep always;
+<?php endif; ?>
 <?php if ($noindex): ?>
     # Staging: keep it out of search engines.
     add_header X-Robots-Tag "noindex, nofollow" always;
@@ -122,6 +149,21 @@ server {
 <?php else: ?>
 
     location = /favicon.ico { access_log off; log_not_found off; }
+<?php if ($cspOn && $cspLog !== ''): ?>
+
+    # Browsers report Content-Security-Policy violations here: logged, never passed to the site.
+    location = <?= \ManageHost\Security\CheckoutMonitor::REPORT_PATH ?> {
+        limit_except POST { deny all; }
+        limit_req zone=mh_csp burst=20 nodelay;
+        client_max_body_size 16k;
+        client_body_buffer_size 16k;
+<?php if ($wafRules !== ''): ?>
+        modsecurity off; # reports quote the blocked script: never ban a visitor for one
+<?php endif; ?>
+        access_log <?= $cspLog ?> managehost_csp;
+        proxy_pass http://127.0.0.1:8737;
+    }
+<?php endif; ?>
     location = /robots.txt  { access_log off; log_not_found off; }
 
     # Never serve dotfiles (.env, .git, .htaccess) except ACME/well-known.
