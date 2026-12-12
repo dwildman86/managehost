@@ -764,6 +764,18 @@ final class Worker
                 }
             }
             try {
+                // Monthly reports: each site's day rolled up (the first run reaches back a month), and on the 1st, last month's reports.
+                if ((int) gmdate('i') === 17) {
+                    $empty = !$this->db->scalar('SELECT 1 FROM site_daily LIMIT 1');
+                    \ManageHost\Reports\ValueReport::rollup($this->db, null, $empty ? 31 : 3);
+                }
+                foreach ((new \ManageHost\Reports\ValueReport($this->db))->monthly() as $line) {
+                    fwrite(STDOUT, "reports: {$line}\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "reports: {$e->getMessage()}\n");
+            }
+            try {
                 \ManageHost\Billing\Billing::maintain($this->db);
             } catch (\Throwable $e) {
                 fwrite(STDERR, "billing: {$e->getMessage()}\n");
@@ -784,6 +796,7 @@ final class Worker
                 WafEvents::prune($this->db);
                 \ManageHost\Security\CheckoutMonitor::prune($this->db);
                 \ManageHost\Security\EdgeAnalytics::prune($this->db);
+                \ManageHost\Reports\ValueReport::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);

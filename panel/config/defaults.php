@@ -243,6 +243,13 @@ return [
         'disk_percent' => 90,                // disk use that raises an alert
         'replication_lag_seconds' => 300,    // standby lag that raises an alert
     ],
+    // Monthly reports for customers (docs/REPORTS.md).
+    'reports' => [
+        'enabled' => true,
+        'email' => true,              // email each customer's report on the 1st (needs GhostParse, as alerts do)
+        'send_hour' => 7,             // UTC hour on the 1st from which reports are made and sent
+        'from' => '',                 // sender address; empty: alerts.from
+    ],
     // Cloudflare edge security analytics (needs Zone · Analytics : Read on the API token). See docs/CLOUDFLARE.md.
     'edge' => [
         'enabled' => true,
