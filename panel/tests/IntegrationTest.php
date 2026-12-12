@@ -1924,6 +1924,62 @@ test('integration: per-minute metrics from the access log, CPU and memory, and t
     assert_same(0, $code, 'can append to its own scheduler log');
 });
 
+test('integration: errors from the PHP and Laravel logs become issues, routes are timed, and the pages show them', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $id = (int) $site['id'];
+    $user = $site['system_user'];
+    $home = "/srv/mh-test/sites/{$user}";
+    $state = '/srv/mh-test/metrics-state';
+    $metrics = new \ManageHost\Provisioning\Metrics($db, new TestSystem());
+    $now = time();
+    file_put_contents("{$home}/logs/php-error.log", '');
+    chown("{$home}/logs/php-error.log", $user);
+    $lv = "{$home}/shared/storage/logs/laravel.log";
+    if (!is_dir("{$home}/shared")) {
+        mkdir("{$home}/shared", 02750);
+        chown("{$home}/shared", $user);
+    }
+    exec('runuser -u ' . $user . ' -- mkdir -p ' . escapeshellarg(dirname($lv)) . ' 2>&1');
+    exec('runuser -u ' . $user . ' -- touch ' . escapeshellarg($lv));
+    $metrics->collectSite($id, $user, 1, $state, $now - 120); // the Laravel log is new: read from its start from now on
+
+    $t = $now - 60;
+    $access = '';
+    foreach (range(1, 12) as $i) {
+        $access .= '203.0.113.9 - - [' . date('d/M/Y:H:i:s O', $t) . "] \"GET /orders/{$i}?token=secret HTTP/2.0\" 200 10 \"-\" \"curl\" cf_ray=abc-LHR rt=0.300 urt=0.280\n";
+    }
+    $access .= '203.0.113.9 - - [' . date('d/M/Y:H:i:s O', $t) . "] \"POST /pay HTTP/2.0\" 500 10 \"-\" \"curl\" cf_ray=abc-LHR rt=1.200 urt=1.190\n";
+    file_put_contents("{$home}/logs/access.log", $access, FILE_APPEND);
+    file_put_contents("{$home}/logs/php-error.log", '[' . date('d-M-Y H:i:s', $t) . " UTC] PHP Fatal error:  Uncaught RuntimeException: Card 4242 declined in {$home}/current/app/Pay.php:42\nStack trace:\n#0 {$home}/current/index.php(3): pay()\n#1 {main}\n  thrown in {$home}/current/app/Pay.php on line 42\n", FILE_APPEND);
+    exec('runuser -u ' . $user . ' -- sh -c ' . escapeshellarg('printf "%s\n" "[' . gmdate('Y-m-d H:i:s', $t) . '] production.ERROR: Mail failed {\"exception\":\"[object] (RuntimeException(code: 0): Mail failed at ' . $home . '/current/app/Mail.php:9)" "[stacktrace]" "#0 ' . $home . '/current/artisan(1): x()" "\"}" >> ' . $lv));
+    $metrics->collectSite($id, $user, 1, $state, $now);
+
+    $route = $db->first("SELECT * FROM route_stats WHERE site_id = ? AND route = '/orders/{id}'", [$id]);
+    assert_same([12, 3600, 3360, 12], [(int) $route['requests'], (int) $route['total_ms'], (int) $route['php_ms'], (int) $route['php_requests']], 'grouped by route, with time in PHP');
+    assert_same(2, (int) $db->scalar('SELECT COUNT(*) FROM error_events WHERE site_id = ?', [$id]));
+    (new \ManageHost\Apm\Errors($db))->fold($now);
+    $fatal = $db->first("SELECT * FROM site_errors WHERE site_id = ? AND level = 'fatal'", [$id]);
+    assert_same(['RuntimeException: Card 4242 declined', 'app/Pay.php', 'POST /pay', 'php'], [$fatal['message'], $fatal['file'], $fatal['last_url'], $fatal['source']]);
+    assert_same('laravel', $db->scalar("SELECT source FROM site_errors WHERE site_id = ? AND message LIKE '%Mail failed%'", [$id]));
+
+    // A link planted in the site's own storage/logs reads nothing.
+    exec('runuser -u ' . $user . ' -- sh -c ' . escapeshellarg("rm -f {$lv} && ln -s /etc/shadow {$lv}"));
+    $metrics->collectSite($id, $user, 1, $state, $now + 60);
+    assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM error_events WHERE site_id = ?', [$id]));
+    exec('runuser -u ' . $user . ' -- rm -f ' . escapeshellarg($lv));
+
+    $ep = (new \ManageHost\Apm\Endpoints($db))->site($id, '24h', $now);
+    assert_true(in_array('/pay', array_column($ep['failing'], 'route'), true), 'POST /pay answered with a 5xx');
+    $errors = new \ManageHost\Apm\Errors($db);
+    $html = \ManageHost\Core\View::capture('sites/errors', ['site' => $site, 'status' => 'open', 'issues' => $errors->issues($id, 'open', $now), 'counts' => $errors->counts($id, $now), 'tracking' => $errors->trackingSince(), 'user' => Itest::$admin]);
+    assert_true(str_contains($html, 'Card 4242 declined') && str_contains($html, 'POST /pay'));
+    $html = \ManageHost\Core\View::capture('sites/metrics', ['site' => $site, 'range' => '24h', 'm' => (new \ManageHost\Services\MetricsService($db))->site($id, '24h'), 'endpoints' => $ep, 'user' => Itest::$admin]);
+    assert_true(str_contains($html, '/orders/{id}') && str_contains($html, 'In PHP'));
+    $errors->setStatus($id, (int) $fatal['id'], 'resolved', $now);
+    assert_same('resolved', $db->scalar('SELECT status FROM site_errors WHERE id = ?', [$fatal['id']]));
+});
+
 test('integration: the site console runs php, composer and artisan as the site user, without a shell, with live output', function () {
     $db = Itest::$db;
     $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");

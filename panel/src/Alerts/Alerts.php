@@ -206,6 +206,19 @@ final class Alerts
                 . '. The edge is holding it off; see the addresses and rules on the zone page. Automatic "I\'m Under Attack" mode takes this into account.', "/dns/{$z['zone_id']}/edge");
         }
 
+        // An application error happening far more than usual.
+        if (Config::get('apm.alerts', true)) {
+            try {
+                foreach ((new \ManageHost\Apm\Errors($this->db))->spikes($now) as $e) {
+                    $add("error.spike:{$e['id']}", 'errors', 'warning', "Error spike on {$e['domain']}",
+                        number_format((int) $e['recent']) . ' times in the last hour (' . number_format((float) $e['before_total'] / 24, 1) . " an hour the day before): {$e['message']}",
+                        "/sites/{$e['site_id']}/errors/{$e['id']}");
+                }
+            } catch (\PDOException) {
+                // not migrated yet
+            }
+        }
+
         $stuck = $this->db->first(
             "SELECT COUNT(*) AS n, MIN(type) AS type, MIN(COALESCE(run_after, created_at)) AS since FROM jobs
               WHERE status = 'queued' AND COALESCE(run_after, created_at) < ?
@@ -293,10 +306,56 @@ final class Alerts
         ) as $e) {
             $add("security:{$e['id']}", 'security', (string) $e['severity'], (string) $e['summary'] . ($e['server_name'] ? " ({$e['server_name']})" : ''), (string) $e['detail'], $e['site_id'] ? "/sites/{$e['site_id']}" : '/security');
         }
+        if (Config::get('apm.alerts', true)) {
+            try {
+                $this->errorEvents($add, $since);
+            } catch (\PDOException) {
+                // not migrated yet
+            }
+        }
         foreach ($this->db->all("SELECT id, name, provider_message FROM servers WHERE provider = 'katapult' AND provider_state = 'failed' AND provider_created_at >= ?", [gmdate('Y-m-d H:i:s', $now - 86400)]) as $c) {
             $add("cloud.failed:{$c['id']}", 'cloud', 'warning', "Cloud server {$c['name']} failed to set up", (string) $c['provider_message'], '/servers');
         }
         return $out;
+    }
+
+    /**
+     * New errors and errors back after being resolved. Warnings and notices are
+     * listed on the Errors tab but never emailed; nor is anything in the first
+     * day of tracking, when every error already happening is "new".
+     */
+    private function errorEvents(\Closure $add, string $since): void
+    {
+        $tracking = (new \ManageHost\Apm\Errors($this->db))->trackingSince();
+        if ($tracking === null) {
+            return;
+        }
+        $settled = gmdate('Y-m-d H:i:s', strtotime($tracking . ' UTC') + 86400);
+        foreach ($this->db->all(
+            "SELECT e.id, e.site_id, e.message, e.file, e.line, e.last_url, e.new_in_release, s.domain, d.commit_sha, d.finished_at AS deployed_at
+               FROM site_errors e JOIN sites s ON s.id = e.site_id LEFT JOIN deployments d ON d.id = e.first_deployment_id
+              WHERE e.first_seen >= ? AND e.first_seen >= ? AND e.status = 'open' AND e.level IN ('fatal', 'error')
+              ORDER BY e.id LIMIT 20",
+            [$since, $settled],
+        ) as $e) {
+            $where = $e['file'] !== null ? " ({$e['file']}" . ($e['line'] !== null ? ":{$e['line']}" : '') . ')' : '';
+            $detail = "{$e['message']}{$where}" . ($e['last_url'] ? "\nPage: {$e['last_url']}" : '');
+            if ((int) $e['new_in_release'] && $e['commit_sha']) {
+                $detail .= "\nFirst seen after the deploy of " . substr((string) $e['commit_sha'], 0, 7) . " at {$e['deployed_at']} UTC.";
+            }
+            $add("error.new:{$e['id']}", 'errors', 'warning', "New error on {$e['domain']}", $detail, "/sites/{$e['site_id']}/errors/{$e['id']}");
+        }
+        foreach ($this->db->all(
+            "SELECT e.id, e.site_id, e.message, e.resolved_at, e.regressed_at, s.domain,
+                    (SELECT d.commit_sha FROM deployments d WHERE d.site_id = e.site_id AND d.status = 'active' ORDER BY d.finished_at DESC LIMIT 1) AS live_commit
+               FROM site_errors e JOIN sites s ON s.id = e.site_id
+              WHERE e.regressed_at >= ? AND e.status = 'open' AND e.level IN ('fatal', 'error')
+              ORDER BY e.id LIMIT 20",
+            [$since],
+        ) as $e) {
+            $detail = (string) $e['message'] . ($e['live_commit'] ? "\nLive release: " . substr((string) $e['live_commit'], 0, 7) . '.' : '');
+            $add("error.regressed:{$e['id']}:" . strtotime((string) $e['regressed_at'] . ' UTC'), 'errors', 'warning', "An error came back on {$e['domain']}", "It was marked resolved, and has happened again.\n{$detail}", "/sites/{$e['site_id']}/errors/{$e['id']}");
+        }
     }
 
     // ------------------------------------------------------------ notify

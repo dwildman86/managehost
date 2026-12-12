@@ -508,3 +508,12 @@ form:has(input[name="app_type"][value="wordpress"]:checked) .wp-new { display: f
   .report { max-width: none; }
   a { color: inherit !important; text-decoration: none !important; }
 }
+
+/* Errors tab */
+.issues .issue-message { display: inline; font-weight: 600; overflow-wrap: anywhere; }
+.issues td .badge { margin-right: 4px; }
+.inline-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.issue-title { overflow-wrap: anywhere; font-size: 16px; line-height: 1.4; }
+.route { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.route-method { color: var(--muted); font-size: 11px; margin-right: 6px; }
+.endpoints { display: grid; gap: 16px; }

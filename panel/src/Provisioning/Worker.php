@@ -776,6 +776,12 @@ final class Worker
                 fwrite(STDERR, "reports: {$e->getMessage()}\n");
             }
             try {
+                // What the servers found in their sites' error logs, into issues (before alerts look at them).
+                (new \ManageHost\Apm\Errors($this->db))->fold(time());
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "errors: {$e->getMessage()}\n");
+            }
+            try {
                 \ManageHost\Billing\Billing::maintain($this->db);
             } catch (\Throwable $e) {
                 fwrite(STDERR, "billing: {$e->getMessage()}\n");
@@ -797,6 +803,7 @@ final class Worker
                 \ManageHost\Security\CheckoutMonitor::prune($this->db);
                 \ManageHost\Security\EdgeAnalytics::prune($this->db);
                 \ManageHost\Reports\ValueReport::prune($this->db);
+                \ManageHost\Apm\Errors::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);

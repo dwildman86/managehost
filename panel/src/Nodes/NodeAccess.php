@@ -80,6 +80,10 @@ final class NodeAccess
             'deployment_nodes' => ["SELECT * FROM {$m}.`deployment_nodes` WHERE server_id = {$n}", 'SELECT, UPDATE (status, log, started_at, finished_at)'],
             'site_workers' => ["SELECT * FROM {$m}.`site_workers` WHERE site_id IN ({$placed})", 'SELECT'],
             'site_metrics' => ["SELECT * FROM {$m}.`site_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            // Requests by route an hour at a time (Metrics, Apm\Routes).
+            'route_stats' => ["SELECT * FROM {$m}.`route_stats` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            // New lines of its sites' error logs (AppLogs), folded into issues by the control server: add only.
+            'error_events' => ["SELECT * FROM {$m}.`error_events` WHERE server_id = {$n} AND site_id IN ({$placed})", 'INSERT'],
             'server_metrics' => ["SELECT * FROM {$m}.`server_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // Its own database cluster's settings (lease fencing), never the replication password.
             'db_clusters' => ["SELECT id, name, primary_server_id, status, auto_failover, failover_after_seconds, max_lag_seconds FROM {$m}.`db_clusters` WHERE id = (SELECT db_cluster_id FROM {$m}.`servers` WHERE id = {$n})", 'SELECT'],

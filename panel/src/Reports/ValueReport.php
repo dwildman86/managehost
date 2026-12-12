@@ -138,7 +138,7 @@ final class ValueReport
         }
 
         $totals = ['sites' => 0, 'requests' => 0, 'bytes' => 0, 's5xx' => 0, 'edge_blocked' => 0, 'edge_challenged' => 0, 'attack_mode' => 0, 'waf_blocked' => 0, 'probes' => 0,
-            'backups' => 0, 'backups_failed' => 0, 'restore_tests' => 0, 'deploys' => 0, 'wordpress_checked' => 0, 'checkout_checks' => 0, 'p50w' => 0, 'timed' => 0];
+            'backups' => 0, 'backups_failed' => 0, 'restore_tests' => 0, 'deploys' => 0, 'wordpress_checked' => 0, 'checkout_checks' => 0, 'errors' => 0, 'errors_resolved' => 0, 'p50w' => 0, 'timed' => 0];
         $out = [];
         foreach ($sites as $s) {
             $id = (int) $s['id'];
@@ -178,6 +178,7 @@ final class ValueReport
                 'wordpress' => $wp === null ? null : ['version' => $wp['core_version'], 'update' => $wp['core_update'], 'integrity' => $wp['integrity']],
                 'checkout_checks' => (int) $this->db->scalar('SELECT COUNT(*) FROM checkout_checks c JOIN checkout_pages p ON p.id = c.page_id WHERE p.site_id = ? AND c.checked_at >= ? AND c.checked_at < ?', [$id, $from, $to]),
                 'protections' => self::protections($s),
+                'errors' => $this->errors($id, $from, $to),
             ];
             if ($zoneId !== null && isset($edge[$zoneId])) {
                 if (count($perZone[$zoneId]) === 1) {
@@ -198,6 +199,8 @@ final class ValueReport
             $totals['backups_failed'] += $site['backups_failed'];
             $totals['restore_tests'] += $site['restore_tests'];
             $totals['deploys'] += $site['deploys'];
+            $totals['errors'] += $site['errors']['occurrences'] ?? 0;
+            $totals['errors_resolved'] += $site['errors']['resolved'] ?? 0;
             $totals['checkout_checks'] += $site['checkout_checks'];
             $totals['wordpress_checked'] += $wp !== null ? 1 : 0;
             $totals['p50w'] += (float) ($d['p50w'] ?? 0);
@@ -473,6 +476,16 @@ final class ValueReport
         return [$subject, $text, $html];
     }
 
+    /** @return array{occurrences: int, new: int, resolved: int}|null fatal errors and errors in the month (null before error tracking) */
+    private function errors(int $siteId, string $from, string $to): ?array
+    {
+        try {
+            return (new \ManageHost\Apm\Errors($this->db))->period($siteId, $from, $to);
+        } catch (\PDOException) {
+            return null;
+        }
+    }
+
     /**
      * A site's figures in sentences (the email and the page).
      * @param array<string, mixed> $s
@@ -505,6 +518,12 @@ final class ValueReport
         }
         if ($s['deploys'] > 0) {
             $lines[] = "{$n($s['deploys'])} " . ($s['deploys'] === 1 ? 'release' : 'releases') . ' deployed with no downtime.';
+        }
+        $errors = $s['errors'] ?? null;
+        if (is_array($errors) && ($errors['occurrences'] > 0 || $errors['resolved'] > 0)) {
+            $lines[] = 'Error tracking recorded ' . $n($errors['occurrences']) . ' application ' . ($errors['occurrences'] === 1 ? 'error' : 'errors')
+                . ($errors['new'] > 0 ? ', from ' . $n($errors['new']) . ' new ' . ($errors['new'] === 1 ? 'problem' : 'problems') : '')
+                . ($errors['resolved'] > 0 ? '; ' . $n($errors['resolved']) . ' ' . ($errors['resolved'] === 1 ? 'problem was' : 'problems were') . ' fixed' : '') . '.';
         }
         if ($s['wordpress'] !== null) {
             $lines[] = 'WordPress ' . ($s['wordpress']['version'] ?: '') . ($s['wordpress']['integrity'] === 'ok' ? ': core files checked against wordpress.org and unchanged' : ': files checked against wordpress.org')

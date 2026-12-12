@@ -11,6 +11,7 @@ For the account as a whole and for each site:
 - **Scanning caught:** addresses the probe monitor caught looking for weaknesses.
 - **Traffic:** requests served, typical response time and the share of server errors.
 - **Backups:** how many were taken, whether any failed, the latest one, and restore tests that proved a backup works.
+- **Application errors:** how many fatal errors and errors happened, how many were new problems, and how many were fixed ([error tracking](ERRORS.md)).
 - **Releases** deployed, **WordPress** core checks against wordpress.org, and **checkout page** checks for card-skimming scripts.
 - **Always on:** the protections switched on for the site (firewall, scanning detection, outbound lock, code lock and so on).
 - **Across the platform:** updates installed on the servers running the customer's sites, vulnerability scans, and the size of the shared blocklist.
