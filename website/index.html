@@ -286,7 +286,7 @@ php artisan migrate --force</pre>
         <article class="card reveal reveal-d2" data-spotlight>
           <p class="label">Workers &amp; Redis</p>
           <h3>Queues that keep running.</h3>
-          <p>Supervisor keeps your queue workers up and restarts them after each deploy. The scheduler runs on one server only, so jobs never run twice. Each site gets a private, replicated Redis.</p>
+          <p>Supervisor keeps your queue workers up and restarts them after each deploy. The scheduler runs on one server only, so jobs never run twice, and we alert you if it stops. Each site gets a private, replicated Redis.</p>
         </article>
 
         <article class="card span-2 reveal" data-spotlight>
@@ -302,6 +302,47 @@ php artisan migrate --force</pre>
           <p class="label">Edge lock-down</p>
           <h3>Only Cloudflare reaches us.</h3>
           <p>Ports 80 and 443 accept Cloudflare and nothing else, and every connection needs Cloudflare's client certificate. Rate limits, exploit-probe rules and AI-crawler blocking are set on every zone.</p>
+        </article>
+
+        <article class="card span-2 reveal" data-spotlight>
+          <p class="label">Errors &amp; performance</p>
+          <h3>See what broke, which page is slow, and undo a bad deploy on its own.</h3>
+          <p>Every PHP error is grouped, counted and tied to the release that introduced it, and every endpoint's response times are tracked. After each deploy we watch both: if errors jump or pages slow down, the site goes back to the previous release by itself and we let you know.</p>
+<pre class="term small"><span class="t">16:20:03</span> deploy a41c9e2 live on 3 servers
+<span class="t">16:23:10</span> <span class="bad">errors 0.2% → 6.8%</span> · p95 /checkout 310ms → 2.4s
+<span class="t">16:23:11</span> <span class="ok">rolled back to 7d02b5f · team alerted</span></pre>
+        </article>
+
+        <article class="card reveal reveal-d1" data-spotlight>
+          <p class="label">Background jobs</p>
+          <h3>Know when queues stall.</h3>
+          <p>We check that the scheduler ran on time, every worker is up, the queue isn't backing up and jobs aren't failing, and alert you when they are.</p>
+        </article>
+
+        <article class="card reveal" data-spotlight>
+          <p class="label">Slow queries</p>
+          <h3>The queries worth fixing.</h3>
+          <p>Slow database queries are grouped by shape and ranked by the total time they cost, with an example of each, so you know where an index will pay off.</p>
+        </article>
+
+        <article class="card reveal reveal-d1" data-spotlight>
+          <p class="label">Package audit</p>
+          <h3>Vulnerable packages, found daily.</h3>
+          <p>Your Composer and npm lockfiles, and WordPress plugins and themes, are checked every day against public vulnerability databases. You're told what's affected and which version fixes it.</p>
+        </article>
+
+        <article class="card reveal reveal-d2" data-spotlight>
+          <p class="label">Staging data</p>
+          <h3>Real data in staging, without the personal bits.</h3>
+          <p>Refresh staging from production in one click. Names, emails, phone numbers, addresses and passwords are replaced on the way, so testers see realistic data and no customer's details.</p>
+        </article>
+
+        <article class="card span-3 reveal" data-spotlight>
+          <p class="label">Capacity</p>
+          <h3>Warned weeks before a disk fills up.</h3>
+          <p>Disk, memory and database growth are tracked every day and projected forward. If a server is on course to run short, we know about it, and plan the fix, long before anything is affected.</p>
+<pre class="term small"><span class="t">db-1</span> disk 71% · growing 1.2 GB a day · <span class="bad">90% in about 18 days</span>
+<span class="t">u12_shop</span> 14.2 GB · +3.1 GB in 30 days</pre>
         </article>
 
         <article class="card span-3 reveal" data-spotlight>

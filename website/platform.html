@@ -174,6 +174,31 @@
         </ul>
       </div>
     </section>
+
+    <section class="detail" aria-labelledby="insight-title">
+      <div>
+        <p class="label"><span class="no">07</span>Insight</p>
+        <h2 id="insight-title">Knowing what your application is doing.</h2>
+      </div>
+      <div class="body">
+        <h3>Errors and performance</h3>
+        <p>PHP errors and uncaught exceptions are grouped by where they happen, counted, and tied to the release that first showed them. Every endpoint's request rate and response times (median, 95th and 99th percentile) are tracked, so a slow page stands out.</p>
+        <h3>Deploy guard</h3>
+        <p>For a while after each deploy we compare its error rate and response times with the release before it. If either gets clearly worse, the site switches back to the previous release, which takes a second, and you're told why.</p>
+        <h3>Slow queries</h3>
+        <p>Slow database queries are grouped by shape, with the values taken out, and ranked by the total time they cost. Each comes with an example and its typical duration.</p>
+        <h3>Background jobs</h3>
+        <p>We check that the scheduler ran on time and succeeded, that every queue worker is running and not restarting in a loop, that the queue isn't backing up, and how many jobs failed. Anything wrong raises an alert.</p>
+        <h3>Package audit</h3>
+        <p>Composer and npm lockfiles are read from each release, and WordPress plugins and themes from each install, then checked every day against public vulnerability databases. Each finding names the package, how serious it is, and the version that fixes it. Development-only packages are shown but don't raise alerts.</p>
+        <h3>Staging data</h3>
+        <p>Staging can be refreshed from production in one click. It gets its own copy of each database, never production's, and names, emails, phone numbers, addresses, IP addresses and passwords are replaced as it's copied. You can add your own rules for the columns that matter to your app.</p>
+        <h3>Capacity</h3>
+        <p>Disk, memory and database sizes are recorded daily and projected forward, so we see weeks ahead when a server will run short and act before it does.</p>
+        <h3>A monthly report</h3>
+        <p>Each month you get a short report of what the platform did for you: attacks blocked, backups taken, updates installed, vulnerabilities found and fixed. It's written to forward to your own clients.</p>
+      </div>
+    </section>
   </div>
 
   <section class="cta" aria-labelledby="cta-title">
