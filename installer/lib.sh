@@ -292,7 +292,12 @@ start_security_tools() {
     fi
     if command -v auditd > /dev/null; then
         svc enable --now auditd > /dev/null 2>&1 || true
-        augenrules --load > /dev/null 2>&1 || warn "the audit rules could not be loaded now (augenrules --load)"
+        local out
+        # auditd may still be starting (it's just been enabled or restarted): try again once.
+        if ! out=$(augenrules --load 2>&1) && ! { sleep 3; out=$(augenrules --load 2>&1); }; then
+            warn "the audit rules could not be loaded now (augenrules --load):"
+            printf '%s\n' "${out}" | grep -v '^\s*$' | tail -n 6 | sed 's/^/      /'
+        fi
     fi
     if systemctl list-unit-files clamav-freshclam.service > /dev/null 2>&1; then
         svc enable --now clamav-freshclam > /dev/null 2>&1 || true
