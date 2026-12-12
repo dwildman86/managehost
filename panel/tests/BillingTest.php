@@ -23,6 +23,9 @@ final class FakeStripe
     public array $meters = [];
     public array $taxRates = [];
     public array $portalConfigs = [];
+    public array $charges = [];
+    public array $refunds = [];
+    public array $detached = [];
     public ?array $fail = null;   // [status, message] for the next request
     private int $n = 0;
 
@@ -102,6 +105,30 @@ final class FakeStripe
         if ($method === 'POST' && $path === '/v1/customers') {
             $id = $this->id('cus');
             return $this->customers[$id] = ['id' => $id] + $p;
+        }
+        if (preg_match('#^/v1/customers/([A-Za-z0-9_]+)$#', $path, $m)) {
+            if (!isset($this->customers[$m[1]])) {
+                return null;
+            }
+            if ($method === 'POST' && isset($p['metadata'])) {
+                $this->customers[$m[1]]['metadata'] = $p['metadata'] + ($this->customers[$m[1]]['metadata'] ?? []);
+            }
+            return $this->customers[$m[1]];
+        }
+        if ($method === 'GET' && $path === '/v1/charges') {
+            return ['data' => array_slice(array_reverse(array_values(array_filter($this->charges, fn ($c) => $c['customer'] === ($p['customer'] ?? null)))), 0, (int) ($p['limit'] ?? 10))];
+        }
+        if ($method === 'GET' && preg_match('#^/v1/charges/([A-Za-z0-9_]+)$#', $path, $m)) {
+            return $this->charges[$m[1]] ?? null;
+        }
+        if ($method === 'POST' && $path === '/v1/refunds') {
+            $this->charges[$p['charge']]['refunded'] = true;
+            $this->refunds[] = $p;
+            return ['id' => $this->id('re'), 'charge' => $p['charge']];
+        }
+        if ($method === 'POST' && preg_match('#^/v1/payment_methods/([A-Za-z0-9_]+)/detach$#', $path, $m)) {
+            $this->detached[] = $m[1];
+            return ['id' => $m[1], 'customer' => null];
         }
         if ($method === 'POST' && $path === '/v1/checkout/sessions') {
             $id = $this->id('cs');
@@ -214,6 +241,15 @@ final class FakeStripe
         return $out;
     }
 
+    /** A paid card charge, as Stripe returns it. @return array<string, mixed> */
+    public function charge(string $customer, string $fingerprint, int $amount = 59500): array
+    {
+        $id = $this->id('ch');
+        return $this->charges[$id] = ['id' => $id, 'object' => 'charge', 'customer' => $customer, 'amount' => $amount, 'currency' => 'gbp', 'paid' => true,
+            'refunded' => false, 'disputed' => false, 'payment_method' => $this->id('pm'),
+            'payment_method_details' => ['type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'country' => 'GB', 'fingerprint' => $fingerprint]]];
+    }
+
     public static function event(string $type, array $object, ?string $id = null): array
     {
         return ['id' => $id ?? 'evt_' . bin2hex(random_bytes(6)), 'type' => $type, 'data' => ['object' => $object]];
@@ -290,4 +326,19 @@ test('billing: Stripe errors carry their message and code', function () {
     assert_same(402, $e->status);
     $req = $fake->requests[0];
     assert_true(in_array('Stripe-Version: ' . StripeClient::API_VERSION, $req['headers'], true) && in_array('Authorization: Bearer rk_test_fake', $req['headers'], true));
+});
+
+test('billing: shared card blocklist requests are signed, timed and checked', function () {
+    $secret = str_repeat('s', 64);
+    $body = '{"action":"block","fingerprint":"fp_stolen","reason":"x","source":"ghostparse"}';
+    $t = 1_800_000_000;
+    $sig = \ManageHost\Billing\CardBlocklist::sign($body, $secret, $t);
+    assert_true(\ManageHost\Billing\CardBlocklist::verify($body, $sig, $secret, $t + 60));
+    assert_true(!\ManageHost\Billing\CardBlocklist::verify($body . ' ', $sig, $secret, $t), 'body changed');
+    assert_true(!\ManageHost\Billing\CardBlocklist::verify($body, $sig, str_repeat('t', 64), $t), 'wrong secret');
+    assert_true(!\ManageHost\Billing\CardBlocklist::verify($body, $sig, $secret, $t + 301), 'too old: replay');
+    assert_true(!\ManageHost\Billing\CardBlocklist::verify($body, $sig, '', $t), 'not set up');
+    assert_true(!\ManageHost\Billing\CardBlocklist::verify($body, 'v1=' . substr($sig, strpos($sig, 'v1=') + 3), $secret, $t), 'no timestamp');
+    // Same scheme as GhostParse's (Node): HMAC-SHA256 of "<t>.<body>", hex.
+    assert_same('t=1800000000,v1=' . hash_hmac('sha256', "{$t}.{$body}", $secret), $sig);
 });

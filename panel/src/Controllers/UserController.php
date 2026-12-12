@@ -84,6 +84,7 @@ final class UserController extends Controller
             'extras' => $billing->extras((int) $customer['id']),
             'minutes' => array_sum($billing->monthMinutes((int) $customer['id'])),
             'events' => $this->db()->all('SELECT * FROM billing_events WHERE user_id = ? ORDER BY received_at DESC LIMIT 8', [$customer['id']]),
+            'fraud' => $this->db()->all('SELECT * FROM billing_fraud_events WHERE user_id = ? ORDER BY id DESC LIMIT 5', [$customer['id']]),
         ];
     }
 

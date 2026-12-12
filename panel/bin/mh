@@ -58,6 +58,8 @@ declare(strict_types=1);
  *   mh alerts run | test               Check for problems and email administrators now / send a test email (root)
  *   mh billing sync-catalogue | sync <customer id|all> | report-usage | status
  *                                      Stripe billing: create prices, update subscriptions, send burst usage (root)
+ *   mh billing card-list | card-block <fingerprint> <reason> | card-unblock <fingerprint>
+ *                                      Cards blocked for fraud, shared with GhostParse (root)
  *   mh sites refresh-vhosts            Re-render this server's site web server and WAF config (root)
  *   mh node list | add --name= --ipv4= [--ipv6=] [--private-ip=] [--db-host=] [--customer=<email>]
  *           | join <bundle> [--force] | approve <id> --key= | retire <id> | refresh-access
@@ -287,7 +289,7 @@ try {
             $db = Database::connection();
             $billing = new \ManageHost\Billing\Billing($db);
             $sub = $args[0] ?? '';
-            if ($sub !== 'status' && !\ManageHost\Billing\Billing::enabled()) {
+            if (!in_array($sub, ['status', 'card-list', 'card-block', 'card-unblock'], true) && !\ManageHost\Billing\Billing::enabled()) {
                 fail('billing is off: set billing.enabled and billing.stripe.secret_key in /etc/managehost/config.php');
             }
             switch ($sub) {
@@ -310,6 +312,33 @@ try {
                         }
                     }
                     break;
+                case 'card-list':
+                    foreach ($db->all('SELECT b.*, u.name, u.company FROM blocked_cards b LEFT JOIN users u ON u.id = b.user_id ORDER BY b.created_at DESC LIMIT 200') as $r) {
+                        out(sprintf('%s  %s  %s  %s  %s', $r['fingerprint'], substr((string) $r['created_at'], 0, 16), $r['source'] === 'peer' ? 'GhostParse' : 'here',
+                            $r['user_id'] ? '#' . $r['user_id'] . ' ' . ($r['company'] ?: $r['name']) : '-', $r['reason']));
+                    }
+                    $waiting = (int) $db->scalar('SELECT COUNT(*) FROM card_blocklist_outbox WHERE sent_at IS NULL');
+                    if ($waiting > 0) {
+                        out("{$waiting} change(s) waiting to reach GhostParse: " . ($db->scalar('SELECT last_error FROM card_blocklist_outbox WHERE sent_at IS NULL ORDER BY id LIMIT 1') ?? 'not tried yet'));
+                    }
+                    break;
+                case 'card-block':
+                case 'card-unblock':
+                    $fp = (string) ($args[1] ?? '');
+                    if (!preg_match(\ManageHost\Billing\CardBlocklist::FINGERPRINT, $fp)) {
+                        fail("usage: mh billing {$sub} <fingerprint>" . ($sub === 'card-block' ? ' <reason>' : '') . ' (Stripe: the payment, then Payment method > Fingerprint)');
+                    }
+                    $list = \ManageHost\Billing\CardBlocklist::fromConfig($db);
+                    if ($sub === 'card-block') {
+                        $reason = trim(implode(' ', array_slice($args, 2))) ?: fail('give a reason, e.g. "stolen card, Radar review"');
+                        out($list->block($fp, $reason) ? "blocked {$fp}" : "{$fp} was already blocked");
+                    } else {
+                        out($list->unblock($fp) ? "unblocked {$fp}" : ($list->isBlocked($fp) ? "{$fp} was blocked by GhostParse: lift it there (npm run admin -- card:unblock {$fp})" : "{$fp} isn't blocked"));
+                    }
+                    if ($list->shared() && (int) $db->scalar('SELECT COUNT(*) FROM card_blocklist_outbox WHERE sent_at IS NULL') > 0) {
+                        out("GhostParse didn't answer: the change is sent when it does (the worker retries every minute)");
+                    }
+                    break;
                 case 'report-usage':
                     $r = $billing->reportUsage();
                     out("burst usage: {$r['sent']} sent, {$r['skipped']} not billable, {$r['failed']} failed");
@@ -325,7 +354,7 @@ try {
                     }
                     break;
                 default:
-                    fail('usage: mh billing sync-catalogue | sync <customer id|all> | report-usage | status');
+                    fail('usage: mh billing sync-catalogue | sync <customer id|all> | report-usage | status | card-list | card-block <fingerprint> <reason> | card-unblock <fingerprint>');
             }
             break;
 

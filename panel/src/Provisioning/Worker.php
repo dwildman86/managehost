@@ -842,6 +842,12 @@ final class Worker
             } catch (\Throwable $e) {
                 fwrite(STDERR, "billing: {$e->getMessage()}\n");
             }
+            try {
+                // Cards blocked here, waiting to reach GhostParse (sent straight away when it answers).
+                \ManageHost\Billing\CardBlocklist::fromConfig($this->db)->sync();
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "card blocklist: {$e->getMessage()}\n");
+            }
             \ManageHost\Alerts\Alerts::workerAlive();
             try {
                 (new \ManageHost\Alerts\Alerts($this->db))->run();
@@ -864,6 +870,7 @@ final class Worker
                 \ManageHost\Reports\Capacity::prune($this->db);
                 AppHealth::prune($this->db);
                 \ManageHost\Apm\Traces::prune($this->db);
+                \ManageHost\Billing\CardBlocklist::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);

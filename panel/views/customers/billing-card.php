@@ -86,6 +86,15 @@ $stripe = static fn (string $path) => 'https://dashboard.stripe.com/' . $path;
       <?php endif; ?>
     </div>
   </div>
+  <?php if (!empty($billing['fraud'])): ?>
+    <div class="alert alert-error small mt"><strong>Card fraud</strong>
+      <ul class="list small"><?php foreach ($billing['fraud'] as $f): ?>
+        <li class="list-row"><span class="grow"><?= e($f['message']) ?><?php if ($f['card']): ?> <span class="muted">(<?= e($f['card']) ?>)</span><?php endif; ?>
+          <?php if ($f['charge_id']): ?> <a href="<?= e($stripe('payments/' . $f['charge_id'])) ?>" target="_blank" rel="noopener">Payment in Stripe</a><?php endif; ?></span>
+          <span class="muted"><?= e(time_ago($f['created_at'])) ?></span></li>
+      <?php endforeach; ?></ul>
+    </div>
+  <?php endif; ?>
   <?php if ($billing['events']): ?>
     <ul class="list mt small"><?php foreach ($billing['events'] as $ev): ?>
       <li class="list-row"><span class="grow mono"><?= e($ev['type']) ?></span><span class="muted"><?= e(time_ago($ev['received_at'])) ?></span></li>
