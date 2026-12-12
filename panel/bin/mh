@@ -247,6 +247,10 @@ try {
                 foreach ($db->all("SELECT site_id FROM site_placements WHERE server_id = ? AND status = 'active'", [Placements::localServerId()]) as $row) {
                     try {
                         $node->refreshVhost((int) $row['site_id']);
+                        // The layout and the scheduler's cron line, for what an update changed in them.
+                        $site = $node->load((int) $row['site_id']);
+                        $node->ensureLayout((string) $site['system_user']);
+                        (new \ManageHost\Provisioning\AppServices($db, new System()))->refreshCron((int) $row['site_id']);
                         $done++;
                     } catch (Throwable $e) {
                         out("site {$row['site_id']}: {$e->getMessage()}");

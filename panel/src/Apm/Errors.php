@@ -193,6 +193,11 @@ final class Errors
         $db->query('DELETE FROM site_error_hours WHERE hour < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 50000', [$days]);
         $db->query('DELETE FROM site_errors WHERE last_seen < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 5000', [$days]);
         $db->query('DELETE FROM route_stats WHERE hour < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 50000', [min($days, (int) Config::get('apm.route_days', 30))]);
+        try {
+            $db->query('DELETE FROM slow_queries WHERE hour < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 50000', [min($days, (int) Config::get('apm.route_days', 30))]);
+        } catch (\PDOException) {
+            // not migrated yet
+        }
         // Left behind by a server that was removed before the control server folded them.
         $db->query('DELETE FROM error_events WHERE last_at < UTC_TIMESTAMP() - INTERVAL 2 DAY LIMIT 50000');
     }

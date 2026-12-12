@@ -23,6 +23,7 @@ final class ObserveController extends Controller
             'range' => $range,
             'm' => (new MetricsService($this->db()))->site((int) $site['id'], $range),
             'endpoints' => (new \ManageHost\Apm\Endpoints($this->db()))->site((int) $site['id'], $range),
+            'slow' => (new \ManageHost\Apm\SlowQueries($this->db()))->top((int) $site['id'], \ManageHost\Apm\Endpoints::RANGES[$range]),
         ]);
     }
 

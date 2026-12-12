@@ -1,4 +1,4 @@
-<?php /** @var array $site @var ?array $secret @var array $vars @var ?array $parent @var array $stagings @var bool $pending @var array $user @var array $errors @var array $old */
+<?php /** @var array $site @var ?array $secret @var array $vars @var ?array $parent @var array $stagings @var array $refreshes @var bool $pending @var array $user @var array $errors @var array $old */
 $isAdmin = $user['role'] === 'admin';
 $id = (int) $site['id'];
 $isStaging = ($site['environment'] ?? 'production') === 'staging';
@@ -94,6 +94,37 @@ $subtitle = $isStaging && $parent ? 'Staging for <a class="link" href="/sites/' 
       </div>
     <?php endif; ?>
   </section>
+
+  <?php if ($isStaging && $parent): ?>
+  <?php $last = $refreshes[0] ?? null; $running = $last && in_array($last['status'], ['queued', 'copying'], true); ?>
+  <section class="card" id="refresh">
+    <header class="card-head"><h3><?= icon('database') ?> Data from production</h3><?php if ($last): ?><?= match ($last['status']) { 'done' => status_badge('active', 'Copied ' . substr((string) $last['finished_at'], 0, 10)), 'failed' => status_badge('error', 'Failed'), default => status_badge('provisioning', 'Copying…') } ?><?php endif; ?></header>
+    <?php if ($running): ?><div class="alert alert-info" data-autorefresh="5000">Copying <?= e($parent['domain']) ?>'s databases into staging…</div><?php endif; ?>
+    <p class="muted">Copy <?= e($parent['domain']) ?>'s databases into staging's own, so you can try changes on real-looking data. The first time, staging gets its own databases and its settings are pointed at them; afterwards each refresh <strong>replaces</strong> what is in them. Production is only read.</p>
+    <p class="muted small">Personal data is replaced as it is copied: emails (still unique, at example.invalid), names, phone numbers, addresses, IP addresses, dates of birth and tokens; sessions, password resets and queued jobs are emptied, and WordPress and WooCommerce customer details are cleared. Every user's password becomes one new password, shown to you once.</p>
+    <?php if ($last && $last['status'] === 'failed'): ?><div class="alert alert-error small"><?= e((string) $last['error']) ?></div><?php endif; ?>
+    <?php if ($last && $last['summary']): ?>
+      <details class="mt"><summary class="small">What the last refresh did</summary><pre class="log-pre small"><?= e((string) $last['summary']) ?></pre></details>
+    <?php endif; ?>
+    <?php if ($isAdmin): ?>
+      <form method="post" action="/sites/<?= $id ?>/staging/refresh" class="stack mt" data-confirm="Replace staging's data with a fresh copy of <?= e($parent['domain']) ?>'s?">
+        <?= csrf_field() ?>
+        <label class="check"><input type="checkbox" name="anonymise" value="1" checked> Replace personal data (recommended)</label>
+        <?= field_error($errors, 'refresh') ?>
+        <div><button class="btn btn-sm" <?= $running ? 'disabled' : '' ?>><?= icon('refresh', 15) ?> Copy production data to staging</button></div>
+      </form>
+      <details class="mt"<?= isset($errors['staging_rules']) ? ' open' : '' ?>><summary class="small">Your own anonymisation rules</summary>
+        <form method="post" action="/sites/<?= $id ?>/staging/rules" class="stack mt">
+          <?= csrf_field() ?>
+          <textarea name="staging_rules" rows="5" class="textarea-code" spellcheck="false" placeholder="# table.column = rule, or table = empty|keep&#10;orders.delivery_notes = text&#10;audit_log = empty&#10;products.name = keep"><?= e($old['staging_rules'] ?? (string) ($site['staging_rules'] ?? '')) ?></textarea>
+          <?= field_error($errors, 'staging_rules') ?>
+          <p class="hint">Added to what is recognised by name. Rules: <?= e(implode(', ', \ManageHost\Provisioning\Anonymiser::RULES)) ?>. <code>keep</code> leaves a column or table as it is.</p>
+          <div><button class="btn btn-sm">Save rules</button></div>
+        </form>
+      </details>
+    <?php endif; ?>
+  </section>
+  <?php endif; ?>
 
   <?php if ($isStaging && empty($site['deploy_repo']) && $parent): ?>
   <section class="card">

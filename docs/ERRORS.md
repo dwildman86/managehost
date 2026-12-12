@@ -65,6 +65,36 @@ Requests are added up an hour at a time with a latency histogram, so the percent
 
 Route figures are kept for `apm.route_days` (30) days, error counts by hour for 90 days, and issues until they haven't been seen for 90 days.
 
+## Deploy guard
+
+Every release deployed from git is watched for `deploy_guard.minutes` (10) after it goes live on every server. From two minutes in, its traffic is compared with the hour before it, and it is judged to have made things worse when, with at least `deploy_guard.min_requests` (30) requests since:
+
+- **server errors:** at least `deploy_guard.error_rate` (5%) of requests fail with a 5xx, and three times the rate before plus one point;
+- **slower:** the 95th percentile is at least twice what it was and `deploy_guard.slower_ms` (500 ms) more;
+- **new errors:** a fatal error or error first seen in this release has happened `deploy_guard.new_errors` (10) times.
+
+Each site chooses what happens on the **Deployments** tab:
+
+| Mode | What happens |
+| --- | --- |
+| Roll back (default) | The previous release is made live again, the release is marked "rolled back by guard", and administrators get an email with the reason. |
+| Alert only | Nothing is changed; the release is marked "made things worse" and the email says why. |
+| Off | Releases aren't watched. |
+
+A release that passes is marked with what was seen ("Watched for 10 minutes: …"). Rolling back code doesn't undo database migrations: write migrations that the previous release can still run against (add columns before using them, drop them a release later). If there is no earlier release, or the rollback can't be queued, the reason is recorded and the email says so.
+
+## Slow database queries
+
+MySQL logs every query that takes over a second (`long_query_time = 1`) to `/var/log/mysql/slow.log`. Each database server reads the new part of the log every minute, works out which site each query belongs to (by the database user, or the database it ran in), and adds it to an hourly summary by **query shape**: literals become `?` and lists collapse, so `WHERE id IN (1,2,3)` and `WHERE id IN (7)` are the same query. Queries by root and MySQL's own accounts, and `SET`, `SHOW`, transaction statements and the like, are left out.
+
+The **Metrics** tab lists the slowest shapes in the chosen range: calls, average and slowest time, rows read per call and total time, with a hint where it helps:
+
+- *Reads 900,000 rows to return 1*: likely a missing index on the columns in WHERE or ORDER BY;
+- *Mostly waiting for locks* held by other queries;
+- *A LIKE search scans the table*.
+
+The values in the queries never leave the server: only the shape is stored. Summaries are kept for `apm.route_days` (30) days.
+
 ## Settings
 
 ```php
@@ -74,5 +104,16 @@ Route figures are kept for `apm.route_days` (30) days, error counts by hour for 
     'spike_min' => 100,
     'spike_factor' => 10,
     'route_days' => 30,
+],
+```
+
+```php
+'deploy_guard' => [
+    'enabled' => true,
+    'minutes' => 10,          // how long each release is watched
+    'min_requests' => 30,     // requests needed after the release before rates and speed count
+    'error_rate' => 0.05,     // 5xx share that counts as "more server errors"
+    'slower_ms' => 500,       // how much slower the 95th percentile must be (and twice as slow)
+    'new_errors' => 10,       // occurrences of a new fatal error or error
 ],
 ```

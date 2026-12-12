@@ -68,7 +68,7 @@ final class NodeAccess
             'site_placements' => ["SELECT * FROM {$m}.`site_placements` WHERE server_id = {$n}", 'SELECT, UPDATE (status, status_message, release_id), DELETE'],
             'zones' => ["SELECT id, name, cf_zone_id, aop_enabled FROM {$m}.`zones` WHERE id IN (SELECT zone_id FROM {$m}.`sites` WHERE id IN ({$placed}))", 'SELECT'],
             'ssh_keys' => ["SELECT * FROM {$m}.`ssh_keys` WHERE site_id IN ({$placed})", 'SELECT'],
-            'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status, schema_open_until), DELETE'],
+            'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status, schema_open_until, size_mb, size_at), DELETE'],
             // Its own backups. Never storage_key or verified_at (the control server names and checks each
             // object), and no DELETE: retention runs on the control server only (BackupBroker).
             'backups' => ["SELECT * FROM {$m}.`backups` WHERE server_id = {$n}", 'SELECT, INSERT (site_id, scope, server_id, kind, label, status, trigger_type, encrypted, key_id, started_at, binlog_from_file, binlog_from_pos, binlog_to_file, binlog_to_pos), UPDATE (status, size_bytes, error, finished_at)'],
@@ -82,6 +82,14 @@ final class NodeAccess
             'site_metrics' => ["SELECT * FROM {$m}.`site_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // Requests by route an hour at a time (Metrics, Apm\Routes).
             'route_stats' => ["SELECT * FROM {$m}.`route_stats` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            // Staging refreshes its database server copies (StagingData).
+            'staging_refreshes' => ["SELECT * FROM {$m}.`staging_refreshes` WHERE server_id = {$n}", 'SELECT, UPDATE (status, summary, error, finished_at)'],
+            // The packages its sites' lockfiles list (Packages).
+            'site_packages' => ["SELECT * FROM {$m}.`site_packages` WHERE site_id IN ({$placed})", 'SELECT, INSERT, UPDATE, DELETE'],
+            // Its sites' scheduler, workers and queues (AppHealth).
+            'app_health' => ["SELECT * FROM {$m}.`app_health` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            // Slow queries of the databases it hosts, by shape (Apm\SlowQueries).
+            'slow_queries' => ["SELECT * FROM {$m}.`slow_queries` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // New lines of its sites' error logs (AppLogs), folded into issues by the control server: add only.
             'error_events' => ["SELECT * FROM {$m}.`error_events` WHERE server_id = {$n} AND site_id IN ({$placed})", 'INSERT'],
             'server_metrics' => ["SELECT * FROM {$m}.`server_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],

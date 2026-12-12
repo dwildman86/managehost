@@ -179,6 +179,7 @@ final class ValueReport
                 'checkout_checks' => (int) $this->db->scalar('SELECT COUNT(*) FROM checkout_checks c JOIN checkout_pages p ON p.id = c.page_id WHERE p.site_id = ? AND c.checked_at >= ? AND c.checked_at < ?', [$id, $from, $to]),
                 'protections' => self::protections($s),
                 'errors' => $this->errors($id, $from, $to),
+                'packages' => $this->packages($id, $from, $to),
             ];
             if ($zoneId !== null && isset($edge[$zoneId])) {
                 if (count($perZone[$zoneId]) === 1) {
@@ -486,6 +487,24 @@ final class ValueReport
         }
     }
 
+    /** @return array{fixed: int, open: int, checked: int}|null vulnerabilities fixed in the month, open critical/high now, packages watched */
+    private function packages(int $siteId, string $from, string $to): ?array
+    {
+        try {
+            $checked = (int) $this->db->scalar('SELECT COUNT(*) FROM site_packages WHERE site_id = ?', [$siteId]);
+            if ($checked === 0) {
+                return null;
+            }
+            return [
+                'fixed' => (int) $this->db->scalar('SELECT COUNT(*) FROM site_vulns_fixed WHERE site_id = ? AND fixed_at >= ? AND fixed_at < ?', [$siteId, $from, $to]),
+                'open' => (int) $this->db->scalar("SELECT COUNT(*) FROM site_vulns WHERE site_id = ? AND dev = 0 AND severity IN ('critical','high')", [$siteId]),
+                'checked' => $checked,
+            ];
+        } catch (\PDOException) {
+            return null;
+        }
+    }
+
     /**
      * A site's figures in sentences (the email and the page).
      * @param array<string, mixed> $s
@@ -524,6 +543,12 @@ final class ValueReport
             $lines[] = 'Error tracking recorded ' . $n($errors['occurrences']) . ' application ' . ($errors['occurrences'] === 1 ? 'error' : 'errors')
                 . ($errors['new'] > 0 ? ', from ' . $n($errors['new']) . ' new ' . ($errors['new'] === 1 ? 'problem' : 'problems') : '')
                 . ($errors['resolved'] > 0 ? '; ' . $n($errors['resolved']) . ' ' . ($errors['resolved'] === 1 ? 'problem was' : 'problems were') . ' fixed' : '') . '.';
+        }
+        $packages = $s['packages'] ?? null;
+        if (is_array($packages)) {
+            $lines[] = $n($packages['checked']) . ' software packages checked daily for known vulnerabilities'
+                . ($packages['fixed'] > 0 ? '; ' . $n($packages['fixed']) . ' ' . ($packages['fixed'] === 1 ? 'was' : 'were') . ' fixed' : '')
+                . ($packages['open'] > 0 ? '; ' . $n($packages['open']) . ' serious ' . ($packages['open'] === 1 ? 'one needs' : 'ones need') . ' an update' : '') . '.';
         }
         if ($s['wordpress'] !== null) {
             $lines[] = 'WordPress ' . ($s['wordpress']['version'] ?: '') . ($s['wordpress']['integrity'] === 'ok' ? ': core files checked against wordpress.org and unchanged' : ': files checked against wordpress.org')

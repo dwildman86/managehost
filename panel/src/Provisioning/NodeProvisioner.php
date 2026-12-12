@@ -622,7 +622,7 @@ final class NodeProvisioner
         $this->system->ensureDir("{$home}/tmp", 0700, $user, $user);
         $this->system->ensureDir("{$home}/tmp/sessions", 0700, $user, $user);
         $this->system->ensureDir("{$home}/run", 0700, $user, $user);
-        foreach (['php-error.log', 'scheduler.log'] as $own) {
+        foreach (['php-error.log', 'scheduler.log', 'scheduler.state'] as $own) {
             $path = "{$home}/logs/{$own}";
             if (is_link($path)) {
                 unlink($path); // left over from when logs/ belonged to the site user

@@ -267,8 +267,19 @@ final class AppServices
             $presetEnv .= " {$k}={$v}";
         }
         $line = "* * * * * {$user} PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin HOME={$home}/tmp{$presetEnv} /bin/bash -c "
-            . str_replace('%', '\%', escapeshellarg($script)) . " >> {$home}/logs/scheduler.log 2>&1\n";
+            . str_replace('%', '\%', escapeshellarg($script)) . " >> {$home}/logs/scheduler.log 2>&1; echo \"$(date +\\%s) $?\" > {$home}/logs/scheduler.state\n";
         $this->system->writeFile($path, "# Managed by ManageHost for {$site['domain']}\nSHELL=/bin/sh\n{$line}", 0644, 'root', 'root');
+    }
+
+    /** Rewrite a site's cron line where the scheduler runs (after an update changes its format). */
+    public function refreshCron(int $siteId): bool
+    {
+        $site = (new NodeProvisioner($this->db, $this->system))->load($siteId);
+        if (!is_file(Paths::cronFile((string) $site['system_user'])) || trim((string) $site['scheduler_command']) === '') {
+            return false;
+        }
+        $this->writeCron($site, (string) $site['scheduler_command']);
+        return true;
     }
 
     /** @param ?array{port: int, allow_from?: list<string>} $redis */

@@ -457,6 +457,9 @@ final class Worker
                 $checks = \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->restoreTest($site, $payload);
                 $this->db->update('jobs', ['payload' => json_encode($payload + ['checks' => $checks], JSON_THROW_ON_ERROR)], 'id = ?', [(int) $job['id']]);
                 break;
+            case 'site.staging_refresh':
+                (new StagingData($this->db, $this->system, fn (): \PDO => $this->mysqlPdo(true)))->run($payload, (string) $job['created_at']);
+                break;
             case 'backup.restore_test_done':
                 (new \ManageHost\Backup\RestoreTests($this->db, $this->queue))->finish((int) $payload['test_id'], $actor);
                 break;
@@ -602,6 +605,28 @@ final class Worker
                 NetworkBind::maintain($this->db, $this->system, $this->serverId);
             } catch (\Throwable $e) {
                 fwrite(STDERR, "network storage: {$e->getMessage()}\n");
+            }
+            if ((int) gmdate('i') === 17) {
+                try {
+                    \ManageHost\Reports\Capacity::databaseSizes($this->db, fn (): \PDO => $this->mysqlPdo(), $this->serverId);
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "database sizes: {$e->getMessage()}\n");
+                }
+            }
+            try {
+                (new \ManageHost\Security\Packages($this->db, $this->system))->collect($this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "packages: {$e->getMessage()}\n");
+            }
+            try {
+                (new AppHealth($this->db, $this->system, fn (): \PDO => $this->mysqlPdo()))->collect($this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "app health: {$e->getMessage()}\n");
+            }
+            try {
+                (new \ManageHost\Apm\SlowQueries($this->db))->collect($this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "slow queries: {$e->getMessage()}\n");
             }
             try {
                 (new WafEvents($this->db))->collect($this->serverId);
@@ -781,6 +806,29 @@ final class Worker
             } catch (\Throwable $e) {
                 fwrite(STDERR, "errors: {$e->getMessage()}\n");
             }
+            if ((int) gmdate('i') === 19) {
+                try {
+                    (new \ManageHost\Reports\Capacity($this->db))->rollup(time());
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "capacity: {$e->getMessage()}\n");
+                }
+            }
+            if ((int) gmdate('i') % 5 === 2 && \ManageHost\Security\PackageAudit::enabled()) {
+                try {
+                    // New package versions from deploys (and a share of the daily recheck) against advisories.
+                    (new \ManageHost\Security\PackageAudit($this->db))->run(time(), 300);
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "package audit: {$e->getMessage()}\n");
+                }
+            }
+            try {
+                // Releases that went live in the last few minutes: roll back any that made things clearly worse.
+                foreach ((new \ManageHost\Apm\DeployGuard($this->db, $this->queue))->check(time()) as $line) {
+                    fwrite(STDOUT, "deploy guard: {$line}\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "deploy guard: {$e->getMessage()}\n");
+            }
             try {
                 \ManageHost\Billing\Billing::maintain($this->db);
             } catch (\Throwable $e) {
@@ -804,6 +852,9 @@ final class Worker
                 \ManageHost\Security\EdgeAnalytics::prune($this->db);
                 \ManageHost\Reports\ValueReport::prune($this->db);
                 \ManageHost\Apm\Errors::prune($this->db);
+                \ManageHost\Security\PackageAudit::prune($this->db);
+                \ManageHost\Reports\Capacity::prune($this->db);
+                AppHealth::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);

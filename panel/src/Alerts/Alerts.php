@@ -219,6 +219,37 @@ final class Alerts
             }
         }
 
+        // A server's disk, memory or CPU heading for its limit, on the last 30 days' trend.
+        try {
+            foreach ((new \ManageHost\Reports\Capacity($this->db))->warnings($now) as $w) {
+                $perWeek = $w['trend']['slope'] * 7;
+                $growth = match ($w['what']) {
+                    'disk' => number_format($perWeek, 1) . ' GB a week',
+                    'mem' => number_format($perWeek) . ' MB a week',
+                    default => number_format($perWeek, 1) . ' points a week',
+                };
+                $add("capacity.{$w['what']}:{$w['server_id']}", 'capacity', $w['days'] <= 7 ? 'critical' : 'warning',
+                    ucfirst($w['label']) . " on {$w['name']} reaches {$w['level']}% in about {$w['days']} days",
+                    "Growing about {$growth} over the last month" . ($w['full'] !== null ? "; full in about {$w['full']} days" : '') . '. Clean up, move sites, or resize the server before then.',
+                    '/capacity');
+            }
+        } catch (\PDOException) {
+            // not migrated yet
+        }
+
+        // Sites' scheduler, queue workers and Laravel queue (checked by each server).
+        if (Config::get('app_health.alerts', true)) {
+            try {
+                $subjects = ['scheduler' => 'The scheduler has stopped on %s', 'workers' => 'Queue workers are down on %s', 'queue' => 'Jobs are piling up on %s', 'failed' => 'Jobs are failing on %s'];
+                foreach (\ManageHost\Provisioning\AppHealth::all($this->db, $now) as $p) {
+                    $add("app.{$p['key']}:{$p['site_id']}:{$p['server_id']}", 'app', $p['key'] === 'failed' ? 'warning' : 'critical',
+                        sprintf($subjects[$p['key']], $p['domain']), "{$p['server_name']}: {$p['detail']}", "/sites/{$p['site_id']}/app#health");
+                }
+            } catch (\PDOException) {
+                // not migrated yet
+            }
+        }
+
         $stuck = $this->db->first(
             "SELECT COUNT(*) AS n, MIN(type) AS type, MIN(COALESCE(run_after, created_at)) AS since FROM jobs
               WHERE status = 'queued' AND COALESCE(run_after, created_at) < ?
@@ -306,6 +337,18 @@ final class Alerts
         ) as $e) {
             $add("security:{$e['id']}", 'security', (string) $e['severity'], (string) $e['summary'] . ($e['server_name'] ? " ({$e['server_name']})" : ''), (string) $e['detail'], $e['site_id'] ? "/sites/{$e['site_id']}" : '/security');
         }
+        if (Config::get('audit.alerts', true)) {
+            try {
+                $this->packageEvents($add, $since);
+            } catch (\PDOException) {
+                // not migrated yet
+            }
+        }
+        try {
+            $this->guardEvents($add, $since);
+        } catch (\PDOException) {
+            // not migrated yet
+        }
         if (Config::get('apm.alerts', true)) {
             try {
                 $this->errorEvents($add, $since);
@@ -324,8 +367,54 @@ final class Alerts
      * listed on the Errors tab but never emailed; nor is anything in the first
      * day of tracking, when every error already happening is "new".
      */
+    /** Releases the deploy guard rolled back or flagged. */
+    /** New critical and high vulnerabilities in packages a site runs, one email per site and audit. */
+    private function packageEvents(\Closure $add, string $since): void
+    {
+        $tracking = $this->db->scalar("SELECT applied_at FROM migrations WHERE name = '052_insights.sql'");
+        if ($tracking === null) {
+            return;
+        }
+        $settled = gmdate('Y-m-d H:i:s', strtotime($tracking . ' UTC') + 86400); // not the whole backlog on the first day
+        $groups = [];
+        foreach ($this->db->all(
+            "SELECT f.site_id, f.first_seen, f.name, f.version, f.severity, f.vuln_id, v.summary, v.fixed, s.domain FROM site_vulns f
+               JOIN package_vulns v ON v.ecosystem = f.ecosystem AND v.name = f.name AND v.version = f.version AND v.vuln_id = f.vuln_id
+               JOIN sites s ON s.id = f.site_id
+              WHERE f.first_seen >= ? AND f.first_seen >= ? AND f.dev = 0 AND f.severity IN ('critical','high') AND s.status = 'active'
+              ORDER BY f.site_id, FIELD(f.severity, 'critical','high'), f.name LIMIT 500",
+            [$since, $settled],
+        ) as $f) {
+            $groups["{$f['site_id']}:" . strtotime($f['first_seen'] . ' UTC')][] = $f;
+        }
+        foreach ($groups as $key => $rows) {
+            $critical = count(array_filter($rows, static fn ($r) => $r['severity'] === 'critical'));
+            $lines = array_map(static fn ($r) => "{$r['name']} {$r['version']}: {$r['summary']} ({$r['severity']}" . ($r['fixed'] ? ", fixed in {$r['fixed']}" : '') . ')', array_slice($rows, 0, 8));
+            $n = count($rows);
+            $add("packages.vuln:{$key}", 'security', $critical > 0 ? 'critical' : 'warning',
+                ($n === 1 ? 'A known vulnerability' : "{$n} known vulnerabilities") . " in packages {$rows[0]['domain']} runs",
+                implode("\n", $lines) . ($n > 8 ? "\n…and " . ($n - 8) . ' more.' : '') . "\nUpdate the packages and deploy; the list on the site's Packages tab clears on the next check.",
+                "/sites/{$rows[0]['site_id']}/packages");
+        }
+    }
+
+    private function guardEvents(\Closure $add, string $since): void
+    {
+        foreach ($this->db->all(
+            "SELECT d.id, d.site_id, d.release_id, d.commit_sha, d.guard_status, d.guard_note, s.domain FROM deployments d JOIN sites s ON s.id = d.site_id
+              WHERE d.guard_status IN ('rolled_back', 'regressed') AND d.guard_at >= ? ORDER BY d.id LIMIT 20",
+            [$since],
+        ) as $d) {
+            $what = $d['commit_sha'] ? substr((string) $d['commit_sha'], 0, 7) : $d['release_id'];
+            $add("deploy.guard:{$d['id']}", 'deploy', 'critical',
+                $d['guard_status'] === 'rolled_back' ? "Release {$what} of {$d['domain']} was rolled back" : "Release {$what} of {$d['domain']} made things worse",
+                (string) $d['guard_note'], "/deployments/{$d['id']}");
+        }
+    }
+
     private function errorEvents(\Closure $add, string $since): void
     {
+
         $tracking = (new \ManageHost\Apm\Errors($this->db))->trackingSince();
         if ($tracking === null) {
             return;

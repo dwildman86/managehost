@@ -41,7 +41,12 @@ $v = static fn (string $k, mixed $default = '') => $old[$k] ?? ($site[$k] ?? $de
           <td><?php if ($d['commit_sha']): ?><span class="sha"><?= e(substr($d['commit_sha'], 0, 10)) ?></span> <small class="muted"><?= e(mb_strimwidth((string) $d['commit_message'], 0, 60, '…')) ?></small><?php else: ?><span class="muted">—</span><?php endif; ?></td>
           <td title="<?= e($d['started_at']) ?> UTC"><?= e(time_ago($d['started_at'])) ?></td>
           <td class="muted"><?= $d['trigger_type'] === 'webhook' ? 'git push' : e($d['user_name'] ?? '—') ?></td>
-          <td><?= status_badge($d['status'] === 'active' ? 'active' : ($d['status'] === 'superseded' ? 'done' : $d['status']), $d['status'] === 'superseded' ? 'previous' : null) ?></td>
+          <td><?= status_badge($d['status'] === 'active' ? 'active' : ($d['status'] === 'superseded' ? 'done' : $d['status']), $d['status'] === 'superseded' ? 'previous' : null) ?><?= match ($d['guard_status'] ?? null) {
+              'watching' => ' ' . status_badge('running', 'watching'),
+              'rolled_back' => ' ' . status_badge('error', 'rolled back by guard'),
+              'regressed' => ' ' . status_badge('degraded', 'made things worse'),
+              default => '',
+          } ?></td>
           <td class="right">
             <?php if (in_array($d['status'], ['superseded', 'active'], true) && $d['release_id'] !== $site['current_release'] && in_array($d['release_id'], $available, true)): ?>
               <form method="post" action="/sites/<?= $id ?>/deploy/<?= (int) $d['id'] ?>/rollback" data-confirm="Switch every server back to release <?= e($d['release_id']) ?>?"><?= csrf_field() ?><button class="btn btn-sm" <?= $inProgress ? 'disabled' : '' ?>><?= icon('rewind', 15) ?> Roll back</button></form>
@@ -57,7 +62,25 @@ $v = static fn (string $k, mixed $default = '') => $old[$k] ?? ($site[$k] ?? $de
   <?php endif; ?>
 </section>
 
-<?php if ($site['deploy_repo']): ?>
+<?php if ($site['deploy_repo']): $guard = (string) ($site['deploy_guard'] ?? 'rollback'); ?>
+<section class="card">
+  <header class="card-head"><h3><?= icon('shield') ?> Deploy guard</h3>
+    <?= $guard === 'off' ? status_badge('off', 'Off') : status_badge('active', $guard === 'rollback' ? 'Rolls back' : 'Alerts') ?>
+  </header>
+  <p class="muted">For <?= intdiv(\ManageHost\Apm\DeployGuard::window(), 60) ?> minutes after a deploy goes live, the site is compared with the hour before: server errors, new application errors and response times. If the release clearly made things worse, it is <?= $guard === 'rollback' ? 'switched back to the previous release and' : '' ?> reported to administrators with the reason.</p>
+  <?php if ($isAdmin): ?>
+    <form method="post" action="/sites/<?= $id ?>/deploy/guard" class="actions actions-start">
+      <?= csrf_field() ?>
+      <select name="deploy_guard" aria-label="Deploy guard">
+        <option value="rollback"<?= $guard === 'rollback' ? ' selected' : '' ?>>Roll back automatically</option>
+        <option value="alert"<?= $guard === 'alert' ? ' selected' : '' ?>>Alert only</option>
+        <option value="off"<?= $guard === 'off' ? ' selected' : '' ?>>Off</option>
+      </select>
+      <button class="btn btn-sm">Save</button>
+    </form>
+    <p class="hint">A rollback switches the code only. If a release ran database migrations that the previous code can't work with, choose <em>Alert only</em>.</p>
+  <?php endif; ?>
+</section>
 <div class="grid-2">
   <section class="card">
     <header class="card-head"><h3><?= icon('key') ?> Deploy key</h3>

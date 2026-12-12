@@ -11,6 +11,12 @@ $running = in_array($d['status'], ['queued', 'building', 'built'], true);
   </div>
 </section>
 <?php if ($running): ?><div class="alert alert-info" data-autorefresh="3000">Working… this page refreshes automatically.</div><?php endif; ?>
+<?php if (!empty($d['guard_status'])): ?>
+  <?php if ($d['guard_status'] === 'watching'): ?><div class="alert alert-info">Deploy guard is watching this release until <?= e(substr((string) $d['guard_until'], 11, 5)) ?> UTC: server errors, new application errors and response times, against the hour before.</div>
+  <?php elseif ($d['guard_status'] === 'rolled_back'): ?><div class="alert alert-error"><strong>Rolled back by the deploy guard.</strong> <?= e((string) $d['guard_note']) ?> <a class="link" href="/sites/<?= (int) $site['id'] ?>/errors">See the errors</a></div>
+  <?php elseif ($d['guard_status'] === 'regressed'): ?><div class="alert alert-error"><strong>This release made things worse.</strong> <?= e((string) $d['guard_note']) ?> <a class="link" href="/sites/<?= (int) $site['id'] ?>/errors">See the errors</a></div>
+  <?php else: ?><div class="alert alert-success">Deploy guard: <?= e((string) $d['guard_note']) ?></div><?php endif; ?>
+<?php endif; ?>
 <?php if ($d['status'] === 'failed' && $d['error']): ?><div class="alert alert-error"><strong>Nothing went live.</strong> <?= e($d['error']) ?></div><?php endif; ?>
 
 <?php foreach ($nodes as $n): ?>

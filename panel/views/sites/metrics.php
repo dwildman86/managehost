@@ -1,4 +1,4 @@
-<?php /** @var array $site @var string $range @var array $m @var array $endpoints @var array $user */
+<?php /** @var array $site @var string $range @var array $m @var array $endpoints @var array $slow @var array $user */
 use ManageHost\Core\Chart;
 $t = $m['totals'];
 $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => '30 days'];
@@ -84,3 +84,27 @@ $route = static fn (array $r): string => '<span class="route-method">' . e($r['m
 </div>
 <p class="hint">Routes group URLs by shape: numbers, IDs, hashes and slugs become <code>{id}</code>, <code>{uuid}</code>, <code>{hash}</code> and <code>{slug}</code>, query strings are left out, and static files are grouped by type. p50 and p95 are estimated from a histogram, so they're accurate to the band they fall in. <?= $ep['has_php_time'] ? '"In PHP" is how long PHP took to answer, on average; the rest of a request\'s time is the web server sending the response. A route slow in PHP but light on CPU is usually waiting: on the database, an outside API, or a free PHP worker.' : 'Time spent in PHP shows here once the servers are updated (it needs the newer log format).' ?></p>
 <?php endif; ?>
+
+<h3 class="mt" id="slow-queries">Slow database queries</h3>
+<?php if ($slow === []): ?>
+  <section class="card"><p class="muted">No query took over a second in this range.</p></section>
+<?php else: ?>
+  <section class="card">
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Query</th><th class="right">Calls</th><th class="right">Average</th><th class="right">Slowest</th><th class="right">Rows read per call</th><th class="right">Total time</th></tr></thead>
+      <tbody>
+      <?php foreach ($slow as $q): ?>
+        <tr>
+          <td><code class="query"><?= e(mb_strimwidth((string) $q['query'], 0, 300, '…')) ?></code><?php if ($q['hint']): ?><div class="small muted"><?= e($q['hint']) ?></div><?php endif; ?></td>
+          <td class="right"><?= number_format((int) $q['calls']) ?></td>
+          <td class="right"><?= $ms((int) $q['avg_ms']) ?></td>
+          <td class="right"><?= $ms((int) $q['max_ms']) ?></td>
+          <td class="right"><?= e(Chart::compact((float) $q['examined_per_call'])) ?></td>
+          <td class="right"><strong><?= $ms((int) $q['total_ms']) ?></strong></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table></div>
+  </section>
+<?php endif; ?>
+<p class="hint">Queries that took over a second, from the database server's slow query log, grouped by shape: every value is replaced by <code>?</code>, so no data is stored. Ordered by the total time they cost.</p>

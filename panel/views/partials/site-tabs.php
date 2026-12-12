@@ -10,6 +10,7 @@ $tabs = [
     'checkout' => ["{$base}/checkout", 'lock', 'Checkout'],
     'metrics' => ["{$base}/metrics", 'chart', 'Metrics'],
     'errors' => ["{$base}/errors", 'bug', 'Errors'],
+    'packages' => ["{$base}/packages", 'package', 'Packages'],
     'logs' => ["{$base}/logs", 'file', 'Logs'],
 ];
 if (!\ManageHost\Provisioning\AppPresets::isWordPress($site) && (!empty($site['deploy_repo']) || \ManageHost\Provisioning\AppPresets::of($site) !== null)) {

@@ -86,6 +86,7 @@ final class App
         $r->get('/security', [Controllers\SecurityController::class, 'checkup'], $admin);
         $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);
         $r->get('/security/edge', [Controllers\SecurityController::class, 'edge'], $admin);
+        $r->get('/capacity', [Controllers\CapacityController::class, 'index'], $admin);
         $r->get('/security/events', [Controllers\SecurityController::class, 'events'], $admin);
         $r->post('/sites/{id}/compromised/clear', [Controllers\SiteController::class, 'clearCompromised'], $adminConfirm);
         $r->post('/sites/{id}/freeze', [Controllers\ContainmentController::class, 'freeze'], $admin);
@@ -101,12 +102,14 @@ final class App
         $r->post('/sites/{id}/deploy', [Controllers\DeployController::class, 'deploy']);
         $r->post('/sites/{id}/deploy/settings', [Controllers\DeployController::class, 'settings'], $adminConfirm);
         $r->post('/sites/{id}/deploy/key', [Controllers\DeployController::class, 'rotateKey'], $admin);
+        $r->post('/sites/{id}/deploy/guard', [Controllers\DeployController::class, 'guard'], $admin);
         $r->post('/sites/{id}/deploy/webhook', [Controllers\DeployController::class, 'rotateWebhook'], $admin);
         $r->post('/sites/{id}/deploy/{deployment}/rollback', [Controllers\DeployController::class, 'rollback']);
         $r->get('/deployments/{id}', [Controllers\DeployController::class, 'deployment']);
         $r->get('/sites/{id}/metrics', [Controllers\ObserveController::class, 'metrics']);
         $r->get('/sites/{id}/logs', [Controllers\ObserveController::class, 'logs']);
         $r->get('/sites/{id}/errors', [Controllers\ErrorController::class, 'index']);
+        $r->get('/sites/{id}/packages', [Controllers\PackageController::class, 'index']);
         $r->get('/sites/{id}/errors/{issue}', [Controllers\ErrorController::class, 'show']);
         $r->post('/sites/{id}/errors/{issue}/status', [Controllers\ErrorController::class, 'status']);
         $r->get('/sites/{id}/console', [Controllers\ConsoleController::class, 'show'], $admin);
@@ -145,6 +148,8 @@ final class App
         $r->post('/sites/{id}/env/{var}/delete', [Controllers\AppController::class, 'deleteVar']);
         $r->post('/sites/{id}/staging', [Controllers\AppController::class, 'staging'], $admin);
         $r->post('/sites/{id}/staging/copy', [Controllers\AppController::class, 'copyFromParent'], $admin);
+        $r->post('/sites/{id}/staging/refresh', [Controllers\AppController::class, 'refreshData'], $adminConfirm);
+        $r->post('/sites/{id}/staging/rules', [Controllers\AppController::class, 'stagingRules'], $admin);
         $r->post('/sites/{id}/protection', [Controllers\AppController::class, 'protection'], $admin);
         // Push webhooks from GitHub/GitLab: authenticated by HMAC signature, not by session.
         $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
