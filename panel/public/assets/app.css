@@ -519,3 +519,53 @@ form:has(input[name="app_type"][value="wordpress"]:checked) .wp-new { display: f
 .endpoints { display: grid; gap: 16px; }
 .query { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .endpoints h3 { margin: 0 0 10px; }
+
+/* Traces (OpenTelemetry) */
+.trace-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 14px 16px; margin-bottom: 16px; }
+.trace-filters .field { margin: 0; min-width: 130px; }
+.trace-filters .field.grow { flex: 1; min-width: 180px; }
+.trace-name { font-weight: 600; }
+.dur-bar { width: 90px; height: 6px; display: inline-block; vertical-align: middle; margin-right: 6px; background: var(--surface-2); border-radius: 2px; }
+.pager { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.small-value { font-size: 17px; }
+.wf-ok, .wf-code { fill: var(--primary); }
+.wf-db { fill: #0ea5a4; }
+.wf-http { fill: #d97706; }
+.wf-queue { fill: #7c3aed; }
+.wf-cache { fill: #64748b; }
+.wf-slow { fill: var(--warning); }
+.wf-err { fill: var(--danger); }
+.wf-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; background: var(--primary); }
+.wf-key.wf-db { background: #0ea5a4; } .wf-key.wf-http { background: #d97706; } .wf-key.wf-queue { background: #7c3aed; } .wf-key.wf-cache { background: #64748b; }
+.time-split { display: flex; flex-wrap: wrap; gap: 8px 20px; padding-top: 12px; border-top: 1px solid var(--border); }
+.waterfall-card { padding: 0; overflow: hidden; }
+.waterfall-card .hint { padding: 12px 16px 14px; margin: 0; }
+.waterfall { font-size: 13px; }
+.wf-row { display: grid; grid-template-columns: minmax(200px, 38%) 1fr; gap: 12px; align-items: center; padding: 5px 16px; }
+.wf-head { position: sticky; top: 0; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); padding-top: 8px; padding-bottom: 8px; }
+.wf-ticks { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.wf-span { border-bottom: 1px solid var(--border); }
+.wf-span > summary { list-style: none; cursor: pointer; }
+.wf-span > summary::-webkit-details-marker { display: none; }
+.wf-span > summary:hover, .wf-span[open] > summary { background: var(--surface-2); }
+.wf-label { min-width: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; }
+.wf-name { overflow: hidden; text-overflow: ellipsis; }
+.wf-tag { flex: none; font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
+.wf-time { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wf-bar { flex: 1; min-width: 0; height: 12px; }
+.wf-dur { flex: none; width: 64px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wf-head .wf-time { padding-right: 72px; display: block; }
+.wf-detail { padding: 10px 16px 14px; background: var(--surface-2); border-top: 1px solid var(--border); }
+.wf-detail .kv { grid-template-columns: minmax(120px, 240px) 1fr; }
+.wf-event { margin-top: 10px; }
+.wf-d1 { padding-left: 14px; } .wf-d2 { padding-left: 28px; } .wf-d3 { padding-left: 42px; } .wf-d4 { padding-left: 56px; }
+.wf-d5 { padding-left: 70px; } .wf-d6 { padding-left: 84px; } .wf-d7 { padding-left: 98px; } .wf-d8 { padding-left: 112px; }
+.wf-d9 { padding-left: 126px; } .wf-d10 { padding-left: 140px; } .wf-d11 { padding-left: 154px; } .wf-d12 { padding-left: 168px; }
+@media (max-width: 820px) {
+  .wf-row { grid-template-columns: 1fr; gap: 4px; padding: 6px 12px; }
+  .wf-head .wf-label { display: none; }
+  .wf-head .wf-time { padding-right: 72px; }
+  .wf-d1 { padding-left: 6px; } .wf-d2 { padding-left: 12px; } .wf-d3 { padding-left: 18px; } .wf-d4 { padding-left: 24px; } .wf-d5 { padding-left: 30px; } .wf-d6 { padding-left: 36px; } .wf-d7 { padding-left: 42px; } .wf-d8 { padding-left: 48px; } .wf-d9 { padding-left: 54px; } .wf-d10 { padding-left: 60px; } .wf-d11 { padding-left: 66px; } .wf-d12 { padding-left: 72px; }
+  .wf-detail .kv { grid-template-columns: 1fr; }
+  .trace-filters .field { flex: 1 1 140px; }
+}

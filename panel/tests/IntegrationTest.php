@@ -94,6 +94,7 @@ final class Itest
                 'downloads' => "{$base}/downloads",
                 'htpasswd' => "{$base}/htpasswd",
                 'node_key' => "{$base}/keys/node.key",
+                'otel_key' => "{$base}/keys/otel.key",
                 'vault_key' => "{$base}/keys/vault.key",
                 'vault_pub' => "{$base}/keys/vault.pub",
                 'run' => "{$base}/run",
@@ -122,6 +123,7 @@ final class Itest
         file_put_contents('/etc/nginx/managehost/tls.conf', "ssl_ecdh_curve X25519:prime256v1:secp384r1;\n");
         file_put_contents('/etc/nginx/managehost/probe-throttle.map', "# none\n");
         @mkdir('/var/log/managehost-probe', 0750, true);
+        @mkdir('/var/log/managehost-otel', 0750, true);
         file_put_contents('/etc/nginx/managehost/cloudflare-realip.conf', "set_real_ip_from 173.245.48.0/20;\nreal_ip_header CF-Connecting-IP;\n");
         array_map('unlink', glob('/etc/nginx/managehost/sites/*.conf') ?: []);
         // The WAF wired in as the installer does, when ModSecurity is installed here.
@@ -5135,4 +5137,58 @@ test('integration: a site\'s lockfiles are read as the site user and their packa
     (new \ManageHost\Security\PackageAudit($db, $http))->run(time());
     $f = \ManageHost\Security\PackageAudit::site($db, (int) $site['id']);
     assert_same([['guzzlehttp/guzzle', 'GHSA-test', 'high', '7.4.5']], array_map(static fn ($r) => [$r['name'], $r['vuln_id'], $r['severity'], $r['fixed']], $f));
+});
+
+test('integration: tracing gives a site\'s PHP the OpenTelemetry settings, and its exports through nginx become traces', function () {
+    $db = Itest::$db;
+    $admin = (int) Itest::$admin['id'];
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-crm.test'");
+    $id = (int) $site['id'];
+    $pool = \ManageHost\Provisioning\Paths::fpmPool((string) $site['php_version'], (string) $site['system_user']);
+    assert_true(\ManageHost\Apm\Tracing::ready(), 'the installer\'s nginx config has the receiver');
+
+    $changed = (new \ManageHost\Services\TracingService($db, Itest::$queue))->save($site, ['enabled' => true, 'sample' => 50, 'keep' => 0, 'slow_ms' => 1000], $admin);
+    assert_true($changed);
+    Itest::work();
+    $conf = (string) file_get_contents($pool);
+    $token = \ManageHost\Apm\Tracing::token($id);
+    assert_true(str_contains($conf, "env[OTEL_EXPORTER_OTLP_TRACES_HEADERS] = x-mh-token={$token}"), $conf);
+    assert_true(str_contains($conf, 'env[OTEL_TRACES_SAMPLER] = parentbased_traceidratio') && str_contains($conf, 'env[OTEL_TRACES_SAMPLER_ARG] = 0.5'));
+    assert_true(str_contains($conf, 'env[OTEL_SERVICE_NAME] = bob-crm.test'));
+    assert_same('600', decoct(fileperms($pool) & 0777), 'other sites can\'t read the token');
+    exec('php-fpm' . $site['php_version'] . ' -t 2>&1', $o, $code);
+    assert_same(0, $code, implode("\n", $o));
+
+    exec('(pgrep -x nginx >/dev/null && nginx -s reload || nginx) 2>&1');
+    usleep(600000);
+    $post = static function (string $body, string $type, string $tok, array $headers = []): int {
+        $ch = curl_init('http://127.0.0.1:4318/v1/traces');
+        curl_setopt_array($ch, [CURLOPT_NOPROXY => '*', CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body, CURLOPT_TIMEOUT => 10,
+            CURLOPT_HTTPHEADER => array_merge(["Content-Type: {$type}", "X-MH-Token: {$tok}"], $headers)]);
+        curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        return $code;
+    };
+    $fixtures = __DIR__ . '/fixtures';
+    assert_same(200, $post((string) file_get_contents("{$fixtures}/otlp-error.pb"), 'application/x-protobuf', $token));
+    assert_same(200, $post((string) file_get_contents("{$fixtures}/otlp-ok.pb"), 'application/x-protobuf', $token), 'accepted; dropped later by sampling');
+    assert_same(200, $post((string) gzencode((string) file_get_contents("{$fixtures}/otlp-error.json")), 'application/json', $token, ['Content-Encoding: gzip']));
+    assert_same(401, $post('x', 'application/x-protobuf', 'not-a-token'));
+    assert_same(200, $post((string) file_get_contents("{$fixtures}/otlp-error.pb"), 'application/x-protobuf', str_repeat('0', 48)), 'an unknown token is answered but its traces are dropped');
+    usleep(500000);
+
+    assert_same(2, (new \ManageHost\Apm\Tracing($db))->collect(1), 'both failing traces (protobuf, and gzipped JSON) are kept; the ordinary one is not sampled');
+    assert_same(2, (int) $db->scalar("SELECT COUNT(*) FROM traces WHERE site_id = ? AND reason = 'error'", [$id]));
+    $row = $db->first("SELECT * FROM traces WHERE site_id = ? AND trace_id = '0364af585463b710a3bf4b36aaacc5d3'", [$id]);
+    assert_same(['error', 'RuntimeException', 'Order 42 not found', '/orders/{id}', 500, 2], [$row['reason'], $row['error_type'], $row['error_message'], $row['route'], (int) $row['http_status'], (int) $row['span_count']]);
+    assert_same(0, (new \ManageHost\Apm\Tracing($db))->collect(1), 'lines are read once');
+
+    $found = (new \ManageHost\Apm\Traces($db))->find($id, (string) $row['trace_id']);
+    assert_same(['GET /orders/{id}', 'SELECT orders'], array_column($found['spans'], 'n'));
+    assert_same([0, 1], array_column($found['spans'], 'depth'));
+
+    (new \ManageHost\Services\TracingService($db, Itest::$queue))->save($db->first('SELECT * FROM sites WHERE id = ?', [$id]), ['enabled' => false, 'sample' => 50, 'keep' => 0, 'slow_ms' => 1000], $admin);
+    Itest::work();
+    assert_true(!str_contains((string) file_get_contents($pool), 'OTEL_'), 'turning it off takes the settings away');
 });

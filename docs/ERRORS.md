@@ -2,6 +2,8 @@
 
 Two views into how a site's application is behaving, collected by the agent on each server every minute, with nothing to install in the application.
 
+For the reason behind a slow endpoint or a failed request (each query, outside call and span of code), turn on [tracing](TRACING.md).
+
 ## Errors
 
 The **Errors** tab of a site lists its application errors, grouped into issues.

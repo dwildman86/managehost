@@ -126,7 +126,7 @@ final class AppServices
         }
         $directory = is_link("{$home}/current") ? "{$home}/current" : "{$home}/public";
         $env = sprintf('HOME="%s/tmp",PATH="%s:/usr/local/bin:/usr/bin:/bin",LANG="C.UTF-8"', $home, $phpDir);
-        foreach (AppPresets::phpEnv($site, $home) as $k => $v) {
+        foreach (AppPresets::phpEnv($site, $home) + \ManageHost\Apm\Tracing::env($site) as $k => $v) {
             $env .= sprintf(',%s="%s"', $k, $v);
         }
 
@@ -156,7 +156,8 @@ final class AppServices
         if ($programs) {
             $conf .= "\n[group:" . Paths::programPrefix($user) . "-workers]\nprograms=" . implode(',', $programs) . "\n";
         }
-        $this->system->writeFile($path, $conf, 0644, 'root', 'root');
+        // Only supervisord (root) reads it: other sites can't see its variables (its tracing token).
+        $this->system->writeFile($path, $conf, 0600, 'root', 'root');
         $this->supervisorUpdate();
     }
 
@@ -263,12 +264,12 @@ final class AppServices
         $script = 'cd ' . escapeshellarg($dir) . ' && exec ' . self::validCommand($command);
         // cron treats % as a newline: escape it.
         $presetEnv = '';
-        foreach (AppPresets::phpEnv($site, $home) as $k => $v) {
+        foreach (AppPresets::phpEnv($site, $home) + \ManageHost\Apm\Tracing::env($site) as $k => $v) {
             $presetEnv .= " {$k}={$v}";
         }
         $line = "* * * * * {$user} PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin HOME={$home}/tmp{$presetEnv} /bin/bash -c "
             . str_replace('%', '\%', escapeshellarg($script)) . " >> {$home}/logs/scheduler.log 2>&1; echo \"$(date +\\%s) $?\" > {$home}/logs/scheduler.state\n";
-        $this->system->writeFile($path, "# Managed by ManageHost for {$site['domain']}\nSHELL=/bin/sh\n{$line}", 0644, 'root', 'root');
+        $this->system->writeFile($path, "# Managed by ManageHost for {$site['domain']}\nSHELL=/bin/sh\n{$line}", 0600, 'root', 'root');
     }
 
     /** Rewrite a site's cron line where the scheduler runs (after an update changes its format). */

@@ -20,6 +20,19 @@
     su root root
 }
 
+# Traces apps send to the server's OpenTelemetry receiver: the agent reads them
+# within a minute, so a day is plenty.
+/var/log/managehost-otel/*.log {
+    daily
+    rotate 1
+    maxsize 200M
+    missingok
+    notifempty
+    compress
+    copytruncate
+    su root root
+}
+
 # Behavioural probe monitor: every request (for scoring) and its alerts.
 /var/log/managehost-probe/*.jsonl {
     daily

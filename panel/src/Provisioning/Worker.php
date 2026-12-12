@@ -634,6 +634,14 @@ final class Worker
                 fwrite(STDERR, "waf events: {$e->getMessage()}\n");
             }
             try {
+                $kept = (new \ManageHost\Apm\Tracing($this->db))->collect($this->serverId);
+                if ($kept > 0) {
+                    fwrite(STDOUT, "traces: kept {$kept}\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "traces: {$e->getMessage()}\n");
+            }
+            try {
                 (new CspReports($this->db))->collect($this->serverId);
             } catch (\Throwable $e) {
                 fwrite(STDERR, "csp reports: {$e->getMessage()}\n");
@@ -855,6 +863,7 @@ final class Worker
                 \ManageHost\Security\PackageAudit::prune($this->db);
                 \ManageHost\Reports\Capacity::prune($this->db);
                 AppHealth::prune($this->db);
+                \ManageHost\Apm\Traces::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);

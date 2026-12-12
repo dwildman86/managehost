@@ -244,10 +244,7 @@ for v in "${PHP_LIST[@]}"; do
         pkgs+=("php${v}-opcache")
     fi
     apt-get install -y -qq "${pkgs[@]}" > /dev/null
-    # Optional extensions that may lag behind a brand-new PHP release.
-    for opt in redis imagick; do
-        apt-get install -y -qq "php${v}-${opt}" > /dev/null 2>&1 || echo "  note: php${v}-${opt} not available yet, skipped"
-    done
+    ensure_php_optional "${v}"
     rm -f "/etc/php/${v}/fpm/pool.d/www.conf"
     sed -i 's/^;\?expose_php.*/expose_php = Off/' "/etc/php/${v}/fpm/php.ini"
     ok "PHP ${v}"
