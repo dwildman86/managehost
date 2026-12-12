@@ -457,6 +457,9 @@ final class Worker
                 $checks = \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->restoreTest($site, $payload);
                 $this->db->update('jobs', ['payload' => json_encode($payload + ['checks' => $checks], JSON_THROW_ON_ERROR)], 'id = ?', [(int) $job['id']]);
                 break;
+            case 'site.staging_refresh':
+                (new StagingData($this->db, $this->system, fn (): \PDO => $this->mysqlPdo(true)))->run($payload, (string) $job['created_at']);
+                break;
             case 'backup.restore_test_done':
                 (new \ManageHost\Backup\RestoreTests($this->db, $this->queue))->finish((int) $payload['test_id'], $actor);
                 break;

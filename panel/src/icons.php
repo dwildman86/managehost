@@ -121,6 +121,7 @@ function job_label(string $type): string
         'site.uninstall' => 'Remove from server',
         'site.public_to_network' => 'Move files to network storage',
         'site.copy_from_parent' => 'Copy production files to staging',
+        'site.staging_refresh' => 'Copy production data to staging',
         'backup.restore_test' => 'Restore a backup into a test copy',
         'backup.restore_test_done' => 'Record restore test checks',
         'backup.restore_test_failed' => 'Restore test failed',

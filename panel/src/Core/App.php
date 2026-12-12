@@ -147,6 +147,8 @@ final class App
         $r->post('/sites/{id}/env/{var}/delete', [Controllers\AppController::class, 'deleteVar']);
         $r->post('/sites/{id}/staging', [Controllers\AppController::class, 'staging'], $admin);
         $r->post('/sites/{id}/staging/copy', [Controllers\AppController::class, 'copyFromParent'], $admin);
+        $r->post('/sites/{id}/staging/refresh', [Controllers\AppController::class, 'refreshData'], $adminConfirm);
+        $r->post('/sites/{id}/staging/rules', [Controllers\AppController::class, 'stagingRules'], $admin);
         $r->post('/sites/{id}/protection', [Controllers\AppController::class, 'protection'], $admin);
         // Push webhooks from GitHub/GitLab: authenticated by HMAC signature, not by session.
         $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);

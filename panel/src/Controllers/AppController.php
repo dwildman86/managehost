@@ -87,6 +87,7 @@ final class AppController extends Controller
             'vars' => $this->db()->all('SELECT id, name, value, is_secret, managed, updated_at FROM site_env WHERE site_id = ? ORDER BY managed DESC, name', [$site['id']]),
             'parent' => $site['parent_site_id'] ? $this->db()->first('SELECT id, domain FROM sites WHERE id = ?', [$site['parent_site_id']]) : null,
             'stagings' => $this->db()->all('SELECT id, domain, status, deploy_branch, current_release FROM sites WHERE parent_site_id = ? ORDER BY domain', [$site['id']]),
+            'refreshes' => ($site['environment'] ?? '') === 'staging' ? (new \ManageHost\Services\StagingRefresh($this->db(), $this->jobs()))->recent((int) $site['id']) : [],
             'pending' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type IN ('site.env_sync','site.write_env') AND status IN ('queued','running') LIMIT 1", [$site['id']]),
         ]);
     }
@@ -141,6 +142,29 @@ final class AppController extends Controller
         }
         Auth::audit('site.staging_copy', $site['domain']);
         return $this->redirect("/sites/{$site['id']}/environment", 'Copying production\'s files into staging. Staging\'s current files are replaced.');
+    }
+
+    public function refreshData(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        try {
+            $result = (new \ManageHost\Services\StagingRefresh($this->db(), $this->jobs()))->start($site, $request->bool('anonymise'), (int) Auth::id());
+        } catch (\ManageHost\Core\ValidationException $e) {
+            return $this->redirect("/sites/{$site['id']}/environment#refresh", implode(' ', $e->errors), 'error');
+        }
+        Auth::audit('site.staging_refresh', $site['domain'] . ($request->bool('anonymise') ? '' : ' (not anonymised)'));
+        if ($result['password'] !== null) {
+            Session::put('_secret', ['title' => 'Password for every user in the staging copy', 'user' => 'any user', 'password' => $result['password']]);
+        }
+        return $this->redirect("/sites/{$site['id']}/environment#refresh", 'Copying production\'s data into staging' . ($result['created'] ? ' (staging\'s own databases are being created: ' . implode(', ', $result['created']) . ')' : '') . '.');
+    }
+
+    public function stagingRules(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        (new \ManageHost\Services\StagingRefresh($this->db(), $this->jobs()))->saveRules($site, (string) ($request->post['staging_rules'] ?? ''));
+        Auth::audit('site.staging_rules', $site['domain']);
+        return $this->redirect("/sites/{$site['id']}/environment#refresh", 'Anonymisation rules saved.');
     }
 
     public function staging(Request $request): Response

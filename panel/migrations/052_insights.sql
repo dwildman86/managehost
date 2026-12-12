@@ -108,3 +108,25 @@ CREATE TABLE site_vulns_fixed (
     fixed_at   DATETIME      NOT NULL,
     KEY idx_site_vulns_fixed (site_id, fixed_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Staging refreshes: production's databases copied into staging's own, with personal data replaced.
+ALTER TABLE sites ADD COLUMN staging_rules TEXT NULL;
+CREATE TABLE staging_db_copies (
+    staging_site_id  INT UNSIGNED  NOT NULL,
+    source_name      VARCHAR(64)   NOT NULL,
+    copy_name        VARCHAR(64)   NOT NULL,
+    PRIMARY KEY (staging_site_id, source_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+CREATE TABLE staging_refreshes (
+    id              INT UNSIGNED  NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    site_id         INT UNSIGNED  NOT NULL,     -- the staging site
+    server_id       INT UNSIGNED  NOT NULL,     -- the database server that copies
+    anonymise       TINYINT(1)    NOT NULL DEFAULT 1,
+    status          ENUM('queued','copying','done','failed') NOT NULL DEFAULT 'queued',
+    summary         MEDIUMTEXT    NULL,         -- what was copied and replaced, one per line
+    error           VARCHAR(1000) NULL,
+    created_by      INT UNSIGNED  NULL,
+    created_at      DATETIME      NOT NULL,
+    finished_at     DATETIME      NULL,
+    KEY idx_staging_refreshes_site (site_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

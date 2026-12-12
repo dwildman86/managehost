@@ -82,6 +82,8 @@ final class NodeAccess
             'site_metrics' => ["SELECT * FROM {$m}.`site_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // Requests by route an hour at a time (Metrics, Apm\Routes).
             'route_stats' => ["SELECT * FROM {$m}.`route_stats` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            // Staging refreshes its database server copies (StagingData).
+            'staging_refreshes' => ["SELECT * FROM {$m}.`staging_refreshes` WHERE server_id = {$n}", 'SELECT, UPDATE (status, summary, error, finished_at)'],
             // The packages its sites' lockfiles list (Packages).
             'site_packages' => ["SELECT * FROM {$m}.`site_packages` WHERE site_id IN ({$placed})", 'SELECT, INSERT, UPDATE, DELETE'],
             // Its sites' scheduler, workers and queues (AppHealth).
