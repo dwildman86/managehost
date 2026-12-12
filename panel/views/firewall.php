@@ -2,7 +2,7 @@
 <section class="hero">
   <div>
     <h2>Edge firewall</h2>
-    <p class="muted">Bans are enforced by Cloudflare before traffic reaches this server. fail2ban (login brute force, exploit probes) and each site's web application firewall (repeat attackers) add offenders automatically; every zone's <code>managehost_blocklist</code> rule blocks them on all sites at once.</p>
+    <p class="muted">Bans are enforced by Cloudflare before traffic reaches this server. fail2ban (login brute force, exploit probes) and each site's web application firewall (repeat attackers) add offenders automatically; every zone's <code>managehost_blocklist</code> rule blocks them on all sites at once. <a class="link" href="/security/edge">What the edge is stopping</a></p>
   </div>
   <div class="site-actions">
     <form method="post" action="/firewall/sync-zones"><?= csrf_field() ?><button class="btn"><?= icon('refresh') ?> Re-apply rules to all zones</button></form>

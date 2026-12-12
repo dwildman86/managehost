@@ -16,11 +16,20 @@ $adminNav = [
     ['/users', 'Team', 'shield'],
     ['/backups', 'Backups', 'cloud'],
     ['/security', 'Security checkup', 'shield'],
+    ['/security/edge', 'Edge security', 'activity'],
     ['/firewall', 'Firewall', 'lock'],
     ['/settings', 'Settings', 'settings'],
     ['/audit', 'Audit log', 'list'],
 ];
-$isActive = static fn (string $href): bool => $href === '/' ? $currentPath === '/' : str_starts_with($currentPath, $href);
+// The longest matching entry wins, so /security/edge doesn't also light up Security checkup.
+$matches = static fn (string $href): bool => $href === '/' ? $currentPath === '/' : ($currentPath === $href || str_starts_with($currentPath, rtrim($href, '/') . '/'));
+$best = '';
+foreach ([...$nav, ...$adminNav] as [$href]) {
+    if ($matches($href) && strlen($href) > strlen($best)) {
+        $best = $href;
+    }
+}
+$isActive = static fn (string $href): bool => $href === $best;
 ?>
 <!doctype html>
 <html lang="en">
