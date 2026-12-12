@@ -192,6 +192,7 @@ return [
         'waf_sites' => '/etc/managehost-waf/sites',
         'waf_audit' => '/var/log/managehost-waf/audit.log',
         'enrol' => '/var/lib/managehost/enrol',
+        'audit' => '/var/lib/managehost/audit',                   // advisory feeds, on the control server
         'imports' => '/var/lib/managehost/imports',               // uploads, on the control server
         'import_staging' => '/var/lib/managehost-agent/imports',  // downloaded copies, on a node
     ],
@@ -249,6 +250,29 @@ return [
         'email' => true,              // email each customer's report on the 1st (needs GhostParse, as alerts do)
         'send_hour' => 7,             // UTC hour on the 1st from which reports are made and sent
         'from' => '',                 // sender address; empty: alerts.from
+    ],
+    // Deploy guard: each deploy is watched after it goes live and rolled back if it makes things clearly worse. See docs/ERRORS.md.
+    'deploy_guard' => [
+        'enabled' => true,
+        'minutes' => 10,              // how long a release is watched
+        'min_requests' => 30,         // requests needed since the deploy before error rates or times count
+        'error_rate' => 0.05,         // server errors: at least this share of requests, and 3x the hour before
+        'slower_ms' => 500,           // slower: 95th percentile doubled and at least this much slower
+        'new_errors' => 10,           // or this many occurrences of errors first seen with the release
+    ],
+    // Known vulnerabilities in sites' Composer, npm and WordPress packages. See docs/SECURITY-AUDIT.md.
+    'audit' => [
+        'enabled' => true,            // look packages up in OSV (osv.dev) after each deploy and daily
+        'alerts' => true,             // email new critical and high findings in packages the site runs (not dev-only ones)
+        'wordfence_key' => '',        // Wordfence Intelligence API key (free) to check WordPress core, plugins and themes
+    ],
+    // Scheduler, queue workers and Laravel's queue, checked on each server every minute. See docs/APPLICATIONS.md.
+    'app_health' => [
+        'alerts' => true,
+        'scheduler_minutes' => 10,    // alert when the scheduler hasn't run for this long
+        'worker_grace_minutes' => 3,  // ...when fewer workers than configured have been running this long
+        'queue_wait_minutes' => 15,   // ...when the oldest waiting job (database queue driver) has waited this long
+        'failed_per_hour' => 10,      // ...when this many jobs failed in the last hour
     ],
     // Application errors and endpoint performance. See docs/ERRORS.md.
     'apm' => [

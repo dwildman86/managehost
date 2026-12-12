@@ -1787,6 +1787,10 @@ test('integration: Supervisor workers, a private Redis and the scheduler', funct
     exec('runuser -u ' . $user . ' -- /bin/sh -c ' . escapeshellarg(str_replace('\%', '%', $line[1])), $o, $code);
     assert_same(0, $code);
     assert_true(str_contains((string) file_get_contents("{$home}/logs/scheduler.log"), '50%'), 'scheduler command runs');
+    // ...and records when it ran and how it ended, for the background jobs check.
+    [$ranAt, $exit] = \ManageHost\Provisioning\AppHealth::schedulerState("{$home}/logs/scheduler.state");
+    assert_same(0, $exit, (string) @file_get_contents("{$home}/logs/scheduler.state"));
+    assert_true($ranAt !== null && abs(strtotime("{$ranAt} UTC") - time()) < 60, (string) $ranAt);
 
     // A deploy restarts the workers gracefully.
     $before = itest_supervisor("{$user}-workers:*");

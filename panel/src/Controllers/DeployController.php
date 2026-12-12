@@ -47,6 +47,22 @@ final class DeployController extends Controller
         return $this->redirect("/sites/{$site['id']}/deploy", 'Deployment settings saved.');
     }
 
+    public function guard(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $mode = $request->string('deploy_guard');
+        if (!in_array($mode, \ManageHost\Apm\DeployGuard::MODES, true)) {
+            throw new \ManageHost\Core\HttpException(400, 'Unknown setting');
+        }
+        $this->db()->update('sites', ['deploy_guard' => $mode], 'id = ?', [$site['id']]);
+        Auth::audit('site.deploy_guard', "{$site['domain']}: {$mode}");
+        return $this->redirect("/sites/{$site['id']}/deploy", match ($mode) {
+            'rollback' => 'Each deploy is now watched, and rolled back if it makes things clearly worse.',
+            'alert' => 'Each deploy is now watched, and you are alerted if it makes things clearly worse.',
+            default => 'Deploys are no longer watched.',
+        });
+    }
+
     public function deploy(Request $request): Response
     {
         $site = Access::site((int) $request->param('id'));

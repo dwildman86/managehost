@@ -604,6 +604,21 @@ final class Worker
                 fwrite(STDERR, "network storage: {$e->getMessage()}\n");
             }
             try {
+                (new \ManageHost\Security\Packages($this->db, $this->system))->collect($this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "packages: {$e->getMessage()}\n");
+            }
+            try {
+                (new AppHealth($this->db, $this->system, fn (): \PDO => $this->mysqlPdo()))->collect($this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "app health: {$e->getMessage()}\n");
+            }
+            try {
+                (new \ManageHost\Apm\SlowQueries($this->db))->collect($this->serverId);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "slow queries: {$e->getMessage()}\n");
+            }
+            try {
                 (new WafEvents($this->db))->collect($this->serverId);
             } catch (\Throwable $e) {
                 fwrite(STDERR, "waf events: {$e->getMessage()}\n");
@@ -781,6 +796,22 @@ final class Worker
             } catch (\Throwable $e) {
                 fwrite(STDERR, "errors: {$e->getMessage()}\n");
             }
+            if ((int) gmdate('i') % 5 === 2 && \ManageHost\Security\PackageAudit::enabled()) {
+                try {
+                    // New package versions from deploys (and a share of the daily recheck) against advisories.
+                    (new \ManageHost\Security\PackageAudit($this->db))->run(time(), 300);
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "package audit: {$e->getMessage()}\n");
+                }
+            }
+            try {
+                // Releases that went live in the last few minutes: roll back any that made things clearly worse.
+                foreach ((new \ManageHost\Apm\DeployGuard($this->db, $this->queue))->check(time()) as $line) {
+                    fwrite(STDOUT, "deploy guard: {$line}\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "deploy guard: {$e->getMessage()}\n");
+            }
             try {
                 \ManageHost\Billing\Billing::maintain($this->db);
             } catch (\Throwable $e) {
@@ -804,6 +835,8 @@ final class Worker
                 \ManageHost\Security\EdgeAnalytics::prune($this->db);
                 \ManageHost\Reports\ValueReport::prune($this->db);
                 \ManageHost\Apm\Errors::prune($this->db);
+                \ManageHost\Security\PackageAudit::prune($this->db);
+                AppHealth::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);

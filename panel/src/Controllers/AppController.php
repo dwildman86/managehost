@@ -32,6 +32,13 @@ final class AppController extends Controller
             'site' => $site,
             'workers' => $this->db()->all('SELECT * FROM site_workers WHERE site_id = ? ORDER BY name', [$site['id']]),
             'servers' => (int) $this->db()->scalar("SELECT COUNT(*) FROM site_placements WHERE site_id = ? AND status <> 'removing'", [$site['id']]),
+            'health' => (function () use ($site): array {
+                try {
+                    return \ManageHost\Provisioning\AppHealth::site($this->db(), (int) $site['id'], time());
+                } catch (\PDOException) {
+                    return [];
+                }
+            })(),
             'pending' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type IN ('site.app_sync','site.app_services','site.env_sync','site.write_env') AND status IN ('queued','running') LIMIT 1", [$site['id']]),
         ]);
     }

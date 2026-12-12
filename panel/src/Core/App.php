@@ -101,12 +101,14 @@ final class App
         $r->post('/sites/{id}/deploy', [Controllers\DeployController::class, 'deploy']);
         $r->post('/sites/{id}/deploy/settings', [Controllers\DeployController::class, 'settings'], $adminConfirm);
         $r->post('/sites/{id}/deploy/key', [Controllers\DeployController::class, 'rotateKey'], $admin);
+        $r->post('/sites/{id}/deploy/guard', [Controllers\DeployController::class, 'guard'], $admin);
         $r->post('/sites/{id}/deploy/webhook', [Controllers\DeployController::class, 'rotateWebhook'], $admin);
         $r->post('/sites/{id}/deploy/{deployment}/rollback', [Controllers\DeployController::class, 'rollback']);
         $r->get('/deployments/{id}', [Controllers\DeployController::class, 'deployment']);
         $r->get('/sites/{id}/metrics', [Controllers\ObserveController::class, 'metrics']);
         $r->get('/sites/{id}/logs', [Controllers\ObserveController::class, 'logs']);
         $r->get('/sites/{id}/errors', [Controllers\ErrorController::class, 'index']);
+        $r->get('/sites/{id}/packages', [Controllers\PackageController::class, 'index']);
         $r->get('/sites/{id}/errors/{issue}', [Controllers\ErrorController::class, 'show']);
         $r->post('/sites/{id}/errors/{issue}/status', [Controllers\ErrorController::class, 'status']);
         $r->get('/sites/{id}/console', [Controllers\ConsoleController::class, 'show'], $admin);

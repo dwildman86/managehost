@@ -517,3 +517,5 @@ form:has(input[name="app_type"][value="wordpress"]:checked) .wp-new { display: f
 .route { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .route-method { color: var(--muted); font-size: 11px; margin-right: 6px; }
 .endpoints { display: grid; gap: 16px; }
+.query { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.endpoints h3 { margin: 0 0 10px; }

@@ -82,6 +82,12 @@ final class NodeAccess
             'site_metrics' => ["SELECT * FROM {$m}.`site_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // Requests by route an hour at a time (Metrics, Apm\Routes).
             'route_stats' => ["SELECT * FROM {$m}.`route_stats` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            // The packages its sites' lockfiles list (Packages).
+            'site_packages' => ["SELECT * FROM {$m}.`site_packages` WHERE site_id IN ({$placed})", 'SELECT, INSERT, UPDATE, DELETE'],
+            // Its sites' scheduler, workers and queues (AppHealth).
+            'app_health' => ["SELECT * FROM {$m}.`app_health` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
+            // Slow queries of the databases it hosts, by shape (Apm\SlowQueries).
+            'slow_queries' => ["SELECT * FROM {$m}.`slow_queries` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // New lines of its sites' error logs (AppLogs), folded into issues by the control server: add only.
             'error_events' => ["SELECT * FROM {$m}.`error_events` WHERE server_id = {$n} AND site_id IN ({$placed})", 'INSERT'],
             'server_metrics' => ["SELECT * FROM {$m}.`server_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],

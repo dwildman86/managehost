@@ -1,4 +1,4 @@
-<?php /** @var array $site @var array $workers @var int $servers @var bool $pending @var array $user @var array $errors @var array $old */
+<?php /** @var array $site @var array $workers @var int $servers @var bool $pending @var array $health @var array $user @var array $errors @var array $old */
 $isAdmin = $user['role'] === 'admin';
 $id = (int) $site['id'];
 $home = rtrim((string) config('paths.sites_root', '/home/sites'), '/') . '/' . $site['system_user'];
@@ -7,6 +7,34 @@ $home = rtrim((string) config('paths.sites_root', '/home/sites'), '/') . '/' . $
 <?= \ManageHost\Core\View::capture('partials/site-tabs', ['site' => $site, 'active' => 'app']) ?>
 <?php if ($pending): ?><div class="alert alert-info" data-autorefresh="4000">Applying changes on the server<?= $servers > 1 ? 's' : '' ?>…</div><?php endif; ?>
 <?php if ($site['status'] === 'suspended'): ?><div class="alert alert-warning">This site is suspended: workers and the scheduler are stopped until it is restored.</div><?php endif; ?>
+
+<?php
+$healthProblems = array_merge(...array_map(static fn ($h) => $h['problems'], $health ?: [['problems' => []]]));
+$shows = array_filter($health, static fn ($h) => (int) $h['scheduler_here'] || (int) $h['workers_expected'] > 0 || (int) $h['queue_db']);
+?>
+<?php if ($shows): ?>
+<section class="card" id="health">
+  <header class="card-head"><h3><?= icon('activity') ?> Background jobs</h3><?= $healthProblems ? status_badge('error', count($healthProblems) === 1 ? '1 problem' : count($healthProblems) . ' problems') : status_badge('active', 'Healthy') ?></header>
+  <?php foreach ($healthProblems as [, $sentence]): ?><div class="alert alert-error"><?= e($sentence) ?></div><?php endforeach; ?>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><?php if (count($shows) > 1): ?><th>Server</th><?php endif; ?><th>Scheduler</th><th>Workers</th><th>Queue waiting</th><th>Failed jobs (1h / 24h)</th></tr></thead>
+    <tbody>
+    <?php foreach ($shows as $h): ?>
+      <tr>
+        <?php if (count($shows) > 1): ?><td><?= e($h['server_name']) ?></td><?php endif; ?>
+        <td><?php if (!(int) $h['scheduler_here']): ?><span class="muted">–</span>
+          <?php elseif ($h['scheduler_last_run'] === null): ?><span class="muted">Not run yet</span>
+          <?php else: ?><?= e(substr((string) $h['scheduler_last_run'], 11, 5)) ?> UTC<?= (int) $h['scheduler_exit'] !== 0 ? ' <small class="muted">(exit ' . (int) $h['scheduler_exit'] . ')</small>' : '' ?><?php endif; ?></td>
+        <td><?php if ((int) $h['workers_expected'] > 0): ?><?= (int) $h['workers_running'] ?> of <?= (int) $h['workers_expected'] ?> running<?= $h['workers_failing'] ? '<br><small class="muted">' . e($h['workers_failing']) . '</small>' : '' ?><?php else: ?><span class="muted">–</span><?php endif; ?></td>
+        <td><?php if ($h['queue_waiting'] !== null): ?><?= number_format((int) $h['queue_waiting']) ?><?= (int) $h['queue_waiting'] > 0 ? ' <small class="muted">oldest ' . e(\ManageHost\Provisioning\AppHealth::ago((int) $h['queue_oldest_seconds'])) . '</small>' : '' ?><?php else: ?><span class="muted">–</span><?php endif; ?></td>
+        <td><?php if ($h['failed_24h'] !== null): ?><?= number_format((int) $h['failed_1h']) ?> / <?= number_format((int) $h['failed_24h']) ?><?= $h['failed_last'] ? '<br><small class="muted" title="' . e((string) $h['failed_last_at']) . ' UTC">' . e(mb_strimwidth((string) $h['failed_last'], 0, 140, '…')) . '</small>' : '' ?><?php else: ?><span class="muted">–</span><?php endif; ?></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table></div>
+  <p class="hint">Checked every minute on each server. Queue figures come from Laravel's <code>jobs</code> and <code>failed_jobs</code> tables (the database queue driver); you're alerted when the scheduler stops, workers stay down, jobs pile up or many fail.</p>
+</section>
+<?php endif; ?>
 
 <section class="card">
   <header class="card-head"><h3><?= icon('refresh') ?> Queue workers</h3><span class="muted small">Supervisor keeps them running</span></header>
