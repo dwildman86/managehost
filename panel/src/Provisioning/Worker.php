@@ -606,6 +606,13 @@ final class Worker
             } catch (\Throwable $e) {
                 fwrite(STDERR, "network storage: {$e->getMessage()}\n");
             }
+            if ((int) gmdate('i') === 17) {
+                try {
+                    \ManageHost\Reports\Capacity::databaseSizes($this->db, fn (): \PDO => $this->mysqlPdo(), $this->serverId);
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "database sizes: {$e->getMessage()}\n");
+                }
+            }
             try {
                 (new \ManageHost\Security\Packages($this->db, $this->system))->collect($this->serverId);
             } catch (\Throwable $e) {
@@ -799,6 +806,13 @@ final class Worker
             } catch (\Throwable $e) {
                 fwrite(STDERR, "errors: {$e->getMessage()}\n");
             }
+            if ((int) gmdate('i') === 19) {
+                try {
+                    (new \ManageHost\Reports\Capacity($this->db))->rollup(time());
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "capacity: {$e->getMessage()}\n");
+                }
+            }
             if ((int) gmdate('i') % 5 === 2 && \ManageHost\Security\PackageAudit::enabled()) {
                 try {
                     // New package versions from deploys (and a share of the daily recheck) against advisories.
@@ -839,6 +853,7 @@ final class Worker
                 \ManageHost\Reports\ValueReport::prune($this->db);
                 \ManageHost\Apm\Errors::prune($this->db);
                 \ManageHost\Security\PackageAudit::prune($this->db);
+                \ManageHost\Reports\Capacity::prune($this->db);
                 AppHealth::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);

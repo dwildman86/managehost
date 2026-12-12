@@ -260,7 +260,13 @@ return [
         'slower_ms' => 500,           // slower: 95th percentile doubled and at least this much slower
         'new_errors' => 10,           // or this many occurrences of errors first seen with the release
     ],
-    // Known vulnerabilities in sites' Composer, npm and WordPress packages. See docs/SECURITY-AUDIT.md.
+    // Capacity forecasts from the last 30 days (see /capacity, docs/CAPACITY.md). Disk uses alerts.disk_percent.
+    'capacity' => [
+        'warn_days' => 30,            // alert when disk, memory or CPU is on course to reach its level within this many days
+        'memory_percent' => 90,       // memory level (busiest hour's average)
+        'cpu_percent' => 80,          // CPU level (busiest hour's average)
+    ],
+    // Known vulnerabilities in sites' Composer, npm and WordPress packages. See docs/PACKAGES.md.
     'audit' => [
         'enabled' => true,            // look packages up in OSV (osv.dev) after each deploy and daily
         'alerts' => true,             // email new critical and high findings in packages the site runs (not dev-only ones)

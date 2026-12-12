@@ -5060,3 +5060,79 @@ test('integration: checkout monitoring records a page, compares it with its base
     assert_true(!str_contains((string) file_get_contents('/etc/nginx/managehost/sites/bob-pay.test.conf'), 'mh_csp'), 'no pages, no policy');
     assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM checkout_checks WHERE page_id = ?', [$page['id']]));
 });
+
+test('integration: staging gets its own copy of production\'s database with personal data replaced, and production is untouched', function () {
+    $db = Itest::$db;
+    $admin = (int) Itest::$admin['id'];
+    $parentId = Itest::sites()->create(Itest::$bob, 'bob-crm.test', Itest::$php, false, $admin);
+    Itest::work();
+    [, $prod] = (new \ManageHost\Services\DatabaseService($db, Itest::$queue))->create(Itest::$bob, 'crm', $parentId, $admin);
+    Itest::work();
+    Itest::$root->exec("CREATE TABLE `{$prod}`.users (id INT PRIMARY KEY, name VARCHAR(100), email VARCHAR(190) UNIQUE, password VARCHAR(255), remember_token VARCHAR(100) NULL)");
+    Itest::$root->exec("CREATE TABLE `{$prod}`.sessions (id VARCHAR(40) PRIMARY KEY, payload TEXT)");
+    Itest::$root->exec("CREATE TABLE `{$prod}`.notes (id INT PRIMARY KEY, body TEXT)");
+    Itest::$root->exec("INSERT INTO `{$prod}`.users VALUES (1, 'Ann Smith', 'ann@real.test', 'x', 'tok'), (2, 'Bob Jones', 'bob@real.test', 'y', NULL)");
+    Itest::$root->exec("INSERT INTO `{$prod}`.sessions VALUES ('s', 'secret'); INSERT INTO `{$prod}`.notes VALUES (1, 'Call Ann on 07700 900123')");
+    $env = new \ManageHost\Services\EnvironmentService($db, Itest::$queue);
+    $env->set($db->first('SELECT * FROM sites WHERE id = ?', [$parentId]), 'DB_DATABASE', $prod, false, $admin, false);
+    $env->set($db->first('SELECT * FROM sites WHERE id = ?', [$parentId]), 'DB_PASSWORD', 'not-the-real-one', true, $admin, false);
+    $result = $env->createStaging($db->first('SELECT * FROM sites WHERE id = ?', [$parentId]), 'staging', '', $admin);
+    Itest::work();
+    $staging = $db->first('SELECT * FROM sites WHERE id = ?', [$result['site_id']]);
+    assert_same($prod, (string) $db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'DB_DATABASE'", [$staging['id']]), 'staging starts on production\'s settings');
+
+    $refresh = new \ManageHost\Services\StagingRefresh($db, Itest::$queue);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $refresh->saveRules($staging, 'nonsense here'));
+    $refresh->saveRules($staging, "notes.body = text");
+    $started = $refresh->start($db->first('SELECT * FROM sites WHERE id = ?', [$staging['id']]), true, $admin);
+    assert_same(1, count($started['created']));
+    $copy = $started['created'][0];
+    Itest::work();
+    $row = $db->first('SELECT * FROM staging_refreshes WHERE id = ?', [$started['refresh_id']]);
+    assert_same('done', $row['status'], (string) $row['error']);
+    assert_same($copy, (string) $db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'DB_DATABASE'", [$staging['id']]), 'staging now names its own database');
+
+    $users = Itest::$root->query("SELECT name, email, password, remember_token FROM `{$copy}`.users ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    assert_true(str_starts_with($users[0]['name'], 'Test user ') && str_ends_with($users[0]['email'], '@example.invalid') && $users[0]['email'] !== $users[1]['email'], json_encode($users));
+    assert_true(password_verify((string) $started['password'], $users[0]['password']) && password_verify((string) $started['password'], $users[1]['password']), 'every user has the new password');
+    assert_same(null, $users[0]['remember_token']);
+    assert_same(0, (int) Itest::$root->query("SELECT COUNT(*) FROM `{$copy}`.sessions")->fetchColumn());
+    assert_same('removed', Itest::$root->query("SELECT body FROM `{$copy}`.notes")->fetchColumn(), 'the site\'s own rule');
+    assert_same('ann@real.test', Itest::$root->query("SELECT email FROM `{$prod}`.users WHERE id = 1")->fetchColumn(), 'production is untouched');
+    assert_same(1, (int) Itest::$root->query("SELECT COUNT(*) FROM `{$prod}`.sessions")->fetchColumn());
+
+    // Again: the same copy, replaced.
+    Itest::$root->exec("INSERT INTO `{$prod}`.users VALUES (3, 'Cat', 'cat@real.test', 'z', NULL)");
+    Itest::$root->exec("CREATE TABLE `{$copy}`.only_on_staging (id INT)");
+    $again = $refresh->start($db->first('SELECT * FROM sites WHERE id = ?', [$staging['id']]), true, $admin);
+    assert_same([], $again['created']);
+    Itest::work();
+    assert_same(3, (int) Itest::$root->query("SELECT COUNT(*) FROM `{$copy}`.users")->fetchColumn());
+    assert_same(false, Itest::$root->query("SHOW TABLES FROM `{$copy}` LIKE 'only_on_staging'")->fetch(), 'staging matches production again');
+});
+
+test('integration: a site\'s lockfiles are read as the site user and their packages looked up against advisories', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-crm.test'");
+    $home = \ManageHost\Provisioning\Paths::siteHome((string) $site['system_user']);
+    file_put_contents("{$home}/public/composer.lock", json_encode(['packages' => [['name' => 'guzzlehttp/guzzle', 'version' => '7.4.0']]]));
+    chown("{$home}/public/composer.lock", (string) $site['system_user']);
+    $state = sys_get_temp_dir() . '/mh-packages-' . bin2hex(random_bytes(4)) . '.json';
+    $packages = new \ManageHost\Security\Packages($db, new \ManageHost\Provisioning\System());
+    assert_true($packages->collect(1, $state) >= 1);
+    assert_same(0, $packages->collect(1, $state), 'unchanged lockfiles aren\'t read again');
+    assert_same('7.4.0', (string) $db->scalar("SELECT version FROM site_packages WHERE site_id = ? AND name = 'guzzlehttp/guzzle'", [$site['id']]));
+    @unlink($state);
+
+    $http = static function (string $method, string $url, ?string $body): array {
+        if (str_ends_with($url, '/querybatch')) {
+            $q = json_decode((string) $body, true)['queries'];
+            return [200, (string) json_encode(['results' => array_map(static fn ($x) => $x['package']['name'] === 'guzzlehttp/guzzle' ? ['vulns' => [['id' => 'GHSA-test']]] : [], $q)])];
+        }
+        return [200, (string) json_encode(['id' => 'GHSA-test', 'summary' => 'Cookie leak', 'database_specific' => ['severity' => 'HIGH'],
+            'affected' => [['package' => ['ecosystem' => 'Packagist', 'name' => 'guzzlehttp/guzzle'], 'ranges' => [['events' => [['introduced' => '7.0.0'], ['fixed' => '7.4.5']]]]]]])];
+    };
+    (new \ManageHost\Security\PackageAudit($db, $http))->run(time());
+    $f = \ManageHost\Security\PackageAudit::site($db, (int) $site['id']);
+    assert_same([['guzzlehttp/guzzle', 'GHSA-test', 'high', '7.4.5']], array_map(static fn ($r) => [$r['name'], $r['vuln_id'], $r['severity'], $r['fixed']], $f));
+});

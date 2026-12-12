@@ -95,10 +95,10 @@ final class Anonymiser
             (bool) preg_match('/(^|_)(last_?name|surname|family_?name)$/', $c) => 'last_name',
             (bool) preg_match('/^(full_?name|display_name|customer_name|contact_name|billing_name|shipping_name|comment_author|card_holder|cardholder_name|account_name)$/', $c) => 'name',
             $c === 'name' && (bool) preg_match(self::PEOPLE_TABLES, $table) => 'name',
+            (bool) preg_match('/(^|_)(ip|ip_?address|last_?ip|last_login_ip|remote_addr|comment_author_ip|customer_ip_address|registration_ip)$/', $c) => 'ip',
             (bool) preg_match('/(^|_)(phone|phone_?number|telephone|tel|mobile|mobile_?number|cell|fax)$/', $c) => 'phone',
             (bool) preg_match('/(^|_)(address|address_?(line)?_?[1-3]|street|street_?address|house_?(number|name))$/', $c) => 'address',
             (bool) preg_match('/(^|_)(post_?code|zip|zip_?code|postal_?code)$/', $c) => 'postcode',
-            (bool) preg_match('/(^|_)(ip|ip_?address|last_?ip|last_login_ip|remote_addr|comment_author_ip|customer_ip_address|registration_ip)$/', $c) => 'ip',
             (bool) preg_match('/(^|_)(dob|date_of_birth|birth_?date|birthday|national_insurance(_number)?|ni_number|ssn|tax_id|passport(_number)?|iban|sort_code|account_number)$/', $c) => 'text',
             default => null,
         };

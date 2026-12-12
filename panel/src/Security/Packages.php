@@ -104,7 +104,7 @@ final class Packages
                     continue;
                 }
                 $version = self::version($p['version']);
-                if ($version === null || !preg_match('#^[a-z0-9_.-]+/[a-z0-9_.-]+$#', $p['name'])) {
+                if ($version === null || !preg_match('#^[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*$#', $p['name'])) {
                     continue; // dev-main and the like have no advisories to match
                 }
                 $out[] = ['ecosystem' => 'Packagist', 'name' => $p['name'], 'version' => $version, 'dev' => $dev];

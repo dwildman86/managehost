@@ -27,6 +27,13 @@ The control server checks the platform every minute and emails administrators wh
 | A new application error (fatal or error) on a site, with the page and the release it first appeared in ([ERRORS.md](ERRORS.md)) | event | warning |
 | An error marked resolved has happened again | event | warning |
 | An error is happening far more than usual (at least `apm.spike_min` an hour, `apm.spike_factor` times its usual rate) | condition | warning |
+| A release was rolled back by the deploy guard, or made things worse with the guard set to alert only ([ERRORS.md](ERRORS.md#deploy-guard)) | event | critical |
+| A site's scheduler hasn't run for `app_health.scheduler_minutes` (10) ([APPLICATIONS.md](APPLICATIONS.md#background-jobs)) | condition | critical |
+| Fewer queue workers running than configured, for `app_health.worker_grace_minutes` (3) | condition | critical |
+| A job has waited in Laravel's database queue for `app_health.queue_wait_minutes` (15) | condition | critical |
+| `app_health.failed_per_hour` (10) jobs failed in the last hour | condition | warning |
+| New critical or high vulnerabilities in packages a site runs, one email per site ([PACKAGES.md](PACKAGES.md)) | event | critical if any is critical, else warning |
+| A server's disk, memory or CPU is on course to reach its level within `capacity.warn_days` (30) ([CAPACITY.md](CAPACITY.md)) | condition | warning (critical within 7 days) |
 
 **Conditions** are emailed when they start, again every `alerts.repeat_hours` (6) while they last, and once more when they clear. A condition that clears before anyone was emailed stays quiet. **Events** are emailed once.
 

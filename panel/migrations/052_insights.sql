@@ -130,3 +130,15 @@ CREATE TABLE staging_refreshes (
     finished_at     DATETIME      NULL,
     KEY idx_staging_refreshes_site (site_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Capacity: database sizes (from their servers) and a daily history for forecasts.
+ALTER TABLE `databases` ADD COLUMN size_mb INT UNSIGNED NULL, ADD COLUMN size_at DATETIME NULL;
+CREATE TABLE capacity_daily (
+    kind      VARCHAR(20)    NOT NULL,      -- server_disk (GB), server_mem (MB), server_cpu (%), site_disk (MB), db_size (MB)
+    ref_id    INT UNSIGNED   NOT NULL,      -- server, site or database
+    day       DATE           NOT NULL,
+    value     DECIMAL(12,2)  NOT NULL,
+    capacity  DECIMAL(12,2)  NULL,          -- what it can grow to, where there is a limit
+    PRIMARY KEY (kind, ref_id, day),
+    KEY idx_capacity_day (day)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

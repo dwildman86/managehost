@@ -68,7 +68,7 @@ final class NodeAccess
             'site_placements' => ["SELECT * FROM {$m}.`site_placements` WHERE server_id = {$n}", 'SELECT, UPDATE (status, status_message, release_id), DELETE'],
             'zones' => ["SELECT id, name, cf_zone_id, aop_enabled FROM {$m}.`zones` WHERE id IN (SELECT zone_id FROM {$m}.`sites` WHERE id IN ({$placed}))", 'SELECT'],
             'ssh_keys' => ["SELECT * FROM {$m}.`ssh_keys` WHERE site_id IN ({$placed})", 'SELECT'],
-            'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status, schema_open_until), DELETE'],
+            'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status, schema_open_until, size_mb, size_at), DELETE'],
             // Its own backups. Never storage_key or verified_at (the control server names and checks each
             // object), and no DELETE: retention runs on the control server only (BackupBroker).
             'backups' => ["SELECT * FROM {$m}.`backups` WHERE server_id = {$n}", 'SELECT, INSERT (site_id, scope, server_id, kind, label, status, trigger_type, encrypted, key_id, started_at, binlog_from_file, binlog_from_pos, binlog_to_file, binlog_to_pos), UPDATE (status, size_bytes, error, finished_at)'],

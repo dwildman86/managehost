@@ -71,6 +71,16 @@ These live on the **Application** tab.
   - `CONFIG`, `DEBUG` and `MODULE` disabled, and replication commands renamed to a secret only the platform uses;
   - connection details published as `REDIS_HOST`, `REDIS_PORT` and `REDIS_PASSWORD`.
 
+### Background jobs
+
+Each server checks its sites' background work every minute, and the **Application** tab shows it in a **Background jobs** card:
+
+- **the scheduler:** when it last ran and how it ended (the cron line records this in `logs/scheduler.state` after each run);
+- **workers:** how many Supervisor processes are running of those configured, and which are failing (`FATAL`, `BACKOFF`, `EXITED`);
+- **Laravel's queue** (on the server holding the site's database): jobs failed in the last hour and day with the latest exception, and, with the database queue driver, how many jobs are waiting and for how long.
+
+Administrators are emailed when the scheduler hasn't run for 10 minutes, workers have been short for 3 minutes (so a restart isn't an alert), a job has waited 15 minutes, or 10 jobs failed in an hour. The thresholds are in the `app_health` settings.
+
 ### Redis high availability
 
 When a site is served by several servers, **every one of them runs an instance**: one primary, the others replicating from it over the private network. The instances authenticate with the site's password and are firewalled to the site's servers only.
@@ -111,6 +121,35 @@ If your framework caches configuration during the build (`config:cache`), deploy
 - has its own files, databases, Redis and release history.
 
 Any site can be password-protected from the same tab.
+
+### Staging data
+
+A staging site's **Environment** tab can copy production's databases into staging, so you can try changes on real-looking data. The first time, staging gets its own databases (named `u<owner>_stg<id>a`, `…b`…) and its settings are pointed at them: WordPress's, and any variable whose value names a production database, with the matching `…_PASSWORD`. After that, each refresh **replaces** what is in them. Production is read with a consistent snapshot and never written.
+
+Personal data is replaced as it is copied (tick off **Replace personal data** only when you're sure you need the real thing):
+
+| Recognised by column name | Becomes |
+| --- | --- |
+| `email`, `user_email`, `billing_email`… | `user-<hash>@example.invalid`, still unique |
+| `first_name`, `last_name`, `display_name`, `name` in tables of users, customers, members… | Test, User, Test user `<hash>` |
+| `phone`, `mobile`, `telephone`… | 01632 960000 |
+| `address`, `address_1`, `street`, `postcode`, `zip`… | 1 Test Street, AB1 2CD |
+| `ip`, `ip_address`, `customer_ip_address`… | 192.0.2.1 |
+| `date_of_birth`, `dob` | 1970-01-01 |
+| `remember_token`, `api_token`, `two_factor_secret`… | empty |
+| `password`, `user_pass`… | one new password for everyone, shown to you once |
+
+Empty values and NULLs stay as they are. `sessions`, `password_resets`, `personal_access_tokens`, `failed_jobs`, `jobs`, `notifications` and similar are emptied; WordPress's user and order meta (`billing_*`, `shipping_*`, `session_tokens`) is cleared.
+
+Add your own rules under **Your own anonymisation rules**, one per line:
+
+```
+orders.delivery_notes = text     # replace with "removed"
+audit_log = empty                # empty a whole table
+products.name = keep             # leave a column alone
+```
+
+Rules: `email`, `first_name`, `last_name`, `name`, `phone`, `address`, `postcode`, `ip`, `date`, `null`, `empty`, `text`, `password`, `keep`. Views, triggers and routines come across, owned by the account that imports them (production's account has no rights on staging's databases). Production's databases must all be on one server; files are copied separately (**Files from production**, or your git branch).
 
 ## Logs
 

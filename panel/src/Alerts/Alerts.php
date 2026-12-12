@@ -219,6 +219,24 @@ final class Alerts
             }
         }
 
+        // A server's disk, memory or CPU heading for its limit, on the last 30 days' trend.
+        try {
+            foreach ((new \ManageHost\Reports\Capacity($this->db))->warnings($now) as $w) {
+                $perWeek = $w['trend']['slope'] * 7;
+                $growth = match ($w['what']) {
+                    'disk' => number_format($perWeek, 1) . ' GB a week',
+                    'mem' => number_format($perWeek) . ' MB a week',
+                    default => number_format($perWeek, 1) . ' points a week',
+                };
+                $add("capacity.{$w['what']}:{$w['server_id']}", 'capacity', $w['days'] <= 7 ? 'critical' : 'warning',
+                    ucfirst($w['label']) . " on {$w['name']} reaches {$w['level']}% in about {$w['days']} days",
+                    "Growing about {$growth} over the last month" . ($w['full'] !== null ? "; full in about {$w['full']} days" : '') . '. Clean up, move sites, or resize the server before then.',
+                    '/capacity');
+            }
+        } catch (\PDOException) {
+            // not migrated yet
+        }
+
         // Sites' scheduler, queue workers and Laravel queue (checked by each server).
         if (Config::get('app_health.alerts', true)) {
             try {
