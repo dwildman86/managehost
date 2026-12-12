@@ -650,7 +650,7 @@ final class NodeProvisioner
             'socket' => Paths::fpmSocket($user),
             'phpVersion' => $version,
             'maxChildren' => (int) Config::get('php.max_children', 10),
-            'env' => AppPresets::phpEnv($site, Paths::siteHome($user)),
+            'env' => AppPresets::phpEnv($site, Paths::siteHome($user)) + \ManageHost\Apm\Tracing::env($site),
             'production' => ($site['environment'] ?? 'production') === 'production',
         ]);
     }
@@ -660,7 +660,8 @@ final class NodeProvisioner
         $user = $site['system_user'];
         $config = $this->poolConfig($site, $version);
         $path = Paths::fpmPool($version, $user);
-        $this->system->writeFile($path, $config, 0644, 'root', 'root');
+        // Only PHP-FPM (root) reads it: other sites can't see its variables (its tracing token).
+        $this->system->writeFile($path, $config, 0600, 'root', 'root');
         [$code, $out] = $this->system->run(["php-fpm{$version}", '-t'], false);
         if ($code !== 0) {
             $this->system->removeFile($path);

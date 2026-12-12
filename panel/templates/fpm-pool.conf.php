@@ -47,8 +47,7 @@ env[TMP] = <?= $home ?>/tmp
 env[TEMP] = <?= $home ?>/tmp
 <?php foreach ($env as $name => $value): ?>
 <?php if (preg_match('/^[A-Z][A-Z0-9_]{0,63}$/', $name) && preg_match('#^[A-Za-z0-9/._:@+=-]{0,500}$#', $value)): ?>
-env[<?= $name ?>] = <?= $value ?>
-
+env[<?= $name ?>] = "<?= $value ?>"
 <?php endif; ?>
 <?php endforeach; ?>
 

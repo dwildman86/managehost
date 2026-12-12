@@ -195,6 +195,8 @@ return [
         'audit' => '/var/lib/managehost/audit',                   // advisory feeds, on the control server
         'imports' => '/var/lib/managehost/imports',               // uploads, on the control server
         'import_staging' => '/var/lib/managehost-agent/imports',  // downloaded copies, on a node
+        'otel_log' => '/var/log/managehost-otel/traces.log',      // exports apps send to the receiver, on a node
+        'otel_key' => '/var/lib/managehost-agent/otel.key',       // the key sites' tracing tokens are made with, on a node
     ],
     // Pool servers created automatically at Katapult (Krystal Cloud). The API token goes in secrets.php.
     'katapult' => [
@@ -287,6 +289,11 @@ return [
         'spike_min' => 100,           // an issue is spiking at this many an hour...
         'spike_factor' => 10,         // ...and this many times its usual hourly rate
         'route_days' => 30,           // how long requests by route are kept
+    ],
+    // OpenTelemetry tracing: turned on per site, on its Traces tab. See docs/TRACING.md.
+    'tracing' => [
+        'retention_days' => 7,        // how long kept traces stay
+        'max_per_site_hour' => 200,   // traces kept per site per server an hour at most (errors first, then the slowest)
     ],
     // Cloudflare edge security analytics (needs Zone · Analytics : Read on the API token). See docs/CLOUDFLARE.md.
     'edge' => [

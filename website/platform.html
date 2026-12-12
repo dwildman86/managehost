@@ -183,6 +183,8 @@
       <div class="body">
         <h3>Errors and performance</h3>
         <p>PHP errors and uncaught exceptions are grouped by where they happen, counted, and tied to the release that first showed them. Every endpoint's request rate and response times (median, 95th and 99th percentile) are tracked, so a slow page stands out.</p>
+        <h3>Tracing</h3>
+        <p>Turn tracing on and add the official OpenTelemetry SDK with Composer: we set the rest. Each request and queue job is followed through your code, every database query, cache call and outside API, as a waterfall that shows where the time went. Every failing and slow trace is kept, plus a sample of the rest, with passwords, tokens and cookies taken out before anything is stored.</p>
         <h3>Deploy guard</h3>
         <p>For a while after each deploy we compare its error rate and response times with the release before it. If either gets clearly worse, the site switches back to the previous release, which takes a second, and you're told why.</p>
         <h3>Slow queries</h3>

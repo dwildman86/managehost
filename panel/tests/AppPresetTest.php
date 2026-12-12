@@ -29,7 +29,7 @@ test('presets: GhostParse Desk serves its top folder with its private files bloc
 test('presets: Desk gets its settings path and git updates in PHP-FPM, outside every release', function () {
     $pool = Templates::render('fpm-pool.conf', ['domain' => 'desk.example', 'user' => 'mh_site7', 'home' => '/home/sites/mh_site7', 'socket' => '/run/php/x.sock',
         'phpVersion' => '8.4', 'maxChildren' => 5, 'env' => AppPresets::phpEnv(['app_preset' => AppPresets::DESK], '/home/sites/mh_site7')]);
-    assert_true(str_contains($pool, "env[WEBMAIL_CONFIG] = /home/sites/mh_site7/shared/desk/config.php\nenv[DESK_UPDATES] = git\n"), $pool);
+    assert_true(str_contains($pool, "env[WEBMAIL_CONFIG] = \"/home/sites/mh_site7/shared/desk/config.php\"\nenv[DESK_UPDATES] = \"git\"\n"), $pool);
     assert_same([], AppPresets::phpEnv(['app_preset' => 'unknown'], '/h'));
     assert_same(['shared/desk'], AppPresets::privateDirs(['app_preset' => AppPresets::DESK]));
     assert_same(['docroot' => '.', 'shared_paths' => ['storage'], 'scheduler' => 'php due.php'], AppPresets::deploy(AppPresets::DESK));

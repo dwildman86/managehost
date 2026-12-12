@@ -199,6 +199,7 @@ install_waf_packages
 MH_ROLE="$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null || echo control)" install_security_tools
 ensure_composer
 ensure_wpcli
+ensure_php_optional "${PHP_LIST[@]}"
 ensure_runtime_dirs
 printf '{"since":"%s","from":"%s","to":"%s"}\n' "$(date -u +%FT%TZ)" "${OLD_VERSION}" "${NEW_VERSION}" > "${MH_STATE}/maintenance"
 chmod 0644 "${MH_STATE}/maintenance"

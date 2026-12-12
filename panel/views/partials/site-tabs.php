@@ -10,6 +10,7 @@ $tabs = [
     'checkout' => ["{$base}/checkout", 'lock', 'Checkout'],
     'metrics' => ["{$base}/metrics", 'chart', 'Metrics'],
     'errors' => ["{$base}/errors", 'bug', 'Errors'],
+    'traces' => ["{$base}/traces", 'trace', 'Traces'],
     'packages' => ["{$base}/packages", 'package', 'Packages'],
     'logs' => ["{$base}/logs", 'file', 'Logs'],
 ];

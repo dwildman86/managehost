@@ -157,6 +157,20 @@ ensure_packages() {
     fi
 }
 
+# Optional PHP extensions, for each PHP version, where the repository has them:
+# they can lag behind a brand-new PHP release, so a missing one is a note, not a failure.
+# opentelemetry (with protobuf, which makes exporting faster) lets an app's
+# OpenTelemetry SDK trace frameworks, PDO and HTTP clients with no code (docs/TRACING.md).
+ensure_php_optional() { # ensure_php_optional <version>...
+    local v opt
+    for v in "$@"; do
+        for opt in redis imagick opentelemetry protobuf; do
+            dpkg -s "php${v}-${opt}" > /dev/null 2>&1 && continue
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "php${v}-${opt}" > /dev/null 2>&1 || echo "  note: php${v}-${opt} not available yet, skipped"
+        done
+    done
+}
+
 # ModSecurity for nginx and the OWASP Core Rule Set. Skipped (with a warning)
 # rather than let apt replace or downgrade the installed nginx to satisfy the
 # module's build dependency.
@@ -381,6 +395,8 @@ ensure_runtime_dirs() {
     [[ -e /etc/nginx/managehost/probe-throttle.map ]] || : > /etc/nginx/managehost/probe-throttle.map
     install -d -m 0750 -o root -g adm /var/log/managehost-probe
     install -d -m 0750 -o root -g adm /var/log/managehost-egress
+    # Traces apps send to this server's OpenTelemetry receiver (nginx-managehost.conf, docs/TRACING.md).
+    install -d -m 0750 -o root -g adm /var/log/managehost-otel
     # Builds and the site console run in this group, which outbound allowlists let through.
     getent group mh-egress > /dev/null || groupadd --system mh-egress
     install -d -m 0755 -o root -g root /etc/managehost-waf /etc/managehost-waf/sites

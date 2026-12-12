@@ -35,7 +35,9 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
 <?php
 $ep = $endpoints;
 $ms = static fn (?int $v): string => $v === null ? '—' : ($v >= 10000 ? number_format($v / 1000, 1) . ' s' : number_format($v) . ' ms');
-$route = static fn (array $r): string => '<span class="route-method">' . e($r['method']) . '</span><span class="route">' . e($r['route']) . '</span>';
+$tracing = !empty($site['tracing_enabled']);
+$route = static fn (array $r): string => '<span class="route-method">' . e($r['method']) . '</span><span class="route">' . e($r['route']) . '</span>'
+    . ($tracing && $r['route'] !== \ManageHost\Apm\Routes::OTHER ? ' <a class="small link" href="/sites/' . (int) $site['id'] . '/traces?' . e(http_build_query(['route' => $r['route'], 'range' => '7d'])) . '">traces</a>' : '');
 ?>
 <h3 class="mt" id="endpoints">Endpoints</h3>
 <?php if ($ep['routes'] === 0): ?>
