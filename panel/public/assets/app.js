@@ -252,6 +252,9 @@
       } catch (err) { showError(btn, err); btn.disabled = false; }
     }));
 
+    // Print buttons (reports): the browser's print dialog also saves PDFs.
+    document.querySelectorAll('[data-print]').forEach((b) => b.addEventListener('click', () => window.print()));
+
     // Chart crosshair: one tooltip listing every series at the nearest point.
     document.querySelectorAll('figure.chart[data-chart]').forEach((fig) => {
       const d = JSON.parse(fig.dataset.chart);

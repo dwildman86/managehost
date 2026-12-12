@@ -7,6 +7,7 @@ $nav = [
     ['/databases', 'Databases', 'database'],
     ['/dns', 'DNS & Cloudflare', 'cloud'],
     ['/jobs', 'Activity', 'activity'],
+    ['/reports', 'Reports', 'chart'],
     ...((($user['role'] ?? '') === 'customer' && \ManageHost\Billing\Billing::enabled()) ? [['/billing', 'Billing', 'list']] : []),
 ];
 $adminNav = [

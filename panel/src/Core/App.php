@@ -188,6 +188,10 @@ final class App
         $r->get('/users/{id}', [Controllers\UserController::class, 'edit'], $admin);
         $r->post('/users/{id}', [Controllers\UserController::class, 'update'], $adminConfirm);
 
+        $r->get('/reports', [Controllers\ReportController::class, 'index']);
+        $r->post('/reports/emails', [Controllers\ReportController::class, 'emails']);
+        $r->post('/reports/make', [Controllers\ReportController::class, 'make'], $admin);
+        $r->get('/reports/{period}', [Controllers\ReportController::class, 'show']);
         $r->get('/billing', [Controllers\BillingController::class, 'show']);
         $r->get('/billing/addon', [Controllers\BillingController::class, 'previewAddon']);
         $r->post('/billing/addon', [Controllers\BillingController::class, 'setAddon']);
