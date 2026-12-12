@@ -117,7 +117,8 @@ test('security: AI and fake-bot blocking fall back cleanly where the plan refuse
     assert_same(2, count($warnings), implode("\n", $warnings));
     $rules = array_column($fake->rulesets[$zoneId]['http_request_firewall_custom'], 'expression', 'ref');
     assert_true(!str_contains(implode(' ', $rules), 'cf.client.bot') && str_contains($rules['managehost_bots'], '"gptbot"') && str_contains($rules['managehost_probes'], '/.env'), 'everything else still applied');
-    assert_same('((ip.src.asnum in {132203}))', $rules['managehost_challenge'], 'challenges still applied, without the verified-bot exemption');
+    assert_true(str_starts_with($rules['managehost_challenge'], '((ip.src.asnum in {132203}) or (ip.src.country eq "T1") or (ip.src.asnum in {9009 ')
+        && str_ends_with($rules['managehost_challenge'], '}))'), 'challenges still applied, without the verified-bot exemption: ' . $rules['managehost_challenge']);
     assert_same('block', $fake->botManagement[$zoneId]['ai_bots_protection'], 'the all-in-one switch is used instead');
     assert_true(!isset($fake->botManagement[$zoneId]['ai_training']));
     // The API profile leaves AI Labyrinth off (no HTML pages), and settings can be switched off.
@@ -177,4 +178,34 @@ test('cloudflare: refusals show the reason Cloudflare gives in messages, not jus
     assert_true(str_contains($e->getMessage(), 'Bad Request (10400)') && str_contains($e->getMessage(), 'cannot enable Fight_Mode while EnableJS is disabled'), $e->getMessage());
     $fake->client()->setBotFightMode($zoneId, true);   // sends JS detections with it
     assert_same(true, $fake->botFight[$zoneId]);
+});
+
+test('security: Tor and VPN networks are challenged by default, can be blocked or allowed, and never challenged on APIs', function () {
+    $web = SecurityManager::defaults();
+    assert_same(['challenge', 'challenge'], [$web['tor'], $web['vpn_networks']]);
+    assert_same(['off', 'off'], [SecurityManager::defaults('api')['tor'], SecurityManager::defaults('api')['vpn_networks']]);
+    assert_same('challenge', SecurityManager::settingsFor(['security' => json_encode(['profile' => 'website', 'block_probes' => true])])['tor'], 'existing zones get it on their next apply');
+
+    $rules = array_column(SecurityManager::customRules($web), null, 'ref');
+    $challenge = $rules['managehost_challenge']['expression'];
+    assert_true(str_contains($challenge, '(ip.src.country eq "T1")'), $challenge);
+    assert_true(str_contains($challenge, '9009') && str_contains($challenge, '60068') && str_contains($challenge, '14061'), $challenge);
+    assert_true(str_contains($challenge, 'not cf.client.bot'), 'search engines pass');
+    foreach ([16509, 15169, 8075, 13335] as $cloud) { // AWS, Google, Microsoft, Cloudflare: webhooks and monitors
+        assert_true(!array_key_exists($cloud, SecurityManager::VPN_ASNS), "AS{$cloud} is never challenged");
+    }
+
+    $blocked = SecurityManager::normalize(['profile' => 'website', 'tor' => 'block', 'vpn_networks' => 'block']);
+    $rules = array_column(SecurityManager::customRules($blocked), null, 'ref');
+    assert_true(str_contains($rules['managehost_geo_block']['expression'], '"T1"') && str_contains($rules['managehost_geo_block']['expression'], '24940'));
+    assert_true(!isset($rules['managehost_challenge']) || !str_contains($rules['managehost_challenge']['expression'], 'T1'));
+
+    $allowed = SecurityManager::normalize(['profile' => 'website', 'tor' => 'off', 'vpn_networks' => 'off']);
+    foreach (SecurityManager::customRules($allowed) as $r) {
+        assert_true(!str_contains($r['expression'], 'T1') && !str_contains($r['expression'], '60068'), $r['ref']);
+    }
+
+    $api = SecurityManager::normalize(['profile' => 'api', 'tor' => 'challenge', 'vpn_networks' => 'block']);
+    assert_same(['off', 'block'], [$api['tor'], $api['vpn_networks']], 'a challenge becomes allow on APIs; a block stays');
+    assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['profile' => 'website', 'tor' => 'ban']));
 });
