@@ -4299,7 +4299,7 @@ test('integration: the GhostParse Desk preset serves the repository with its pri
     $vhost = (string) file_get_contents('/etc/nginx/managehost/sites/bob-desk.test.conf');
     assert_true(str_contains($vhost, "root  {$home}/current;"), 'the repository\'s top folder is served');
     $pool = (string) file_get_contents(\ManageHost\Provisioning\Paths::fpmPool(Itest::$php, $site['system_user']));
-    assert_true(str_contains($pool, "env[WEBMAIL_CONFIG] = {$home}/shared/desk/config.php"), $pool);
+    assert_true(str_contains($pool, "env[WEBMAIL_CONFIG] = \"{$home}/shared/desk/config.php\""), $pool);
     assert_same(['dir', 0750, $site['system_user']], [filetype("{$home}/shared/desk"), fileperms("{$home}/shared/desk") & 0777, posix_getpwuid(fileowner("{$home}/shared/desk"))['name']]);
     assert_same('../../shared/storage', readlink("{$home}/current/storage"));
     $cron = (string) file_get_contents(\ManageHost\Provisioning\Paths::cronFile($site['system_user']));
@@ -5070,6 +5070,7 @@ test('integration: staging gets its own copy of production\'s database with pers
     Itest::work();
     [, $prod] = (new \ManageHost\Services\DatabaseService($db, Itest::$queue))->create(Itest::$bob, 'crm', $parentId, $admin);
     Itest::work();
+    Itest::$root->exec("DROP TABLE IF EXISTS `{$prod}`.users, `{$prod}`.sessions, `{$prod}`.notes"); // left by an earlier run
     Itest::$root->exec("CREATE TABLE `{$prod}`.users (id INT PRIMARY KEY, name VARCHAR(100), email VARCHAR(190) UNIQUE, password VARCHAR(255), remember_token VARCHAR(100) NULL)");
     Itest::$root->exec("CREATE TABLE `{$prod}`.sessions (id VARCHAR(40) PRIMARY KEY, payload TEXT)");
     Itest::$root->exec("CREATE TABLE `{$prod}`.notes (id INT PRIMARY KEY, body TEXT)");
@@ -5152,9 +5153,9 @@ test('integration: tracing gives a site\'s PHP the OpenTelemetry settings, and i
     Itest::work();
     $conf = (string) file_get_contents($pool);
     $token = \ManageHost\Apm\Tracing::token($id);
-    assert_true(str_contains($conf, "env[OTEL_EXPORTER_OTLP_TRACES_HEADERS] = x-mh-token={$token}"), $conf);
-    assert_true(str_contains($conf, 'env[OTEL_TRACES_SAMPLER] = parentbased_traceidratio') && str_contains($conf, 'env[OTEL_TRACES_SAMPLER_ARG] = 0.5'));
-    assert_true(str_contains($conf, 'env[OTEL_SERVICE_NAME] = bob-crm.test'));
+    assert_true(str_contains($conf, "env[OTEL_EXPORTER_OTLP_TRACES_HEADERS] = \"x-mh-token={$token}\""), $conf);
+    assert_true(str_contains($conf, 'env[OTEL_TRACES_SAMPLER] = "parentbased_traceidratio"') && str_contains($conf, 'env[OTEL_TRACES_SAMPLER_ARG] = "0.5"'));
+    assert_true(str_contains($conf, 'env[OTEL_SERVICE_NAME] = "bob-crm.test"'));
     assert_same('600', decoct(fileperms($pool) & 0777), 'other sites can\'t read the token');
     exec('php-fpm' . $site['php_version'] . ' -t 2>&1', $o, $code);
     assert_same(0, $code, implode("\n", $o));

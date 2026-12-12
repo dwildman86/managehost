@@ -200,11 +200,23 @@ test('tracing: the app\'s OpenTelemetry settings, and the site\'s token from thi
         $pool = \ManageHost\Provisioning\Templates::render('fpm-pool.conf', ['domain' => 'shop.test', 'user' => 'mh_site7', 'home' => '/home/sites/mh_site7', 'socket' => '/run/x.sock',
             'phpVersion' => '8.4', 'maxChildren' => 5, 'env' => $env]);
         foreach ($env as $k => $v) {
-            assert_true(str_contains($pool, "env[{$k}] = {$v}"), "{$k} reaches the pool");
+            assert_true(str_contains($pool, "env[{$k}] = \"{$v}\""), "{$k} reaches the pool");
+        }
+        // And PHP-FPM accepts it: an = in an unquoted value is a syntax error that stops PHP-FPM loading.
+        $fpm = trim((string) shell_exec('command -v php-fpm8.3 php-fpm8.4 php-fpm8.5 php-fpm8.6 2>/dev/null | head -1'));
+        if ($fpm !== '') {
+            mkdir("{$dir}/pool.d");
+            mkdir("{$dir}/logs");
+            $real = \ManageHost\Provisioning\Templates::render('fpm-pool.conf', ['domain' => 'shop.test', 'user' => 'nobody', 'home' => $dir, 'socket' => "{$dir}/fpm.sock",
+                'phpVersion' => '8.4', 'maxChildren' => 5, 'env' => $env]);
+            file_put_contents("{$dir}/pool.d/site.conf", str_replace(['group = nobody', 'listen.owner = www-data', 'listen.group = www-data'], ['group = nogroup', 'listen.owner = nobody', 'listen.group = nogroup'], $real));
+            file_put_contents("{$dir}/fpm.conf", "[global]\nerror_log = {$dir}/fpm.log\ninclude = {$dir}/pool.d/*.conf\n");
+            exec(escapeshellarg($fpm) . ' -t -y ' . escapeshellarg("{$dir}/fpm.conf") . ' 2>&1', $out, $code);
+            assert_same(0, $code, implode("\n", $out));
         }
     } finally {
         Config::set($old);
-        array_map('unlink', glob("{$dir}/*") ?: []);
+        exec('rm -rf ' . escapeshellarg($dir));
         @rmdir($dir);
     }
 });
