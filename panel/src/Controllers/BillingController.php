@@ -137,7 +137,7 @@ final class BillingController extends Controller
 
     // ------------------------------------------------------------ admin, on a customer
 
-    private function account(Request $request): array
+    private function customerAccount(Request $request): array
     {
         return $this->db()->first("SELECT * FROM users WHERE id = ? AND role = 'customer'", [(int) $request->param('id')]) ?? throw new HttpException(404);
     }
@@ -165,7 +165,7 @@ final class BillingController extends Controller
 
     public function plan(Request $request): Response
     {
-        $account = $this->account($request);
+        $account = $this->customerAccount($request);
         $plan = $request->string('plan');
         Auth::audit('billing.plan', ($account['company'] ?: $account['name']) . " {$plan}");
         return $this->attempt($account, fn () => $this->billing()->setPlan($account, $plan), 'Plan set to ' . (Catalogue::PLANS[$plan]['name'] ?? $plan) . '.' . (empty($account['stripe_subscription_id']) ? ' The customer can now set up payment on their Billing page.' : ' Their subscription has been updated, prorated.'));
@@ -173,7 +173,7 @@ final class BillingController extends Controller
 
     public function extras(Request $request): Response
     {
-        $account = $this->account($request);
+        $account = $this->customerAccount($request);
         $q = [];
         foreach (Catalogue::ADDONS as $addon => $def) {
             if (!$def['site']) {
@@ -188,7 +188,7 @@ final class BillingController extends Controller
 
     public function adopt(Request $request): Response
     {
-        $account = $this->account($request);
+        $account = $this->customerAccount($request);
         $sub = trim($request->string('subscription'));
         Auth::audit('billing.adopt', ($account['company'] ?: $account['name']) . " {$sub}");
         return $this->attempt($account, fn () => $this->billing()->adopt($account, $sub), 'Subscription linked. Press "Update subscription" to bring its items in line with the panel.');
@@ -196,7 +196,7 @@ final class BillingController extends Controller
 
     public function sync(Request $request): Response
     {
-        $account = $this->account($request);
+        $account = $this->customerAccount($request);
         $changed = false;
         $response = $this->attempt($account, function () use ($account, &$changed) {
             $changed = $this->billing()->sync($account);
@@ -206,14 +206,14 @@ final class BillingController extends Controller
 
     public function cancel(Request $request): Response
     {
-        $account = $this->account($request);
+        $account = $this->customerAccount($request);
         Auth::audit('billing.cancel', ($account['company'] ?: $account['name']) . ($request->bool('override') ? ' (term ended early)' : ''));
         return $this->attempt($account, fn () => $this->billing()->cancel($account, $request->bool('override')), 'The subscription ends at the end of the current period. Sites are not touched: suspend or remove them yourself if they should go.');
     }
 
     public function resume(Request $request): Response
     {
-        $account = $this->account($request);
+        $account = $this->customerAccount($request);
         Auth::audit('billing.resume', $account['company'] ?: $account['name']);
         $this->billing()->resume($account);
         return $this->done($account, 'Paused add-ons are back on.');

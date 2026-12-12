@@ -48,7 +48,7 @@ final class ReportController extends Controller
     public function show(Request $request): Response
     {
         $period = (string) $request->param('period');
-        $account = $this->account($request);
+        $account = $this->whose($request);
         try {
             ValueReport::bounds($period);
         } catch (\InvalidArgumentException) {
@@ -97,7 +97,7 @@ final class ReportController extends Controller
     }
 
     /** Whose reports: the signed-in customer's own, or for an administrator the ?account one. */
-    private function account(Request $request): int
+    private function whose(Request $request): int
     {
         if (Auth::isAdmin()) {
             $id = (int) $request->string('account');
