@@ -199,6 +199,13 @@ final class Alerts
             };
         }
 
+        // Cloudflare's edge blocking and challenging far more of a zone's traffic than usual.
+        foreach ((new \ManageHost\Security\EdgeAnalytics($this->db))->spikes($now) as $z) {
+            $add("edge.spike:{$z['zone_id']}", 'edge', 'warning', "Cloudflare is stopping an attack on {$z['name']}",
+                number_format($z['events']) . " requests blocked or challenged at the edge in the 15 minutes from {$z['bucket']} UTC, against a normal " . number_format($z['baseline'], 1)
+                . '. The edge is holding it off; see the addresses and rules on the zone page. Automatic "I\'m Under Attack" mode takes this into account.', "/dns/{$z['zone_id']}/edge");
+        }
+
         $stuck = $this->db->first(
             "SELECT COUNT(*) AS n, MIN(type) AS type, MIN(COALESCE(run_after, created_at)) AS since FROM jobs
               WHERE status = 'queued' AND COALESCE(run_after, created_at) < ?

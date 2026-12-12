@@ -9,7 +9,7 @@ $badge = [
 <section class="hero">
   <div>
     <h2>Security checkup</h2>
-    <p class="muted">The platform's hygiene, worked out from what the panel knows and what each server reports. Fix the red items first. Servers report their own settings with their update check, every six hours.</p>
+    <p class="muted">The platform's hygiene, worked out from what the panel knows and what each server reports. Fix the red items first. Servers report their own settings with their update check, every six hours. <a class="link" href="/security/edge">Edge security</a> · <a class="link" href="/security/events">Security events</a></p>
   </div>
 </section>
 

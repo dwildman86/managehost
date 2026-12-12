@@ -17,7 +17,9 @@ use ManageHost\Core\Database;
  *  - a traffic surge: origin requests far above the zone's normal rate;
  *  - strain: raised traffic while the sites answer with errors or slowly;
  *  - a distributed attack: many different addresses tripping the WAF or
- *    the probe monitor at once.
+ *    the probe monitor at once;
+ *  - an edge spike: Cloudflare blocking and challenging far more of the
+ *    zone's traffic than usual (EdgeAnalytics, 15-minute buckets).
  *
  * Every visitor then gets Cloudflare's browser check before reaching the
  * site, which stops most automated traffic. The previous level comes back
@@ -65,12 +67,21 @@ final class AttackMode
     /**
      * What the zone's sites look like now.
      * @param list<int> $siteIds
-     * @return array{recent_rpm: float, baseline_rpm: float, s5xx_share: float, p95_ms: int, attackers: int}
+     * @return array{recent_rpm: float, baseline_rpm: float, s5xx_share: float, p95_ms: int, attackers: int, edge_events: int, edge_baseline: float}
      */
-    public function signals(array $siteIds, int $now): array
+    public function signals(array $siteIds, int $now, ?int $zoneId = null): array
     {
         $c = self::config();
-        $zero = ['recent_rpm' => 0.0, 'baseline_rpm' => 0.0, 's5xx_share' => 0.0, 'p95_ms' => 0, 'attackers' => 0];
+        $edge = ['edge_events' => 0, 'edge_baseline' => 0.0];
+        if ($zoneId !== null && EdgeAnalytics::enabled()) {
+            try {
+                $e = (new EdgeAnalytics($this->db))->spikeSignal($zoneId, $now);
+                $edge = ['edge_events' => $e['events'], 'edge_baseline' => $e['baseline']];
+            } catch (\PDOException) {
+                // No edge data (yet): judged on the origin alone.
+            }
+        }
+        $zero = ['recent_rpm' => 0.0, 'baseline_rpm' => 0.0, 's5xx_share' => 0.0, 'p95_ms' => 0, 'attackers' => 0] + $edge;
         $siteIds = array_values(array_unique(array_map('intval', $siteIds)));
         if ($siteIds === []) {
             return $zero;
@@ -110,7 +121,7 @@ final class AttackMode
             's5xx_share' => $requests > 0 ? round((int) $recent['s5xx'] / $requests, 3) : 0.0,
             'p95_ms' => (int) $recent['p95'],
             'attackers' => $attackers,
-        ];
+        ] + $edge;
     }
 
     /**
@@ -134,6 +145,10 @@ final class AttackMode
         }
         if ((int) $s['attackers'] >= (int) $c['attackers']) {
             return "distributed attack: {$s['attackers']} addresses tripped the web application firewall or probe monitor in 10 minutes";
+        }
+        $edge = (int) ($s['edge_events'] ?? 0);
+        if ($edge > 0 && EdgeAnalytics::isSpike($edge, (float) ($s['edge_baseline'] ?? 0))) {
+            return "attack at the edge: Cloudflare blocked or challenged {$edge} requests in 15 minutes against a normal " . $fmt((float) ($s['edge_baseline'] ?? 0));
         }
         return null;
     }
@@ -162,7 +177,7 @@ final class AttackMode
         $zones = $this->db->all("SELECT z.* FROM zones z WHERE z.status = 'active' AND EXISTS (SELECT 1 FROM sites s WHERE s.zone_id = z.id AND s.status IN ('active','suspended'))");
         foreach ($zones as $zone) {
             $siteIds = array_map('intval', array_column($this->db->all("SELECT id FROM sites WHERE zone_id = ? AND status IN ('active','suspended')", [$zone['id']]), 'id'));
-            $reason = self::judge($this->signals($siteIds, $now), $c);
+            $reason = self::judge($this->signals($siteIds, $now, (int) $zone['id']), $c);
             $settings = SecurityManager::settingsFor($zone);
             $name = (string) $zone['name'];
 

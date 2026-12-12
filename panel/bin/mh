@@ -1451,9 +1451,9 @@ try {
                 $mode = new \ManageHost\Security\AttackMode($db);
                 foreach ($db->all("SELECT z.* FROM zones z WHERE z.status = 'active' AND EXISTS (SELECT 1 FROM sites s WHERE s.zone_id = z.id AND s.status IN ('active','suspended')) ORDER BY z.name") as $z) {
                     $ids = array_map('intval', array_column($db->all("SELECT id FROM sites WHERE zone_id = ? AND status IN ('active','suspended')", [$z['id']]), 'id'));
-                    $sig = $mode->signals($ids, time());
+                    $sig = $mode->signals($ids, time(), (int) $z['id']);
                     $verdict = \ManageHost\Security\AttackMode::judge($sig) ?? 'calm';
-                    out(sprintf('%-32s %7.1f req/min (normal %.1f)  5xx %3d%%  p95 %5d ms  attackers %3d  -> %s', $z['name'], $sig['recent_rpm'], $sig['baseline_rpm'], (int) round($sig['s5xx_share'] * 100), $sig['p95_ms'], $sig['attackers'], $verdict));
+                    out(sprintf('%-32s %7.1f req/min (normal %.1f)  5xx %3d%%  p95 %5d ms  attackers %3d  edge %5d/15min (normal %.1f)  -> %s', $z['name'], $sig['recent_rpm'], $sig['baseline_rpm'], (int) round($sig['s5xx_share'] * 100), $sig['p95_ms'], $sig['attackers'], $sig['edge_events'], $sig['edge_baseline'], $verdict));
                 }
                 break;
             }

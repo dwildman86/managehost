@@ -17,6 +17,7 @@ use ManageHost\Core\Config;
  *   Zone     · Zone WAF          : Edit   (custom security rules and rate limiting rules)
  *   Zone     · Bot Management    : Edit   (Bot Fight Mode; optional)
  *   Account  · Account Filter Lists : Edit (the platform-wide IP blocklist)
+ *   Zone     · Analytics         : Read   (edge security events; optional)
  */
 final class Client
 {
@@ -437,6 +438,30 @@ final class Client
         $this->request('DELETE', "/certificates/{$certificateId}", null, [], true);
     }
 
+    // ---------------------------------------------------------------- analytics
+
+    /**
+     * A GraphQL Analytics API query (needs Zone · Analytics : Read). The API
+     * answers {data, errors} rather than the v4 envelope; any error fails the
+     * call, and a missing permission says which one to add.
+     * @param array<string, mixed> $variables
+     * @return array<string, mixed> the data
+     */
+    public function graphql(string $query, array $variables = []): array
+    {
+        [$status, $decoded] = $this->exchange('POST', '/graphql', ['query' => $query, 'variables' => (object) $variables], []);
+        $errors = (array) ($decoded['errors'] ?? []);
+        if ($errors !== [] || !is_array($decoded['data'] ?? null)) {
+            $messages = array_map(static fn ($e): string => is_array($e) ? (string) ($e['message'] ?? 'error') : (string) $e, $errors);
+            $text = $messages ? implode('; ', array_unique($messages)) : "HTTP {$status}";
+            if ($status === 401 || $status === 403 || preg_match('/authz|not authori[sz]ed|permission|does not have access/i', $text)) {
+                throw new CloudflareException("The Cloudflare API token can't read analytics: add the permission Zone · Analytics : Read to it ({$text})", $status ?: 403, $errors);
+            }
+            throw new CloudflareException("Cloudflare analytics error: {$text}", $status, $errors);
+        }
+        return $decoded['data'];
+    }
+
     // ---------------------------------------------------------------- transport
 
     /** The API's address. `cloudflare.api_base` is a test hook (a stand-in API); never set in production. */
@@ -469,8 +494,8 @@ final class Client
         return $all;
     }
 
-    /** @return array<string, mixed> */
-    private function send(string $method, string $path, ?array $body, array $query, bool $originCa = false): array
+    /** @return array{int, array<string, mixed>} the HTTP status and the decoded body */
+    private function exchange(string $method, string $path, ?array $body, array $query, bool $originCa = false): array
     {
         $url = self::base() . $path . ($query ? '?' . http_build_query($query) : '');
         $headers = ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: ManageHost/' . (defined('MH_VERSION') ? MH_VERSION : 'dev')];
@@ -490,6 +515,13 @@ final class Client
         if (!is_array($decoded)) {
             throw new CloudflareException("Cloudflare returned an unreadable response (HTTP {$status}) for {$method} {$path}", $status);
         }
+        return [(int) $status, $decoded];
+    }
+
+    /** @return array<string, mixed> */
+    private function send(string $method, string $path, ?array $body, array $query, bool $originCa = false): array
+    {
+        [$status, $decoded] = $this->exchange($method, $path, $body, $query, $originCa);
         if (($decoded['success'] ?? false) !== true) {
             $errors = $decoded['errors'] ?? [];
             // Cloudflare often puts the real reason in a nested error_chain, or in messages.

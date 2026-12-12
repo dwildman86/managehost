@@ -659,6 +659,18 @@ final class Worker
                     }
                 }
                 try {
+                    // What Cloudflare's edge blocked and challenged, a bucket every 15 minutes.
+                    $edge = new \ManageHost\Security\EdgeAnalytics($this->db, $this->cf());
+                    foreach ($edge->collect() as $line) {
+                        fwrite(STDOUT, "edge analytics: {$line}\n");
+                    }
+                    foreach ($edge->enforce($firewall) as $line) {
+                        fwrite(STDOUT, "edge analytics: banned {$line}\n");
+                    }
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "edge analytics: {$e->getMessage()}\n");
+                }
+                try {
                     // The same addresses seen across many sites and servers.
                     foreach ((new \ManageHost\Security\Correlator($this->db))->run($firewall) as $line) {
                         fwrite(STDOUT, "correlation: banned {$line}\n");
@@ -771,6 +783,7 @@ final class Worker
                 Metrics::prune($this->db);
                 WafEvents::prune($this->db);
                 \ManageHost\Security\CheckoutMonitor::prune($this->db);
+                \ManageHost\Security\EdgeAnalytics::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);

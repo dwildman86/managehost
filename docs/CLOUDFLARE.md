@@ -20,6 +20,7 @@ Go to *My Profile → API Tokens → Create Token → Custom token*. An account-
 | Zone | Cache Purge | Purge | The panel's *Purge cache* button |
 | Zone | Zone WAF | Edit | Custom security rules and the login rate-limiting rule |
 | Zone | Bot Management | Edit | Bot Fight Mode (optional; skipped with a warning if missing) |
+| Zone | Analytics | Read | Edge security analytics (optional; the panel says so on the zone and security pages if missing) |
 | Account | Account Filter Lists | Edit | The platform-wide IP blocklist that fail2ban and admins add to |
 | Account | Load Balancing: Monitors and Pools | Edit | Optional: high availability with Cloudflare Load Balancing |
 | Zone | Load Balancers | Edit | Optional: as above (falls back to DNS records per server without it) |
@@ -124,6 +125,7 @@ Once a minute the control server looks at every zone's sites over the last five 
 | Traffic surge | Origin requests at least 600 a minute **and** 10 times the zone's normal rate (its average over the previous day, leaving out the last half hour) |
 | Strain | At least 300 a minute and 3 times normal, **while** 20% or more of answers are 5xx or the slowest 5% take 5 seconds or more |
 | Distributed attack | 30 or more different addresses tripped the WAF or the probe monitor in 10 minutes |
+| Attack at the edge | Cloudflare blocked or challenged at least 500 of the zone's requests in a 15-minute bucket **and** 10 times its normal bucket ([edge security analytics](#edge-security-analytics); challenges from the security level itself don't count, so the mode doesn't keep itself on) |
 
 Every visitor then passes Cloudflare's browser check before reaching the site, which stops most automated traffic. **Administrators are emailed** (the platform alerts, [ALERTS.md](ALERTS.md)) when it switches on, with the reason, and again when it switches off.
 
@@ -133,7 +135,18 @@ Every visitor then passes Cloudflare's browser check before reaching the site, w
 - **Never switched:** API-profile zones (a challenge would break their clients), zones with *Switch to "I'm Under Attack" automatically* unticked, and zones already set to it by hand. An attack on them is still emailed, at most hourly.
 - **Webhooks.** Payment and email providers posting to a site are challenged too while it lasts. Stripe, GoCardless and GhostParse retry failed deliveries, so they arrive once the mode ends.
 - `mh attack status` lists zones in the mode and recent switches; `mh attack check` shows each zone's numbers now and the verdict. Thresholds are in the `attack_mode` block of the configuration; `'enabled' => false` turns it off everywhere.
-- What it sees is traffic that reached the origin. A flood Cloudflare already stops never counts, which is the point: the mode is for attacks that get through.
+- The origin signals see traffic that reached the servers; the edge signal sees what Cloudflare stopped, read every 15 minutes, so it reacts a little later.
+
+### Edge security analytics
+
+Every 15 minutes the control server reads what Cloudflare's edge blocked or challenged on each zone (the platform's custom rules, rate limiting, Bot Fight Mode, the security level and Cloudflare's own protections) from the GraphQL Analytics API, a few minutes after each 15-minute bucket closes. It needs **Zone · Analytics : Read** on the API token; without it the zone and security pages say so, nothing else is affected, and the zone is tried again every six hours.
+
+- **Each zone:** *Stopped at the edge* on the zone's DNS page, and the full view at `/dns/<id>/edge`: blocked and challenged requests over time, by rule, the top addresses, countries and networks, sampled paths and user agents, and the latest events. *Challenges passed* shows only when Cloudflare reports challenge outcomes for the zone.
+- **The platform:** *Security → Edge security* (`/security/edge`): every zone together, each zone's totals, new bans by source, and the addresses stopped at the edge that also reached a server and tripped the WAF or probe monitor.
+- **Blocklist:** an address the edge **blocked** on 3 or more zones within an hour (at least 10 requests) is banned on every zone (source *edge*), with the doubling bans the other automatic bans have. Challenges don't count (someone on a VPN is challenged everywhere), and neither do blocks by the blocklist itself or by country and network blocking.
+- **Alerts:** a zone whose latest bucket is a spike (as for *Attack at the edge* above) raises a warning, which clears by itself once the bucket passes.
+- **What's kept:** per-address counts for each rule and action (the busiest 1,000 a bucket) and a sample of up to 200 events a bucket, both for 90 days. Free-plan zones get the raw event list only, so the panel does the counting; at busy times Cloudflare samples the events, so the figures are estimates.
+- Settings are in the `edge` block of the configuration (`'enabled' => false` turns it off).
 
 ### AI crawlers and automated scanners
 
