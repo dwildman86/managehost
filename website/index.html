@@ -307,7 +307,7 @@ php artisan migrate --force</pre>
         <article class="card span-2 reveal" data-spotlight>
           <p class="label">Errors &amp; performance</p>
           <h3>See what broke, which page is slow, and undo a bad deploy on its own.</h3>
-          <p>Every PHP error is grouped, counted and tied to the release that introduced it, and every endpoint's response times are tracked. After each deploy we watch both: if errors jump or pages slow down, the site goes back to the previous release by itself and we let you know.</p>
+          <p>Every PHP error is grouped, counted and tied to the release that introduced it, every endpoint's response times are tracked, and OpenTelemetry traces show each query and outside call behind a slow page. After each deploy we watch both: if errors jump or pages slow down, the site goes back to the previous release by itself and we let you know.</p>
 <pre class="term small"><span class="t">16:20:03</span> deploy a41c9e2 live on 3 servers
 <span class="t">16:23:10</span> <span class="bad">errors 0.2% → 6.8%</span> · p95 /checkout 310ms → 2.4s
 <span class="t">16:23:11</span> <span class="ok">rolled back to 7d02b5f · team alerted</span></pre>
