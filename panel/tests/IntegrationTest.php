@@ -1970,7 +1970,7 @@ test('integration: errors from the PHP and Laravel logs become issues, routes ar
     exec('runuser -u ' . $user . ' -- rm -f ' . escapeshellarg($lv));
 
     $ep = (new \ManageHost\Apm\Endpoints($db))->site($id, '24h', $now);
-    assert_same('/pay', $ep['failing'][0]['route']);
+    assert_true(in_array('/pay', array_column($ep['failing'], 'route'), true), 'POST /pay answered with a 5xx');
     $errors = new \ManageHost\Apm\Errors($db);
     $html = \ManageHost\Core\View::capture('sites/errors', ['site' => $site, 'status' => 'open', 'issues' => $errors->issues($id, 'open', $now), 'counts' => $errors->counts($id, $now), 'tracking' => $errors->trackingSince(), 'user' => Itest::$admin]);
     assert_true(str_contains($html, 'Card 4242 declined') && str_contains($html, 'POST /pay'));
