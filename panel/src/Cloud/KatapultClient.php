@@ -12,8 +12,9 @@ use ManageHost\Core\Config;
  * API token scopes: virtual_machines (includes power actions), virtual_machine_packages:read,
  * disk_templates:read, tasks:read, trash_objects:purge (only with
  * katapult.purge_trash), file_storage_volumes (only with
- * katapult.file_storage_volume) and security_groups (only with
- * katapult.security_groups). Restrict the token to the control server's
+ * katapult.file_storage_volume), security_groups (only with
+ * katapult.security_groups) and address_lists (only with
+ * katapult.address_lists). Restrict the token to the control server's
  * IP address.
  */
 final class KatapultClient
@@ -133,6 +134,26 @@ final class KatapultClient
             'security_group' => ['id' => $id],
             'properties' => ['associations' => array_values(array_unique($associations))],
         ]);
+    }
+
+    /** @return list<array<string, mixed>> {id, address, name} */
+    public function addressListEntries(string $listId): array
+    {
+        return $this->paged('/address_lists/_/entries', ['address_list[id]' => $listId], 'address_list_entries');
+    }
+
+    /** @return array<string, mixed> {id, address, name} */
+    public function addAddressListEntry(string $listId, string $address, string $name): array
+    {
+        return (array) ($this->request('POST', '/address_lists/_/entries', null, [
+            'address_list' => ['id' => $listId],
+            'properties' => ['address' => $address, 'name' => $name],
+        ])['address_list_entry'] ?? []);
+    }
+
+    public function deleteAddressListEntry(string $entryId): void
+    {
+        $this->request('DELETE', '/address_list_entries/_', null, ['address_list_entry' => ['id' => $entryId]]);
     }
 
     /**

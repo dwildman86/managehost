@@ -3463,7 +3463,7 @@ test('integration: a Katapult pool server is built, enrols itself with a single-
     Config::set(Config::merge($control, [
         'cluster' => ['db_host' => '127.0.0.1', 'db_require_tls' => true],
         'katapult' => ['enabled' => true, 'organization' => 'acme', 'data_center' => 'uk-lon-01', 'max_nodes' => 2, 'idle_minutes' => 30,
-            'file_storage_volume' => 'fsv_1', 'security_groups' => ['sg_1'], 'source_dir' => dirname(MH_ROOT), 'web_group' => 'root', 'manage_firewall' => false],
+            'file_storage_volume' => 'fsv_1', 'security_groups' => ['sg_1'], 'address_lists' => 'adlst_1', 'source_dir' => dirname(MH_ROOT), 'web_group' => 'root', 'manage_firewall' => false],
         'paths' => ['enrol' => '/srv/mh-test/enrol'],
     ]));
     $fake = new FakeKatapult();
@@ -3514,6 +3514,8 @@ test('integration: a Katapult pool server is built, enrols itself with a single-
         assert_same(1, (int) Itest::$root->query("SELECT COUNT(*) FROM mysql.user WHERE user = 'mh_node_{$id}' AND host = '198.51.100.40'")->fetchColumn(), 'node database user for its address');
         assert_same(['vm_web1', 'vm_new'], $fake->volume['associations']);
         assert_same(['vm_web1', 'vm_new'], $fake->group['associations'], 'joined the security group');
+        assert_same(['203.0.113.9/32', '198.51.100.40'], array_column($fake->entries, 'address'), 'its address added to the address list');
+        assert_true(str_starts_with($fake->entries[1]['name'], 'ManageHost '));
 
         // Enrolment endpoints: token, address and state all checked.
         assert_same(404, $status(fn () => $enrol->bundle($id, str_repeat('0', 48), '198.51.100.40')), 'wrong token');
@@ -3631,6 +3633,7 @@ test('integration: a Katapult pool server is built, enrols itself with a single-
         assert_same(['vm_new'], $fake->deleted);
         assert_same(['vm_web1'], $fake->volume['associations'], 'file storage access removed');
         assert_same(['vm_web1'], $fake->group['associations'], 'taken out of the security group');
+        assert_same(['203.0.113.9/32'], array_column($fake->entries, 'address'), 'its address taken off the address list; others kept');
         assert_same(0, (int) Itest::$root->query("SELECT COUNT(*) FROM mysql.user WHERE user = 'mh_node_{$id}'")->fetchColumn(), 'database access revoked');
 
         // A failed build is recorded and cleaned up; Katapult outages are retried, not failures.

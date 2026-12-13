@@ -22,6 +22,8 @@ final class FakeKatapult
     public array $volume = ['id' => 'fsv_1', 'name' => 'uploads', 'associations' => ['vm_web1'], 'nfs_location' => '10.20.0.5:/exports/uploads', 'state' => 'ready'];
     /** @var array<string, mixed> */
     public array $group = ['id' => 'sg_1', 'name' => 'web', 'allow_all_inbound' => false, 'allow_all_outbound' => true, 'associations' => ['vm_web1']];
+    /** @var list<array{id: string, address: string, name: string}> */
+    public array $entries = [['id' => 'adle_1', 'address' => '203.0.113.9/32', 'name' => 'office']];
     public ?int $failWith = null;
     public string $vmState = 'started';
 
@@ -80,6 +82,19 @@ final class FakeKatapult
                 assert_same(['associations'], array_keys($data['properties']), 'only the associations change');
                 $this->group['associations'] = $data['properties']['associations'];
                 return [200, json_encode(['security_group' => $this->group])];
+            })(),
+            'GET /address_lists/_/entries' => ($q['address_list']['id'] ?? '') === 'adlst_1'
+                ? $ok(['pagination' => ['total_pages' => 1], 'address_list_entries' => $this->entries])
+                : [404, json_encode(['code' => 'address_list_not_found', 'description' => 'No address list'])],
+            'POST /address_lists/_/entries' => (function () use ($data) {
+                assert_same('adlst_1', $data['address_list']['id']);
+                $entry = ['id' => 'adle_' . (count($this->entries) + 10), 'address' => (string) $data['properties']['address'], 'name' => (string) $data['properties']['name']];
+                $this->entries[] = $entry;
+                return [201, json_encode(['address_list_entry' => $entry])];
+            })(),
+            'DELETE /address_list_entries/_' => (function () use ($data) {
+                $this->entries = array_values(array_filter($this->entries, fn (array $e) => $e['id'] !== $data['address_list_entry']['id']));
+                return [200, json_encode(['address_list_entry' => ['id' => $data['address_list_entry']['id']]])];
             })(),
             default => [404, json_encode(['code' => 'route_not_found', 'description' => "No route {$method} {$path}"])],
         };
@@ -195,4 +210,18 @@ test('katapult: security groups come from one ID or a list; the client reads the
     $e = assert_throws(KatapultException::class, fn () => $api->securityGroup('sg_missing'));
     assert_same('security_group_not_found', $e->errorCode);
     assert_same(['GET /security_groups/_', 'PATCH /security_groups/_', 'GET /security_groups/_'], $fake->calls);
+});
+
+test('katapult: address list entries match with or without a /32 or /128 suffix', function () {
+    assert_true(CloudNodes::sameAddress('198.51.100.40/32', '198.51.100.40'));
+    assert_true(CloudNodes::sameAddress('198.51.100.40', '198.51.100.40'));
+    assert_true(CloudNodes::sameAddress('2A03:2800:1::40/128', '2a03:2800:1::40'));
+    assert_true(!CloudNodes::sameAddress('198.51.100.0/24', '198.51.100.40'), 'a network is not this server');
+    assert_true(!CloudNodes::sameAddress('198.51.100.4', '198.51.100.40'));
+    $fake = new FakeKatapult();
+    $api = $fake->client();
+    $api->addAddressListEntry('adlst_1', '198.51.100.40', 'ManageHost pool-1');
+    assert_same(['203.0.113.9/32', '198.51.100.40'], array_column($api->addressListEntries('adlst_1'), 'address'));
+    $api->deleteAddressListEntry('adle_11');
+    assert_same(['office'], array_column($fake->entries, 'name'));
 });

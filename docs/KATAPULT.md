@@ -13,7 +13,7 @@ control: cloud.provision ─▶ Katapult API: build VM (4 GB package, Ubuntu 26.
         │  every 30 s: build complete? ◀────────┘
         ▼
 record the VM's addresses · create its database user · open the control database port to it
-· allow it on the file storage volume · add it to the security groups · prepare its install package
+· allow it on the file storage volume · add it to the security groups and its address to the address lists · prepare its install package
         │
         ▼                                   new VM (cloud-init, as root)
 panel /enrol/<id>/<token>/package ◀──────── download installer + panel code
@@ -27,7 +27,7 @@ first heartbeat ─▶ ready: in the autoscaling pool ─▶ the busy site scale
         …
 empty for idle_minutes ─▶ cloud.stop: graceful shutdown at Katapult (VM, disk, addresses and access kept)
 needed again ─▶ start · same address? · refresh (OS updates, PHP versions, current ManageHost, checks) ─▶ pool
-stopped for stopped_days ─▶ cloud.destroy: retire · close firewall · remove storage and security group access · delete VM
+stopped for stopped_days ─▶ cloud.destroy: retire · close firewall · remove storage, security group and address list entries · delete VM
 ```
 
 A new server usually takes **5–10 minutes** from request to taking traffic. Katapult builds the VM, the installer sets up nginx, PHP and the WAF, then the site is deployed to it. Until then the site's Autoscaling card says *creating a new pool server at Katapult*. Set autoscaling thresholds a little lower when the pool relies on new servers.
@@ -80,6 +80,7 @@ The *Servers* page shows the room left on each host. Tick **New sites can go her
    - `disk_templates:read` and `tasks:read`
    - `file_storage_volumes`, only if you use a file storage volume
    - `security_groups`, only if new servers join security groups
+   - `address_lists`, only if new servers' addresses go on address lists
    - `trash_objects:purge`, only with `purge_trash`
 2. **On the control server**, add the token to `/etc/managehost/secrets.php`:
    ```php
@@ -96,6 +97,7 @@ The *Servers* page shows the room left on each host. Tick **New sites can go her
        'max_nodes' => 4,
        'file_storage_volume' => 'fsv_…',  // if sites use network storage (see STORAGE.md)
        'security_groups' => ['sg_…'],     // if your servers use Katapult security groups
+       'address_lists' => ['adlst_…'],    // address lists your group's rules allow MySQL from
    ],
    ```
    `cluster.db_host` is the address the *new servers* use to reach the database on the control server, so it's never `127.0.0.1` or `localhost`: on a new server those mean the new server itself. Use the control server's public IP, or its private IP if Katapult gives the servers a private network that reaches it (then also set `'private_network' => true`). The database listens on all addresses, and its port is opened in the firewall to each server's own address only, over verified TLS. After setting or changing it, run `sudo mh db-tls setup` so the database certificate names the address.
@@ -120,6 +122,7 @@ The *Servers* page shows the room left on each host. Tick **New sites can go her
 | `purge_trash` | `false` | Also purge removed VMs from Katapult's trash |
 | `file_storage_volume`, `storage_path` | — / `/mnt/managehost-files` | Share a Katapult file storage volume with every new server and mount it |
 | `security_groups` | — | Katapult security group IDs every new server joins (see [Security groups](#security-groups)) |
+| `address_lists` | — | Katapult address list IDs each new server's address is added to, and removed from when it's deleted |
 | `private_network` | `false` | Use the VM's private address for the database connection (only if Katapult gives it one that reaches the control server) |
 | `manage_firewall` | `true` | Open and close the control database port per server (ufw) |
 | `source_dir` | the update checkout | Where `installer/` and `panel/` are, for the install package |
@@ -140,19 +143,22 @@ With `security_groups` set, each new server is added to those groups as soon as 
 
 If a group can't be found, or the token lacks the `security_groups` scope, the build fails with Katapult's message rather than leaving a server outside its group.
 
-**The group must let a ManageHost server work.** Each server's own firewall (ufw) still opens only what's needed, to the addresses that need it, so the group can stay broad on these ports:
+**Address lists keep the database closed to everyone else.** With `address_lists` set, each new server's address is added to those lists once Katapult has built it, named `ManageHost <server name>`. It's the address the server reaches the databases from: its public IPv4, or its private IP with `private_network`. It stays while the server is stopped, because a restarted server must keep its address, and is removed when the server is deleted. Entries you added yourself are left alone. The panel only adds an address that isn't already on the list.
+
+Point the security group's MySQL rules at the address list rather than at everyone:
 
 | Direction | Port | From / to | Why |
 | --- | --- | --- | --- |
+| Inbound | 3306 | The address list | Servers that hold databases (the control server included): new servers connect to them, over verified TLS |
+| Outbound | 3306 | The address list | Servers connecting to the control server's and other servers' databases, if outbound is restricted (the control server must be on the list) |
+| Inbound | 20000–29999 | The address list | Redis replication between a site's servers |
 | Inbound | 80, 443 | Cloudflare (or anywhere) | Web traffic. ufw accepts Cloudflare's edge only |
 | Inbound | 22 | Your admin addresses | SSH |
-| Inbound | 3306 | Your ManageHost servers | Servers that hold databases (the control server included): new servers connect to them, over verified TLS |
-| Inbound | 20000–29999 | Your ManageHost servers | Redis replication between a site's servers |
-| Outbound | all | anywhere | The panel (enrolment, HTTPS), databases, network storage (NFS, 2049), package mirrors, Cloudflare, backups. Leave *allow all outbound* on unless you list each of these |
+| Outbound | the rest | anywhere | The panel (enrolment, HTTPS), network storage (NFS, 2049), package mirrors, Cloudflare, backups. Leave these open unless you list each one |
 
-A new server's address isn't known until Katapult builds it, so rules between servers can't name it in advance. Either allow those ports from anywhere and let ufw narrow them per server (the default), or give the rules your Katapult network's private range when the servers talk over the private network (`private_network`).
+**Add your existing servers' addresses to the list by hand**, the control server's included, so the servers you already have can reach each other's databases. Only the servers the panel builds are added for you. Each server's own firewall (ufw) still opens 3306 and Redis only to the servers that need them, so the address list and ufw both have to allow a connection.
 
-**If the control server is in the group too,** it needs inbound 3306 from the new servers. Without it, a new server installs but can't reach the database and never enrols.
+**Order matters for a new server.** Its address goes on the list before it installs anything, so it can reach the control database by the time it enrols. If the token lacks the `address_lists` scope, or a list can't be found, the build fails with Katapult's message rather than leaving a server that can't connect.
 
 ## Checks before production use
 
