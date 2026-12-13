@@ -48,7 +48,7 @@ People can buy **Essential** or **Production** online, with no call. Critical st
 4. They press **Set up payment** and pay on Stripe Checkout. Until the first payment clears, the account is **closed**: they see only Billing and their own account settings, and every other page sends them back to Billing.
    - **Card:** the payment clears at once, and the account opens when they come back from Checkout.
    - **Bacs Direct Debit:** the account opens when the first collection clears (`invoice.paid`), usually a few working days later. A failed first payment leaves it closed and emails them, as with any failed payment.
-5. When it opens they get a welcome email, and admins get an alert: *New customer: Company (Plan)*. **A Production customer is owed their own server:** add one on their page, as for any Production customer.
+5. When it opens they get a welcome email, and admins get an alert: *New customer: Company (Plan)*. Their sites go on the shared hosts, which grow by themselves (docs/KATAPULT.md, Shared hosting that grows).
 
 On their customer page, admins see *Signed up online* with the date, and **Open now** for an account still waiting (for example, when they paid some other way).
 

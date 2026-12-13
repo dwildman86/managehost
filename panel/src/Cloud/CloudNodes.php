@@ -71,7 +71,7 @@ final class CloudNodes
      * already on its way or the limit is reached (the reason is in $why).
      * $how says which: 'started' or 'built'.
      */
-    public function request(?int $actor, string $reason, ?string &$why = null, ?string &$how = null): ?int
+    public function request(?int $actor, string $reason, ?string &$why = null, ?string &$how = null, bool $host = false): ?int
     {
         if (!self::enabled()) {
             $why = 'Katapult is not configured';
@@ -83,7 +83,8 @@ final class CloudNodes
         }
         $stopped = $this->db->scalar("SELECT id FROM servers WHERE provider = 'katapult' AND provider_state = 'stopped' ORDER BY provider_stopped_at DESC, id DESC LIMIT 1");
         if ($stopped) {
-            $this->db->update('servers', ['provider_state' => 'starting', 'provider_message' => mb_substr("Starting again: {$reason}", 0, 255), 'enrol_expires_at' => null], 'id = ?', [$stopped]);
+            // A shared host can be a stopped pool server brought back: it then keeps the sites it's given.
+            $this->db->update('servers', ($host ? ['shared_host' => 1] : []) + ['provider_state' => 'starting', 'provider_message' => mb_substr("Starting again: {$reason}", 0, 255), 'enrol_expires_at' => null], 'id = ?', [$stopped]);
             $this->jobs->dispatch('cloud.provision', ['server_id' => (int) $stopped], $actor);
             $how = 'started';
             return (int) $stopped;
@@ -94,18 +95,25 @@ final class CloudNodes
             $why = "the limit of {$max} cloud servers is reached";
             return null;
         }
+        // Shared hosts leave a few servers for autoscaling to use in a rush.
+        $keep = max(0, (int) Config::get('hosting.keep_for_bursts', 2));
+        if ($host && $this->liveCount() >= $max - $keep) {
+            $why = "the limit of {$max} cloud servers is nearly reached ({$keep} kept free for busy sites)";
+            return null;
+        }
         $id = (int) $this->db->insert('servers', [
             'name' => 'cloud-pending-' . bin2hex(random_bytes(4)),
             'role' => 'node',
             'provider' => 'katapult',
+            'shared_host' => $host ? 1 : 0,
             'provider_state' => 'creating',
             'provider_message' => mb_substr($reason, 0, 255),
             'provider_created_at' => gmdate('Y-m-d H:i:s'),
             'status' => 'pending',
             'created_at' => gmdate('Y-m-d H:i:s'),
         ]);
-        $prefix = strtolower((string) Config::get('katapult.name_prefix', 'pool'));
-        $this->db->update('servers', ['name' => (preg_match('/^[a-z][a-z0-9-]{0,40}$/', $prefix) ? $prefix : 'pool') . '-' . $id], 'id = ?', [$id]);
+        $prefix = strtolower((string) Config::get($host ? 'katapult.host_prefix' : 'katapult.name_prefix', $host ? 'host' : 'pool'));
+        $this->db->update('servers', ['name' => (preg_match('/^[a-z][a-z0-9-]{0,40}$/', $prefix) ? $prefix : ($host ? 'host' : 'pool')) . '-' . $id], 'id = ?', [$id]);
         $this->jobs->dispatch('cloud.provision', ['server_id' => $id], $actor);
         return $id;
     }
@@ -221,7 +229,7 @@ final class CloudNodes
         $storage = (string) Config::get('katapult.file_storage_volume', '') !== '' ? (string) Config::get('katapult.storage_path', '/mnt/managehost-files') : null;
         $this->db->update('servers', [
             'provider_state' => 'ready',
-            'provider_message' => 'In the autoscaling pool',
+            'provider_message' => (int) $s['shared_host'] === 1 ? 'Hosting shared sites' : 'In the autoscaling pool',
             'autoscale_pool' => Config::get('katapult.autoscale_pool', true) ? 1 : 0,
             'shared_storage_path' => $storage,
             'enrol_token_hash' => null, 'enrol_token_sealed' => null, 'enrol_expires_at' => null,
@@ -491,7 +499,7 @@ SH;
         $now ??= time();
         $ready = $this->db->all(
             "SELECT s.id, s.idle_since, (SELECT COUNT(*) FROM site_placements p WHERE p.server_id = s.id) AS sites
-               FROM servers s WHERE s.provider = 'katapult' AND s.provider_state = 'ready' ORDER BY s.id DESC",
+               FROM servers s WHERE s.provider = 'katapult' AND s.provider_state = 'ready' AND s.shared_host = 0 ORDER BY s.id DESC",
         );
         $keep = max(0, (int) Config::get('katapult.min_nodes', 0));
         $idleFor = 60 * max(10, (int) Config::get('katapult.idle_minutes', 60));

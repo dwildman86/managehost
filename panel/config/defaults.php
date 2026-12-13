@@ -225,8 +225,9 @@ return [
         'memory_gb' => 4,
         'disk_template' => '',             // disk template permalink; empty = Ubuntu 24.04
         'name_prefix' => 'pool',           // servers are named pool-<id>
+        'host_prefix' => 'host',           // shared hosts are named host-<id>
         'min_nodes' => 0,                  // cloud servers kept even when empty
-        'max_nodes' => 4,                  // never more cloud servers than this
+        'max_nodes' => 4,                  // never more cloud servers than this (hosts and autoscaling together)
         'auto_provision' => true,          // autoscaling may create servers when the pool is full
         'autoscale_pool' => true,          // new servers join the autoscaling pool
         'idle_minutes' => 60,              // after serving nothing this long, a cloud server is shut down (or removed)
@@ -240,6 +241,16 @@ return [
         'storage_path' => '/mnt/managehost-files',
         'manage_firewall' => true,         // open/close the control database port to each server (ufw)
         'source_dir' => '',                // where installer/ and panel/ are; empty = the checkout updates run from
+    ],
+    // Shared hosting that grows (docs/KATAPULT.md, Shared hosting that grows). Customers without a server of their
+    // own share the "host" servers; a new site goes to the one with the most room.
+    'hosting' => [
+        'sites_per_server' => 40,          // a host takes no new sites once it has this many...
+        'disk_percent' => 75,              // ...or its disk is this full...
+        'memory_percent' => 85,            // ...or its memory this used
+        'auto_grow' => true,               // build another host at Katapult when room runs low
+        'spare_sites' => 10,               // keep room for at least this many new sites
+        'keep_for_bursts' => 2,            // of katapult.max_nodes, servers hosts leave for autoscaling
     ],
     // SQL files uploaded through the browser (Databases → Import).
     'imports' => [

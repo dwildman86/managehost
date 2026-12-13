@@ -148,7 +148,7 @@ page("platform.html",
         <h2 id="servers-title">One control server, many workhorses.</h2>
       </div>
       <div class="body">
-        <p>A control server runs our panel and talks to Cloudflare. Your sites run on nodes: a shared pool, or servers of your own. Nodes are deliberately trusted with as little as possible:</p>
+        <p>A control server runs our panel and talks to Cloudflare. Your sites run on nodes: a shared set of servers that grows as more sites join. Nodes are deliberately trusted with as little as possible:</p>
         <ul>
           <li>They never hold our Cloudflare credentials.</li>
           <li>They reach the control database over TLS, from their own address, and can only see rows that concern them. No customer accounts, no passwords, nobody else's sites.</li>
@@ -738,7 +738,7 @@ page("pricing.html",
           <div class="tier"><h3>Production</h3><span>Most teams start here</span></div>
           <p class="for">For products with paying customers and a team that deploys often.</p>
           <p class="price">from<strong>£595</strong>/ month + VAT</p>
-          <ul><li>Your own server</li><li>A staging environment on its own hostname</li><li>Deploys with no downtime and one-click rollback</li><li>Logs and metrics in the panel for your whole team</li><li>4-hour response in business hours</li></ul>
+          <ul><li>Autoscaling onto extra servers when you're busy (an add-on), with 100 server-hours a month included</li><li>A staging environment on its own hostname</li><li>Deploys with no downtime and one-click rollback</li><li>Logs and metrics in the panel for your whole team</li><li>4-hour response in business hours</li></ul>
           <a class="btn btn-solid btn-glow" href="start.php?plan=production">Start now</a>
         </article>
         <article class="plan reveal reveal-d2" data-spotlight>
@@ -784,7 +784,7 @@ page("pricing.html",
         <table class="table">
           <thead><tr><th></th><th class="c">Essential</th><th class="c">Production</th><th class="c">Critical</th></tr></thead>
           <tbody>
-            <tr><td>Servers</td><td class="c">Shared platform</td><td class="c">Your own</td><td class="c">Several</td></tr>
+            <tr><td>Servers</td><td class="c">Shared platform</td><td class="c">Shared, can autoscale</td><td class="c">Several</td></tr>
             <tr><td>Post-quantum TLS, WAF, probe monitor</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Automatic “I’m Under Attack” mode with engineer alerts</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>PHP lock, code lock and outbound allowlist</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
@@ -827,7 +827,7 @@ page("pricing.html",
         <details><summary>Why don't you charge per site or per gigabyte?</summary><div><p>Because the cost of looking after an application is mostly engineering time, not disk. You pay for the environment and how quickly we respond, and the number of sites inside it is up to you.</p></div></details>
         <details><summary>How is autoscaling billed?</summary><div><p>The add-on covers having it switched on. Hours your site spends on extra servers are measured each day and shown to you, so you can see exactly what a busy week cost.</p></div></details>
         <details><summary>How do we pay?</summary><div><p>Monthly or annually through Stripe, by Bacs Direct Debit or card, with UK VAT added. You can see your invoices and manage payment details yourself.</p></div></details>
-        <details><summary>What if we outgrow our plan?</summary><div><p>Moving up is a conversation, not a migration: we add servers or move you to your own on the same platform, with no change to how you deploy.</p></div></details>
+        <details><summary>What if we outgrow our plan?</summary><div><p>Moving up is a conversation, not a migration: we add servers behind your sites on the same platform, with no change to how you deploy.</p></div></details>
       </div>
     </div>
   </section>

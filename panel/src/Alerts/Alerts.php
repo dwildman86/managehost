@@ -116,6 +116,20 @@ final class Alerts
             $add('worker.down', 'worker', 'critical', 'The control worker has stopped', 'No job has been processed for ' . self::ago($now - (int) filemtime($file)) . '. Nothing is provisioned, deployed or failed over until it runs: check `systemctl status managehost-worker` on the control server.', '/jobs');
         }
 
+        // Shared hosting short of room, with no new host on its way (Katapult off, or its limit reached).
+        $hosting = new \ManageHost\Services\SharedHosting($this->db);
+        $room = $hosting->room();
+        $spare = max(1, (int) Config::get('hosting.spare_sites', 10));
+        if ($room < $spare && !$this->db->scalar("SELECT 1 FROM servers WHERE shared_host = 1 AND provider = 'katapult' AND provider_state IN ('creating','building','enrolling','starting','refreshing') LIMIT 1")) {
+            $max = (int) Config::get('katapult.max_nodes', 4);
+            $keep = (int) Config::get('hosting.keep_for_bursts', 2);
+            $why = !\ManageHost\Cloud\CloudNodes::enabled() || !Config::get('hosting.auto_grow', true)
+                ? 'Shared hosts are only added by hand: add a server and tick "New sites can go here" on its page, or set up Katapult so they are built automatically.'
+                : "No new host can be built: the Katapult limit (katapult.max_nodes = {$max}, keeping {$keep} for busy sites) is reached. Raise the limit with Katapult and in config.php, or make room.";
+            $add('hosting.full', 'capacity', $room === 0 ? 'critical' : 'warning', $room === 0 ? 'Shared hosting is full' : "Shared hosting has room for {$room} more sites",
+                $why . ($room === 0 ? ' New sites still go to the least busy host.' : ''), '/servers');
+        }
+
         $percent = (int) Config::get('alerts.disk_percent', 90);
         $lag = (int) Config::get('alerts.replication_lag_seconds', 300);
         $servers = $this->db->all(
@@ -316,11 +330,15 @@ final class Alerts
             $what = ['fraud_warning' => 'Card fraud', 'dispute' => 'Chargeback', 'review' => 'Payment held for review', 'blocked_card' => 'Blocked card used'][$f['kind']] ?? 'Card fraud';
             $add("billing.fraud:{$f['id']}", 'billing', (string) $f['severity'], "{$what}: {$who}", $f['message'] . ($f['card'] ? " Card: {$f['card']}." : ''), $f['user_id'] ? "/customers/{$f['user_id']}#billing" : null);
         }
+        foreach ($this->db->all("SELECT id, name FROM servers WHERE shared_host = 1 AND provider = 'katapult' AND provider_created_at >= ? ORDER BY id", [$since]) as $h) {
+            $add("hosting.grow:{$h['id']}", 'capacity', 'info', "Shared hosting is growing: {$h['name']} is being built",
+                'Room for new sites was running low, so another host is being built at Katapult. New sites go to it once it is ready, in about ten minutes.', "/servers/{$h['id']}");
+        }
         foreach ($this->db->all("SELECT id, name, company, billing_plan FROM users WHERE signup_status = 'open' AND opened_at >= ? ORDER BY id", [$since]) as $u) {
             $plan = (string) ($u['billing_plan'] ?? '');
             $planName = \ManageHost\Billing\Catalogue::PLANS[$plan]['name'] ?? $plan;
             $add("signup.open:{$u['id']}", 'billing', 'info', 'New customer: ' . ($u['company'] ?: $u['name']) . " ({$planName})",
-                'Signed up online and their first payment has cleared.' . ($plan === 'production' ? ' Production includes their own server: add one on their page.' : ' Say hello.'),
+                'Signed up online and their first payment has cleared. Say hello.',
                 "/customers/{$u['id']}");
         }
         foreach ($this->db->all("SELECT id, critical, high FROM vuln_scans WHERE status = 'done' AND finished_at >= ? AND critical + high > 0", [$since]) as $v) {

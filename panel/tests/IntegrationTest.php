@@ -5350,7 +5350,7 @@ test('integration: self-service sign-up confirms the email, stays closed until t
     $db = Itest::$db;
     $saved = Config::all();
     Config::set(Config::merge($saved, [
-        'billing' => ['enabled' => true, 'stripe' => ['secret_key' => 'rk_test_fake', 'webhook_secret' => 'whsec_test'], 'signup' => ['enabled' => true, 'per_ip_per_day' => 3]],
+        'billing' => ['enabled' => true, 'email_failed_payments' => false, 'stripe' => ['secret_key' => 'rk_test_fake', 'webhook_secret' => 'whsec_test'], 'signup' => ['enabled' => true, 'per_ip_per_day' => 3]],
         'mail' => ['ghostparse' => ['api_key' => 'gp_test']], 'alerts' => ['from' => 'panel@example.test'],
         'app' => ['panel_domain' => 'panel.example.test'],
     ]));
@@ -5420,7 +5420,7 @@ test('integration: self-service sign-up confirms the email, stays closed until t
         assert_true(str_contains($welcome['subject'], 'account is open') && $welcome['to'] === 'self-serve@example.test', json_encode($welcome));
         $alert = array_values(array_filter((new \ManageHost\Alerts\Alerts($db))->events(time()), fn ($a) => $a['key'] === "signup.open:{$user['id']}"));
         assert_same(1, count($alert));
-        assert_true(str_contains($alert[0]['subject'], 'Self Serve Ltd (Production)') && str_contains((string) $alert[0]['detail'], 'their own server'), json_encode($alert[0]));
+        assert_true(str_contains($alert[0]['subject'], 'Self Serve Ltd (Production)'), json_encode($alert[0]));
         $count = count($mails);
         $billing->handleEvent(FakeStripe::event('invoice.paid', ['id' => 'in_self1', 'customer' => $user['stripe_customer_id']]));
         assert_same($count, count($mails), 'welcomed once');
@@ -5470,5 +5470,104 @@ test('integration: self-service sign-up confirms the email, stays closed until t
     } finally {
         Config::set($saved);
         $cleanup();
+    }
+});
+
+test('integration: shared hosting spreads new sites over the hosts with room, and grows at Katapult within its limit', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    $was = $db->all('SELECT id, shared_host FROM servers');
+    $made = [];
+    $db->query("DELETE FROM users WHERE email = 'host-test@example.test'");
+    $customer = (int) $db->insert('users', ['name' => 'Host Test', 'email' => 'host-test@example.test', 'password_hash' => 'x', 'role' => 'customer', 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $siteIds = [];
+    foreach (['a', 'b', 'c'] as $n) {
+        $siteIds[] = (int) $db->insert('sites', ['user_id' => $customer, 'domain' => "host-{$n}.itest.example", 'php_version' => Itest::$php, 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
+    }
+    $server = function (string $name, array $extra = []) use ($db, &$made): int {
+        $id = (int) $db->insert('servers', $extra + ['name' => $name, 'role' => 'node', 'status' => 'active', 'shared_host' => 1,
+            'disk_used_gb' => 10, 'disk_total_gb' => 100, 'mem_used_mb' => 1000, 'mem_total_mb' => 8000, 'created_at' => gmdate('Y-m-d H:i:s')]);
+        $made[] = $id;
+        return $id;
+    };
+    try {
+        $db->query('UPDATE servers SET shared_host = 0');
+        Config::set(Config::merge($saved, ['hosting' => ['sites_per_server' => 3, 'spare_sites' => 4, 'keep_for_bursts' => 1]]));
+        $hosting = new \ManageHost\Services\SharedHosting($db);
+        $a = $server('itest-host-a');
+        $b = $server('itest-host-b');
+        $full = $server('itest-host-disk', ['disk_used_gb' => 80]);
+        $server('itest-own', ['user_id' => Itest::$bob['id']]); // someone's own server is never a shared host
+        foreach ([$a, $a] as $i => $sid) {
+            $db->insert('site_placements', ['site_id' => $siteIds[$i], 'server_id' => $sid, 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
+        }
+
+        // Room: a has 1 left, b 3, the full disk none. New sites go to b.
+        $hosts = array_column($hosting->hosts(), null, 'name');
+        assert_same([1, 3, 0], [$hosts['itest-host-a']['room'], $hosts['itest-host-b']['room'], $hosts['itest-host-disk']['room']]);
+        assert_same('disk 80% full', $hosts['itest-host-disk']['why']);
+        assert_true(!isset($hosts['itest-own']), 'own server listed: ' . json_encode(array_keys($hosts)));
+        assert_same($b, $hosting->pick());
+        assert_same(4, $hosting->room());
+        assert_same($b, (new \ManageHost\Services\Placements($db))->defaultServerFor($customer));
+        assert_same((int) $db->scalar("SELECT id FROM servers WHERE user_id = ? AND name = 'itest-own'", [Itest::$bob['id']]), (new \ManageHost\Services\Placements($db))->defaultServerFor((int) Itest::$bob['id']), 'their own server first');
+
+        // Enough room: nothing built.
+        $asked = [];
+        $req = function (string $reason, ?string &$why) use (&$asked): ?int { $asked[] = $reason; return 999; };
+        assert_same('enough', $hosting->grow($req)['action']);
+        // Short of room: one more host.
+        $db->insert('site_placements', ['site_id' => $siteIds[2], 'server_id' => $b, 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
+        assert_same(3, $hosting->room());
+        assert_same(['action' => 'building', 'server' => 999], $hosting->grow($req));
+        assert_true(str_contains($asked[0], 'room for 3 more sites'), $asked[0]);
+        assert_same('blocked', $hosting->grow(function (string $reason, ?string &$why): ?int { $why = 'the limit'; return null; })['action']);
+
+        // Katapult: a host is named host-N, kept apart from autoscaling's allowance, and never stopped for being empty.
+        Config::set(Config::merge(Config::all(), ['katapult' => ['enabled' => true, 'organization' => 'itest', 'data_center' => 'uk-lon-01', 'max_nodes' => 2]]));
+        $cloud = new \ManageHost\Cloud\CloudNodes($db, Itest::$queue, new TestSystem());
+        $live = $cloud->liveCount();
+        assert_same(0, $live, 'no cloud servers in the test platform');
+        $h1 = $cloud->request(null, 'test', $why, $how, true);
+        assert_true($h1 !== null, (string) $why);
+        $made[] = $h1;
+        $row = $db->first('SELECT * FROM servers WHERE id = ?', [$h1]);
+        assert_same(["host-{$h1}", 1, 'creating'], [$row['name'], (int) $row['shared_host'], $row['provider_state']]);
+        assert_same('waiting', $hosting->grow($req)['action'], 'one host at a time');
+        $db->update('servers', ['provider_state' => 'ready', 'status' => 'active', 'idle_since' => gmdate('Y-m-d H:i:s', time() - 86400)], 'id = ?', [$h1]);
+        assert_same([], $cloud->reapIdle(), 'an empty host is kept for the next sites');
+        $h2 = $cloud->request(null, 'test', $why, $how, true);
+        if ($h2 !== null) {
+            $made[] = $h2;
+        }
+        assert_true($h2 === null && str_contains((string) $why, '1 kept free for busy sites'), 'second host: ' . json_encode([$h2, $why]));
+        $p = $cloud->request(null, 'busy site', $why);
+        assert_true($p !== null, 'autoscaling can still use the last one');
+        $made[] = $p;
+        assert_same('pool-' . $p, $db->scalar('SELECT name FROM servers WHERE id = ?', [$p]));
+
+        // The alert: short of room and nothing on its way.
+        $db->update('servers', ['provider_state' => 'ready'], 'id = ?', [$p]);
+        $db->update('servers', ['status' => 'pending'], 'id = ?', [$h1]);
+        $alerts = array_values(array_filter((new \ManageHost\Alerts\Alerts($db))->conditions(time()), fn ($x) => $x['key'] === 'hosting.full'));
+        assert_same(1, count($alerts));
+        assert_true(str_contains($alerts[0]['subject'], 'room for 3 more sites') && str_contains((string) $alerts[0]['detail'], 'katapult.max_nodes = 2'), json_encode($alerts[0]));
+        $grew = array_values(array_filter((new \ManageHost\Alerts\Alerts($db))->events(time()), fn ($x) => $x['key'] === "hosting.grow:{$h1}"));
+        assert_same(1, count($grew));
+    } finally {
+        Config::set($saved);
+        foreach ($made as $id) {
+            $db->query("DELETE FROM jobs WHERE type LIKE 'cloud.%' AND JSON_EXTRACT(payload, '$.server_id') = CAST(? AS UNSIGNED)", [$id]);
+            $db->query('DELETE FROM site_placements WHERE server_id = ?', [$id]);
+            $db->query('DELETE FROM servers WHERE id = ?', [$id]);
+        }
+        foreach ($siteIds as $sid) {
+            $db->query('DELETE FROM site_placements WHERE site_id = ?', [$sid]);
+            $db->query('DELETE FROM sites WHERE id = ?', [$sid]);
+        }
+        $db->query("DELETE FROM users WHERE email = 'host-test@example.test'");
+        foreach ($was as $w) {
+            $db->update('servers', ['shared_host' => (int) $w['shared_host']], 'id = ?', [$w['id']]);
+        }
     }
 });

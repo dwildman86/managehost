@@ -1,6 +1,6 @@
-# Cloud pool servers on Katapult
+# Cloud servers on Katapult
 
-The control server can create pool servers at **Katapult** (Krystal Cloud) when autoscaling needs room, and remove them when they're no longer needed. Each new server installs and enrols itself as a node with no one at the keyboard, then joins the autoscaling pool. The *Servers* page also has a **Create a pool server** button.
+The control server can create servers at **Katapult** (Krystal Cloud): shared hosts as more sites join ([Shared hosting that grows](#shared-hosting-that-grows)), and pool servers when autoscaling needs room, removed when they're no longer needed. Each new server installs and enrols itself as a node with no one at the keyboard, then joins the autoscaling pool. The *Servers* page also has a **Create a pool server** button.
 
 ## What happens
 
@@ -52,6 +52,19 @@ Usually 3–8 minutes from start to taking traffic, depending on how many update
 
 A server stopped for `stopped_days` (30) is deleted for good. With `idle_action = 'destroy'`, empty servers are deleted straight away, as before. Stopped servers count towards `max_nodes`, and don't raise "server offline" alerts.
 
+## Shared hosting that grows
+
+Customers without a server of their own share the **shared hosts**: the control server at first, then servers built at Katapult as more sites join. Nobody has to plan it.
+
+- **A new site goes to the shared host with the most room.** A host has room while it has fewer than `hosting.sites_per_server` sites (40), its disk is under `hosting.disk_percent` (75%) and its memory under `hosting.memory_percent` (85%). The site's databases go with it. A customer with a server of their own still gets that server.
+- **Another host is built before they fill up.** Every five minutes the control server adds up the room left. When fewer than `hosting.spare_sites` (10) new sites would fit, it builds one more host at Katapult, named `host-<id>`. It sets itself up like any cloud server, in about ten minutes, and new sites go to it once it's ready. Only one is built at a time, and admins get an alert: *Shared hosting is growing*.
+- **Hosts stay.** An empty host isn't stopped or removed for being idle, unlike autoscaling's servers: it's kept for the next sites. To retire one, move its sites and remove it from its page.
+- **Sites don't move by themselves.** A full host just stops taking new sites. To spread an existing customer out, add their site to another server and remove it from the old one, as for any move.
+- **The Katapult limit is shared** with autoscaling. `katapult.max_nodes` counts hosts and autoscaling's servers together, and hosts always leave `hosting.keep_for_bursts` (2) of them for busy sites. Set `max_nodes` to what your Katapult account allows minus any VMs you use for other things there, such as the control server. With a 20-VM allowance and the control server on it, that's `19`: up to 17 hosts, and 2 spare for spikes.
+- **When it can't grow** (Katapult off, `hosting.auto_grow` off, or the limit reached), admins get a warning, *Shared hosting has room for N more sites*, which turns critical when it's full. New sites still go to the least busy host, so sign-ups never fail.
+
+The *Servers* page shows the room left on each host. Tick **New sites can go here** on any server's page to make it a shared host by hand, or untick it to stop it taking new sites (for example, the control server once there are a few hosts).
+
 ## Security
 
 - **Single-use enrolment token.** Each server gets a random 192-bit token in its cloud-init script. The panel stores only its SHA-256 hash; the control worker keeps it sealed to its vault.
@@ -93,7 +106,8 @@ A server stopped for `stopped_days` (30) is deleted for good. With `idle_action 
 | `organization`, `data_center` | — | Required |
 | `package` / `memory_gb` | — / `4` | A package permalink, or the smallest shared-CPU package with this much memory |
 | `disk_template` | Ubuntu 26.04, else 24.04 | A disk template permalink, if the lookup by name picks the wrong one |
-| `min_nodes` / `max_nodes` | `0` / `4` | Cloud servers always kept / never exceeded |
+| `min_nodes` / `max_nodes` | `0` / `4` | Cloud servers always kept / never exceeded (shared hosts and autoscaling together) |
+| `host_prefix` | `host` | Shared hosts are named `host-<id>` |
 | `auto_provision` | `true` | Whether autoscaling may create servers (`false`: only the button does) |
 | `idle_minutes` | `60` | How long an empty cloud server keeps running |
 | `idle_action` | `stop` | `stop`: shut it down and start it again when needed · `destroy`: delete it |
@@ -124,6 +138,16 @@ The client follows Katapult's published Core API v1 documentation. These points 
 - **The meaning of `associations`** on file storage volumes. The client assumes they hold VM IDs. If not, leave `file_storage_volume` empty and allow new servers on the volume in Katapult's console instead.
 - **The Ubuntu template** is found by name: 26.04 when Katapult offers it, otherwise 24.04 (end-of-life templates are skipped). If the lookup picks the wrong one, set `disk_template` to its permalink.
 - **The VM's outbound address.** The VM must reach the panel from the IPv4 address Katapult lists for it. The bootstrap forces IPv4 for this.
+
+Shared hosting (`hosting.*`):
+
+| Setting | Default | |
+| --- | --- | --- |
+| `sites_per_server` | `40` | A host takes no new sites once it has this many |
+| `disk_percent` / `memory_percent` | `75` / `85` | ...or once its disk or memory is this full |
+| `auto_grow` | `true` | Build another host at Katapult when room runs low |
+| `spare_sites` | `10` | Keep room for at least this many new sites |
+| `keep_for_bursts` | `2` | Of `max_nodes`, the servers hosts leave for autoscaling |
 
 Run the first build with `destroy_failed = false`, so any problem can be inspected on the VM.
 

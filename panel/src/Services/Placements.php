@@ -51,14 +51,15 @@ final class Placements
         return $this->serverIds($siteId)[0] ?? self::localServerId();
     }
 
-    /** A customer's dedicated node if they have one, otherwise the control server. */
+    /** A customer's own server if they have one, otherwise the shared host with the most room (SharedHosting). */
     public function defaultServerFor(int $userId): int
     {
-        $dedicated = $this->db->scalar("SELECT id FROM servers WHERE user_id = ? AND role = 'node' AND status = 'active' ORDER BY id LIMIT 1", [$userId]);
-        if ($dedicated !== null) {
-            return (int) $dedicated;
+        $own = $this->db->scalar("SELECT id FROM servers WHERE user_id = ? AND role = 'node' AND status = 'active' ORDER BY id LIMIT 1", [$userId]);
+        if ($own !== null) {
+            return (int) $own;
         }
-        return (int) ($this->db->scalar("SELECT id FROM servers WHERE role = 'control' ORDER BY id LIMIT 1") ?? 1);
+        return (new SharedHosting($this->db))->pick()
+            ?? (int) ($this->db->scalar("SELECT id FROM servers WHERE role = 'control' ORDER BY id LIMIT 1") ?? 1);
     }
 
     public function add(int $siteId, int $serverId): void

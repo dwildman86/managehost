@@ -24,6 +24,7 @@ final class ServerController extends Controller
                         (SELECT COUNT(*) FROM site_placements p WHERE p.server_id = s.id AND p.status <> 'removing') AS sites
                    FROM servers s LEFT JOIN users u ON u.id = s.user_id WHERE s.status <> 'retired' ORDER BY s.id",
             ),
+            'hosts' => (new \ManageHost\Services\SharedHosting($this->db()))->hosts(),
             'patching' => $this->db()->first("SELECT r.*, s.name FROM patch_runs r JOIN servers s ON s.id = r.server_id WHERE r.status IN ('queued','draining','running','waiting') ORDER BY r.id DESC LIMIT 1"),
             'cloud' => [
                 'enabled' => \ManageHost\Cloud\CloudNodes::enabled(),
@@ -117,7 +118,8 @@ final class ServerController extends Controller
             throw new ValidationException(['shared_storage_path' => 'Sites on this server keep their shared files on network storage.']);
         }
         $this->db()->update('servers', ['shared_storage_path' => $storage !== '' ? rtrim($storage, '/') : null], 'id = ?', [$server['id']]);
-        $this->db()->update('servers', ['auto_patch' => $mode, 'patch_day' => $day, 'patch_hour' => $hour, 'auto_reboot' => $request->bool('auto_reboot') ? 1 : 0, 'user_id' => $userId, 'autoscale_pool' => $server['role'] === 'node' && $request->bool('autoscale_pool') ? 1 : 0], 'id = ?', [$server['id']]);
+        $this->db()->update('servers', ['auto_patch' => $mode, 'patch_day' => $day, 'patch_hour' => $hour, 'auto_reboot' => $request->bool('auto_reboot') ? 1 : 0, 'user_id' => $userId, 'autoscale_pool' => $server['role'] === 'node' && $request->bool('autoscale_pool') ? 1 : 0,
+            'shared_host' => $userId === null && $request->bool('shared_host') ? 1 : 0], 'id = ?', [$server['id']]);
         Auth::audit('server.settings', "{$server['name']} patch={$mode} day={$day} hour={$hour}" . ($userId ? " dedicated={$userId}" : ''));
         return $this->redirect("/servers/{$server['id']}", 'Saved.');
     }

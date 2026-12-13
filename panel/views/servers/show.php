@@ -83,6 +83,7 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
         <input name="shared_storage_path" value="<?= e($old['shared_storage_path'] ?? (string) $server['shared_storage_path']) ?>" placeholder="/mnt/managehost-files" spellcheck="false">
         <small class="hint"><?= $server['shared_storage_path'] ? ((int) $server['shared_storage_ok'] === 1 ? '<span class="badge badge-success">Mounted</span> ' : '<span class="badge badge-danger">Not mounted</span> ') : '' ?>Where the shared NFS volume (e.g. Krystal File Storage) is mounted: <code>sudo mh storage mount --source=&lt;server:/export&gt;</code> on the server.</small>
         <?= field_error($errors, 'shared_storage_path') ?></label>
+      <label class="check"><input type="checkbox" name="shared_host" value="1" <?= (int) $server['shared_host'] ? 'checked' : '' ?>> <span>New sites can go here – a shared host; new sites go to the shared host with the most room</span></label>
       <?php if ($server['role'] === 'node'): ?>
       <label class="check"><input type="checkbox" name="autoscale_pool" value="1" <?= (int) $server['autoscale_pool'] ? 'checked' : '' ?>> <span>In the autoscaling pool – busy sites may grow onto this server</span></label>
       <label class="field"><span>Belongs to</span>
