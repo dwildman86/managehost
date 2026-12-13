@@ -101,7 +101,7 @@ The *Servers* page shows the room left on each host. Tick **New sites can go her
    ],
    ```
    `cluster.db_host` is the address the *new servers* use to reach the database on the control server, so it's never `127.0.0.1` or `localhost`: on a new server those mean the new server itself. Use the control server's public IP, or its private IP if Katapult gives the servers a private network that reaches it (then also set `'private_network' => true`). The database listens on all addresses, and its port is opened in the firewall to each server's own address only, over verified TLS. After setting or changing it, run `sudo mh db-tls setup` so the database certificate names the address.
-4. **Check it** with **Create a pool server** on the *Servers* page. Then watch the job on the Activity page. If the server doesn't come up, look at `/var/log/managehost-bootstrap.log` on the VM.
+4. **Check it** with **Create a pool server** on the *Servers* page. Then watch the job on the Activity page. If the server doesn't come up, look at `/var/log/managehost-bootstrap.log` on the VM. A new server keeps trying the control database for ten minutes after installing (*control database not reachable yet* in that log). If it never connects, port 3306 is blocked between it and the control server: check the security group, the address list and `sudo ufw status` on the control server.
 
 ### All settings
 

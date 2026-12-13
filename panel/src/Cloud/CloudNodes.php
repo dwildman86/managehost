@@ -597,7 +597,20 @@ MH_ENROL_TOKEN={$q($token)} bash /root/managehost/installer/install.sh --join="\
 if [[ -s /root/managehost/storage-source ]]; then
     mh storage mount --source="\$(cat /root/managehost/storage-source)" --path={$q($path)} || echo "storage mount failed"
 fi
-KEY="\$(mh vault | sed -n 's/^node public key: *//p')"
+# The node key needs the control database. Firewall and address list changes
+# at Katapult can take a while to apply, so keep trying for ten minutes.
+KEY=""
+for i in \$(seq 1 40); do
+    if OUT="\$(mh vault 2>&1)"; then
+        KEY="\$(sed -n 's/^node public key: *//p' <<< "\$OUT")"
+        [[ -n "\$KEY" ]] && break
+    fi
+    echo "control database not reachable yet (\$i): \$(tail -n 1 <<< "\$OUT")"; sleep 15
+done
+if [[ -z "\$KEY" ]]; then
+    echo "could not reach the control database: check port 3306 from this server (security group, address list, ufw on the control server)"
+    exit 1
+fi
 fetch -X POST --data-urlencode "key=\$KEY" "\$BASE/key"
 rm -f /root/managehost.tar.gz
 echo "== \$(date -u) enrolled"
