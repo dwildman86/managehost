@@ -14,6 +14,13 @@ $date = static fn ($v) => $v ? date('j M Y', strtotime((string) $v)) : '—';
 <?php if ($checkout_done): ?>
   <div class="alert alert-success">Thank you. Your payment details are set up and your subscription is starting; this page updates within a minute or so. Bacs Direct Debit collections take a few working days.</div>
 <?php endif; ?>
+<?php if (($account['signup_status'] ?? null) === 'awaiting_payment'): ?>
+  <?php if (!$subscribed): ?>
+    <div class="alert alert-info"><strong>One step left.</strong> Set up payment below and your account opens as soon as the first payment clears: straight away by card, or in a few working days by Bacs Direct Debit. Then you can add your sites.</div>
+  <?php else: ?>
+    <div class="alert alert-info"><strong>Your payment is on its way.</strong> Your account opens as soon as the first payment clears, usually within a few working days for Direct Debit. We'll email you when it does.</div>
+  <?php endif; ?>
+<?php endif; ?>
 <?php if (!empty($account['billing_past_due_since'])): ?>
   <div class="alert alert-error"><strong>A payment has failed</strong> (since <?= e($date($account['billing_past_due_since'])) ?>). Your sites keep running. Please pay the open invoice below or update your payment details.<?= empty($account['billing_paused_at']) ? ' After 14 days, optional add-ons (warm standby, frequent backups) are paused until it is paid.' : '' ?></div>
 <?php endif; ?>

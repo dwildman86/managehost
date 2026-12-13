@@ -3721,6 +3721,8 @@ test('integration: alerts email administrators through GhostParse: new, reminder
     Config::set(Config::merge($control, [
         'alerts' => ['from' => 'alerts@wildye.test', 'repeat_hours' => 6, 'max_per_hour' => 12, 'recipients' => ['oncall@wildye.test']],
         'mail' => ['ghostparse' => ['api_key' => 'ek_live_test']],
+        // A full disk here is about the disk alert, not shared hosting's room (tested on its own).
+        'hosting' => ['disk_percent' => 100, 'sites_per_server' => 1000],
     ]));
     $fake = new FakeGhostParse();
     $real = new \ManageHost\Alerts\Alerts($db, $fake->transport());
@@ -5344,4 +5346,230 @@ test('integration: tracing gives a site\'s PHP the OpenTelemetry settings, and i
     (new \ManageHost\Services\TracingService($db, Itest::$queue))->save($db->first('SELECT * FROM sites WHERE id = ?', [$id]), ['enabled' => false, 'sample' => 50, 'keep' => 0, 'slow_ms' => 1000], $admin);
     Itest::work();
     assert_true(!str_contains((string) file_get_contents($pool), 'OTEL_'), 'turning it off takes the settings away');
+});
+
+test('integration: self-service sign-up confirms the email, stays closed until the first payment clears, and keeps admins inside the gate', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    Config::set(Config::merge($saved, [
+        'billing' => ['enabled' => true, 'email_failed_payments' => false, 'stripe' => ['secret_key' => 'rk_test_fake', 'webhook_secret' => 'whsec_test'], 'signup' => ['enabled' => true, 'per_ip_per_day' => 3]],
+        'mail' => ['ghostparse' => ['api_key' => 'gp_test']], 'alerts' => ['from' => 'panel@example.test'],
+        'app' => ['panel_domain' => 'panel.example.test'],
+    ]));
+    $mails = [];
+    $signup = new \ManageHost\Billing\Signup($db, function (string $to, string $subject, string $text, string $key) use (&$mails): void {
+        $mails[] = compact('to', 'subject', 'text', 'key');
+    });
+    $fake = new FakeStripe();
+    $billing = new \ManageHost\Billing\Billing($db, $fake->client(), null, $signup);
+    $form = ['name' => 'Ada Self', 'company' => 'Self Serve Ltd', 'email' => 'Self-Serve@Example.test', 'password' => 'correct horse battery', 'plan' => 'production', 'terms' => true];
+    $cleanup = function () use ($db): void {
+        $db->query("DELETE FROM signups WHERE email LIKE '%@example.test' OR ip IN ('198.51.100.7','198.51.100.8')");
+        foreach ($db->all("SELECT id FROM users WHERE email IN ('self-serve@example.test','bacs-serve@example.test')") as $u) {
+            $db->query('DELETE FROM billing_events WHERE user_id = ?', [$u['id']]);
+            $db->query('DELETE FROM billing_fraud_events WHERE user_id = ?', [$u['id']]);
+            $db->query('DELETE FROM users WHERE id = ?', [$u['id']]);
+        }
+    };
+    $cleanup();
+    try {
+        assert_true(\ManageHost\Billing\Signup::enabled());
+        assert_same(['essential', 'production'], \ManageHost\Billing\Signup::plans(), 'Critical stays a conversation');
+
+        // 1. The form is checked; Critical can't be bought online.
+        $e = assert_throws(\ManageHost\Core\ValidationException::class, fn () => $signup->start(['plan' => 'critical', 'email' => 'nope', 'password' => 'short'], '198.51.100.7'));
+        assert_same(['email', 'name', 'password', 'plan', 'terms'], array_keys($e->errors));
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM signups WHERE ip = '198.51.100.7'"));
+
+        // 2. A good sign-up makes no account yet: just a link by email.
+        $signup->start($form, '198.51.100.7');
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM users WHERE email = 'self-serve@example.test'"), 'no account before the email is confirmed');
+        assert_same(1, count($mails));
+        assert_same('self-serve@example.test', $mails[0]['to']);
+        assert_true(preg_match('#https://panel\.example\.test/signup/verify\?t=([0-9a-f]{64})#', $mails[0]['text'], $m) === 1, $mails[0]['text']);
+        $token = $m[1];
+        $row = $db->first("SELECT * FROM signups WHERE email = 'self-serve@example.test'");
+        assert_same(hash('sha256', $token), $row['token_hash'], 'only the hash is kept');
+        assert_true(password_verify('correct horse battery', (string) $row['password_hash']));
+        assert_true($signup->pending($token) !== null);
+        assert_true($signup->pending($token, time() + 25 * 3600) === null, 'links last 24 hours');
+        assert_true($signup->pending(str_repeat('0', 64)) === null);
+
+        // 3. Confirming makes a closed customer account with their plan and a Stripe customer.
+        $user = $signup->confirm($token, $billing);
+        assert_same(['customer', 1, 'production', 'awaiting_payment', 'Self Serve Ltd'], [$user['role'], (int) $user['portal_access'], $user['billing_plan'], $user['signup_status'], $user['company']]);
+        assert_true(!empty($user['stripe_customer_id']));
+        assert_same((string) $user['id'], $fake->customers[$user['stripe_customer_id']]['metadata']['managehost_user_id']);
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $signup->confirm($token, $billing), 'a link works once');
+
+        // 4. The same address again: no second account, no link, just "you already have one". The page can't tell anyone apart.
+        $signup->start($form, '198.51.100.7');
+        assert_same(2, count($mails));
+        assert_true(str_contains($mails[1]['subject'], 'already have') && !str_contains($mails[1]['text'], 'verify'), $mails[1]['text']);
+        assert_same(null, $db->scalar("SELECT token_hash FROM signups WHERE email = 'self-serve@example.test' ORDER BY id DESC LIMIT 1"));
+
+        // 5. Sign-ups per address per day are limited.
+        $signup->start(['email' => 'bacs-serve@example.test'] + $form, '198.51.100.7');
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $signup->start(['email' => 'other@example.test'] + $form, '198.51.100.7'), 'per_ip_per_day');
+        preg_match('#t=([0-9a-f]{64})#', end($mails)['text'], $m2);
+
+        // 6. Checkout, paid by card: the account opens at once and they're welcomed. Admins are told.
+        $fake->subscriptions['sub_901'] = ['id' => 'sub_901', 'customer' => $user['stripe_customer_id'], 'status' => 'active', 'items' => ['data' => []]];
+        $billing->handleEvent(FakeStripe::event('checkout.session.completed', ['mode' => 'subscription', 'subscription' => 'sub_901', 'customer' => $user['stripe_customer_id'], 'client_reference_id' => (string) $user['id'], 'payment_status' => 'paid']));
+        $now = $db->first('SELECT * FROM users WHERE id = ?', [$user['id']]);
+        assert_same(['open', 'sub_901'], [$now['signup_status'], $now['stripe_subscription_id']]);
+        $welcome = end($mails);
+        assert_true(str_contains($welcome['subject'], 'account is open') && $welcome['to'] === 'self-serve@example.test', json_encode($welcome));
+        $alert = array_values(array_filter((new \ManageHost\Alerts\Alerts($db))->events(time()), fn ($a) => $a['key'] === "signup.open:{$user['id']}"));
+        assert_same(1, count($alert));
+        assert_true(str_contains($alert[0]['subject'], 'Self Serve Ltd (Production)'), json_encode($alert[0]));
+        $count = count($mails);
+        $billing->handleEvent(FakeStripe::event('invoice.paid', ['id' => 'in_self1', 'customer' => $user['stripe_customer_id']]));
+        assert_same($count, count($mails), 'welcomed once');
+
+        // 7. Bacs: checkout finishes unpaid, so the account stays closed until the invoice is paid days later.
+        $bacs = $signup->confirm($m2[1], $billing);
+        $fake->subscriptions['sub_902'] = ['id' => 'sub_902', 'customer' => $bacs['stripe_customer_id'], 'status' => 'active', 'items' => ['data' => []]];
+        $billing->handleEvent(FakeStripe::event('checkout.session.completed', ['mode' => 'subscription', 'subscription' => 'sub_902', 'customer' => $bacs['stripe_customer_id'], 'client_reference_id' => (string) $bacs['id'], 'payment_status' => 'unpaid']));
+        assert_same('awaiting_payment', $db->scalar('SELECT signup_status FROM users WHERE id = ?', [$bacs['id']]));
+        $billing->handleEvent(FakeStripe::event('invoice.payment_failed', ['id' => 'in_bacs0', 'customer' => $bacs['stripe_customer_id'], 'amount_due' => 71400]));
+        assert_same('awaiting_payment', $db->scalar('SELECT signup_status FROM users WHERE id = ?', [$bacs['id']]), 'a failed first payment opens nothing');
+        $billing->handleEvent(FakeStripe::event('invoice.paid', ['id' => 'in_bacs1', 'customer' => $bacs['stripe_customer_id']]));
+        assert_same('open', $db->scalar('SELECT signup_status FROM users WHERE id = ?', [$bacs['id']]));
+
+        // 8. An admin-made customer is never affected by any of this.
+        assert_true(!$signup->open(['id' => 1, 'signup_status' => null, 'email' => 'x', 'name' => 'x']));
+
+        // 9. What a closed account can reach.
+        foreach (['/billing', '/billing/checkout', '/billing/portal', '/account', '/account/password', '/logout', '/confirm'] as $p) {
+            assert_true(\ManageHost\Core\App::awaitingAllows($p), $p);
+        }
+        foreach (['/', '/sites', '/sites/new', '/databases', '/billingx'] as $p) {
+            assert_true(!\ManageHost\Core\App::awaitingAllows($p), $p);
+        }
+
+        // 10. The gate: closed to the world by default; with customers_anywhere, sign-up is reachable from anywhere
+        //     but admin pages and admin accounts still aren't.
+        $outside = fn (string $path) => \ManageHost\Core\App::handle(new \ManageHost\Core\Request('GET', $path, [], [], ['REMOTE_ADDR' => '81.2.69.5']));
+        $gated = Config::merge(Config::all(), ['panel' => ['allowed_ips' => ['203.0.113.7']]]);
+        Config::set($gated);
+        assert_same(404, $outside('/signup')->status);
+        assert_same(404, $outside('/login')->status);
+        Config::set(Config::merge($gated, ['panel' => ['customers_anywhere' => true]]));
+        assert_same(200, $outside('/signup')->status);
+        assert_same(200, $outside('/login')->status);
+        assert_same(404, $outside('/servers')->status, 'admin pages stay hidden');
+        assert_same(404, $outside('/settings')->status);
+        $admin = ['role' => 'admin'];
+        assert_true(!\ManageHost\Security\PanelGate::staffMaySignIn($admin, '81.2.69.5', []), 'an admin outside the gate');
+        assert_true(\ManageHost\Security\PanelGate::staffMaySignIn($admin, '203.0.113.7', []));
+        assert_true(\ManageHost\Security\PanelGate::staffMaySignIn(['role' => 'customer'], '81.2.69.5', []));
+        Config::set(Config::merge($gated, ['panel' => ['customers_anywhere' => true], 'billing' => ['signup' => ['enabled' => false]]]));
+        assert_same(404, $outside('/signup')->status, 'sign-up off');
+
+        // 11. Old sign-ups are cleared after a week.
+        assert_true(\ManageHost\Billing\Signup::prune($db, time() + 8 * 86400) >= 3);
+    } finally {
+        Config::set($saved);
+        $cleanup();
+    }
+});
+
+test('integration: shared hosting spreads new sites over the hosts with room, and grows at Katapult within its limit', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    $was = $db->all('SELECT id, shared_host FROM servers');
+    $made = [];
+    $db->query("DELETE FROM users WHERE email = 'host-test@example.test'");
+    $customer = (int) $db->insert('users', ['name' => 'Host Test', 'email' => 'host-test@example.test', 'password_hash' => 'x', 'role' => 'customer', 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $siteIds = [];
+    foreach (['a', 'b', 'c'] as $n) {
+        $siteIds[] = (int) $db->insert('sites', ['user_id' => $customer, 'domain' => "host-{$n}.itest.example", 'php_version' => Itest::$php, 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
+    }
+    $server = function (string $name, array $extra = []) use ($db, &$made): int {
+        $id = (int) $db->insert('servers', $extra + ['name' => $name, 'role' => 'node', 'status' => 'active', 'shared_host' => 1,
+            'disk_used_gb' => 10, 'disk_total_gb' => 100, 'mem_used_mb' => 1000, 'mem_total_mb' => 8000, 'created_at' => gmdate('Y-m-d H:i:s')]);
+        $made[] = $id;
+        return $id;
+    };
+    try {
+        $db->query('UPDATE servers SET shared_host = 0');
+        Config::set(Config::merge($saved, ['hosting' => ['sites_per_server' => 3, 'spare_sites' => 4, 'keep_for_bursts' => 1]]));
+        $hosting = new \ManageHost\Services\SharedHosting($db);
+        $a = $server('itest-host-a');
+        $b = $server('itest-host-b');
+        $full = $server('itest-host-disk', ['disk_used_gb' => 80]);
+        $server('itest-own', ['user_id' => Itest::$bob['id']]); // someone's own server is never a shared host
+        foreach ([$a, $a] as $i => $sid) {
+            $db->insert('site_placements', ['site_id' => $siteIds[$i], 'server_id' => $sid, 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
+        }
+
+        // Room: a has 1 left, b 3, the full disk none. New sites go to b.
+        $hosts = array_column($hosting->hosts(), null, 'name');
+        assert_same([1, 3, 0], [$hosts['itest-host-a']['room'], $hosts['itest-host-b']['room'], $hosts['itest-host-disk']['room']]);
+        assert_same('disk 80% full', $hosts['itest-host-disk']['why']);
+        assert_true(!isset($hosts['itest-own']), 'own server listed: ' . json_encode(array_keys($hosts)));
+        assert_same($b, $hosting->pick());
+        assert_same(4, $hosting->room());
+        assert_same($b, (new \ManageHost\Services\Placements($db))->defaultServerFor($customer));
+        assert_same((int) $db->scalar("SELECT id FROM servers WHERE user_id = ? AND name = 'itest-own'", [Itest::$bob['id']]), (new \ManageHost\Services\Placements($db))->defaultServerFor((int) Itest::$bob['id']), 'their own server first');
+
+        // Enough room: nothing built.
+        $asked = [];
+        $req = function (string $reason, ?string &$why) use (&$asked): ?int { $asked[] = $reason; return 999; };
+        assert_same('enough', $hosting->grow($req)['action']);
+        // Short of room: one more host.
+        $db->insert('site_placements', ['site_id' => $siteIds[2], 'server_id' => $b, 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
+        assert_same(3, $hosting->room());
+        assert_same(['action' => 'building', 'server' => 999], $hosting->grow($req));
+        assert_true(str_contains($asked[0], 'room for 3 more sites'), $asked[0]);
+        assert_same('blocked', $hosting->grow(function (string $reason, ?string &$why): ?int { $why = 'the limit'; return null; })['action']);
+
+        // Katapult: a host is named host-N, kept apart from autoscaling's allowance, and never stopped for being empty.
+        Config::set(Config::merge(Config::all(), ['katapult' => ['enabled' => true, 'organization' => 'itest', 'data_center' => 'uk-lon-01', 'max_nodes' => 2]]));
+        $cloud = new \ManageHost\Cloud\CloudNodes($db, Itest::$queue, new TestSystem());
+        $live = $cloud->liveCount();
+        assert_same(0, $live, 'no cloud servers in the test platform');
+        $h1 = $cloud->request(null, 'test', $why, $how, true);
+        assert_true($h1 !== null, (string) $why);
+        $made[] = $h1;
+        $row = $db->first('SELECT * FROM servers WHERE id = ?', [$h1]);
+        assert_same(["host-{$h1}", 1, 'creating'], [$row['name'], (int) $row['shared_host'], $row['provider_state']]);
+        assert_same('waiting', $hosting->grow($req)['action'], 'one host at a time');
+        $db->update('servers', ['provider_state' => 'ready', 'status' => 'active', 'idle_since' => gmdate('Y-m-d H:i:s', time() - 86400)], 'id = ?', [$h1]);
+        assert_same([], $cloud->reapIdle(), 'an empty host is kept for the next sites');
+        $h2 = $cloud->request(null, 'test', $why, $how, true);
+        if ($h2 !== null) {
+            $made[] = $h2;
+        }
+        assert_true($h2 === null && str_contains((string) $why, '1 kept free for busy sites'), 'second host: ' . json_encode([$h2, $why]));
+        $p = $cloud->request(null, 'busy site', $why);
+        assert_true($p !== null, 'autoscaling can still use the last one');
+        $made[] = $p;
+        assert_same('pool-' . $p, $db->scalar('SELECT name FROM servers WHERE id = ?', [$p]));
+
+        // The alert: short of room and nothing on its way.
+        $db->update('servers', ['provider_state' => 'ready'], 'id = ?', [$p]);
+        $db->update('servers', ['status' => 'pending'], 'id = ?', [$h1]);
+        $alerts = array_values(array_filter((new \ManageHost\Alerts\Alerts($db))->conditions(time()), fn ($x) => $x['key'] === 'hosting.full'));
+        assert_same(1, count($alerts));
+        assert_true(str_contains($alerts[0]['subject'], 'room for 3 more sites') && str_contains((string) $alerts[0]['detail'], 'katapult.max_nodes = 2'), json_encode($alerts[0]));
+        $grew = array_values(array_filter((new \ManageHost\Alerts\Alerts($db))->events(time()), fn ($x) => $x['key'] === "hosting.grow:{$h1}"));
+        assert_same(1, count($grew));
+    } finally {
+        Config::set($saved);
+        foreach ($made as $id) {
+            $db->query("DELETE FROM jobs WHERE type LIKE 'cloud.%' AND JSON_EXTRACT(payload, '$.server_id') = CAST(? AS UNSIGNED)", [$id]);
+            $db->query('DELETE FROM site_placements WHERE server_id = ?', [$id]);
+            $db->query('DELETE FROM servers WHERE id = ?', [$id]);
+        }
+        foreach ($siteIds as $sid) {
+            $db->query('DELETE FROM site_placements WHERE site_id = ?', [$sid]);
+            $db->query('DELETE FROM sites WHERE id = ?', [$sid]);
+        }
+        $db->query("DELETE FROM users WHERE email = 'host-test@example.test'");
+        foreach ($was as $w) {
+            $db->update('servers', ['shared_host' => (int) $w['shared_host']], 'id = ?', [$w['id']]);
+        }
+    }
 });

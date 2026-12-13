@@ -569,3 +569,8 @@ form:has(input[name="app_type"][value="wordpress"]:checked) .wp-new { display: f
   .wf-detail .kv { grid-template-columns: 1fr; }
   .trace-filters .field { flex: 1 1 140px; }
 }
+
+/* Sign-up: plan choice and the field only bots fill in. */
+.plan-option { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.plan-option:has(input:checked) { border-color: var(--primary); }
+.hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }

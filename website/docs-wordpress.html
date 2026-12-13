@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en-GB" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WordPress · WILDYE guides</title>
+<meta name="description" content="Installing or bringing over WordPress, and managing plugins, themes, people and updates. A guide to the WILDYE hosting control panel.">
+<link rel="canonical" href="https://wildye.com/docs-wordpress.html">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="WILDYE">
+<meta property="og:locale" content="en_GB">
+<meta property="og:url" content="https://wildye.com/docs-wordpress.html">
+<meta property="og:title" content="WordPress · WILDYE guides">
+<meta property="og:description" content="Installing or bringing over WordPress, and managing plugins, themes, people and updates. A guide to the WILDYE hosting control panel.">
+<meta property="og:image" content="https://wildye.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="WordPress · WILDYE guides">
+<meta name="twitter:description" content="Installing or bringing over WordPress, and managing plugins, themes, people and updates. A guide to the WILDYE hosting control panel.">
+<meta name="twitter:image" content="https://wildye.com/assets/og-image.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/docs-wordpress.html", "url": "https://wildye.com/docs-wordpress.html", "name": "WordPress · WILDYE guides", "description": "Installing or bringing over WordPress, and managing plugins, themes, people and updates. A guide to the WILDYE hosting control panel.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://wildye.com/docs.html"}, {"@type": "ListItem", "position": 3, "name": "WordPress", "item": "https://wildye.com/docs-wordpress.html"}]}]}</script>
+<meta name="theme-color" content="#07100d">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/favicon.ico" sizes="48x48">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preload" href="assets/fonts/space-grotesk-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="logo" href="index.html" aria-label="WILDYE home"><img src="assets/brand/wildye-lockup-reversed.svg" alt="WILDYE" width="132" height="36"></a>
+    <button class="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="platform.html">Platform</a>
+      <a href="security.html">Security</a>
+      <a href="email.html">Email</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="moving.html">Moving to us</a>
+      <a href="docs.html" aria-current="page">Guides</a>
+      <a class="btn btn-small btn-solid" href="contact.html">Get a quote</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="page-head page-head-slim">
+    <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="index.html">Home</a></li><li><a href="docs.html">Guides</a></li><li aria-current="page">WordPress</li></ol></nav></div>
+    <div class="wrap">
+      <p class="label">Guides · Sites</p>
+      <h1>WordPress</h1>
+      <p class="lede">Installing or bringing over WordPress, and managing plugins, themes, people and updates.</p>
+    </div>
+  </section>
+
+  <div class="wrap docs">
+    <nav class="docs-nav" aria-label="Guides"><a class="docs-home" href="docs.html">All guides</a><p class="docs-group">Start here</p><ul><li><a href="docs-getting-started.html">Getting started</a></li><li><a href="docs-panel-tour.html">Finding your way around</a></li></ul><p class="docs-group">Sites</p><ul><li><a href="docs-sites.html">Sites and domains</a></li><li><a href="docs-deploying.html">Deploying from git</a></li><li><a href="docs-environment.html">Environment variables, workers and staging</a></li><li><a href="docs-sftp.html">SFTP access</a></li><li><a href="docs-databases.html">Databases</a></li><li><a href="docs-backups.html">Backups and restores</a></li><li><a href="docs-dns.html">DNS and Cloudflare</a></li><li><a href="docs-wordpress.html" aria-current="page">WordPress</a></li></ul><p class="docs-group">Watching your sites</p><ul><li><a href="docs-monitoring.html">Metrics, logs, errors and traces</a></li><li><a href="docs-security.html">Security</a></li><li><a href="docs-reports.html">Monthly reports</a></li></ul><p class="docs-group">Account and billing</p><ul><li><a href="docs-account.html">Your account and sign-in</a></li><li><a href="docs-billing.html">Billing and add-ons</a></li></ul></nav>
+    <article class="prose doc">
+      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#new">A new WordPress site</a></li><li><a href="#existing">Bringing an existing site</a></li><li><a href="#manage">Plugins, themes, people and updates</a></li><li><a href="#integrity">Integrity checks</a></li><li><a href="#email">Email from WordPress</a></li></ol></nav>
+
+      <h2 id="new">A new WordPress site</h2>
+<p>Choose <strong>WordPress</strong> when you create the site and fill in the site title, administrator username and email. WordPress is installed and secured, and the administrator password is shown once: save it in your password manager, then sign in at <code>/wp-admin/</code>.</p>
+
+      <h2 id="existing">Bringing an existing site</h2>
+<ol>
+  <li>Create the site, and a database linked to it.</li>
+  <li>Upload the files to <code>public</code> by <a href="docs-sftp.html">SFTP</a>, and ask us to import your database.</li>
+  <li>On the site's <strong>WordPress</strong> tab, choose <strong>Adopt WordPress</strong>: pick the database, the table prefix (usually <code>wp_</code>) and, optionally, the old address.</li>
+</ol>
+<p>Adopting gives the database a new password, moves the old <code>wp-config.php</code> out of the web root, replaces the old address throughout the database, switches on the protections below and checks every file against WordPress.org. Everyone has to sign in again afterwards.</p>
+<p>Remove SMTP mailer plugins (email is sent for you), security plugins that write to <code>.htaccess</code> or <code>wp-config.php</code>, backup plugins and caching plugins that write PHP into <code>wp-content</code>.</p>
+
+      <h2 id="manage">Plugins, themes, people and updates</h2>
+<p>To stop a stolen password or a vulnerable plugin being used to plant code, wp-admin can't install, update or edit code. Do it from the <strong>WordPress</strong> tab instead:</p>
+<table class="doc-table"><tbody>
+<tr><td>Plugins</td><td>Install by WordPress.org name (<code>woocommerce</code>) or from an <code>https://</code> link to a zip for premium plugins; update one or all; activate, deactivate and delete.</td></tr>
+<tr><td>Themes</td><td>Install, update, activate and delete.</td></tr>
+<tr><td>People</td><td>Add (WordPress emails them a link to set a password), change role, send a password reset, remove.</td></tr>
+<tr><td>WordPress</td><td>Update to the latest release, and reinstall the core files.</td></tr>
+</tbody></table>
+<p>Content, settings, menus, orders and everything else stay in wp-admin as usual.</p>
+
+      <h2 id="integrity">Integrity checks</h2>
+<p>Every day, and after each change, WordPress's files are compared with the originals WordPress.org publishes. If anything has been changed or added, the site is marked <strong>changed</strong>, the files are listed on the WordPress tab, and we're alerted. Choose <strong>Reinstall core files</strong> to put clean copies back, or reinstall the plugin concerned. Talk to us too: the changed files may show how someone got in.</p>
+
+      <h2 id="email">Email from WordPress</h2>
+<p>Password resets, order emails and contact forms are sent for you through our email service, so you don't need an SMTP plugin. Sending over SMTP from the server is blocked.</p>
+
+      <div class="doc-help">
+        <h2>Still stuck?</h2>
+        <p>Email <a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a> or <a href="contact.html">contact us</a>. Tell us the site and what you were trying to do: we'd rather hear from you early.</p>
+      </div>
+      <nav class="doc-pager" aria-label="More guides"><a href="docs-dns.html"><small>Previous</small>DNS and Cloudflare</a><a class="next" href="docs-monitoring.html"><small>Next</small>Metrics, logs, errors and traces</a></nav>
+    </article>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <a class="logo" href="index.html"><img src="assets/brand/wildye-horizontal-reversed.svg" alt="WILDYE · Hosting · Email" width="200" height="55" loading="lazy"></a>
+        <p class="tagline">Managed hosting for bespoke PHP applications and APIs, and encrypted business email. Post-quantum, self-scaling and kept current.</p>
+      </div>
+      <div>
+        <h4>Hosting</h4>
+        <ul>
+          <li><a href="platform.html">The platform</a></li>
+          <li><a href="security.html">Security &amp; post-quantum</a></li>
+          <li><a href="index.html#scaling">Autoscaling</a></li>
+          <li><a href="pricing.html">Pricing</a></li>
+          <li><a href="moving.html">Moving to WILDYE</a></li>
+          <li><a href="docs.html">How-to guides</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Solutions</h4>
+        <ul>
+          <li><a href="laravel-hosting.html">Laravel hosting</a></li>
+          <li><a href="wordpress-hosting.html">WordPress hosting</a></li>
+          <li><a href="symfony-hosting.html">Symfony hosting</a></li>
+          <li><a href="api-hosting.html">API hosting</a></li>
+          <li><a href="agencies.html">For agencies</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Email</h4>
+        <ul>
+          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html#moving">Move from Gmail or 365</a></li>
+          <li><a href="email.html#security">Email security</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Company</h4>
+        <ul>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="index.html#questions">Questions</a></li>
+          <li><a href="legal.html">Legal</a></li>
+          <li><a href="terms.html">Terms of Service</a></li>
+          <li><a href="privacy.html">Privacy</a></li>
+          <li><a href="cookies.html">Cookies</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="bottom">
+      <!-- Company details are written by tools/build-pages.py from COMPANY (UK law requires them). -->
+      <!-- company --><span>© <span data-year>2026</span> WILDYE LIMITED. Registered in England and Wales, company number 14019828. Registered office: 82a James Carter Road, Mildenhall, Bury St. Edmunds, Suffolk, IP28 7DE, United Kingdom. VAT GB408856666. ICO ZB695239. All prices exclude VAT.</span><!-- /company -->
+      <span>No tracking cookies.</span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

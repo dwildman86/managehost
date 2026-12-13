@@ -858,6 +858,20 @@ final class Worker
                 foreach ($this->cloud()->reapIdle() as $id) {
                     fwrite(STDOUT, "cloud server #{$id} has been empty for a while: removing it\n");
                 }
+                // Shared hosting grows by itself: one more host when room for new sites runs low.
+                if ((int) gmdate('i') % 5 === 0) {
+                    try {
+                        $cloud = $this->cloud();
+                        $grew = (new \ManageHost\Services\SharedHosting($this->db))->grow(static function (string $reason, ?string &$why) use ($cloud): ?int {
+                            return $cloud->request(null, $reason, $why, $how, true);
+                        });
+                        if ($grew['action'] === 'building') {
+                            fwrite(STDOUT, "shared hosting: building host server #{$grew['server']}\n");
+                        }
+                    } catch (\Throwable $e) {
+                        fwrite(STDERR, "shared hosting: {$e->getMessage()}\n");
+                    }
+                }
             }
             if ((int) gmdate('i') === 7) {
                 Metrics::prune($this->db);
@@ -871,6 +885,7 @@ final class Worker
                 AppHealth::prune($this->db);
                 \ManageHost\Apm\Traces::prune($this->db);
                 \ManageHost\Billing\CardBlocklist::prune($this->db);
+                \ManageHost\Billing\Signup::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);

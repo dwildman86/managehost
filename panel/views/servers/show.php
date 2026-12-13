@@ -9,7 +9,7 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
     <span class="favicon lg"><?= icon('server') ?></span>
     <div>
       <h2><?= e($server['name']) ?> <?= status_badge($server['status'] === 'offline' ? 'failed' : ($server['status'] === 'pending' ? 'pending' : 'active'), ucfirst($server['status'])) ?></h2>
-      <p class="muted"><?= $server['role'] === 'control' ? 'Control plane' : ($server['customer'] ? 'Dedicated to ' . e($server['customer']) : 'Shared node') ?> · <?= e($server['os_release'] ?: 'OS unknown') ?><?= $server['kernel'] ? ' · kernel ' . e($server['kernel']) : '' ?></p>
+      <p class="muted"><?= $server['role'] === 'control' ? 'Control plane' : ($server['customer'] ? 'Belongs to ' . e($server['customer']) : 'Shared node') ?> · <?= e($server['os_release'] ?: 'OS unknown') ?><?= $server['kernel'] ? ' · kernel ' . e($server['kernel']) : '' ?></p>
     </div>
   </div>
   <div class="site-actions">
@@ -83,9 +83,10 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
         <input name="shared_storage_path" value="<?= e($old['shared_storage_path'] ?? (string) $server['shared_storage_path']) ?>" placeholder="/mnt/managehost-files" spellcheck="false">
         <small class="hint"><?= $server['shared_storage_path'] ? ((int) $server['shared_storage_ok'] === 1 ? '<span class="badge badge-success">Mounted</span> ' : '<span class="badge badge-danger">Not mounted</span> ') : '' ?>Where the shared NFS volume (e.g. Krystal File Storage) is mounted: <code>sudo mh storage mount --source=&lt;server:/export&gt;</code> on the server.</small>
         <?= field_error($errors, 'shared_storage_path') ?></label>
+      <label class="check"><input type="checkbox" name="shared_host" value="1" <?= (int) $server['shared_host'] ? 'checked' : '' ?>> <span>New sites can go here – a shared host; new sites go to the shared host with the most room</span></label>
       <?php if ($server['role'] === 'node'): ?>
       <label class="check"><input type="checkbox" name="autoscale_pool" value="1" <?= (int) $server['autoscale_pool'] ? 'checked' : '' ?>> <span>In the autoscaling pool – busy sites may grow onto this server</span></label>
-      <label class="field"><span>Dedicated to</span>
+      <label class="field"><span>Belongs to</span>
         <select name="user_id"><option value="">Nobody – shared node</option>
           <?php foreach ($customers as $c): ?><option value="<?= (int) $c['id'] ?>" <?= (int) $server['user_id'] === (int) $c['id'] ? 'selected' : '' ?>><?= e($c['company'] ?: $c['name']) ?></option><?php endforeach; ?>
         </select><small class="hint">New sites for this customer go here by default; other customers' sites can't be placed on it.</small></label>

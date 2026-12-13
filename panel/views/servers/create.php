@@ -21,7 +21,7 @@ if (($q['name'] ?? '') !== '' && ($q['ipv4'] ?? '') !== '') {
           <label class="field"><span>Private IP <small class="muted">(recommended)</small></span><input name="private_ip" value="<?= e($q['private_ip'] ?? '') ?>" placeholder="10.0.0.20" spellcheck="false"></label>
           <label class="field"><span>Public IPv6</span><input name="ipv6" value="<?= e($q['ipv6'] ?? '') ?>" spellcheck="false"></label>
         </div>
-        <label class="field"><span>Dedicated to</span><select name="customer"><option value="">Nobody – shared node</option>
+        <label class="field"><span>Belongs to</span><select name="customer"><option value="">Nobody – shared node</option>
           <?php foreach ($customers as $c): ?><option value="<?= e($c['email']) ?>" <?= ($q['customer'] ?? '') === $c['email'] ? 'selected' : '' ?>><?= e($c['company'] ?: $c['name']) ?></option><?php endforeach; ?></select></label>
         <div><button class="btn btn-sm">Show the command</button></div>
       </form>

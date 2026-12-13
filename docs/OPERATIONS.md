@@ -336,6 +336,8 @@ Set `panel.allowed_ips` to the addresses and ranges your team works from, and th
 
 The server itself (and `127.0.0.1`) is always let in. What stays open, because other systems call it: deploy and Stripe webhooks, node enrolment, decoy credentials' endpoints, and import downloads. The security checkup warns while the list is empty. If you lock yourself out, edit `/etc/managehost/config.php` on the control server over SSH.
 
+**Customers from anywhere.** With self-service sign-up, customers have to reach the panel from wherever they are. Set `'customers_anywhere' => true` under `panel`. Then, from outside the gate, the sign-up and sign-in pages and customers' own pages answer as normal. Admin pages still answer with a bare 404. An admin account can't sign in from outside, with a password or a passkey: it fails like a wrong password, and is logged for fail2ban. An admin session used from outside gets the same 404. The gate still keeps your team's side of the panel to your own addresses. Cloudflare Access in front of the whole panel would stop customers too, so use `allowed_ips` for the team when customers sign in from anywhere.
+
 ### Cloudflare Access in front of the panel (optional)
 
 Cloudflare Access makes everyone sign in at Cloudflare (with a one-time code by email, or your identity provider) before a request reaches the panel. The panel then checks Access's signed token on every request, so it can't be reached by going round Cloudflare. It works alongside `panel.allowed_ips`, or instead of it if your team's addresses change.

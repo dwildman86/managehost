@@ -30,7 +30,6 @@ final class Catalogue
         'backup_storage' => ['name' => 'Backup storage beyond 10 GB', 'amount' => 500, 'unit' => '10 GB', 'site' => false],
         'staging' => ['name' => 'Extra staging environment', 'amount' => 3500, 'unit' => 'environment', 'site' => false],
         'load_balancing' => ['name' => 'Load balancing', 'amount' => 2500, 'unit' => 'site', 'site' => false],
-        'dedicated_server' => ['name' => 'Additional dedicated server (8 GB)', 'amount' => 14900, 'unit' => 'server', 'site' => false],
         'network_storage' => ['name' => 'Network file storage', 'amount' => 2000, 'unit' => '100 GB', 'site' => false],
     ];
 

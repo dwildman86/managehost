@@ -18,7 +18,7 @@ final class AuthController extends Controller
         if (Auth::check()) {
             return Response::redirect('/');
         }
-        return Response::html(View::render('auth/login', ['title' => 'Sign in'], 'layouts/guest'));
+        return Response::html(View::render('auth/login', ['title' => 'Sign in', 'signup' => \ManageHost\Billing\Signup::enabled()], 'layouts/guest'));
     }
 
     public function login(Request $request): Response
@@ -33,6 +33,12 @@ final class AuthController extends Controller
             throw new HttpException(429);
         }
         $user = Auth::attempt($email, $password, $request->ip());
+        // With customers let in from anywhere, an admin outside the gate fails like a wrong password.
+        if ($user !== null && !\ManageHost\Security\PanelGate::staffMaySignIn($user, $request->ip(), $request->server)) {
+            $this->db()->insert('login_attempts', ['email' => $email, 'ip' => $request->ip(), 'attempted_at' => gmdate('Y-m-d H:i:s')]);
+            Auth::logFailure($request->ip(), 'password', $email);
+            $user = null;
+        }
         if ($user === null) {
             throw new ValidationException(['email' => 'Those credentials do not match an active account.']);
         }

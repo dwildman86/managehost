@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en-GB" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SFTP access · WILDYE guides</title>
+<meta name="description" content="Uploading files securely with SFTP, using keys or a password. A guide to the WILDYE hosting control panel.">
+<link rel="canonical" href="https://wildye.com/docs-sftp.html">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="WILDYE">
+<meta property="og:locale" content="en_GB">
+<meta property="og:url" content="https://wildye.com/docs-sftp.html">
+<meta property="og:title" content="SFTP access · WILDYE guides">
+<meta property="og:description" content="Uploading files securely with SFTP, using keys or a password. A guide to the WILDYE hosting control panel.">
+<meta property="og:image" content="https://wildye.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="SFTP access · WILDYE guides">
+<meta name="twitter:description" content="Uploading files securely with SFTP, using keys or a password. A guide to the WILDYE hosting control panel.">
+<meta name="twitter:image" content="https://wildye.com/assets/og-image.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/docs-sftp.html", "url": "https://wildye.com/docs-sftp.html", "name": "SFTP access · WILDYE guides", "description": "Uploading files securely with SFTP, using keys or a password. A guide to the WILDYE hosting control panel.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://wildye.com/docs.html"}, {"@type": "ListItem", "position": 3, "name": "SFTP access", "item": "https://wildye.com/docs-sftp.html"}]}]}</script>
+<meta name="theme-color" content="#07100d">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/favicon.ico" sizes="48x48">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preload" href="assets/fonts/space-grotesk-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="logo" href="index.html" aria-label="WILDYE home"><img src="assets/brand/wildye-lockup-reversed.svg" alt="WILDYE" width="132" height="36"></a>
+    <button class="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="platform.html">Platform</a>
+      <a href="security.html">Security</a>
+      <a href="email.html">Email</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="moving.html">Moving to us</a>
+      <a href="docs.html" aria-current="page">Guides</a>
+      <a class="btn btn-small btn-solid" href="contact.html">Get a quote</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="page-head page-head-slim">
+    <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="index.html">Home</a></li><li><a href="docs.html">Guides</a></li><li aria-current="page">SFTP access</li></ol></nav></div>
+    <div class="wrap">
+      <p class="label">Guides · Sites</p>
+      <h1>SFTP access</h1>
+      <p class="lede">Uploading files securely with SFTP, using keys or a password.</p>
+    </div>
+  </section>
+
+  <div class="wrap docs">
+    <nav class="docs-nav" aria-label="Guides"><a class="docs-home" href="docs.html">All guides</a><p class="docs-group">Start here</p><ul><li><a href="docs-getting-started.html">Getting started</a></li><li><a href="docs-panel-tour.html">Finding your way around</a></li></ul><p class="docs-group">Sites</p><ul><li><a href="docs-sites.html">Sites and domains</a></li><li><a href="docs-deploying.html">Deploying from git</a></li><li><a href="docs-environment.html">Environment variables, workers and staging</a></li><li><a href="docs-sftp.html" aria-current="page">SFTP access</a></li><li><a href="docs-databases.html">Databases</a></li><li><a href="docs-backups.html">Backups and restores</a></li><li><a href="docs-dns.html">DNS and Cloudflare</a></li><li><a href="docs-wordpress.html">WordPress</a></li></ul><p class="docs-group">Watching your sites</p><ul><li><a href="docs-monitoring.html">Metrics, logs, errors and traces</a></li><li><a href="docs-security.html">Security</a></li><li><a href="docs-reports.html">Monthly reports</a></li></ul><p class="docs-group">Account and billing</p><ul><li><a href="docs-account.html">Your account and sign-in</a></li><li><a href="docs-billing.html">Billing and add-ons</a></li></ul></nav>
+    <article class="prose doc">
+      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#on">Switching it on</a></li><li><a href="#keys">SSH keys (recommended)</a></li><li><a href="#password">Password instead</a></li><li><a href="#where">Where to put files</a></li></ol></nav>
+
+      <h2 id="on">Switching it on</h2>
+<p>On the site's Overview, under <strong>SFTP / SSH access</strong>, choose <strong>SFTP only</strong> and <strong>Apply</strong>. The card then shows the <strong>Host</strong>, <strong>Port</strong> and <strong>Username</strong>, and a ready-made command:</p>
+<pre class="doc-code">sftp -P &lt;port&gt; &lt;username&gt;@&lt;host&gt;</pre>
+<p>Any SFTP program works, such as FileZilla, Cyberduck, Transmit or WinSCP. Choose SFTP, not FTP.</p>
+<p>Shell access is switched on by our team only, case by case. Turn access <strong>Off</strong> when you don't need it.</p>
+
+      <h2 id="keys">SSH keys (recommended)</h2>
+<p>Choose <strong>Add key</strong> and paste your public key: the line that starts <code>ssh-ed25519</code> or <code>ssh-rsa</code>, usually in <code>~/.ssh/id_ed25519.pub</code>. Never paste the private key. You can add up to 20 keys, one per person or computer, and remove them one by one.</p>
+<p>No key yet? On a Mac, Linux or Windows terminal, run <code>ssh-keygen -t ed25519</code> and press Enter at each question.</p>
+
+      <h2 id="password">Password instead</h2>
+<p>If your program can't use keys, set a password on the same card. It's shown once: copy it into your password manager straight away. You can remove it at any time.</p>
+
+      <h2 id="where">Where to put files</h2>
+<ul>
+  <li>Sites without git: upload to <code>public</code>.</li>
+  <li>Git sites: change code in git, not over SFTP, because the next deploy replaces it. Use SFTP to look at logs and the files your app writes in <code>shared</code>.</li>
+</ul>
+<p class="doc-note">If the code lock or PHP lock is on, new PHP files won't run until the next deploy or until the lock's list is refreshed. See <a href="docs-security.html">Security</a>.</p>
+
+      <div class="doc-help">
+        <h2>Still stuck?</h2>
+        <p>Email <a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a> or <a href="contact.html">contact us</a>. Tell us the site and what you were trying to do: we'd rather hear from you early.</p>
+      </div>
+      <nav class="doc-pager" aria-label="More guides"><a href="docs-environment.html"><small>Previous</small>Environment variables, workers and staging</a><a class="next" href="docs-databases.html"><small>Next</small>Databases</a></nav>
+    </article>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <a class="logo" href="index.html"><img src="assets/brand/wildye-horizontal-reversed.svg" alt="WILDYE · Hosting · Email" width="200" height="55" loading="lazy"></a>
+        <p class="tagline">Managed hosting for bespoke PHP applications and APIs, and encrypted business email. Post-quantum, self-scaling and kept current.</p>
+      </div>
+      <div>
+        <h4>Hosting</h4>
+        <ul>
+          <li><a href="platform.html">The platform</a></li>
+          <li><a href="security.html">Security &amp; post-quantum</a></li>
+          <li><a href="index.html#scaling">Autoscaling</a></li>
+          <li><a href="pricing.html">Pricing</a></li>
+          <li><a href="moving.html">Moving to WILDYE</a></li>
+          <li><a href="docs.html">How-to guides</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Solutions</h4>
+        <ul>
+          <li><a href="laravel-hosting.html">Laravel hosting</a></li>
+          <li><a href="wordpress-hosting.html">WordPress hosting</a></li>
+          <li><a href="symfony-hosting.html">Symfony hosting</a></li>
+          <li><a href="api-hosting.html">API hosting</a></li>
+          <li><a href="agencies.html">For agencies</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Email</h4>
+        <ul>
+          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html#moving">Move from Gmail or 365</a></li>
+          <li><a href="email.html#security">Email security</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Company</h4>
+        <ul>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="index.html#questions">Questions</a></li>
+          <li><a href="legal.html">Legal</a></li>
+          <li><a href="terms.html">Terms of Service</a></li>
+          <li><a href="privacy.html">Privacy</a></li>
+          <li><a href="cookies.html">Cookies</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="bottom">
+      <!-- Company details are written by tools/build-pages.py from COMPANY (UK law requires them). -->
+      <!-- company --><span>© <span data-year>2026</span> WILDYE LIMITED. Registered in England and Wales, company number 14019828. Registered office: 82a James Carter Road, Mildenhall, Bury St. Edmunds, Suffolk, IP28 7DE, United Kingdom. VAT GB408856666. ICO ZB695239. All prices exclude VAT.</span><!-- /company -->
+      <span>No tracking cookies.</span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,4 +1,4 @@
-<?php /** @var array $servers @var ?array $patching @var array $cloud @var array $user @var array $errors */ ?>
+<?php /** @var array $hosts @var array $servers @var ?array $patching @var array $cloud @var array $user @var array $errors */ ?>
 <section class="card flush">
   <header class="card-head"><h3><?= icon('server') ?> Servers</h3>
     <div class="danger-row">
@@ -9,6 +9,8 @@
       <a class="btn btn-sm btn-primary" href="/servers/new"><?= icon('plus', 15) ?> Add server</a>
     </div>
   </header>
+  <?php $room = array_sum(array_column($hosts, 'room')); ?>
+  <p class="hint" style="padding: 0 16px">Shared hosting: room for <strong><?= (int) $room ?></strong> more sites on <?= count($hosts) ?> shared host<?= count($hosts) === 1 ? '' : 's' ?><?= $hosts ? ' (' . e(implode(', ', array_map(static fn ($h) => $h['name'] . ': ' . ($h['why'] ?? $h['room'] . ' free'), $hosts))) . ')' : '' ?>. New sites go to the one with the most room<?= $cloud['enabled'] && config('hosting.auto_grow', true) ? ', and another is built at Katapult when room runs low' : '' ?>.</p>
   <?php if ($patching): ?><div class="alert alert-info alert-inset" data-autorefresh="5000">Patching <?= e($patching['name']) ?> (<?= e($patching['status']) ?>)…</div><?php endif; ?>
   <div class="table-wrap"><table class="table">
     <thead><tr><th>Server</th><th>Status</th><th>Address</th><th>Sites</th><th>Load</th><th>Memory</th><th>Disk</th><th>Updates</th></tr></thead>
@@ -18,7 +20,7 @@
       $disk = (float) $s['disk_total_gb'] > 0 ? round((float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100) : null; ?>
       <tr data-href="/servers/<?= (int) $s['id'] ?>">
         <td><a class="link" href="/servers/<?= (int) $s['id'] ?>"><strong><?= e($s['name']) ?></strong></a>
-          <small class="muted"><?= $s['role'] === 'control' ? 'control plane' : ($s['customer'] ? 'dedicated · ' . e($s['customer']) : 'shared node') ?><?= $s['provider'] === 'katapult' ? ' · Katapult' : '' ?><?= (int) $s['autoscale_pool'] ? ' · pool' : '' ?></small></td>
+          <small class="muted"><?= $s['role'] === 'control' ? 'control plane' : ($s['customer'] ? 'own server · ' . e($s['customer']) : 'shared node') ?><?= $s['provider'] === 'katapult' ? ' · Katapult' : '' ?><?= (int) ($s['shared_host'] ?? 0) ? ' · shared host' : '' ?><?= (int) $s['autoscale_pool'] ? ' · pool' : '' ?></small></td>
         <td><?= status_badge($s['status'] === 'offline' ? 'failed' : ($s['status'] === 'pending' ? 'pending' : 'active'), ucfirst($s['status'])) ?><?= !$s['public_key'] && $s['role'] === 'node' ? ' <span class="chip">' . ($s['provider'] === 'katapult' ? 'setting itself up' : 'awaiting approval') . '</span>' : '' ?></td>
         <td class="mono small"><?= e($s['private_ip'] ?: ($s['public_ipv4'] ?: '—')) ?></td>
         <td><?= (int) $s['sites'] ?></td>

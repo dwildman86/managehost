@@ -22,7 +22,7 @@ final class Auth
             return null;
         }
         $row = Database::connection()->first(
-            "SELECT id, name, email, role, account_id, view_only, session_epoch, max_sites, max_databases, alert_emails, billing_past_due_since, totp_secret IS NOT NULL AS has_totp,
+            "SELECT id, name, email, role, account_id, view_only, session_epoch, max_sites, max_databases, alert_emails, billing_past_due_since, signup_status, totp_secret IS NOT NULL AS has_totp,
                     (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) AS passkey_count
                FROM users WHERE id = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)",
             [$id],
@@ -56,7 +56,7 @@ final class Auth
     private static function asMember(array $row): ?array
     {
         $account = Database::connection()->first(
-            "SELECT id, company, name, max_sites, max_databases, billing_past_due_since FROM users WHERE id = ? AND role = 'customer' AND is_active = 1",
+            "SELECT id, company, name, max_sites, max_databases, billing_past_due_since, signup_status FROM users WHERE id = ? AND role = 'customer' AND is_active = 1",
             [(int) $row['account_id']],
         );
         if ($account === null) {
@@ -70,6 +70,7 @@ final class Auth
             'max_sites' => $account['max_sites'],
             'max_databases' => $account['max_databases'],
             'billing_past_due_since' => $account['billing_past_due_since'],
+            'signup_status' => $account['signup_status'],
         ];
     }
 
@@ -126,6 +127,13 @@ final class Auth
     {
         $u = self::user();
         return $u !== null && $u['role'] !== 'admin' && (int) ($u['view_only'] ?? 0) === 1;
+    }
+
+    /** Signed up online and the first payment hasn't cleared: only Billing and their own account until it does. */
+    public static function awaitingPayment(): bool
+    {
+        $u = self::user();
+        return $u !== null && $u['role'] !== 'admin' && ($u['signup_status'] ?? null) === 'awaiting_payment';
     }
 
     public static function check(): bool

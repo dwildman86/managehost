@@ -1,0 +1,554 @@
+# Customer guides: how to use the control panel. Run by build-pages.py (exec'd there, so page() and COMPANY are in scope).
+# Each guide becomes docs-<slug>.html, with docs.html as the index. Describe only what customers can see and do
+# in the panel; settings only our team changes are written as "ask us".
+
+DOCS_EMAIL = f'<a href="mailto:{COMPANY["email"]}">{COMPANY["email"]}</a>'
+ASK = f'<a href="contact.html">get in touch</a>'
+
+GUIDES: list[dict] = []
+
+
+def guide(slug: str, title: str, summary: str, group: str, sections: list[tuple[str, str, str]]) -> None:
+    GUIDES.append({"slug": slug, "title": title, "summary": summary, "group": group, "sections": sections})
+
+
+def note(html_: str) -> str:
+    return f'<p class="doc-note">{html_}</p>'
+
+
+# ================================================================ Start here
+guide("getting-started", "Getting started", "Create your account, set up payment, secure your sign-in and put your first site live.", "Start here", [
+    ("account", "Create your account", """
+<p>Choose <strong>Start now</strong> under Essential or Production on the <a href="pricing.html">pricing page</a>. You'll be asked for:</p>
+<ul>
+  <li>your name, and your company if you have one;</li>
+  <li>the email address you'll sign in with;</li>
+  <li>a password of at least 12 characters (a long phrase is easiest to remember);</li>
+  <li>the plan, and agreement to our <a href="terms.html">terms</a>.</li>
+</ul>
+<p>We email you a link to confirm the address. Open it and choose <strong>Confirm and continue</strong>. The link works once and lasts 24 hours; if it has expired, simply sign up again.</p>
+<p>Want Critical, a migration or something bespoke? <a href="contact.html">Talk to us</a> and we'll set the account up for you.</p>
+"""),
+    ("payment", "Set up payment", """
+<p>Your account opens on the <strong>Billing</strong> page. Choose <strong>Set up payment</strong> to pay by card or Bacs Direct Debit on Stripe's secure page. We never see your card number.</p>
+<ul>
+  <li><strong>Card:</strong> your account opens as soon as the payment goes through, normally within a minute.</li>
+  <li><strong>Bacs Direct Debit:</strong> your account opens when the first collection clears, usually in a few working days. We email you when it does.</li>
+</ul>
+<p>Until then you can see Billing and your account settings, but not add sites.</p>
+"""),
+    ("secure", "Secure your sign-in", """
+<p>Before adding anything, open <strong>Account</strong> (your name, top right) and add a second factor. Either works, and you can have both:</p>
+<ul>
+  <li><strong>A passkey:</strong> sign in with Face ID, Touch ID, Windows Hello, your phone or a security key. Passkeys can't be phished.</li>
+  <li><strong>An authenticator app</strong> such as 1Password, Authy or Google Authenticator.</li>
+</ul>
+<p>See <a href="docs-account.html">Your account and sign-in</a> for details.</p>
+"""),
+    ("first-site", "Add your first site", """
+<ol>
+  <li>Go to <strong>Sites → New site</strong>.</li>
+  <li>Enter the domain, for example <code>example.com</code> or <code>shop.example.com</code>.</li>
+  <li>Choose what it is: a <strong>Website</strong>, <strong>WordPress</strong>, or an <strong>API or app backend</strong>. This sets the right protection at Cloudflare.</li>
+  <li>Choose a PHP version and whether to serve <code>www.</code> as well.</li>
+  <li>Choose <strong>Create site</strong>.</li>
+</ol>
+<p>The site is ready in a minute or two. If the domain isn't on Cloudflare yet, the site page shows two nameservers: set them at your domain registrar. Full details are in <a href="docs-sites.html">Sites and domains</a>.</p>
+"""),
+    ("code", "Put your code on it", """
+<p>There are two ways:</p>
+<ul>
+  <li><strong>From git</strong> (recommended for applications): every push to your branch deploys, with one-click rollback. See <a href="docs-deploying.html">Deploying from git</a>.</li>
+  <li><strong>By SFTP</strong>: upload files to the site's <code>public</code> folder. See <a href="docs-sftp.html">SFTP access</a>.</li>
+</ul>
+<p>Then add a <a href="docs-databases.html">database</a> and any <a href="docs-environment.html">environment variables</a> your app needs. WordPress sites can be installed for you in one step: see <a href="docs-wordpress.html">WordPress</a>.</p>
+"""),
+])
+
+guide("panel-tour", "Finding your way around", "What each part of the control panel is for.", "Start here", [
+    ("menu", "The main menu", """
+<table class="doc-table"><tbody>
+<tr><td>Dashboard</td><td>Your sites, databases and DNS zones at a glance, jobs in progress and recent activity.</td></tr>
+<tr><td>Sites</td><td>Every site, and <strong>New site</strong>. Open a site to manage it.</td></tr>
+<tr><td>Databases</td><td>Your MySQL databases (Percona Server) and their users.</td></tr>
+<tr><td>DNS &amp; Cloudflare</td><td>Your domains' DNS records, cache and edge security.</td></tr>
+<tr><td>Activity</td><td>Every job the platform has run for you, such as creating a site or a deploy, with its log.</td></tr>
+<tr><td>Reports</td><td>Your monthly report.</td></tr>
+<tr><td>Billing</td><td>Your plan, add-ons, payment details and invoices.</td></tr>
+<tr><td>Account</td><td>Your password, passkeys and authenticator app.</td></tr>
+</tbody></table>
+"""),
+    ("site-tabs", "A site's tabs", """
+<table class="doc-table"><tbody>
+<tr><td>Overview</td><td>PHP version, certificate, SFTP access, backups, linked databases, recent jobs, and deleting the site.</td></tr>
+<tr><td>Deployments</td><td>Releases from git, deploy now, and roll back.</td></tr>
+<tr><td>Application</td><td>Queue workers, the scheduler and Redis.</td></tr>
+<tr><td>Environment</td><td>Environment variables and secrets, password protection and staging.</td></tr>
+<tr><td>Firewall</td><td>What the web application firewall caught, and the site's other protections.</td></tr>
+<tr><td>Checkout</td><td>Monitoring of your payment pages, if you take card payments.</td></tr>
+<tr><td>Metrics</td><td>Traffic, response times, errors, CPU and memory, slowest pages and slow database queries.</td></tr>
+<tr><td>Errors</td><td>PHP and framework errors, grouped into issues.</td></tr>
+<tr><td>Traces</td><td>Requests followed step by step through your code.</td></tr>
+<tr><td>Packages</td><td>Known vulnerabilities in the packages your site runs.</td></tr>
+<tr><td>Logs</td><td>Recent lines from the site's logs.</td></tr>
+<tr><td>WordPress</td><td>Plugins, themes, people and updates (WordPress sites only).</td></tr>
+</tbody></table>
+"""),
+    ("jobs", "Jobs and the activity page", """
+<p>Changes that touch your servers, such as creating a site, a deploy or a restore, run as <strong>jobs</strong>. While one is running, the site page says so and refreshes by itself. <strong>Activity</strong> lists every job with its status; choose <strong>Log</strong> to see exactly what it did. If a job fails, the log says why. We're alerted too.</p>
+"""),
+    ("confirm", "Confirming sensitive changes", """
+<p>Deleting a site or database, adding an SFTP key, changing passwords and other sensitive actions ask you to confirm it's you, with your passkey, authenticator code or password. This protects you if someone gets hold of a signed-in laptop.</p>
+"""),
+])
+
+# ================================================================ Sites
+guide("sites", "Sites and domains", "Creating sites, pointing your domain, certificates, PHP versions and deleting a site.", "Sites", [
+    ("create", "Creating a site", """
+<p>Go to <strong>Sites → New site</strong>. You choose:</p>
+<ul>
+  <li><strong>Domain:</strong> the bare domain or a subdomain (<code>blog.example.com</code>).</li>
+  <li><strong>Application:</strong>
+    <ul>
+      <li><em>Website</em> for anything people visit in a browser;</li>
+      <li><em>WordPress</em> to have WordPress installed and secured for you;</li>
+      <li><em>API or app backend</em> for servers, mobile apps and webhooks. These get no browser challenges (a program can't solve them) and an API rate limit instead.</li>
+    </ul>
+  </li>
+  <li><strong>Also serve www.</strong> to answer on <code>www.example.com</code> too.</li>
+  <li><strong>PHP version.</strong></li>
+</ul>
+<p>Behind the scenes the site gets its own Linux user and PHP pool, DNS records at Cloudflare, a certificate for the connection between Cloudflare and our servers, and a web server configuration that's tested before it's switched on.</p>
+"""),
+    ("domain", "Pointing your domain", """
+<p>Every site sits behind Cloudflare. If the domain isn't on Cloudflare yet, it's added to our account and the site page shows <strong>two nameservers</strong>. At your domain registrar, replace the existing nameservers with these. It usually takes minutes, occasionally up to a day.</p>
+<p>Before you switch, copy across any records you still need (email especially) on <a href="docs-dns.html">DNS &amp; Cloudflare</a>.</p>
+<p>Moving a live site from another host? We'll plan the switch with you so there's no downtime: <a href="moving.html">moving to us</a>.</p>
+"""),
+    ("ssl", "Certificates", """
+<p>Visitors get Cloudflare's certificate, with TLS 1.3 and post-quantum key exchange. Between Cloudflare and our servers, each site has its own Cloudflare Origin CA certificate, and connections are checked end to end (<em>Full (strict)</em>). You never renew anything.</p>
+<p>If the site page shows the origin certificate as not issued, for example because the nameservers were changed after the site was created, choose <strong>Reissue certificate</strong>.</p>
+"""),
+    ("php", "Changing PHP version", """
+<p>On the site's Overview, pick a version under <strong>Hosting</strong> and choose <strong>Switch</strong>. The change takes a few seconds and doesn't drop requests. Test on <a href="docs-environment.html#staging">staging</a> first if you can.</p>
+"""),
+    ("folders", "Where things live", """
+<p>The Hosting card shows the paths. In short:</p>
+<ul>
+  <li><strong>Sites without git</strong> serve the <code>public</code> folder.</li>
+  <li><strong>Git sites</strong> serve <code>current/public</code> (or the web root you chose). <code>current</code> points at the live release; files your app writes, such as uploads, live in <code>shared</code>.</li>
+  <li><strong>Logs</strong> are in <code>logs</code>.</li>
+</ul>
+"""),
+    ("delete", "Deleting a site", """
+<p>At the bottom of the Overview, under <strong>Danger zone</strong>, choose <strong>Delete site</strong> and confirm. This removes the site's web server configuration, PHP pool, DNS records and Linux user, and revokes its certificate. The files are archived on the server, and linked databases are kept, so ask us promptly if you deleted the wrong one.</p>
+"""),
+])
+
+guide("deploying", "Deploying from git", "Releases, deploy on push, rolling back, and what happens if a deploy makes things worse.", "Sites", [
+    ("setup", "Connecting a repository", """
+<p>Tell us the repository, the branch to deploy, and your build and release commands (for example <code>composer install --no-dev</code> and <code>php artisan migrate --force</code>). We set it up and check the first deploy with you.</p>
+<p>Then, on the site's <strong>Deployments</strong> tab:</p>
+<ol>
+  <li>Copy the <strong>deploy key</strong> and add it to your repository as a <em>read-only</em> deploy key. We create a new key for each site, and its private half never leaves the platform unencrypted.</li>
+  <li>For <strong>deploy on push</strong>, add a webhook in your repository with the <strong>Payload URL</strong> shown, content type <code>application/json</code>, and the secret we give you. On GitLab, use the secret as the token. Only pushes to your deploy branch start a deploy.</li>
+</ol>
+"""),
+    ("deploy", "How a deploy works", """
+<p>A push to your branch, or <strong>Deploy</strong> on the Deployments tab, starts a deploy:</p>
+<ol>
+  <li>The commit is fixed once, so every server builds exactly the same code.</li>
+  <li>A new release is built alongside the live one, on every server, while your site keeps serving.</li>
+  <li>Your release commands (typically database migrations) run once.</li>
+  <li>Every server switches to the new release at the same moment, and queue workers restart gracefully.</li>
+</ol>
+<p>If the build fails anywhere, nothing goes live and the live site isn't touched. Each deploy's page shows every server's build log.</p>
+"""),
+    ("rollback", "Rolling back", """
+<p>The Deployments tab lists recent releases. Choose <strong>Roll back</strong> next to a previous one and every server switches to it at once, with no rebuild. Database migrations are not reversed: if a release changed tables, roll back with a new commit or ask us.</p>
+"""),
+    ("guard", "Deploy guard", """
+<p>For ten minutes after a release goes live, the site is compared with the hour before: server errors, new application errors and response times. If the release clearly made things worse, our team is told straight away, with the reason, and we'll roll back with you if needed.</p>
+"""),
+    ("shared", "Files that survive deploys", """
+<p>Each release is a fresh copy of your repository, without the <code>.git</code> folder. Folders your app writes to, such as <code>storage</code> or <code>public/uploads</code>, are <strong>shared paths</strong>: they're kept between releases and linked into each one. Tell us which paths your app needs. Your <code>.env</code> is linked in for you (see <a href="docs-environment.html">Environment variables</a>).</p>
+"""),
+])
+
+guide("environment", "Environment variables, workers and staging", "Your .env, secrets, queue workers, the scheduler, Redis, password protection and staging.", "Sites", [
+    ("variables", "Environment variables", """
+<p>On the site's <strong>Environment</strong> tab, add a <strong>Name</strong> and <strong>Value</strong> and choose <strong>Save variable</strong>. Everything you set is written to the site's <code>.env</code> on every server, and workers restart to pick it up.</p>
+<ul>
+  <li><strong>Edit in place:</strong> change names and values in the list, tick <em>Remove</em> to delete one, then save. All changes go out together.</li>
+  <li><strong>Paste a .env file</strong> to add many at once. Names containing KEY, SECRET, TOKEN, PASSWORD and similar become secrets automatically.</li>
+</ul>
+""" + note("If your framework caches configuration when it builds (Laravel's <code>config:cache</code>, for example), deploy again after changing variables.")),
+    ("secrets", "Secrets", """
+<p>Tick <strong>Secret</strong> for API keys and passwords. A secret is encrypted the moment it reaches us and can never be shown again, by you or by us; you can only replace it. Its box starts empty: leave it empty to keep the value, or type a new one.</p>
+"""),
+    ("workers", "Queue workers, scheduler and Redis", """
+<p>The <strong>Application</strong> tab shows:</p>
+<ul>
+  <li><strong>Queue workers</strong>, kept running for you and restarted after each deploy;</li>
+  <li><strong>the scheduler</strong>, which runs your command every minute (for example <code>php artisan schedule:run</code>);</li>
+  <li><strong>Redis</strong>, private to your site and password-protected. Its details appear as <code>REDIS_HOST</code>, <code>REDIS_PORT</code> and <code>REDIS_PASSWORD</code> on the Environment tab.</li>
+</ul>
+<p>Tell us what you need and we'll set it up. Each worker's output is on the <a href="docs-monitoring.html#logs">Logs</a> tab.</p>
+"""),
+    ("staging", "Staging", """
+<p>A staging site is a copy of your site on its own address (<code>staging.example.com</code>), deploying its own branch, with its own databases, files and Redis. It's password-protected and hidden from search engines. Ask us to create one.</p>
+<p>We can refresh staging with a copy of your live data, with personal details such as names and email addresses replaced by realistic fakes.</p>
+"""),
+    ("protect", "Password protection", """
+<p>Any site can ask visitors for a username and password before anything loads, which is useful for previews. Ask us to switch it on.</p>
+"""),
+])
+
+guide("sftp", "SFTP access", "Uploading files securely with SFTP, using keys or a password.", "Sites", [
+    ("on", "Switching it on", """
+<p>On the site's Overview, under <strong>SFTP / SSH access</strong>, choose <strong>SFTP only</strong> and <strong>Apply</strong>. The card then shows the <strong>Host</strong>, <strong>Port</strong> and <strong>Username</strong>, and a ready-made command:</p>
+<pre class="doc-code">sftp -P &lt;port&gt; &lt;username&gt;@&lt;host&gt;</pre>
+<p>Any SFTP program works, such as FileZilla, Cyberduck, Transmit or WinSCP. Choose SFTP, not FTP.</p>
+<p>Shell access is switched on by our team only, case by case. Turn access <strong>Off</strong> when you don't need it.</p>
+"""),
+    ("keys", "SSH keys (recommended)", """
+<p>Choose <strong>Add key</strong> and paste your public key: the line that starts <code>ssh-ed25519</code> or <code>ssh-rsa</code>, usually in <code>~/.ssh/id_ed25519.pub</code>. Never paste the private key. You can add up to 20 keys, one per person or computer, and remove them one by one.</p>
+<p>No key yet? On a Mac, Linux or Windows terminal, run <code>ssh-keygen -t ed25519</code> and press Enter at each question.</p>
+"""),
+    ("password", "Password instead", """
+<p>If your program can't use keys, set a password on the same card. It's shown once: copy it into your password manager straight away. You can remove it at any time.</p>
+"""),
+    ("where", "Where to put files", """
+<ul>
+  <li>Sites without git: upload to <code>public</code>.</li>
+  <li>Git sites: change code in git, not over SFTP, because the next deploy replaces it. Use SFTP to look at logs and the files your app writes in <code>shared</code>.</li>
+</ul>
+""" + note("If the code lock or PHP lock is on, new PHP files won't run until the next deploy or until the lock's list is refreshed. See <a href=\"docs-security.html\">Security</a>.")),
+])
+
+guide("databases", "Databases", "Creating MySQL databases, linking them to sites, passwords and table changes.", "Sites", [
+    ("create", "Creating a database", """
+<p>Go to <strong>Databases</strong>. Enter a name (it starts with your account's prefix, such as <code>u7_</code>), optionally link it to a site, and choose <strong>Create database</strong>. The database and its user share the name. Databases use Percona Server (MySQL 8.4), <code>utf8mb4</code> and InnoDB.</p>
+<p>The host, database name, username and password are shown once, when it's created: copy the password into your password manager straight away. Databases linked to a site are included in its backups.</p>
+"""),
+    ("password", "Passwords", """
+<p>From the database's <strong>⋯</strong> menu, choose <strong>Reset password</strong>. The new one is shown once. If the linked site's environment names the database, its password variable is updated for you; otherwise put the new password wherever your app keeps it. Apps that cache their configuration need a deploy to read it.</p>
+"""),
+    ("tables", "Table changes", """
+<p>By default your app's database user can read and write rows but not create, change or drop tables. Tables change only while a deploy's release commands run. That means a single SQL injection flaw can't drop your database. The <strong>Table changes</strong> column shows <em>Deploys only</em>.</p>
+<p>Some apps change their own tables while running (WordPress plugins do). For those, choose <strong>Allow table changes any time</strong> from the ⋯ menu. WordPress sites and databases not linked to a site have this already.</p>
+"""),
+    ("connect", "Connecting from your app", """
+<p>Add the details to the site's <a href="docs-environment.html">environment</a>, for example <code>DB_HOST</code>, <code>DB_DATABASE</code>, <code>DB_USERNAME</code> and <code>DB_PASSWORD</code> (as a secret). Keep them out of your repository. WordPress sites have this done for them.</p>
+"""),
+    ("import", "Importing and recovering", """
+<p>To import an existing database of any size, or to put a database back to a moment in the last seven days, <a href="contact.html">ask us</a>. Both replace what's there, so we do them with you.</p>
+"""),
+    ("delete", "Deleting a database", """
+<p>Choose <strong>Delete</strong> from the ⋯ menu and confirm. This can't be undone, so take a <a href="docs-backups.html">backup</a> first if in doubt.</p>
+"""),
+])
+
+guide("backups", "Backups and restores", "What's backed up and when, restoring, downloading, and proving a backup works.", "Sites", [
+    ("what", "What's backed up", """
+<p>Every night, each site's files, shared folders and linked databases are backed up off-site, encrypted with a key that belongs to your account. Daily backups are kept for 14 days.</p>
+<table class="doc-table"><tbody>
+<tr><td>Frequent backups (add-on)</td><td>A full backup every 6 hours, plus the databases every other hour.</td></tr>
+<tr><td>Extended retention (add-on)</td><td>Also one a week for 12 weeks and one a month for 12 months.</td></tr>
+</tbody></table>
+<p>Our servers can't delete or change a backup once it's made, so an attacker on a server can't either. Your newest good backup is never deleted. Add-ons are switched on from <a href="docs-billing.html#addons">Billing</a>.</p>
+"""),
+    ("now", "Taking a backup now", """
+<p>On the site's Overview, under <strong>Backups</strong>, choose <strong>Back up now</strong> before a risky change. It appears in the list when it's done.</p>
+"""),
+    ("restore", "Restoring", """
+<p>Choose <strong>Restore</strong> next to a backup and confirm. The site's files and linked databases are replaced with the backup's. A <em>databases only</em> backup restores the databases and leaves files alone.</p>
+""" + note("Not sure which backup you want? Run a test restore first: it doesn't touch the live site.")),
+    ("test", "Test restore", """
+<p>Choose <strong>Test restore</strong> next to a full backup. We build a private copy of your site from it, with its own copies of your databases, check it, and give you a link to look round. When you're happy, choose <strong>It works – remove the copy</strong>. Each test is recorded in your monthly report, which is useful evidence for auditors.</p>
+"""),
+    ("download", "Downloading a backup", """
+<p>Choose <strong>Download</strong> next to a backup. The archive appears under <strong>Downloads</strong> in a minute or two and stays available for a limited time. Keep it somewhere safe: it contains your site and data.</p>
+"""),
+])
+
+guide("dns", "DNS and Cloudflare", "Records, the Cloudflare proxy, clearing the cache and edge security settings.", "Sites", [
+    ("zones", "Your zones", """
+<p><strong>DNS &amp; Cloudflare</strong> lists your domains. A domain is added automatically when you create its first site. Open one to see its records and settings.</p>
+"""),
+    ("records", "Adding records", """
+<p>Choose a <strong>Type</strong> (A, AAAA, CNAME, MX, TXT and others), a <strong>Name</strong> (<code>@</code> for the domain itself, or <code>www</code>, <code>mail</code> and so on) and the <strong>Content</strong>. MX records also take a priority.</p>
+<p>Common examples:</p>
+<ul>
+  <li>Email: the MX records and the SPF, DKIM and DMARC TXT records from your email provider.</li>
+  <li>Verifying the domain for Google, Microsoft or another service: a TXT record.</li>
+</ul>
+<p>Records that the platform created for your sites are managed for you; leave those alone.</p>
+"""),
+    ("proxy", "The orange cloud", """
+<p>A <strong>proxied</strong> record (orange cloud) goes through Cloudflare, which hides the server's address, caches and filters attacks. Web traffic should always be proxied. Records for email and other non-web services must not be: toggle the proxy off for those.</p>
+"""),
+    ("purge", "Clearing the cache", """
+<p>After changing images, CSS or JavaScript without changing their file names, choose <strong>Purge</strong> to clear Cloudflare's cache for the zone.</p>
+"""),
+    ("security", "Edge security", """
+<p>Each zone has a <strong>security</strong> section that decides what Cloudflare stops before it reaches your site. You can switch protections on or off, for example:</p>
+<ul>
+  <li><strong>Website</strong> or <strong>API / app backend</strong> profile. APIs never get browser challenges.</li>
+  <li>Blocking exploit probes, attack payloads in URLs, scanners and fake search-engine bots.</li>
+  <li>Rate limits on logins (websites) or API requests.</li>
+  <li>Blocking AI crawlers, and AI Labyrinth for crawlers that ignore the rules.</li>
+  <li>Switching to "I'm Under Attack" automatically during an attack.</li>
+  <li>Blocking or challenging particular countries or networks.</li>
+</ul>
+<p>The defaults suit most sites. If a legitimate service is being blocked, untick the matching protection or ask us.</p>
+"""),
+])
+
+guide("wordpress", "WordPress", "Installing or bringing over WordPress, and managing plugins, themes, people and updates.", "Sites", [
+    ("new", "A new WordPress site", """
+<p>Choose <strong>WordPress</strong> when you create the site and fill in the site title, administrator username and email. WordPress is installed and secured, and the administrator password is shown once: save it in your password manager, then sign in at <code>/wp-admin/</code>.</p>
+"""),
+    ("existing", "Bringing an existing site", """
+<ol>
+  <li>Create the site, and a database linked to it.</li>
+  <li>Upload the files to <code>public</code> by <a href="docs-sftp.html">SFTP</a>, and ask us to import your database.</li>
+  <li>On the site's <strong>WordPress</strong> tab, choose <strong>Adopt WordPress</strong>: pick the database, the table prefix (usually <code>wp_</code>) and, optionally, the old address.</li>
+</ol>
+<p>Adopting gives the database a new password, moves the old <code>wp-config.php</code> out of the web root, replaces the old address throughout the database, switches on the protections below and checks every file against WordPress.org. Everyone has to sign in again afterwards.</p>
+<p>Remove SMTP mailer plugins (email is sent for you), security plugins that write to <code>.htaccess</code> or <code>wp-config.php</code>, backup plugins and caching plugins that write PHP into <code>wp-content</code>.</p>
+"""),
+    ("manage", "Plugins, themes, people and updates", """
+<p>To stop a stolen password or a vulnerable plugin being used to plant code, wp-admin can't install, update or edit code. Do it from the <strong>WordPress</strong> tab instead:</p>
+<table class="doc-table"><tbody>
+<tr><td>Plugins</td><td>Install by WordPress.org name (<code>woocommerce</code>) or from an <code>https://</code> link to a zip for premium plugins; update one or all; activate, deactivate and delete.</td></tr>
+<tr><td>Themes</td><td>Install, update, activate and delete.</td></tr>
+<tr><td>People</td><td>Add (WordPress emails them a link to set a password), change role, send a password reset, remove.</td></tr>
+<tr><td>WordPress</td><td>Update to the latest release, and reinstall the core files.</td></tr>
+</tbody></table>
+<p>Content, settings, menus, orders and everything else stay in wp-admin as usual.</p>
+"""),
+    ("integrity", "Integrity checks", """
+<p>Every day, and after each change, WordPress's files are compared with the originals WordPress.org publishes. If anything has been changed or added, the site is marked <strong>changed</strong>, the files are listed on the WordPress tab, and we're alerted. Choose <strong>Reinstall core files</strong> to put clean copies back, or reinstall the plugin concerned. Talk to us too: the changed files may show how someone got in.</p>
+"""),
+    ("email", "Email from WordPress", """
+<p>Password resets, order emails and contact forms are sent for you through our email service, so you don't need an SMTP plugin. Sending over SMTP from the server is blocked.</p>
+"""),
+])
+
+# ================================================================ Watching your sites
+guide("monitoring", "Metrics, logs, errors and traces", "Seeing how your site is doing, finding slow pages and fixing errors.", "Watching your sites", [
+    ("metrics", "Metrics", """
+<p>The <strong>Metrics</strong> tab shows, minute by minute, across all your servers:</p>
+<ul>
+  <li>requests, server errors (5xx) and client errors (4xx);</li>
+  <li>response times at the server (p50 and p95);</li>
+  <li>bandwidth, disk, CPU and memory for every process of the site.</li>
+</ul>
+<p>Choose the last hour, 24 hours, 7 days or 30 days. Times are in UTC. Each chart has a <strong>Data table</strong> link if you'd rather read the numbers.</p>
+"""),
+    ("endpoints", "Slow pages and slow queries", """
+<p>Under <strong>Endpoints</strong>, pages are grouped by route, so <code>/product/123</code> and <code>/product/456</code> count as <code>/product/{id}</code>. You see the slowest, the busiest and those with the most server errors. <em>In PHP</em> is how long your code took; a route slow in PHP but light on CPU is usually waiting for the database, an outside API or a free PHP worker.</p>
+<p><strong>Slow database queries</strong> lists queries that took more than a second, grouped by shape with every value replaced by <code>?</code>. A query that reads many rows to return a few usually needs an index; the page says so.</p>
+"""),
+    ("errors", "Errors", """
+<p>The <strong>Errors</strong> tab reads your PHP error log (and Laravel's logs) every minute and groups repeats into <strong>issues</strong>, so one bug is one line however many times it happens. Open an issue to see the stack trace and the request that failed.</p>
+<ul>
+  <li><strong>Resolve</strong> an issue once you've deployed a fix. If it happens again, it reopens.</li>
+  <li><strong>Ignore</strong> one you don't care about. It's still counted, but never alerted.</li>
+</ul>
+<p>New fatal errors are emailed to our team when they first appear, when a resolved one returns, and when one suddenly happens far more often than usual.</p>
+"""),
+    ("traces", "Traces", """
+<p>A trace follows one request or job through your code, the database and the services it calls, so you can see where the time went. Install the OpenTelemetry packages for your framework, commit the lockfile and deploy:</p>
+<pre class="doc-code"># Laravel
+composer require open-telemetry/sdk open-telemetry/exporter-otlp \\
+  open-telemetry/opentelemetry-auto-laravel open-telemetry/opentelemetry-auto-pdo \\
+  open-telemetry/opentelemetry-auto-guzzle php-http/guzzle7-adapter
+
+# Symfony
+composer require open-telemetry/sdk open-telemetry/exporter-otlp \\
+  open-telemetry/opentelemetry-auto-symfony open-telemetry/opentelemetry-auto-pdo \\
+  open-telemetry/opentelemetry-auto-psr18</pre>
+<p>Then ask us to switch tracing on for the site. Every trace with an error is kept, and every slow one, plus a sample of normal requests, for 7 days. Filter by errors, slow requests, jobs or route.</p>
+"""),
+    ("packages", "Vulnerable packages", """
+<p>The <strong>Packages</strong> tab checks the Composer and npm packages (and WordPress plugins) your site runs against public vulnerability databases, after each deploy and every day. To clear a finding, update the package (<code>composer update vendor/name</code>), commit the lockfile and deploy. Development-only packages are listed separately and never alerted, because they aren't loaded in production.</p>
+"""),
+    ("logs", "Logs", """
+<p>The <strong>Logs</strong> tab shows the latest lines from the site's logs, read live from the server that wrote them: web requests, web server errors, PHP errors, slow PHP requests (over 10 seconds), the scheduler, Redis and each queue worker. Choose how many lines and <strong>Refresh</strong>. The full files are in the site's <code>logs</code> folder over SFTP.</p>
+"""),
+])
+
+guide("security", "Security", "The firewall and the other protections on every site, and what you'll see.", "Watching your sites", [
+    ("firewall", "The application firewall", """
+<p>Every site has a web application firewall (ModSecurity with the OWASP Core Rule Set). The <strong>Firewall</strong> tab shows its mode, how many requests it blocked or would have blocked, the rules that matched most, and the latest events.</p>
+<p>In <strong>detect only</strong> mode, requests are scored and logged but still reach the site. New sites often start that way; after a week or two, once anything legitimate has been excluded, we switch them to blocking. If a legitimate request is being blocked, tell us the page: we allow that rule only on that page or field.</p>
+<p>Only the request line, address, user agent and matched rules are recorded. Headers, cookies and request bodies are never stored.</p>
+"""),
+    ("more", "Other protections", """
+<p>The same tab shows the site's other protections, which our team sets up with you:</p>
+<table class="doc-table"><tbody>
+<tr><td>AI probe monitor</td><td>Spots automated probing (many endpoints quickly, mutating parameters, rotating user agents) and slows or bans the address.</td></tr>
+<tr><td>PHP lock</td><td>Only the PHP files your site shipped with can run. A file planted later gets a 404.</td></tr>
+<tr><td>Code lock</td><td>Each release is read-only once built, so an exploit can't change your code or hide a backdoor in it.</td></tr>
+<tr><td>Source maps</td><td>Not served unless you choose, so your JavaScript's original source stays private.</td></tr>
+<tr><td>Outbound connections</td><td>Your site can reach only the outside services you list, so stolen data can't be sent elsewhere.</td></tr>
+</tbody></table>
+<p>To change any of these, <a href="contact.html">ask us</a>.</p>
+"""),
+    ("checkout", "Checkout monitoring", """
+<p>If you take card payments on the processor's own page or in its frame, the <strong>Checkout</strong> tab can watch the pages that lead to payment. Each one is fetched every day as a visitor sees it, and every script is recorded. Once you approve a check, any later change, or payment going anywhere but your processor, raises an alert. This is the evidence PCI DSS 6.4.3 and 11.6.1 ask for. Tell us which pages to watch.</p>
+"""),
+    ("you", "What you can do", """
+<ul>
+  <li>Turn on a <a href="docs-account.html">passkey or authenticator app</a>, and ask colleagues to do the same.</li>
+  <li>Use SSH keys rather than passwords for <a href="docs-sftp.html">SFTP</a>, and turn SFTP off when you're not using it.</li>
+  <li>Keep secrets out of your repository: use <a href="docs-environment.html#secrets">secrets</a>.</li>
+  <li>Fix findings on the <a href="docs-monitoring.html#packages">Packages</a> tab, critical and high first.</li>
+</ul>
+<p>Read more about how the platform is protected on our <a href="security.html">security page</a>.</p>
+"""),
+])
+
+guide("reports", "Monthly reports", "What the monthly report covers and who gets it.", "Watching your sites", [
+    ("what", "What's in it", """
+<p>On the 1st of each month you get a report of what the platform did for your sites: threats stopped at the edge and by the firewall, attacks held off, requests served and response times, backups taken and restore tests, application errors found and fixed, releases deployed and updates installed.</p>
+<p>It contains no addresses, server names or rule names, so you can forward it to your own clients as it is.</p>
+"""),
+    ("where", "Where to find it", """
+<p>Every month's report is under <strong>Reports</strong>, with <strong>Print or save as PDF</strong>. It's also emailed to you and your team. Each person can switch the email off or on from the same page.</p>
+"""),
+])
+
+# ================================================================ Account
+guide("account", "Your account and sign-in", "Passwords, passkeys, authenticator apps, installing the app and your team.", "Account and billing", [
+    ("signin", "Signing in", """
+<p>Sign in at your panel address with your email and password, or with a passkey. If you've set up an authenticator app, you'll be asked for its 6-digit code too.</p>
+<p>Forgotten your password, or lost your phone? <a href="contact.html">Contact us</a> from the email address on the account and we'll check it's you before resetting anything.</p>
+"""),
+    ("passkeys", "Passkeys", """
+<p>On <strong>Account</strong>, choose <strong>Add a passkey</strong> and follow your device's prompt. You can then sign in with Face ID, Touch ID, Windows Hello, your phone or a security key, with no password or code. Passkeys only work on the panel's real address, so a fake sign-in page can't capture them. Add one on each device you use (up to 10).</p>
+"""),
+    ("totp", "Authenticator app", """
+<p>Under <strong>Authenticator app</strong>, scan the QR code with your app (or type the setup key), enter the 6-digit code it shows and choose <strong>Turn on</strong>.</p>
+"""),
+    ("password", "Changing your password", """
+<p>Under <strong>Change password</strong>, enter your current password and the new one twice. Use at least 12 characters; a password manager makes this painless.</p>
+"""),
+    ("app", "Installing the app", """
+<p>Add the panel to your home screen or dock and it opens in its own window:</p>
+<ul>
+  <li><strong>iPhone and iPad:</strong> in Safari, tap Share, then Add to Home Screen.</li>
+  <li><strong>Android:</strong> in Chrome, open the ⋮ menu and tap Install app.</li>
+  <li><strong>Mac:</strong> in Safari, File → Add to Dock; in Chrome or Edge, the install icon in the address bar.</li>
+  <li><strong>Windows:</strong> in Edge or Chrome, the install icon in the address bar.</li>
+</ul>
+<p>Nothing about your sites is stored on the device.</p>
+"""),
+    ("team", "Your team", """
+<p>Colleagues can have their own sign-in to your account, either with full access or <strong>view only</strong> (they can see everything but change nothing). Ask us to add or remove someone. Each person has their own password and second factor, and everything they do is recorded.</p>
+"""),
+])
+
+guide("billing", "Billing and add-ons", "Your plan, per-site add-ons, payment details, invoices and failed payments.", "Account and billing", [
+    ("plan", "Your plan", """
+<p><strong>Billing</strong> shows your plan, the next payment and your sites. Plans are monthly (Critical has a 12-month term) and prices exclude VAT. To change plan, <a href="contact.html">ask us</a>. See the <a href="pricing.html">pricing page</a> for what each plan includes.</p>
+"""),
+    ("addons", "Add-ons", """
+<p>Under <strong>Add-ons for each site</strong>, choose <strong>Add</strong> or <strong>Switch off</strong> next to a site. Before you confirm, you see the new monthly price and the amount for the rest of this month. You can add these yourself:</p>
+<ul>
+  <li><strong>Frequent backups</strong> and <strong>extended retention</strong> (see <a href="docs-backups.html">Backups</a>);</li>
+  <li><strong>Warm standby</strong> (Production and Critical): a copy of the site kept ready on a second server.</li>
+</ul>
+<p>Autoscaling, extra staging, load balancing and network storage need planning, so ask us.</p>
+"""),
+    ("payment", "Payment details and invoices", """
+<p>Choose <strong>Payment details &amp; invoices</strong> to open Stripe's secure billing page. There you can change your card or bank account, update your billing details, and download every invoice.</p>
+"""),
+    ("failed", "If a payment fails", """
+<p>We email you, and Stripe tries again over the following days. Update your payment details as soon as you can. If it still hasn't been paid after 14 days, warm standbys and frequent backups are paused (and credited) until it is. Security, daily backups and your sites themselves are never switched off without us talking to you first.</p>
+"""),
+    ("cancel", "Cancelling", """
+<p>Email {DOCS_EMAIL} from the address on the account. We'll agree a date, help you take your sites and data with you, and stop billing from then.</p>
+""".replace("{DOCS_EMAIL}", DOCS_EMAIL)),
+])
+
+# ================================================================ pages
+GROUPS = list(dict.fromkeys(g["group"] for g in GUIDES))
+
+
+def sidebar(current: str | None) -> str:
+    out = ['<nav class="docs-nav" aria-label="Guides"><a class="docs-home" href="docs.html"'
+           + (' aria-current="page"' if current is None else '') + '>All guides</a>']
+    for grp in GROUPS:
+        out.append(f'<p class="docs-group">{grp}</p><ul>')
+        for g in GUIDES:
+            if g["group"] == grp:
+                cur = ' aria-current="page"' if g["slug"] == current else ''
+                out.append(f'<li><a href="docs-{g["slug"]}.html"{cur}>{g["title"]}</a></li>')
+        out.append('</ul>')
+    out.append('</nav>')
+    return "".join(out)
+
+
+HELP = f"""
+      <div class="doc-help">
+        <h2>Still stuck?</h2>
+        <p>Email {DOCS_EMAIL} or <a href="contact.html">contact us</a>. Tell us the site and what you were trying to do: we'd rather hear from you early.</p>
+      </div>"""
+
+for i, g in enumerate(GUIDES):
+    toc = "".join(f'<li><a href="#{a}">{h}</a></li>' for a, h, _ in g["sections"])
+    body = "".join(f'\n      <h2 id="{a}">{h}</h2>\n{t.strip()}\n' for a, h, t in g["sections"])
+    prev = GUIDES[i - 1] if i else None
+    nxt = GUIDES[i + 1] if i + 1 < len(GUIDES) else None
+    pager = '<nav class="doc-pager" aria-label="More guides">' + (
+        f'<a href="docs-{prev["slug"]}.html"><small>Previous</small>{prev["title"]}</a>' if prev else '<span></span>') + (
+        f'<a class="next" href="docs-{nxt["slug"]}.html"><small>Next</small>{nxt["title"]}</a>' if nxt else '<span></span>') + '</nav>'
+    page(f'docs-{g["slug"]}.html',
+         f'{g["title"]} · WILDYE guides',
+         f'{g["summary"]} A guide to the WILDYE hosting control panel.',
+         f"""
+  <section class="page-head page-head-slim">
+    <div class="wrap">
+      <p class="label">Guides · {g["group"]}</p>
+      <h1>{g["title"]}</h1>
+      <p class="lede">{g["summary"]}</p>
+    </div>
+  </section>
+
+  <div class="wrap docs">
+    {sidebar(g["slug"])}
+    <article class="prose doc">
+      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol>{toc}</ol></nav>
+{body}{HELP}
+      {pager}
+    </article>
+  </div>
+""", current="docs.html", crumb=g["title"], parents=(("Guides", "docs.html"),), priority="0.5")
+
+cards = ""
+for grp in GROUPS:
+    cards += f'\n      <h2 class="docs-hub-group">{grp}</h2>\n      <div class="grid-3">'
+    cards += "".join(f'<a class="card doc-card" href="docs-{g["slug"]}.html" data-spotlight><h3>{g["title"]}</h3><p>{g["summary"]}</p></a>'
+                     for g in GUIDES if g["group"] == grp)
+    cards += '</div>'
+
+page("docs.html",
+     "Guides · How to use WILDYE hosting",
+     "Step-by-step guides to the WILDYE control panel: sites and domains, git deploys, databases, backups, SFTP, DNS, WordPress, monitoring, security and billing.",
+     f"""
+  <section class="page-head">
+    <div class="wrap">
+      <p class="label">Guides</p>
+      <h1>How to use the <em>platform</em>.</h1>
+      <p class="lede">Everything you can do in your control panel, step by step: from your first site to deploys, backups and reading your metrics. New here? Start with <a href="docs-getting-started.html">Getting started</a>.</p>
+    </div>
+  </section>
+
+  <div class="wrap docs-hub">{cards}
+    <div class="prose doc">{HELP}
+    </div>
+  </div>
+""", current="docs.html", crumb="Guides", priority="0.6")

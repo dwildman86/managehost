@@ -21,11 +21,14 @@ agencies.html         ┘                                              │
 moving.html           How we migrate customers                       │
 contact.html          Quote form → contact.php                       │
 privacy.html          UK GDPR privacy notice                         │
+docs.html, docs-*.html Customer guides to the panel (tools/docs.py) │
 404.html              Not-found page (noindex)                       ┘
 sitemap.xml, robots.txt, site.webmanifest   generated too
 contact.php           Form handler: validation, honeypot, time trap, hourly limit per IP, mail()
+start.php             "Start now": redirects to the panel's sign-up form (PANEL_URL), or the quote form
 assets/               site.css, site.js, favicons, og-image.png (social card), brand/ (logo SVGs), fonts/ (SIL OFL)
 tools/build-pages.py  Generates the inner pages, sitemap and robots.txt from index.html's header and footer
+tools/docs.py         The customer guides' content (run by build-pages.py)
 tools/partials/       Shared pieces (the Desk illustration, copied into index.html and email.html)
 ```
 
@@ -60,6 +63,7 @@ Fill in or check these placeholders:
    - `CONTACT_FROM`: the sender address. It must be on a domain verified in GhostParse.
    - `GHOSTPARSE_API_KEY`: a GhostParse sending key (mark it secret).
    - Optional: `CONTACT_PER_HOUR` (default 5 per visitor).
+   - Optional: `PANEL_URL`, the panel's address (`https://panel.example.com`). **Start now** on the pricing page goes to its sign-up form (`start.php`). Without it, those buttons open the quote form.
 5. **Deploy**. Send a test enquiry from `/contact.html`. Failures are logged to the site's PHP error log as `contact form: GhostParse send failed`.
 
 `contact.php` reads the site's `.env` (which the Environment tab writes into each release) itself, because PHP-FPM doesn't pass it through `getenv()`. Without a GhostParse key it falls back to PHP's `mail()`.
@@ -82,6 +86,8 @@ To preview locally: `php -S 127.0.0.1:8090 -t website`
 `tools/legal.py` (run by `build-pages.py`) writes `legal.html`, `terms.html`, `acceptable-use.html`, `dpa.html`, `sla.html`, `privacy.html` and `cookies.html`. Company details (number, registered office, VAT number) are in `COMPANY` at the top of `build-pages.py` and are written into every page's footer and the documents. Have a solicitor review the documents before relying on them, and keep the sub-processor list in `dpa.html` and the cookie list in `cookies.html` in step with the platform.
 
 ## Editing
+
+`tools/docs.py` (run by `build-pages.py`) writes the public how-to guides: `docs.html` and one `docs-<slug>.html` per guide, with a sidebar and page contents built from each guide's sections. Describe only what customers can see and do in the panel; anything only our team changes is written as "ask us". Update a guide when a customer-facing screen changes.
 
 - Edit the homepage (`index.html`) directly. Inner pages are generated: change their content in `tools/build-pages.py` and run `python3 website/tools/build-pages.py`. A header or footer change in `index.html` is copied to every page when you run it.
 - House style: British spelling, plain English, no claims the platform can't back up (no invented uptime figures, testimonials or customer counts). The code snippets on the site are real platform configuration and Cloudflare rules; keep them in step with the panel if those change.

@@ -226,4 +226,48 @@
     var started = form.querySelector('input[name="started"]');
     if (started) started.value = String(Math.floor(Date.now() / 1000));
   }
+  // Launch intro: shown once per browser until launch day, then never. ?intro=1 shows it again.
+  var LAUNCH = Date.UTC(2027, 0, 4); // Monday 4 January 2027, 00:00 UK time
+  var store = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+                set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode: shown again next time */ } } };
+  var forced = /[?&]intro=1\b/.test(location.search);
+  if (Date.now() < LAUNCH && (forced || !store.get('wildye-intro')) && typeof HTMLDialogElement === 'function') {
+    var d = document.createElement('dialog');
+    d.className = 'intro';
+    d.setAttribute('aria-labelledby', 'intro-title');
+    d.innerHTML =
+      '<div class="intro-glow" aria-hidden="true"></div>' +
+      '<img class="intro-mark" src="assets/brand/wildye-icon-colour.svg" alt="" width="48" height="48">' +
+      '<p class="label">Launching soon</p>' +
+      '<h2 id="intro-title">We open on <em>Monday 4&nbsp;January&nbsp;2027</em>.</h2>' +
+      '<div class="intro-count" role="timer" aria-live="off">' +
+        '<div><b data-u="d">0</b><span>days</span></div><div><b data-u="h">0</b><span>hours</span></div>' +
+        '<div><b data-u="m">0</b><span>minutes</span></div><div><b data-u="s">0</b><span>seconds</span></div></div>' +
+      '<p class="intro-text">Managed hosting for PHP applications and APIs, and encrypted business email. ' +
+        'Have a look around in the meantime: everything on this site is what you’ll get on day one.</p>' +
+      '<div class="intro-actions">' +
+        '<button class="btn btn-solid btn-glow" data-close autofocus>Have a look around <span class="arrow" aria-hidden="true">→</span></button>' +
+        '<a class="btn btn-ghost" href="platform.html" data-close>See the features</a></div>' +
+      '<p class="intro-fine">Want to be first in? <a href="contact.html" data-close>Talk to us</a> and we’ll get you ready for launch day.</p>' +
+      '<button class="intro-x" data-close aria-label="Close">×</button>';
+    document.body.appendChild(d);
+    var units = { d: 86400, h: 3600, m: 60, s: 1 };
+    var tick = function () {
+      var left = Math.max(0, Math.floor((LAUNCH - Date.now()) / 1000));
+      Object.keys(units).forEach(function (u) {
+        var v = u === 'd' ? Math.floor(left / 86400) : Math.floor(left % (u === 'h' ? 86400 : u === 'm' ? 3600 : 60) / units[u]);
+        d.querySelector('[data-u="' + u + '"]').textContent = u === 'd' ? v : String(v).padStart(2, '0');
+      });
+    };
+    tick();
+    var timer = setInterval(tick, 1000);
+    d.addEventListener('close', function () { clearInterval(timer); store.set('wildye-intro', '1'); root.classList.remove('intro-open'); });
+    d.addEventListener('click', function (e) {
+      if (e.target === d) { d.close(); return; } // the backdrop
+      var c = e.target.closest('[data-close]');
+      if (c) { if (c.tagName !== 'A') e.preventDefault(); d.close(); }
+    });
+    root.classList.add('intro-open');
+    d.showModal();
+  }
 })();
