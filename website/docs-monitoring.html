@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en-GB" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metrics, logs, errors and traces · WILDYE guides</title>
+<meta name="description" content="Seeing how your site is doing, finding slow pages and fixing errors. A guide to the WILDYE hosting control panel.">
+<link rel="canonical" href="https://wildye.com/docs-monitoring.html">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="WILDYE">
+<meta property="og:locale" content="en_GB">
+<meta property="og:url" content="https://wildye.com/docs-monitoring.html">
+<meta property="og:title" content="Metrics, logs, errors and traces · WILDYE guides">
+<meta property="og:description" content="Seeing how your site is doing, finding slow pages and fixing errors. A guide to the WILDYE hosting control panel.">
+<meta property="og:image" content="https://wildye.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Metrics, logs, errors and traces · WILDYE guides">
+<meta name="twitter:description" content="Seeing how your site is doing, finding slow pages and fixing errors. A guide to the WILDYE hosting control panel.">
+<meta name="twitter:image" content="https://wildye.com/assets/og-image.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/docs-monitoring.html", "url": "https://wildye.com/docs-monitoring.html", "name": "Metrics, logs, errors and traces · WILDYE guides", "description": "Seeing how your site is doing, finding slow pages and fixing errors. A guide to the WILDYE hosting control panel.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://wildye.com/docs.html"}, {"@type": "ListItem", "position": 3, "name": "Metrics, logs, errors and traces", "item": "https://wildye.com/docs-monitoring.html"}]}]}</script>
+<meta name="theme-color" content="#07100d">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/favicon.ico" sizes="48x48">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preload" href="assets/fonts/space-grotesk-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="logo" href="index.html" aria-label="WILDYE home"><img src="assets/brand/wildye-lockup-reversed.svg" alt="WILDYE" width="132" height="36"></a>
+    <button class="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="platform.html">Platform</a>
+      <a href="security.html">Security</a>
+      <a href="email.html">Email</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="moving.html">Moving to us</a>
+      <a href="docs.html" aria-current="page">Guides</a>
+      <a class="btn btn-small btn-solid" href="contact.html">Get a quote</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="page-head page-head-slim">
+    <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="index.html">Home</a></li><li><a href="docs.html">Guides</a></li><li aria-current="page">Metrics, logs, errors and traces</li></ol></nav></div>
+    <div class="wrap">
+      <p class="label">Guides · Watching your sites</p>
+      <h1>Metrics, logs, errors and traces</h1>
+      <p class="lede">Seeing how your site is doing, finding slow pages and fixing errors.</p>
+    </div>
+  </section>
+
+  <div class="wrap docs">
+    <nav class="docs-nav" aria-label="Guides"><a class="docs-home" href="docs.html">All guides</a><p class="docs-group">Start here</p><ul><li><a href="docs-getting-started.html">Getting started</a></li><li><a href="docs-panel-tour.html">Finding your way around</a></li></ul><p class="docs-group">Sites</p><ul><li><a href="docs-sites.html">Sites and domains</a></li><li><a href="docs-deploying.html">Deploying from git</a></li><li><a href="docs-environment.html">Environment variables, workers and staging</a></li><li><a href="docs-sftp.html">SFTP access</a></li><li><a href="docs-databases.html">Databases</a></li><li><a href="docs-backups.html">Backups and restores</a></li><li><a href="docs-dns.html">DNS and Cloudflare</a></li><li><a href="docs-wordpress.html">WordPress</a></li></ul><p class="docs-group">Watching your sites</p><ul><li><a href="docs-monitoring.html" aria-current="page">Metrics, logs, errors and traces</a></li><li><a href="docs-security.html">Security</a></li><li><a href="docs-reports.html">Monthly reports</a></li></ul><p class="docs-group">Account and billing</p><ul><li><a href="docs-account.html">Your account and sign-in</a></li><li><a href="docs-billing.html">Billing and add-ons</a></li></ul></nav>
+    <article class="prose doc">
+      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#metrics">Metrics</a></li><li><a href="#endpoints">Slow pages and slow queries</a></li><li><a href="#errors">Errors</a></li><li><a href="#traces">Traces</a></li><li><a href="#packages">Vulnerable packages</a></li><li><a href="#logs">Logs</a></li></ol></nav>
+
+      <h2 id="metrics">Metrics</h2>
+<p>The <strong>Metrics</strong> tab shows, minute by minute, across all your servers:</p>
+<ul>
+  <li>requests, server errors (5xx) and client errors (4xx);</li>
+  <li>response times at the server (p50 and p95);</li>
+  <li>bandwidth, disk, CPU and memory for every process of the site.</li>
+</ul>
+<p>Choose the last hour, 24 hours, 7 days or 30 days. Times are in UTC. Each chart has a <strong>Data table</strong> link if you'd rather read the numbers.</p>
+
+      <h2 id="endpoints">Slow pages and slow queries</h2>
+<p>Under <strong>Endpoints</strong>, pages are grouped by route, so <code>/product/123</code> and <code>/product/456</code> count as <code>/product/{id}</code>. You see the slowest, the busiest and those with the most server errors. <em>In PHP</em> is how long your code took; a route slow in PHP but light on CPU is usually waiting for the database, an outside API or a free PHP worker.</p>
+<p><strong>Slow database queries</strong> lists queries that took more than a second, grouped by shape with every value replaced by <code>?</code>. A query that reads many rows to return a few usually needs an index; the page says so.</p>
+
+      <h2 id="errors">Errors</h2>
+<p>The <strong>Errors</strong> tab reads your PHP error log (and Laravel's logs) every minute and groups repeats into <strong>issues</strong>, so one bug is one line however many times it happens. Open an issue to see the stack trace and the request that failed.</p>
+<ul>
+  <li><strong>Resolve</strong> an issue once you've deployed a fix. If it happens again, it reopens.</li>
+  <li><strong>Ignore</strong> one you don't care about. It's still counted, but never alerted.</li>
+</ul>
+<p>New fatal errors are emailed to our team when they first appear, when a resolved one returns, and when one suddenly happens far more often than usual.</p>
+
+      <h2 id="traces">Traces</h2>
+<p>A trace follows one request or job through your code, the database and the services it calls, so you can see where the time went. Install the OpenTelemetry packages for your framework, commit the lockfile and deploy:</p>
+<pre class="doc-code"># Laravel
+composer require open-telemetry/sdk open-telemetry/exporter-otlp \
+  open-telemetry/opentelemetry-auto-laravel open-telemetry/opentelemetry-auto-pdo \
+  open-telemetry/opentelemetry-auto-guzzle php-http/guzzle7-adapter
+
+# Symfony
+composer require open-telemetry/sdk open-telemetry/exporter-otlp \
+  open-telemetry/opentelemetry-auto-symfony open-telemetry/opentelemetry-auto-pdo \
+  open-telemetry/opentelemetry-auto-psr18</pre>
+<p>Then ask us to switch tracing on for the site. Every trace with an error is kept, and every slow one, plus a sample of normal requests, for 7 days. Filter by errors, slow requests, jobs or route.</p>
+
+      <h2 id="packages">Vulnerable packages</h2>
+<p>The <strong>Packages</strong> tab checks the Composer and npm packages (and WordPress plugins) your site runs against public vulnerability databases, after each deploy and every day. To clear a finding, update the package (<code>composer update vendor/name</code>), commit the lockfile and deploy. Development-only packages are listed separately and never alerted, because they aren't loaded in production.</p>
+
+      <h2 id="logs">Logs</h2>
+<p>The <strong>Logs</strong> tab shows the latest lines from the site's logs, read live from the server that wrote them: web requests, web server errors, PHP errors, slow PHP requests (over 10 seconds), the scheduler, Redis and each queue worker. Choose how many lines and <strong>Refresh</strong>. The full files are in the site's <code>logs</code> folder over SFTP.</p>
+
+      <div class="doc-help">
+        <h2>Still stuck?</h2>
+        <p>Email <a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a> or <a href="contact.html">contact us</a>. Tell us the site and what you were trying to do: we'd rather hear from you early.</p>
+      </div>
+      <nav class="doc-pager" aria-label="More guides"><a href="docs-wordpress.html"><small>Previous</small>WordPress</a><a class="next" href="docs-security.html"><small>Next</small>Security</a></nav>
+    </article>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <a class="logo" href="index.html"><img src="assets/brand/wildye-horizontal-reversed.svg" alt="WILDYE · Hosting · Email" width="200" height="55" loading="lazy"></a>
+        <p class="tagline">Managed hosting for bespoke PHP applications and APIs, and encrypted business email. Post-quantum, self-scaling and kept current.</p>
+      </div>
+      <div>
+        <h4>Hosting</h4>
+        <ul>
+          <li><a href="platform.html">The platform</a></li>
+          <li><a href="security.html">Security &amp; post-quantum</a></li>
+          <li><a href="index.html#scaling">Autoscaling</a></li>
+          <li><a href="pricing.html">Pricing</a></li>
+          <li><a href="moving.html">Moving to WILDYE</a></li>
+          <li><a href="docs.html">How-to guides</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Solutions</h4>
+        <ul>
+          <li><a href="laravel-hosting.html">Laravel hosting</a></li>
+          <li><a href="wordpress-hosting.html">WordPress hosting</a></li>
+          <li><a href="symfony-hosting.html">Symfony hosting</a></li>
+          <li><a href="api-hosting.html">API hosting</a></li>
+          <li><a href="agencies.html">For agencies</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Email</h4>
+        <ul>
+          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html#moving">Move from Gmail or 365</a></li>
+          <li><a href="email.html#security">Email security</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Company</h4>
+        <ul>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="index.html#questions">Questions</a></li>
+          <li><a href="legal.html">Legal</a></li>
+          <li><a href="terms.html">Terms of Service</a></li>
+          <li><a href="privacy.html">Privacy</a></li>
+          <li><a href="cookies.html">Cookies</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="bottom">
+      <!-- Company details are written by tools/build-pages.py from COMPANY (UK law requires them). -->
+      <!-- company --><span>© <span data-year>2026</span> WILDYE LIMITED. Registered in England and Wales, company number 14019828. Registered office: 82a James Carter Road, Mildenhall, Bury St. Edmunds, Suffolk, IP28 7DE, United Kingdom. VAT GB408856666. ICO ZB695239. All prices exclude VAT.</span><!-- /company -->
+      <span>No tracking cookies.</span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

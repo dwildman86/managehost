@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en-GB" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guides · How to use WILDYE hosting</title>
+<meta name="description" content="Step-by-step guides to the WILDYE control panel: sites and domains, git deploys, databases, backups, SFTP, DNS, WordPress, monitoring, security and billing.">
+<link rel="canonical" href="https://wildye.com/docs.html">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="WILDYE">
+<meta property="og:locale" content="en_GB">
+<meta property="og:url" content="https://wildye.com/docs.html">
+<meta property="og:title" content="Guides · How to use WILDYE hosting">
+<meta property="og:description" content="Step-by-step guides to the WILDYE control panel: sites and domains, git deploys, databases, backups, SFTP, DNS, WordPress, monitoring, security and billing.">
+<meta property="og:image" content="https://wildye.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Guides · How to use WILDYE hosting">
+<meta name="twitter:description" content="Step-by-step guides to the WILDYE control panel: sites and domains, git deploys, databases, backups, SFTP, DNS, WordPress, monitoring, security and billing.">
+<meta name="twitter:image" content="https://wildye.com/assets/og-image.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/docs.html", "url": "https://wildye.com/docs.html", "name": "Guides · How to use WILDYE hosting", "description": "Step-by-step guides to the WILDYE control panel: sites and domains, git deploys, databases, backups, SFTP, DNS, WordPress, monitoring, security and billing.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://wildye.com/docs.html"}]}]}</script>
+<meta name="theme-color" content="#07100d">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/favicon.ico" sizes="48x48">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preload" href="assets/fonts/space-grotesk-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="logo" href="index.html" aria-label="WILDYE home"><img src="assets/brand/wildye-lockup-reversed.svg" alt="WILDYE" width="132" height="36"></a>
+    <button class="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="platform.html">Platform</a>
+      <a href="security.html">Security</a>
+      <a href="email.html">Email</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="moving.html">Moving to us</a>
+      <a href="docs.html" aria-current="page">Guides</a>
+      <a class="btn btn-small btn-solid" href="contact.html">Get a quote</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="page-head">
+    <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="index.html">Home</a></li><li aria-current="page">Guides</li></ol></nav></div>
+    <div class="wrap">
+      <p class="label">Guides</p>
+      <h1>How to use the <em>platform</em>.</h1>
+      <p class="lede">Everything you can do in your control panel, step by step: from your first site to deploys, backups and reading your metrics. New here? Start with <a href="docs-getting-started.html">Getting started</a>.</p>
+    </div>
+  </section>
+
+  <div class="wrap docs-hub">
+      <h2 class="docs-hub-group">Start here</h2>
+      <div class="grid-3"><a class="card doc-card" href="docs-getting-started.html" data-spotlight><h3>Getting started</h3><p>Create your account, set up payment, secure your sign-in and put your first site live.</p></a><a class="card doc-card" href="docs-panel-tour.html" data-spotlight><h3>Finding your way around</h3><p>What each part of the control panel is for.</p></a></div>
+      <h2 class="docs-hub-group">Sites</h2>
+      <div class="grid-3"><a class="card doc-card" href="docs-sites.html" data-spotlight><h3>Sites and domains</h3><p>Creating sites, pointing your domain, certificates, PHP versions and deleting a site.</p></a><a class="card doc-card" href="docs-deploying.html" data-spotlight><h3>Deploying from git</h3><p>Releases, deploy on push, rolling back, and what happens if a deploy makes things worse.</p></a><a class="card doc-card" href="docs-environment.html" data-spotlight><h3>Environment variables, workers and staging</h3><p>Your .env, secrets, queue workers, the scheduler, Redis, password protection and staging.</p></a><a class="card doc-card" href="docs-sftp.html" data-spotlight><h3>SFTP access</h3><p>Uploading files securely with SFTP, using keys or a password.</p></a><a class="card doc-card" href="docs-databases.html" data-spotlight><h3>Databases</h3><p>Creating MySQL databases, linking them to sites, passwords and table changes.</p></a><a class="card doc-card" href="docs-backups.html" data-spotlight><h3>Backups and restores</h3><p>What's backed up and when, restoring, downloading, and proving a backup works.</p></a><a class="card doc-card" href="docs-dns.html" data-spotlight><h3>DNS and Cloudflare</h3><p>Records, the Cloudflare proxy, clearing the cache and edge security settings.</p></a><a class="card doc-card" href="docs-wordpress.html" data-spotlight><h3>WordPress</h3><p>Installing or bringing over WordPress, and managing plugins, themes, people and updates.</p></a></div>
+      <h2 class="docs-hub-group">Watching your sites</h2>
+      <div class="grid-3"><a class="card doc-card" href="docs-monitoring.html" data-spotlight><h3>Metrics, logs, errors and traces</h3><p>Seeing how your site is doing, finding slow pages and fixing errors.</p></a><a class="card doc-card" href="docs-security.html" data-spotlight><h3>Security</h3><p>The firewall and the other protections on every site, and what you'll see.</p></a><a class="card doc-card" href="docs-reports.html" data-spotlight><h3>Monthly reports</h3><p>What the monthly report covers and who gets it.</p></a></div>
+      <h2 class="docs-hub-group">Account and billing</h2>
+      <div class="grid-3"><a class="card doc-card" href="docs-account.html" data-spotlight><h3>Your account and sign-in</h3><p>Passwords, passkeys, authenticator apps, installing the app and your team.</p></a><a class="card doc-card" href="docs-billing.html" data-spotlight><h3>Billing and add-ons</h3><p>Your plan, per-site add-ons, payment details, invoices and failed payments.</p></a></div>
+    <div class="prose doc">
+      <div class="doc-help">
+        <h2>Still stuck?</h2>
+        <p>Email <a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a> or <a href="contact.html">contact us</a>. Tell us the site and what you were trying to do: we'd rather hear from you early.</p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <a class="logo" href="index.html"><img src="assets/brand/wildye-horizontal-reversed.svg" alt="WILDYE · Hosting · Email" width="200" height="55" loading="lazy"></a>
+        <p class="tagline">Managed hosting for bespoke PHP applications and APIs, and encrypted business email. Post-quantum, self-scaling and kept current.</p>
+      </div>
+      <div>
+        <h4>Hosting</h4>
+        <ul>
+          <li><a href="platform.html">The platform</a></li>
+          <li><a href="security.html">Security &amp; post-quantum</a></li>
+          <li><a href="index.html#scaling">Autoscaling</a></li>
+          <li><a href="pricing.html">Pricing</a></li>
+          <li><a href="moving.html">Moving to WILDYE</a></li>
+          <li><a href="docs.html">How-to guides</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Solutions</h4>
+        <ul>
+          <li><a href="laravel-hosting.html">Laravel hosting</a></li>
+          <li><a href="wordpress-hosting.html">WordPress hosting</a></li>
+          <li><a href="symfony-hosting.html">Symfony hosting</a></li>
+          <li><a href="api-hosting.html">API hosting</a></li>
+          <li><a href="agencies.html">For agencies</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Email</h4>
+        <ul>
+          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html#moving">Move from Gmail or 365</a></li>
+          <li><a href="email.html#security">Email security</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Company</h4>
+        <ul>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="index.html#questions">Questions</a></li>
+          <li><a href="legal.html">Legal</a></li>
+          <li><a href="terms.html">Terms of Service</a></li>
+          <li><a href="privacy.html">Privacy</a></li>
+          <li><a href="cookies.html">Cookies</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="bottom">
+      <!-- Company details are written by tools/build-pages.py from COMPANY (UK law requires them). -->
+      <!-- company --><span>© <span data-year>2026</span> WILDYE LIMITED. Registered in England and Wales, company number 14019828. Registered office: 82a James Carter Road, Mildenhall, Bury St. Edmunds, Suffolk, IP28 7DE, United Kingdom. VAT GB408856666. ICO ZB695239. All prices exclude VAT.</span><!-- /company -->
+      <span>No tracking cookies.</span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

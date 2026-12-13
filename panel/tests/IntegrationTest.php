@@ -3721,6 +3721,8 @@ test('integration: alerts email administrators through GhostParse: new, reminder
     Config::set(Config::merge($control, [
         'alerts' => ['from' => 'alerts@wildye.test', 'repeat_hours' => 6, 'max_per_hour' => 12, 'recipients' => ['oncall@wildye.test']],
         'mail' => ['ghostparse' => ['api_key' => 'ek_live_test']],
+        // A full disk here is about the disk alert, not shared hosting's room (tested on its own).
+        'hosting' => ['disk_percent' => 100, 'sites_per_server' => 1000],
     ]));
     $fake = new FakeGhostParse();
     $real = new \ManageHost\Alerts\Alerts($db, $fake->transport());

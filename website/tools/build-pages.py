@@ -45,7 +45,8 @@ def text(fragment: str) -> str:
 
 
 def page(filename: str, title: str, description: str, body: str, current: str | None = None,
-         crumb: str | None = None, service: str | None = None, noindex: bool = False, priority: str = "0.8") -> None:
+         crumb: str | None = None, service: str | None = None, noindex: bool = False, priority: str = "0.8",
+         parents: tuple[tuple[str, str], ...] = ()) -> None:
     nav = header
     if current:
         nav = nav.replace(f'<a href="{current}">', f'<a href="{current}" aria-current="page">')
@@ -57,11 +58,11 @@ def page(filename: str, title: str, description: str, body: str, current: str | 
     if crumb:
         graph.append({"@type": "BreadcrumbList", "itemListElement": [
             {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{SITE}/"},
-            {"@type": "ListItem", "position": 2, "name": crumb, "item": url},
-        ]})
-        body = body.replace('<section class="page-head">\n',
-                            '<section class="page-head">\n    <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol>'
-                            f'<li><a href="index.html">Home</a></li><li aria-current="page">{html.escape(crumb)}</li></ol></nav></div>\n', 1)
+        ] + [{"@type": "ListItem", "position": i + 2, "name": n, "item": f"{SITE}/{h}"} for i, (n, h) in enumerate(parents)]
+          + [{"@type": "ListItem", "position": len(parents) + 2, "name": crumb, "item": url}]})
+        trail = "".join(f'<li><a href="{h}">{html.escape(n)}</a></li>' for n, h in parents)
+        body = re.sub(r'(<section class="page-head[^"]*">\n)', lambda m: m.group(1) + '    <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol>'
+                      f'<li><a href="index.html">Home</a></li>{trail}<li aria-current="page">{html.escape(crumb)}</li></ol></nav></div>\n', body, count=1)
     if service:
         graph.append({"@type": "Service", "name": service, "provider": ORG, "areaServed": "GB", "description": description, "url": url})
     faq = re.findall(r"<summary>(.*?)</summary>\s*<div>(.*?)</div>\s*</details>", body, re.S)
@@ -1120,6 +1121,7 @@ page("moving.html",
 
 # ---------------------------------------------------------------- legal and policies
 exec((ROOT / "tools/legal.py").read_text())
+exec((ROOT / "tools/docs.py").read_text())
 
 # ---------------------------------------------------------------- sitemap, robots, manifest
 (ROOT / "sitemap.xml").write_text(
