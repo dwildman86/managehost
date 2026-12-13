@@ -49,11 +49,12 @@ $tabs = ['open' => 'Open', 'resolved' => 'Resolved', 'ignored' => 'Ignored'];
               <?php if ($i['last_url']): ?> · <code><?= e(mb_strimwidth((string) $i['last_url'], 0, 80, '…')) ?></code><?php endif; ?>
               · first seen <?= e(time_ago((string) $i['first_seen'])) ?>
             </div>
+            <?php if ($advice = \ManageHost\Apm\Tracing::setupAdvice((string) $i['message'])): ?><div class="small issue-advice"><?= e($advice) ?> <a class="link" href="/sites/<?= $id ?>/traces">Traces</a></div><?php endif; ?>
           </td>
-          <td class="right"><?= number_format((int) $i['last_24h']) ?></td>
-          <td class="right"><?= number_format((int) $i['occurrences']) ?></td>
-          <td class="small"><?= e(time_ago((string) $i['last_seen'])) ?></td>
-          <td class="right">
+          <td class="right" data-label="Last 24h"><?= number_format((int) $i['last_24h']) ?></td>
+          <td class="right" data-label="Total"><?= number_format((int) $i['occurrences']) ?></td>
+          <td class="small" data-label="Last seen"><?= e(time_ago((string) $i['last_seen'])) ?></td>
+          <td class="right issue-actions">
             <form method="post" action="/sites/<?= $id ?>/errors/<?= (int) $i['id'] ?>/status" class="inline-actions">
               <?= csrf_field() ?><input type="hidden" name="back" value="list">
               <?php if ($status !== 'resolved'): ?><button class="btn btn-sm" name="status" value="resolved">Resolve</button><?php endif; ?>

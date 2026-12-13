@@ -38,6 +38,8 @@ final class Tracing
     /** Attribute keys (and URL parameters) whose values are never kept. */
     public const SECRET = '/(^|[._-])(pass(word|wd|phrase)?|secret|token|auth(orization)?|cookie|set-cookie|session(id)?|api[._-]?key|private[._-]?key|credentials?|signature|otp|csrf)($|[._-])/i';
     private const URL_KEYS = ['url.full', 'url.query', 'http.url', 'http.target', 'url.original'];
+    /** What a PHP app needs besides the SDK and exporter: an HTTP client to send traces with (PSR-18, with PSR-17 factories). */
+    public const HTTP_CLIENT = 'php-http/guzzle7-adapter';
 
     public function __construct(private readonly Database $db)
     {
@@ -77,6 +79,19 @@ final class Tracing
             }
         }
         return $key;
+    }
+
+    /**
+     * When an error message is the SDK saying the app can't send traces (tracing is on, but no HTTP client
+     * is installed, so it warns on every request), what to do about it; null for any other message.
+     */
+    public static function setupAdvice(string $message): ?string
+    {
+        if (!preg_match('/No PSR-1[78]\b|PSR-18 client|psr\/http-(client|factory)-implementation/i', $message)) {
+            return null;
+        }
+        return 'Tracing is on for this site, but the app has no HTTP client to send traces with, so the OpenTelemetry SDK warns on every request. '
+            . 'Run composer require ' . self::HTTP_CLIENT . ', commit the lockfile and deploy, or have tracing switched off until then.';
     }
 
     /**

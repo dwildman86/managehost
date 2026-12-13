@@ -12,6 +12,9 @@ $status = (string) $issue['status'];
 <?= \ManageHost\Core\View::capture('partials/site-tabs', ['site' => $site, 'active' => 'errors']) ?>
 
 <p><a href="/sites/<?= $id ?>/errors" class="small">← All errors</a></p>
+<?php if ($advice = \ManageHost\Apm\Tracing::setupAdvice((string) $issue['message'])): ?>
+  <div class="alert alert-info"><strong>How to fix this.</strong> <?= e($advice) ?> <a class="link" href="/sites/<?= $id ?>/traces">Go to Traces</a></div>
+<?php endif; ?>
 
 <section class="card">
   <header class="card-head">

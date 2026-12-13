@@ -97,7 +97,13 @@ composer require open-telemetry/sdk open-telemetry/exporter-otlp \
 # Symfony
 composer require open-telemetry/sdk open-telemetry/exporter-otlp \
   open-telemetry/opentelemetry-auto-symfony open-telemetry/opentelemetry-auto-pdo \
-  open-telemetry/opentelemetry-auto-psr18</pre>
+  open-telemetry/opentelemetry-auto-psr18 php-http/guzzle7-adapter
+
+# WordPress, or any other PHP app
+composer require open-telemetry/sdk open-telemetry/exporter-otlp \
+  open-telemetry/opentelemetry-auto-wordpress open-telemetry/opentelemetry-auto-pdo \
+  php-http/guzzle7-adapter</pre>
+<p>Keep <code>php-http/guzzle7-adapter</code> (or another PSR-18 HTTP client): it's what sends the traces. Without it, your error log fills with <em>No PSR-18 clients found</em> on every request, and the Errors tab tells you so.</p>
 <p>Then ask us to switch tracing on for the site. Every trace with an error is kept, and every slow one, plus a sample of normal requests, for 7 days. Filter by errors, slow requests, jobs or route.</p>
 
       <h2 id="packages">Vulnerable packages</h2>
