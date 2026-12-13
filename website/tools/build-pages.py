@@ -720,7 +720,7 @@ page("pricing.html",
     <div class="wrap">
       <p class="label">Pricing</p>
       <h1 class="reveal">Priced by the level of <em>care</em>, not by the gigabyte.</h1>
-      <p class="lede reveal reveal-d1">You pay for an environment and a service level, which sets how fast we respond and how much of our time is included. Every plan gets the whole platform. We'll give you a fixed quote after a technical call.</p>
+      <p class="lede reveal reveal-d1">You pay for an environment and a service level, which sets how fast we respond and how much of our time is included. Every plan gets the whole platform. Start Essential or Production online in a few minutes, or <a href="contact.html?type=product">talk to us</a> for a fixed quote after a technical call.</p>
     </div>
   </section>
 
@@ -732,14 +732,14 @@ page("pricing.html",
           <p class="for">For a single production application that needs looking after properly.</p>
           <p class="price">from<strong>£195</strong>/ month + VAT</p>
           <ul><li>One production environment on our hardened shared platform</li><li>Git deploys, workers, scheduler and Redis</li><li>A web application firewall, tuned to your application</li><li>Nightly encrypted off-site backups, and database recovery to any second of the last 7 days</li><li>Break-in alarms and automatic containment</li><li>Weekly security patching</li><li>Business-hours support from an engineer</li></ul>
-          <a class="btn btn-ghost" href="contact.html?type=product">Talk to us</a>
+          <a class="btn btn-ghost" href="start.php?plan=essential">Start now</a>
         </article>
         <article class="plan featured reveal reveal-d1" data-spotlight>
           <div class="tier"><h3>Production</h3><span>Most teams start here</span></div>
           <p class="for">For products with paying customers and a team that deploys often.</p>
           <p class="price">from<strong>£595</strong>/ month + VAT</p>
           <ul><li>Your own dedicated server</li><li>A staging environment on its own hostname</li><li>Deploys with no downtime and one-click rollback</li><li>Logs and metrics in the panel for your whole team</li><li>4-hour response in business hours</li></ul>
-          <a class="btn btn-solid btn-glow" href="contact.html?type=product">Get a quote</a>
+          <a class="btn btn-solid btn-glow" href="start.php?plan=production">Start now</a>
         </article>
         <article class="plan reveal reveal-d2" data-spotlight>
           <div class="tier"><h3>Critical</h3><span>Several servers</span></div>
@@ -749,7 +749,7 @@ page("pricing.html",
           <a class="btn btn-ghost" href="contact.html?type=product">Talk to us</a>
         </article>
       </div>
-      <p class="pricing-note">Prices exclude VAT. Your quote depends on what your application needs; these are where most teams land.</p>
+      <p class="pricing-note">Prices exclude VAT. Essential and Production start online: pay by card and you're in straight away, or by Direct Debit within a few working days. Bigger or unusual setups get a fixed quote.</p>
     </div>
   </section>
 

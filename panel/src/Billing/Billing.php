@@ -27,7 +27,7 @@ final class Billing
 
     private ?StripeClient $stripe;
 
-    public function __construct(private readonly Database $db, ?StripeClient $stripe = null, private readonly ?CardBlocklist $cards = null)
+    public function __construct(private readonly Database $db, ?StripeClient $stripe = null, private readonly ?CardBlocklist $cards = null, private readonly ?Signup $signups = null)
     {
         $this->stripe = $stripe;
     }
@@ -237,16 +237,7 @@ final class Billing
         if (!isset(Catalogue::PLANS[$plan])) {
             throw new ValidationException(['plan' => 'Choose a plan.']);
         }
-        if (empty($user['stripe_customer_id'])) {
-            $customer = $this->stripe()->post('/v1/customers', [
-                'name' => (string) ($user['company'] ?: $user['name']),
-                'email' => (string) $user['email'],
-                'preferred_locales' => ['en-GB'],
-                'metadata' => ['managehost_user_id' => (string) $user['id']],
-            ], 'mh-customer-' . $user['id']);
-            $this->db->update('users', ['stripe_customer_id' => (string) $customer['id']], 'id = ?', [$user['id']]);
-            $user['stripe_customer_id'] = (string) $customer['id'];
-        }
+        $user = $this->ensureCustomer($user);
         $this->db->update('users', ['billing_plan' => $plan], 'id = ?', [$user['id']]);
         $user['billing_plan'] = $plan;
         if ($plan === 'critical' && empty($user['billing_term_ends_at']) && !empty($user['stripe_subscription_id'])) {
@@ -255,6 +246,27 @@ final class Billing
         if (!empty($user['stripe_subscription_id'])) {
             $this->sync($user);
         }
+    }
+
+    /**
+     * The customer's Stripe customer, made the first time it's needed.
+     * @param array<string, mixed> $user
+     * @return array<string, mixed> $user with stripe_customer_id set
+     */
+    public function ensureCustomer(array $user): array
+    {
+        if (!empty($user['stripe_customer_id'])) {
+            return $user;
+        }
+        $customer = $this->stripe()->post('/v1/customers', [
+            'name' => (string) ($user['company'] ?: $user['name']),
+            'email' => (string) $user['email'],
+            'preferred_locales' => ['en-GB'],
+            'metadata' => ['managehost_user_id' => (string) $user['id']],
+        ], 'mh-customer-' . $user['id']);
+        $this->db->update('users', ['stripe_customer_id' => (string) $customer['id']], 'id = ?', [$user['id']]);
+        $user['stripe_customer_id'] = (string) $customer['id'];
+        return $user;
     }
 
     /** @param array<string, int> $quantities */
@@ -284,9 +296,11 @@ final class Billing
      */
     public function checkoutUrl(array $user): string
     {
-        if (empty($user['billing_plan']) || empty($user['stripe_customer_id'])) {
+        if (empty($user['billing_plan'])) {
             throw new ValidationException(['billing' => 'Your plan hasn\'t been set up yet. Please contact us.']);
         }
+        // A sign-up whose Stripe customer couldn't be made when they confirmed their email.
+        $user = $this->ensureCustomer($user);
         if (!empty($user['stripe_subscription_id']) && !in_array($user['billing_status'], ['canceled', 'incomplete_expired'], true)) {
             throw new ValidationException(['billing' => 'You already have a subscription.']);
         }
@@ -640,6 +654,10 @@ final class Billing
                             $this->db->update('users', ['stripe_subscription_id' => $subId, 'billing_cancel_at' => null], 'id = ?', [$target['id']]);
                             $this->applySubscription($this->stripe()->get("/v1/subscriptions/{$subId}"));
                             $this->refuseBlockedCard($this->user((int) $target['id']) ?? $target, (string) ($object['customer'] ?? $target['stripe_customer_id'] ?? ''));
+                            // Paid by card: a sign-up's account opens now. Bacs clears later (invoice.paid).
+                            if (($object['payment_status'] ?? '') === 'paid' && !$this->fraudStopped((int) $target['id'])) {
+                                $this->signups()->open($this->user((int) $target['id']) ?? $target);
+                            }
                         }
                     }
                     break;
@@ -666,6 +684,10 @@ final class Billing
                     break;
                 case 'invoice.paid':
                     if ($user !== null) {
+                        // A sign-up's first payment has cleared (Bacs takes a few working days).
+                        if (($user['signup_status'] ?? null) === 'awaiting_payment' && !$this->fraudStopped((int) $user['id'])) {
+                            $this->signups()->open($user);
+                        }
                         $this->db->update('users', ['billing_past_due_since' => null], 'id = ?', [$user['id']]);
                         if (!empty($user['billing_paused_at'])) {
                             $this->resume($user);
@@ -690,6 +712,17 @@ final class Billing
     }
 
     // ------------------------------------------------------------ card fraud
+
+    /** A card of theirs was stopped as fraud or a blocked card: a sign-up stays closed for an admin to look at. */
+    private function fraudStopped(int $userId): bool
+    {
+        return (bool) $this->db->scalar("SELECT 1 FROM billing_fraud_events WHERE user_id = ? AND kind IN ('fraud_warning','blocked_card') LIMIT 1", [$userId]);
+    }
+
+    private function signups(): Signup
+    {
+        return $this->signups ?? new Signup($this->db);
+    }
 
     public function blocklist(): CardBlocklist
     {

@@ -219,6 +219,18 @@ final class BillingController extends Controller
         return $this->done($account, 'Paused add-ons are back on.');
     }
 
+    /** A sign-up whose first payment we've had some other way (or who we trust): open it without waiting. */
+    public function open(Request $request): Response
+    {
+        $account = $this->customerAccount($request);
+        if (($account['signup_status'] ?? null) !== 'awaiting_payment') {
+            return $this->done($account, 'This account is already open.', 'error');
+        }
+        (new \ManageHost\Billing\Signup($this->db()))->open($account);
+        Auth::audit('billing.signup_open', $account['company'] ?: $account['name']);
+        return $this->done($account, 'Account opened. They can add sites now.');
+    }
+
     // ------------------------------------------------------------ Stripe webhook
 
     public function webhook(Request $request): Response

@@ -38,6 +38,35 @@ With billing on, customers with panel access get a **Billing** page:
 - invoices, with links to pay, view or download each one;
 - **Set up payment** (Stripe Checkout) before the subscription exists, and **Payment details & invoices** (the Stripe Customer Portal) afterwards.
 
+## Self-service sign-up
+
+People can buy **Essential** or **Production** online, with no call. Critical stays a conversation, because of its 12-month term and the autoscaling planned with each customer.
+
+1. On the website they choose **Start now** on a plan. `start.php` sends them to the panel's `/signup?plan=…`.
+2. They give their name, company, email and a password, and accept the terms (`legal.terms_url`). Nothing is created yet. We email a link to confirm the address, which works for 24 hours.
+3. The link asks for one click (so a mail scanner opening it doesn't use it up). That creates their customer account with the plan chosen and signs them in, on their **Billing** page. Their Stripe customer is created then too.
+4. They press **Set up payment** and pay on Stripe Checkout. Until the first payment clears, the account is **closed**: they see only Billing and their own account settings, and every other page sends them back to Billing.
+   - **Card:** the payment clears at once, and the account opens when they come back from Checkout.
+   - **Bacs Direct Debit:** the account opens when the first collection clears (`invoice.paid`), usually a few working days later. A failed first payment leaves it closed and emails them, as with any failed payment.
+5. When it opens they get a welcome email, and admins get an alert: *New customer: Company (Plan)*. **A Production customer is owed a dedicated server:** add one on their page, as for any Production customer.
+
+On their customer page, admins see *Signed up online* with the date, and **Open now** for an account still waiting (for example, when they paid some other way).
+
+**What stops abuse:**
+- An address has to be confirmed before an account exists, so nobody can hold someone else's address. The form says the same thing whether or not the address already has an account (the email tells the owner to sign in instead), so it can't be used to find out who our customers are.
+- Five sign-ups a day per network address (`billing.signup.per_ip_per_day`), three emails a day to one address, and a hidden field that bots fill in.
+- Nobody gets servers until we've been paid. A card on the shared blocklist, or one stopped as fraud, keeps the account closed for an admin to look at.
+- New accounts get `billing.signup.max_sites` sites (5) and `max_databases` (10). Change them per customer as usual.
+
+**To switch it on:**
+1. Billing must be working (below), and GhostParse set up for email (`mail.ghostparse.api_key` and `alerts.from`), which sends the confirmation and welcome emails.
+2. Set `billing.signup.enabled => true` and `legal.terms_url`.
+3. If the panel gate is on (`panel.allowed_ips` or Cloudflare Access), set `panel.customers_anywhere => true`, or customers outside your office can't reach the sign-up page. Admin pages and admin accounts still only work from inside the gate (docs/OPERATIONS.md, Panel access gate).
+4. On the website, set `PANEL_URL` (for example `https://panel.example.com`) in the site's Environment tab. Until then, **Start now** opens the quote form.
+5. Stripe webhooks need `invoice.paid` and `checkout.session.completed`, which the setup below already includes.
+
+Sign-ups are kept for a week, then deleted.
+
 ## Failed payments
 
 Stripe retries failed payments and emails the customer. In the panel:
@@ -141,6 +170,10 @@ The control worker reports usage, applies the 14-day pause, retries failed syncs
 | `billing.alert_after_days` / `pause_after_days` | `7` / `14` | Admin alert, and pausing optional add-ons |
 | `billing.email_failed_payments` | `true` | Email the customer when a payment fails |
 | `billing.blocklist.secret` / `peer_url` | — | Share blocked cards with GhostParse (see [Card fraud](#card-fraud)) |
+| `billing.signup.enabled` | `false` | Self-service sign-up at `/signup` (see [Self-service sign-up](#self-service-sign-up)) |
+| `billing.signup.plans` | `['essential', 'production']` | Plans people can buy online |
+| `billing.signup.max_sites` / `max_databases` | `5` / `10` | Limits for accounts made by signing up |
+| `billing.signup.per_ip_per_day` | `5` | Sign-ups a day from one network address |
 | `billing.prices.<key>` | — | Price review: e.g. `'warm_standby' => 5900`, `'plan_production' => 62500`, `'burst_per_minute' => '0.3'` |
 
 **Price reviews** (twice a year): change `billing.prices`, then run `mh billing sync-catalogue`. A changed amount gets a new Stripe price that takes over the lookup key, and each subscription moves to it at its next sync (within a day, or straight away with `mh billing sync all`), prorated. Review add-ons, not plans.

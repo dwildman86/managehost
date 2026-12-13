@@ -20,6 +20,12 @@ $stripe = static fn (string $path) => 'https://dashboard.stripe.com/' . $path;
   <div class="grid-2">
     <div>
       <dl class="kv">
+        <?php if (!empty($c['signup_status'])): ?>
+          <dt>Signed up</dt><dd>online, <?= e($date($c['signed_up_at'])) ?> · <?= $c['signup_status'] === 'open' ? 'opened ' . e($date($c['opened_at'])) : '<strong>waiting for the first payment</strong>' ?>
+            <?php if ($c['signup_status'] === 'awaiting_payment'): ?>
+              <form method="post" action="/customers/<?= $id ?>/billing/open" style="display:inline" data-confirm="Open this account before their first payment has cleared? They can then add sites."><?= csrf_field() ?><button class="btn btn-sm btn-ghost">Open now</button></form>
+            <?php endif; ?></dd>
+        <?php endif; ?>
         <dt>Plan</dt><dd><?= $plan ? '<strong>' . e(Catalogue::PLANS[$plan]['name']) . '</strong>' : '<span class="muted">not set</span>' ?></dd>
         <?php if ($plan): ?>
           <dt>Each month</dt><dd><?= Catalogue::money($billing['monthly']) ?> + VAT</dd>

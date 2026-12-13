@@ -871,6 +871,7 @@ final class Worker
                 AppHealth::prune($this->db);
                 \ManageHost\Apm\Traces::prune($this->db);
                 \ManageHost\Billing\CardBlocklist::prune($this->db);
+                \ManageHost\Billing\Signup::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);

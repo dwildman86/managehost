@@ -22,6 +22,11 @@ final class App
         $r->get('/offline', [Controllers\PwaController::class, 'offline'], $static);
         $r->get('/login', [Controllers\AuthController::class, 'showLogin'], $guest);
         $r->post('/login', [Controllers\AuthController::class, 'login'], $guest);
+        // Self-service sign-up (billing.signup): the form, then the link in the confirmation email.
+        $r->get('/signup', [Controllers\SignupController::class, 'show'], $guest);
+        $r->post('/signup', [Controllers\SignupController::class, 'store'], $guest);
+        $r->get('/signup/verify', [Controllers\SignupController::class, 'showVerify'], $guest);
+        $r->post('/signup/verify', [Controllers\SignupController::class, 'verify'], $guest);
         $r->get('/login/2fa', [Controllers\AuthController::class, 'showTwoFactor'], ['auth' => false]);
         $r->post('/login/2fa', [Controllers\AuthController::class, 'verifyTwoFactor'], ['auth' => false]);
         $r->post('/logout', [Controllers\AuthController::class, 'logout'], ['setup' => true]);
@@ -216,6 +221,7 @@ final class App
         $r->post('/customers/{id}/billing/sync', [Controllers\BillingController::class, 'sync'], $admin);
         $r->post('/customers/{id}/billing/cancel', [Controllers\BillingController::class, 'cancel'], $admin);
         $r->post('/customers/{id}/billing/resume', [Controllers\BillingController::class, 'resume'], $admin);
+        $r->post('/customers/{id}/billing/open', [Controllers\BillingController::class, 'open'], $admin);
 
         $r->get('/alerts', [Controllers\AlertController::class, 'index'], $admin);
         $r->post('/alerts/test', [Controllers\AlertController::class, 'test'], $admin);
@@ -250,6 +256,11 @@ final class App
     public static function handle(Request $request): Response
     {
         $outside = !\ManageHost\Security\PanelGate::admits($request->ip(), $request->server);
+        // panel.customers_anywhere: customers sign up and sign in from anywhere, admins still only from inside the gate.
+        $staffOnly = false;
+        if ($outside && \ManageHost\Security\PanelGate::customersAnywhere()) {
+            [$outside, $staffOnly] = [false, true];
+        }
         try {
             [$handler, $opts] = self::routes()->match($request);
             if ($outside && ($opts['gate'] ?? true)) {
@@ -257,6 +268,9 @@ final class App
             }
             if ($opts['session'] ?? true) {
                 Session::start();
+            }
+            if ($staffOnly && ($opts['gate'] ?? true) && (($opts['admin'] ?? false) || (($opts['session'] ?? true) && Auth::isAdmin()))) {
+                return self::notHere();
             }
 
             if ($request->method === 'POST' && ($opts['csrf'] ?? true)) {
@@ -271,6 +285,13 @@ final class App
                 }
                 Session::flash('warning', 'Set up two-factor authentication (an authenticator app or a passkey) to continue.');
                 return Response::redirect('/account#security');
+            }
+            if (($opts['auth'] ?? true) && !($opts['setup'] ?? false) && Auth::awaitingPayment() && !self::awaitingAllows($request->path)) {
+                if ($request->wantsJson()) {
+                    return Response::json(['error' => 'Your account opens when your first payment clears.'], 403);
+                }
+                Session::flash('warning', 'Your account opens when your first payment clears. Set up payment below to start.');
+                return Response::redirect('/billing');
             }
             if (($opts['admin'] ?? false) && !Auth::isAdmin()) {
                 throw new HttpException(403);
@@ -303,6 +324,13 @@ final class App
             $message = Config::get('app.debug', false) ? $e->getMessage() : 'An unexpected error occurred. It has been logged.';
             return self::error(500, $message, $request);
         }
+    }
+
+    /** What a sign-up waiting for their first payment can use: Billing, their own account and signing out. */
+    public static function awaitingAllows(string $path): bool
+    {
+        return $path === '/billing' || str_starts_with($path, '/billing/') || $path === '/account' || str_starts_with($path, '/account/')
+            || $path === '/logout' || $path === '/confirm';
     }
 
     /** What a view-only customer may still change: signing out, their own sign-in security, their payment card. */

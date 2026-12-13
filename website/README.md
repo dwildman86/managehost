@@ -24,6 +24,7 @@ privacy.html          UK GDPR privacy notice                         │
 404.html              Not-found page (noindex)                       ┘
 sitemap.xml, robots.txt, site.webmanifest   generated too
 contact.php           Form handler: validation, honeypot, time trap, hourly limit per IP, mail()
+start.php             "Start now": redirects to the panel's sign-up form (PANEL_URL), or the quote form
 assets/               site.css, site.js, favicons, og-image.png (social card), brand/ (logo SVGs), fonts/ (SIL OFL)
 tools/build-pages.py  Generates the inner pages, sitemap and robots.txt from index.html's header and footer
 tools/partials/       Shared pieces (the Desk illustration, copied into index.html and email.html)
@@ -60,6 +61,7 @@ Fill in or check these placeholders:
    - `CONTACT_FROM`: the sender address. It must be on a domain verified in GhostParse.
    - `GHOSTPARSE_API_KEY`: a GhostParse sending key (mark it secret).
    - Optional: `CONTACT_PER_HOUR` (default 5 per visitor).
+   - Optional: `PANEL_URL`, the panel's address (`https://panel.example.com`). **Start now** on the pricing page goes to its sign-up form (`start.php`). Without it, those buttons open the quote form.
 5. **Deploy**. Send a test enquiry from `/contact.html`. Failures are logged to the site's PHP error log as `contact form: GhostParse send failed`.
 
 `contact.php` reads the site's `.env` (which the Environment tab writes into each release) itself, because PHP-FPM doesn't pass it through `getenv()`. Without a GhostParse key it falls back to PHP's `mail()`.

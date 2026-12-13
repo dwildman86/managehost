@@ -316,6 +316,13 @@ final class Alerts
             $what = ['fraud_warning' => 'Card fraud', 'dispute' => 'Chargeback', 'review' => 'Payment held for review', 'blocked_card' => 'Blocked card used'][$f['kind']] ?? 'Card fraud';
             $add("billing.fraud:{$f['id']}", 'billing', (string) $f['severity'], "{$what}: {$who}", $f['message'] . ($f['card'] ? " Card: {$f['card']}." : ''), $f['user_id'] ? "/customers/{$f['user_id']}#billing" : null);
         }
+        foreach ($this->db->all("SELECT id, name, company, billing_plan FROM users WHERE signup_status = 'open' AND opened_at >= ? ORDER BY id", [$since]) as $u) {
+            $plan = (string) ($u['billing_plan'] ?? '');
+            $planName = \ManageHost\Billing\Catalogue::PLANS[$plan]['name'] ?? $plan;
+            $add("signup.open:{$u['id']}", 'billing', 'info', 'New customer: ' . ($u['company'] ?: $u['name']) . " ({$planName})",
+                'Signed up online and their first payment has cleared.' . ($plan === 'production' ? ' Production includes a dedicated server: add one on their page.' : ' Say hello.'),
+                "/customers/{$u['id']}");
+        }
         foreach ($this->db->all("SELECT id, critical, high FROM vuln_scans WHERE status = 'done' AND finished_at >= ? AND critical + high > 0", [$since]) as $v) {
             $add("vulnscan:{$v['id']}", 'security', (int) $v['critical'] > 0 ? 'critical' : 'warning', "Vulnerability scan: {$v['critical']} critical, {$v['high']} high", 'PCI DSS asks for these to be fixed and the scan run again until it is clean. Most are fixed by installing security updates.', "/security/scans/{$v['id']}");
         }

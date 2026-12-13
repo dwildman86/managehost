@@ -74,6 +74,9 @@ return [
         // Cloudflare Access in front of the panel (docs/OPERATIONS.md, Panel access gate): every request must
         // carry a valid Access token, e.g. ['team_domain' => 'yourteam.cloudflareaccess.com', 'aud' => ['<application audience tag>']].
         'access' => ['team_domain' => '', 'aud' => []],
+        // Self-service sign-up with the gate on: customers sign up and sign in from anywhere, while admin
+        // pages and admin accounts still only answer inside the gate (docs/OPERATIONS.md, Panel access gate).
+        'customers_anywhere' => false,
     ],
     // Adding up probing across every site and server (docs/OPERATIONS.md, Security).
     'correlation' => [
@@ -173,6 +176,15 @@ return [
         // The same secret on both (openssl rand -hex 32), and GhostParse's endpoint:
         // https://<ghostparse>/v1/billing/blocked-cards. Empty: blocks stay here.
         'blocklist' => ['secret' => '', 'peer_url' => ''],
+        // Self-service sign-up at /signup (docs/BILLING.md, Self-service sign-up). Needs billing on and GhostParse
+        // for the confirmation email. Accounts open when the first payment clears.
+        'signup' => [
+            'enabled' => false,
+            'plans' => ['essential', 'production'],
+            'max_sites' => 5,
+            'max_databases' => 10,
+            'per_ip_per_day' => 5,
+        ],
     ],
     'php' => [
         'versions' => ['8.5', '8.4', '8.3'],

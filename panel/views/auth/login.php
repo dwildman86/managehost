@@ -19,6 +19,9 @@
   <?= field_error($errors, 'email') ?>
   <button class="btn btn-primary btn-block">Sign in</button>
 </form>
+<?php if (!empty($signup)): ?>
+  <p class="hint center mt">New here? <a class="link" href="/signup">Create an account</a></p>
+<?php endif; ?>
 <div class="divider" data-passkey-only hidden><span>or</span></div>
 <button type="button" class="btn btn-block" data-passkey-login data-passkey-only data-passkey-error="#passkey-error" hidden><?= icon('key') ?> <span data-biometric-label>Sign in with a passkey</span></button>
 </div>

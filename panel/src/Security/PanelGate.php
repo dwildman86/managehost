@@ -42,6 +42,27 @@ final class PanelGate
         return CloudflareAccess::identity($server) !== null;
     }
 
+    /**
+     * Customers may sign up and sign in from anywhere (panel.customers_anywhere):
+     * outside the gate the panel answers everything but admin pages and admin
+     * accounts, which still get a bare 404.
+     */
+    public static function customersAnywhere(): bool
+    {
+        return (bool) Config::get('panel.customers_anywhere', false);
+    }
+
+    /**
+     * May this account sign in from here? Customers always (they only got
+     * this far if the gate let them); admins only from inside the gate.
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $server
+     */
+    public static function staffMaySignIn(array $user, string $ip, array $server): bool
+    {
+        return ($user['role'] ?? '') !== 'admin' || self::admits($ip, $server);
+    }
+
     public static function allows(string $ip): bool
     {
         $list = self::allowed();

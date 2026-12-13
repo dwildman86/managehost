@@ -10,4 +10,6 @@ return [
     'per_hour' => 5,
     // Send through GhostParse instead of mail(): a sending key. 'from' must be on a verified domain.
     'ghostparse_api_key' => '',
+    // The panel's address, for "Start now" on the pricing page (start.php). Empty: those buttons open the quote form.
+    'panel_url' => '',
 ];
