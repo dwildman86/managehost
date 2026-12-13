@@ -206,6 +206,7 @@ final class CloudNodes
             $api->setFileStorageAssociations($volume, (string) ($v['name'] ?? ''), [...$assoc, $vmId]);
             $mount = (string) ($v['nfs_location'] ?? '');
         }
+        $this->allowAddress($api, $private ?: $ipv4, (string) $s['name']);
         foreach (self::securityGroups() as $group) {
             $g = $api->securityGroup($group);
             $api->setSecurityGroupAssociations($group, [...array_map('strval', (array) ($g['associations'] ?? [])), $vmId]);
@@ -290,6 +291,11 @@ final class CloudNodes
                 } catch (KatapultException $e) {
                     $this->system->log("could not remove the file storage association: {$e->getMessage()}");
                 }
+            }
+            try {
+                $this->removeAddress($api, (string) ($s['private_ip'] ?: $s['public_ipv4']));
+            } catch (KatapultException $e) {
+                $this->system->log("could not remove the server from the address lists: {$e->getMessage()}");
             }
             foreach (self::securityGroups() as $group) {
                 try {
@@ -599,14 +605,59 @@ SH;
     }
 
     /**
+     * Add the address a server reaches the databases from to each
+     * katapult.address_lists list (security group rules allow MySQL from
+     * them), unless it is already there.
+     */
+    private function allowAddress(KatapultClient $api, string $address, string $name): void
+    {
+        foreach (self::listIds('address_lists') as $list) {
+            $present = array_filter($api->addressListEntries($list), static fn (array $e) => self::sameAddress((string) ($e['address'] ?? ''), $address));
+            if ($present === []) {
+                $api->addAddressListEntry($list, $address, "ManageHost {$name}");
+                $this->system->log("{$address} ({$name}) added to address list {$list}");
+            }
+        }
+    }
+
+    /** Take a removed server's address off each katapult.address_lists list. */
+    private function removeAddress(KatapultClient $api, string $address): void
+    {
+        if ($address === '') {
+            return;
+        }
+        foreach (self::listIds('address_lists') as $list) {
+            foreach ($api->addressListEntries($list) as $e) {
+                if (self::sameAddress((string) ($e['address'] ?? ''), $address) && isset($e['id'])) {
+                    $api->deleteAddressListEntry((string) $e['id']);
+                    $this->system->log("{$address} removed from address list {$list}");
+                }
+            }
+        }
+    }
+
+    /** "198.51.100.40" and "198.51.100.40/32" are the same entry. */
+    public static function sameAddress(string $entry, string $address): bool
+    {
+        $strip = static fn (string $a): string => (string) preg_replace('~/(32|128)$~', '', strtolower(trim($a)));
+        return $strip($entry) === $strip($address);
+    }
+
+    /** @return list<string> IDs from a katapult.* setting that takes one ID or a list */
+    private static function listIds(string $key): array
+    {
+        $ids = Config::get("katapult.{$key}", []);
+        $ids = is_array($ids) ? $ids : [$ids];
+        return array_values(array_unique(array_filter(array_map(static fn ($v) => trim((string) $v), $ids), static fn (string $v) => $v !== '')));
+    }
+
+    /**
      * Katapult security groups every new server joins (katapult.security_groups:
      * one ID or a list). @return list<string>
      */
     public static function securityGroups(): array
     {
-        $groups = Config::get('katapult.security_groups', []);
-        $groups = is_array($groups) ? $groups : [$groups];
-        return array_values(array_unique(array_filter(array_map(static fn ($g) => trim((string) $g), $groups), static fn (string $g) => $g !== '')));
+        return self::listIds('security_groups');
     }
 
     public static function enrolDir(): string
