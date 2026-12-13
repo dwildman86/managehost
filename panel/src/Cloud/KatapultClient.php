@@ -11,8 +11,9 @@ use ManageHost\Core\Config;
  *
  * API token scopes: virtual_machines (includes power actions), virtual_machine_packages:read,
  * disk_templates:read, tasks:read, trash_objects:purge (only with
- * katapult.purge_trash) and file_storage_volumes (only with
- * katapult.file_storage_volume). Restrict the token to the control server's
+ * katapult.purge_trash), file_storage_volumes (only with
+ * katapult.file_storage_volume) and security_groups (only with
+ * katapult.security_groups). Restrict the token to the control server's
  * IP address.
  */
 final class KatapultClient
@@ -112,6 +113,25 @@ final class KatapultClient
         $this->request('PATCH', '/file_storage_volumes/_', null, [
             'file_storage_volume' => ['id' => $id],
             'properties' => ['name' => $name, 'associations' => array_values(array_unique($associations))],
+        ]);
+    }
+
+    /** @return array<string, mixed> {id, name, allow_all_inbound, allow_all_outbound, associations} */
+    public function securityGroup(string $id): array
+    {
+        return (array) ($this->request('GET', '/security_groups/_', ['security_group[id]' => $id])['security_group'] ?? []);
+    }
+
+    /**
+     * Replace the list of VMs (or VM groups or tags) a security group applies
+     * to. Send the whole list: read it first and add or remove one entry.
+     * @param list<string> $associations
+     */
+    public function setSecurityGroupAssociations(string $id, array $associations): void
+    {
+        $this->request('PATCH', '/security_groups/_', null, [
+            'security_group' => ['id' => $id],
+            'properties' => ['associations' => array_values(array_unique($associations))],
         ]);
     }
 

@@ -13,7 +13,7 @@ control: cloud.provision ─▶ Katapult API: build VM (4 GB package, Ubuntu 26.
         │  every 30 s: build complete? ◀────────┘
         ▼
 record the VM's addresses · create its database user · open the control database port to it
-· allow it on the file storage volume · prepare its install package
+· allow it on the file storage volume · add it to the security groups · prepare its install package
         │
         ▼                                   new VM (cloud-init, as root)
 panel /enrol/<id>/<token>/package ◀──────── download installer + panel code
@@ -27,7 +27,7 @@ first heartbeat ─▶ ready: in the autoscaling pool ─▶ the busy site scale
         …
 empty for idle_minutes ─▶ cloud.stop: graceful shutdown at Katapult (VM, disk, addresses and access kept)
 needed again ─▶ start · same address? · refresh (OS updates, PHP versions, current ManageHost, checks) ─▶ pool
-stopped for stopped_days ─▶ cloud.destroy: retire · close firewall · remove storage access · delete VM
+stopped for stopped_days ─▶ cloud.destroy: retire · close firewall · remove storage and security group access · delete VM
 ```
 
 A new server usually takes **5–10 minutes** from request to taking traffic. Katapult builds the VM, the installer sets up nginx, PHP and the WAF, then the site is deployed to it. Until then the site's Autoscaling card says *creating a new pool server at Katapult*. Set autoscaling thresholds a little lower when the pool relies on new servers.
@@ -79,6 +79,7 @@ The *Servers* page shows the room left on each host. Tick **New sites can go her
    - `virtual_machines` and `virtual_machine_packages:read`
    - `disk_templates:read` and `tasks:read`
    - `file_storage_volumes`, only if you use a file storage volume
+   - `security_groups`, only if new servers join security groups
    - `trash_objects:purge`, only with `purge_trash`
 2. **On the control server**, add the token to `/etc/managehost/secrets.php`:
    ```php
@@ -94,6 +95,7 @@ The *Servers* page shows the room left on each host. Tick **New sites can go her
        'memory_gb' => 4,                  // or 'package' => '<package permalink>'
        'max_nodes' => 4,
        'file_storage_volume' => 'fsv_…',  // if sites use network storage (see STORAGE.md)
+       'security_groups' => ['sg_…'],     // if your servers use Katapult security groups
    ],
    ```
    `cluster.db_host` is the address the *new servers* use to reach the database on the control server, so it's never `127.0.0.1` or `localhost`: on a new server those mean the new server itself. Use the control server's public IP, or its private IP if Katapult gives the servers a private network that reaches it (then also set `'private_network' => true`). The database listens on all addresses, and its port is opened in the firewall to each server's own address only, over verified TLS. After setting or changing it, run `sudo mh db-tls setup` so the database certificate names the address.
@@ -117,6 +119,7 @@ The *Servers* page shows the room left on each host. Tick **New sites can go her
 | `destroy_failed` | `true` | Remove servers that fail to set up (`false` keeps the VM for inspection) |
 | `purge_trash` | `false` | Also purge removed VMs from Katapult's trash |
 | `file_storage_volume`, `storage_path` | — / `/mnt/managehost-files` | Share a Katapult file storage volume with every new server and mount it |
+| `security_groups` | — | Katapult security group IDs every new server joins (see [Security groups](#security-groups)) |
 | `private_network` | `false` | Use the VM's private address for the database connection (only if Katapult gives it one that reaches the control server) |
 | `manage_firewall` | `true` | Open and close the control database port per server (ufw) |
 | `source_dir` | the update checkout | Where `installer/` and `panel/` are, for the install package |
@@ -131,12 +134,32 @@ Sites using network storage can only scale onto servers that have it mounted. Wi
 
 On removal, the VM is taken off the volume's allowed list.
 
+## Security groups
+
+With `security_groups` set, each new server is added to those groups as soon as Katapult has built it, before it installs anything. It stays in them while it's stopped, and is taken out when it's deleted. Katapult can't put a VM in a group while building it, so the panel adds the VM to each group's list of VMs (`associations`). It reads the list first and adds only the new VM, so servers you added yourself stay in the group.
+
+If a group can't be found, or the token lacks the `security_groups` scope, the build fails with Katapult's message rather than leaving a server outside its group.
+
+**The group must let a ManageHost server work.** Each server's own firewall (ufw) still opens only what's needed, to the addresses that need it, so the group can stay broad on these ports:
+
+| Direction | Port | From / to | Why |
+| --- | --- | --- | --- |
+| Inbound | 80, 443 | Cloudflare (or anywhere) | Web traffic. ufw accepts Cloudflare's edge only |
+| Inbound | 22 | Your admin addresses | SSH |
+| Inbound | 3306 | Your ManageHost servers | Servers that hold databases (the control server included): new servers connect to them, over verified TLS |
+| Inbound | 20000–29999 | Your ManageHost servers | Redis replication between a site's servers |
+| Outbound | all | anywhere | The panel (enrolment, HTTPS), databases, network storage (NFS, 2049), package mirrors, Cloudflare, backups. Leave *allow all outbound* on unless you list each of these |
+
+A new server's address isn't known until Katapult builds it, so rules between servers can't name it in advance. Either allow those ports from anywhere and let ufw narrow them per server (the default), or give the rules your Katapult network's private range when the servers talk over the private network (`private_network`).
+
+**If the control server is in the group too,** it needs inbound 3306 from the new servers. Without it, a new server installs but can't reach the database and never enrols.
+
 ## Checks before production use
 
 The client follows Katapult's published Core API v1 documentation. These points could not be confirmed against the live API while building it:
 
 - **Path form.** The client uses the documented placeholder form: `/organizations/_/virtual_machines/build`, with the object in the body or query (`organization[sub_domain]`, `virtual_machine[id]`). The client keeps this in one place, so it can be changed easily if needed.
-- **The meaning of `associations`** on file storage volumes. The client assumes they hold VM IDs. If not, leave `file_storage_volume` empty and allow new servers on the volume in Katapult's console instead.
+- **The meaning of `associations`** on file storage volumes and security groups. The client assumes they hold VM IDs (Katapult documents them as references to VMs, VM groups or tags). If not, leave `file_storage_volume` or `security_groups` empty and add new servers in Katapult's console instead.
 - **The Ubuntu template** is found by name: 26.04 when Katapult offers it, otherwise 24.04 (end-of-life templates are skipped). If the lookup picks the wrong one, set `disk_template` to its permalink.
 - **The VM's outbound address.** The VM must reach the panel from the IPv4 address Katapult lists for it. The bootstrap forces IPv4 for this.
 

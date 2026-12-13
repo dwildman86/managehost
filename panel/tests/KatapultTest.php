@@ -20,6 +20,8 @@ final class FakeKatapult
     public array $deleted = [];
     /** @var array<string, mixed> */
     public array $volume = ['id' => 'fsv_1', 'name' => 'uploads', 'associations' => ['vm_web1'], 'nfs_location' => '10.20.0.5:/exports/uploads', 'state' => 'ready'];
+    /** @var array<string, mixed> */
+    public array $group = ['id' => 'sg_1', 'name' => 'web', 'allow_all_inbound' => false, 'allow_all_outbound' => true, 'associations' => ['vm_web1']];
     public ?int $failWith = null;
     public string $vmState = 'started';
 
@@ -70,6 +72,14 @@ final class FakeKatapult
             'PATCH /file_storage_volumes/_' => (function () use ($data) {
                 $this->volume['associations'] = $data['properties']['associations'];
                 return [200, json_encode(['file_storage_volume' => $this->volume])];
+            })(),
+            'GET /security_groups/_' => ($q['security_group']['id'] ?? '') === $this->group['id']
+                ? $ok(['security_group' => $this->group])
+                : [404, json_encode(['code' => 'security_group_not_found', 'description' => 'No security group'])],
+            'PATCH /security_groups/_' => (function () use ($data) {
+                assert_same(['associations'], array_keys($data['properties']), 'only the associations change');
+                $this->group['associations'] = $data['properties']['associations'];
+                return [200, json_encode(['security_group' => $this->group])];
             })(),
             default => [404, json_encode(['code' => 'route_not_found', 'description' => "No route {$method} {$path}"])],
         };
@@ -163,4 +173,26 @@ test('katapult: new pool servers use Ubuntu 26.04 when offered (OpenSSL 3.5), el
     assert_same(['id' => 'dtpl_2604'], $pick([$t2404, $t2604]));
     assert_same(['id' => 'dtpl_2404'], $pick([$t2404]));
     assert_same(['id' => 'dtpl_2404'], $pick([$t2404, $t2604 + ['end_of_life' => true]]));
+});
+
+test('katapult: security groups come from one ID or a list; the client reads the group and replaces only its VM list', function () {
+    $saved = \ManageHost\Core\Config::all();
+    try {
+        \ManageHost\Core\Config::set(['katapult' => ['security_groups' => 'sg_vKsTtkBmn6epRbhp']]);
+        assert_same(['sg_vKsTtkBmn6epRbhp'], CloudNodes::securityGroups());
+        \ManageHost\Core\Config::set(['katapult' => ['security_groups' => [' sg_a ', '', 'sg_b', 'sg_a']]]);
+        assert_same(['sg_a', 'sg_b'], CloudNodes::securityGroups());
+        \ManageHost\Core\Config::set(['katapult' => []]);
+        assert_same([], CloudNodes::securityGroups());
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+    }
+    $fake = new FakeKatapult();
+    $api = $fake->client();
+    assert_same(['vm_web1'], $api->securityGroup('sg_1')['associations']);
+    $api->setSecurityGroupAssociations('sg_1', ['vm_web1', 'vm_new', 'vm_new']);
+    assert_same(['vm_web1', 'vm_new'], $fake->group['associations']);
+    $e = assert_throws(KatapultException::class, fn () => $api->securityGroup('sg_missing'));
+    assert_same('security_group_not_found', $e->errorCode);
+    assert_same(['GET /security_groups/_', 'PATCH /security_groups/_', 'GET /security_groups/_'], $fake->calls);
 });
