@@ -307,6 +307,15 @@ final class Alerts
         ) as $t) {
             $add("restore_test.problem:{$t['id']}", 'backup', 'critical', "A restore test of {$t['domain']} doesn't work", (string) $t['verdict_note'], "/sites/{$t['site_id']}#restore-test");
         }
+        foreach ($this->db->all(
+            "SELECT f.id, f.user_id, f.kind, f.severity, f.message, f.card, u.name, u.company FROM billing_fraud_events f
+               LEFT JOIN users u ON u.id = f.user_id WHERE f.created_at >= ? ORDER BY f.id",
+            [$since],
+        ) as $f) {
+            $who = $f['user_id'] ? (string) ($f['company'] ?: $f['name'] ?: "customer #{$f['user_id']}") : 'a former customer';
+            $what = ['fraud_warning' => 'Card fraud', 'dispute' => 'Chargeback', 'review' => 'Payment held for review', 'blocked_card' => 'Blocked card used'][$f['kind']] ?? 'Card fraud';
+            $add("billing.fraud:{$f['id']}", 'billing', (string) $f['severity'], "{$what}: {$who}", $f['message'] . ($f['card'] ? " Card: {$f['card']}." : ''), $f['user_id'] ? "/customers/{$f['user_id']}#billing" : null);
+        }
         foreach ($this->db->all("SELECT id, critical, high FROM vuln_scans WHERE status = 'done' AND finished_at >= ? AND critical + high > 0", [$since]) as $v) {
             $add("vulnscan:{$v['id']}", 'security', (int) $v['critical'] > 0 ? 'critical' : 'warning', "Vulnerability scan: {$v['critical']} critical, {$v['high']} high", 'PCI DSS asks for these to be fixed and the scan run again until it is clean. Most are fixed by installing security updates.', "/security/scans/{$v['id']}");
         }

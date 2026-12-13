@@ -169,6 +169,10 @@ return [
         'pause_after_days' => 14,     // optional add-ons paused (never security features)
         'email_failed_payments' => true,
         'prices' => [],               // price review: e.g. 'warm_standby' => 5900 (pence), then mh billing sync-catalogue
+        // Cards blocked for fraud, shared with GhostParse (same Stripe account; docs/BILLING.md).
+        // The same secret on both (openssl rand -hex 32), and GhostParse's endpoint:
+        // https://<ghostparse>/v1/billing/blocked-cards. Empty: blocks stay here.
+        'blocklist' => ['secret' => '', 'peer_url' => ''],
     ],
     'php' => [
         'versions' => ['8.5', '8.4', '8.3'],

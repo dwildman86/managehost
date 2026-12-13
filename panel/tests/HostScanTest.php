@@ -145,3 +145,55 @@ XML;
     assert_same(['medium port 8443', 'high tls 8443', 'high port 6379'], $summary);
     assert_same([], \ManageHost\Security\VulnScan::parseNmap('nmap: failed'));
 });
+
+test('integrity: files the panel wrote or removed itself are explained; edited by anyone else, still reported', function () {
+    $found = ['added' => ['/etc/managehost-waf/sites/new.test.conf', '/usr/local/bin/evil'],
+        'removed' => ['/etc/managehost-redis/gone.conf', '/etc/ssh/sshd_config.d/x.conf'],
+        'changed' => ['/etc/managehost-waf/sites/scouts.test.conf', '/etc/managehost-waf/sites/edited.test.conf', '/etc/managehost-waf/sites/chmod.test.conf', '/etc/nginx/nginx.conf']];
+    $as = fn (string $c, int $mode = 0644) => ['sha256' => hash('sha256', $c), 'mode' => $mode, 'uid' => 0, 'gid' => 0];
+    $managed = [
+        '/etc/managehost-waf/sites/new.test.conf' => $as('new'),
+        '/etc/managehost-waf/sites/scouts.test.conf' => $as('rules v2'),
+        '/etc/managehost-waf/sites/edited.test.conf' => $as('rules'),
+        '/etc/managehost-waf/sites/chmod.test.conf' => $as('rules'),
+        '/etc/managehost-redis/gone.conf' => null,
+    ];
+    $now = [
+        '/etc/managehost-waf/sites/new.test.conf' => $as('new'),
+        '/etc/managehost-waf/sites/scouts.test.conf' => $as('rules v2'),
+        '/etc/managehost-waf/sites/edited.test.conf' => $as('rules + SecRuleEngine Off'),
+        '/etc/managehost-waf/sites/chmod.test.conf' => $as('rules', 0666),
+        '/etc/nginx/nginx.conf' => $as('x'),
+        '/usr/local/bin/evil' => $as('x'),
+    ];
+    $r = Integrity::explainManaged($found, $managed, fn (string $p) => $now[$p] ?? null);
+    assert_same(3, $r['count'], 'new, scouts and the removed redis file are explained');
+    assert_same(['added' => ['/usr/local/bin/evil'], 'removed' => ['/etc/ssh/sshd_config.d/x.conf'],
+        'changed' => ['/etc/managehost-waf/sites/edited.test.conf', '/etc/managehost-waf/sites/chmod.test.conf', '/etc/nginx/nginx.conf']], $r['found']);
+    // A removed file the panel wrote back (or someone recreated) is not "removed by the panel".
+    $r = Integrity::explainManaged(['added' => [], 'changed' => [], 'removed' => ['/etc/managehost-redis/gone.conf']], $managed, fn () => $as('back'));
+    assert_same(['/etc/managehost-redis/gone.conf'], $r['found']['removed']);
+});
+
+test('integrity: the record of what the panel wrote is kept under /etc only, where monitoring is set up, and starts again', function () {
+    $dir = sys_get_temp_dir() . '/mh-integrity-' . bin2hex(random_bytes(4));
+    $saved = \ManageHost\Core\Config::all();
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, ['paths' => ['integrity' => $dir]]));
+    try {
+        Integrity::recordManaged('/etc/managehost-waf/sites/a.conf', 'x');
+        assert_same([], Integrity::managed(), 'no state directory: nothing recorded');
+        mkdir($dir, 0750, true);
+        Integrity::recordManaged('/etc/managehost-waf/sites/a.conf', 'x', 0644);
+        Integrity::recordManaged('/home/sites/b/public/index.php', 'x');
+        Integrity::recordManaged('/etc/managehost-redis/r.conf', null);
+        $m = Integrity::managed();
+        assert_same(['/etc/managehost-waf/sites/a.conf', '/etc/managehost-redis/r.conf'], array_keys($m));
+        assert_same([hash('sha256', 'x'), 0644], [$m['/etc/managehost-waf/sites/a.conf']['sha256'], $m['/etc/managehost-waf/sites/a.conf']['mode']]);
+        assert_same(null, $m['/etc/managehost-redis/r.conf']);
+        assert_same('600', decoct(fileperms("{$dir}/managed.json") & 0777));
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+        @unlink("{$dir}/managed.json");
+        @rmdir($dir);
+    }
+});

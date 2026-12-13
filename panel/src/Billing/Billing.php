@@ -27,7 +27,7 @@ final class Billing
 
     private ?StripeClient $stripe;
 
-    public function __construct(private readonly Database $db, ?StripeClient $stripe = null)
+    public function __construct(private readonly Database $db, ?StripeClient $stripe = null, private readonly ?CardBlocklist $cards = null)
     {
         $this->stripe = $stripe;
     }
@@ -359,6 +359,8 @@ final class Billing
             throw new ValidationException(['subscription' => 'That Stripe customer is linked to another panel customer.']);
         }
         $this->db->update('users', ['stripe_customer_id' => $customer, 'stripe_subscription_id' => $subscriptionId], 'id = ?', [$user['id']]);
+        // Marked as ours, so GhostParse (same Stripe account) leaves its fraud events to us.
+        $this->stripe()->post("/v1/customers/{$customer}", ['metadata' => ['managehost_user_id' => (string) $user['id']]]);
         $this->applySubscription($sub);
     }
 
@@ -637,6 +639,7 @@ final class Billing
                             $subId = is_array($object['subscription']) ? (string) $object['subscription']['id'] : (string) $object['subscription'];
                             $this->db->update('users', ['stripe_subscription_id' => $subId, 'billing_cancel_at' => null], 'id = ?', [$target['id']]);
                             $this->applySubscription($this->stripe()->get("/v1/subscriptions/{$subId}"));
+                            $this->refuseBlockedCard($this->user((int) $target['id']) ?? $target, (string) ($object['customer'] ?? $target['stripe_customer_id'] ?? ''));
                         }
                     }
                     break;
@@ -646,6 +649,20 @@ final class Billing
                 case 'customer.subscription.paused':
                 case 'customer.subscription.resumed':
                     $this->applySubscription($object, $type === 'customer.subscription.deleted');
+                    break;
+                // Card fraud. GhostParse bills through the same Stripe account and gets
+                // these too: each platform acts only on its own customers' payments.
+                case 'radar.early_fraud_warning.created':
+                    $this->fraudWarning($object);
+                    break;
+                case 'charge.dispute.created':
+                    $this->dispute($object);
+                    break;
+                case 'review.opened':
+                    $this->reviewOpened($object);
+                    break;
+                case 'payment_method.attached':
+                    $this->cardAttached($object);
                     break;
                 case 'invoice.paid':
                     if ($user !== null) {
@@ -670,6 +687,188 @@ final class Billing
             throw $e;
         }
         return true;
+    }
+
+    // ------------------------------------------------------------ card fraud
+
+    public function blocklist(): CardBlocklist
+    {
+        return $this->cards ?? CardBlocklist::fromConfig($this->db);
+    }
+
+    private static function stripeId(mixed $v): ?string
+    {
+        if (is_string($v) && $v !== '') {
+            return $v;
+        }
+        return is_array($v) && is_string($v['id'] ?? null) ? $v['id'] : null;
+    }
+
+    /**
+     * Whether a Stripe customer is ours, and which panel customer it is. Ours:
+     * linked to a panel customer, or tagged managehost_user_id (one whose panel
+     * account has gone). GhostParse's customers are neither.
+     * @return array{bool, ?array<string, mixed>}
+     */
+    private function owner(?string $customer): array
+    {
+        if ($customer === null || $customer === '') {
+            return [false, null];
+        }
+        $user = $this->userByCustomer($customer);
+        if ($user !== null) {
+            return [true, $user];
+        }
+        try {
+            $c = $this->stripe()->get("/v1/customers/{$customer}");
+        } catch (StripeException) {
+            return [false, null];
+        }
+        return [!empty($c['metadata']['managehost_user_id']), null];
+    }
+
+    /** @param array<string, mixed> $efw Stripe Radar heard from the card's bank that a payment was fraud. */
+    private function fraudWarning(array $efw): void
+    {
+        $chargeId = self::stripeId($efw['charge'] ?? null);
+        if ($chargeId === null) {
+            return;
+        }
+        $ch = $this->stripe()->get("/v1/charges/{$chargeId}");
+        [$ours, $user] = $this->owner(self::stripeId($ch['customer'] ?? null));
+        if (!$ours) {
+            return; // GhostParse's payment: it refunds, blocks the card and shares the block with us
+        }
+        // Refunding now avoids the chargeback (and its fee) that usually follows.
+        $refunded = !empty($ch['refunded']);
+        if (!$refunded && empty($ch['disputed']) && ($efw['actionable'] ?? true) !== false) {
+            $this->stripe()->post('/v1/refunds', ['charge' => $chargeId, 'reason' => 'fraudulent'], 'mh-efw-refund-' . ($efw['id'] ?? $chargeId));
+            $refunded = true;
+        }
+        $type = str_replace('_', ' ', (string) ($efw['fraud_type'] ?? 'fraud'));
+        $this->stopCard($ch, $user, 'fraud_warning', "Stripe Radar early fraud warning ({$type})", $refunded);
+    }
+
+    /** @param array<string, mixed> $dispute A chargeback. */
+    private function dispute(array $dispute): void
+    {
+        $chargeId = self::stripeId($dispute['charge'] ?? null);
+        $ch = $chargeId !== null ? $this->stripe()->get("/v1/charges/{$chargeId}") : [];
+        [$ours, $user] = $this->owner(self::stripeId($ch['customer'] ?? null));
+        if (!$ours) {
+            return;
+        }
+        $reason = (string) ($dispute['reason'] ?? 'unknown');
+        if ($reason === 'fraudulent') {
+            $this->stopCard($ch, $user, 'dispute', 'Chargeback for fraud (the cardholder says they did not make the payment)', false);
+            return;
+        }
+        $this->fraudEvent($user, 'dispute', 'warning', $ch, 'Chargeback: ' . str_replace('_', ' ', $reason) . ' (' . Catalogue::money((int) ($dispute['amount'] ?? 0)) . '). Respond in the Stripe dashboard under Payments > Disputes before the deadline.');
+    }
+
+    /** @param array<string, mixed> $review Stripe Radar held a payment for review. */
+    private function reviewOpened(array $review): void
+    {
+        $chargeId = self::stripeId($review['charge'] ?? null);
+        $piId = self::stripeId($review['payment_intent'] ?? null);
+        $obj = $chargeId !== null ? $this->stripe()->get("/v1/charges/{$chargeId}") : ($piId !== null ? $this->stripe()->get("/v1/payment_intents/{$piId}") : []);
+        [$ours, $user] = $this->owner(self::stripeId($obj['customer'] ?? null));
+        if (!$ours) {
+            return;
+        }
+        $this->fraudEvent($user, 'review', 'warning', $chargeId !== null ? $obj : [], 'Stripe Radar held a payment for review (' . ($review['reason'] ?? 'no reason given') . '). Approve or refund it in the Stripe dashboard under Radar > Reviews.');
+    }
+
+    /** @param array<string, mixed> $pm A card added (Checkout, the customer portal): refused if it's blocked. */
+    private function cardAttached(array $pm): void
+    {
+        $fingerprint = (string) ($pm['card']['fingerprint'] ?? '');
+        if ($fingerprint === '' || !$this->blocklist()->isBlocked($fingerprint)) {
+            return;
+        }
+        [$ours, $user] = $this->owner(self::stripeId($pm['customer'] ?? null));
+        if (!$ours) {
+            return;
+        }
+        $this->detach(self::stripeId($pm['id'] ?? null));
+        $this->fraudEvent($user, 'blocked_card', 'critical', ['payment_method_details' => ['card' => $pm['card']]],
+            'A card blocked for fraud was added to their Stripe account and removed. Ask them for another way to pay.');
+    }
+
+    /**
+     * A new subscription paid with a blocked card: the payment is refunded and
+     * the card removed. The subscription and the sites stay; admins decide.
+     * @param array<string, mixed> $user
+     */
+    private function refuseBlockedCard(array $user, string $customer): void
+    {
+        if ($customer === '') {
+            return;
+        }
+        $blocklist = $this->blocklist();
+        foreach ((array) ($this->stripe()->get('/v1/charges', ['customer' => $customer, 'limit' => 3])['data'] ?? []) as $ch) {
+            $card = (array) ($ch['payment_method_details']['card'] ?? []);
+            if (!$blocklist->isBlocked(isset($card['fingerprint']) ? (string) $card['fingerprint'] : null)) {
+                continue;
+            }
+            $refunded = !empty($ch['refunded']);
+            if (!$refunded && !empty($ch['paid']) && (int) ($ch['amount'] ?? 0) > 0) {
+                $this->stripe()->post('/v1/refunds', ['charge' => (string) $ch['id'], 'reason' => 'fraudulent'], 'mh-blocked-refund-' . $ch['id']);
+                $refunded = true;
+            }
+            $this->detach(self::stripeId($ch['payment_method'] ?? null));
+            $this->fraudEvent($user, 'blocked_card', 'critical', $ch, 'Paid for their subscription with a card blocked for fraud. '
+                . ($refunded ? 'The payment was refunded and ' : '') . 'the card removed. The subscription and sites are unchanged: cancel or pause them from the customer page if needed.');
+            return;
+        }
+    }
+
+    /**
+     * Block the card (shared with GhostParse), remove it from the customer, and
+     * tell the admins. Sites keep running: suspending them is an admin's call.
+     * @param array<string, mixed> $ch @param array<string, mixed>|null $user
+     */
+    private function stopCard(array $ch, ?array $user, string $kind, string $reason, bool $refunded): void
+    {
+        $fingerprint = (string) ($ch['payment_method_details']['card']['fingerprint'] ?? '');
+        $blocklist = $this->blocklist();
+        if ($fingerprint !== '') {
+            $blocklist->block($fingerprint, $reason, $user !== null ? (int) $user['id'] : null);
+        }
+        $this->detach(self::stripeId($ch['payment_method'] ?? null));
+        $this->fraudEvent($user, $kind, 'critical', $ch, $reason . '. '
+            . ($refunded ? 'The payment was refunded. ' : '')
+            . ($fingerprint !== '' ? 'The card is blocked' . ($blocklist->shared() ? ' here and on GhostParse' : '') . ' and removed from the customer. ' : '')
+            . 'Their sites keep running: suspending them or cancelling the subscription is your decision.');
+    }
+
+    private function detach(?string $paymentMethod): void
+    {
+        if ($paymentMethod === null) {
+            return;
+        }
+        try {
+            $this->stripe()->post("/v1/payment_methods/{$paymentMethod}/detach");
+        } catch (StripeException) {
+            // Already detached, or never attached to a customer.
+        }
+    }
+
+    /** @param array<string, mixed>|null $user @param array<string, mixed> $ch */
+    private function fraudEvent(?array $user, string $kind, string $severity, array $ch, string $message): void
+    {
+        $card = (array) ($ch['payment_method_details']['card'] ?? []);
+        $this->db->insert('billing_fraud_events', [
+            'user_id' => $user['id'] ?? null,
+            'kind' => $kind,
+            'severity' => $severity,
+            'charge_id' => isset($ch['id']) && is_string($ch['id']) ? $ch['id'] : null,
+            'amount' => isset($ch['amount']) ? (int) $ch['amount'] : null,
+            'currency' => isset($ch['currency']) ? (string) $ch['currency'] : null,
+            'card' => $card ? trim(($card['brand'] ?? 'card') . ' ending ' . ($card['last4'] ?? '?') . (isset($card['country']) ? ", issued in {$card['country']}" : '')) : null,
+            'message' => mb_substr($message, 0, 600),
+            'created_at' => gmdate('Y-m-d H:i:s'),
+        ]);
     }
 
     /**

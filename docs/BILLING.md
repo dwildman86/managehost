@@ -51,16 +51,49 @@ Stripe retries failed payments and emails the customer. In the panel:
 
 **Never paused:** the WAF, edge rules and other security features, daily backups, backups already taken (extended retention is kept), and autoscaling, because the site's availability depends on it. **Suspending a site is always an admin's decision.** An admin can also resume paused add-ons by hand from the customer's page.
 
+## Card fraud
+
+When a card's bank tells Stripe Radar a hosting payment was fraud (an **early fraud warning**), the panel:
+
+1. refunds the payment, which avoids the chargeback and its fee that usually follow;
+2. blocks the card, by Stripe's card fingerprint, and removes it from the customer;
+3. alerts the administrators and shows it on the customer's Billing card.
+
+A **chargeback for fraud** does the same without the refund (a disputed payment can't be refunded). Other chargebacks, and payments Radar **holds for review**, are alerted only. A blocked card that comes back is removed: added through the portal, it's detached; used for a new subscription in Checkout, the payment is refunded as well.
+
+**Sites keep running.** Cancelling the subscription or suspending sites is an admin's decision, as with unpaid invoices.
+
+### Sharing a Stripe account with GhostParse
+
+GhostParse bills through the same Stripe account, so both platforms receive every webhook. Each acts only on its own customers' payments. A Stripe customer is ours if it's linked to a panel customer, or carries `managehost_user_id` in its metadata (every customer the panel creates or links does). Everything else is GhostParse's, and the panel leaves it alone.
+
+Blocked cards are shared both ways, so a stolen card is refused on both. Set the same secret on both (`openssl rand -hex 32`) and point each at the other:
+
+```php
+'billing' => [
+    // …
+    'blocklist' => [
+        'secret' => '…',                                                   // CARD_BLOCKLIST_SECRET on GhostParse
+        'peer_url' => 'https://<ghostparse domain>/v1/billing/blocked-cards',
+    ],
+],
+```
+
+On GhostParse, set `CARD_BLOCKLIST_PEER_URL=https://<panel domain>/hooks/blocked-cards`. That address stays reachable when the panel is limited to some IP addresses, like Stripe's webhook, because each request is signed: an HMAC-SHA256 of the body with a timestamp, refused after five minutes. Only the card's fingerprint and the reason are sent, never a customer.
+
+If the other side doesn't answer, the change is kept and sent again every minute until it does, in order. A block GhostParse made can only be lifted on GhostParse (`npm run admin -- card:unblock <fingerprint>`), and one made here only here (`mh billing card-unblock`). With either setting empty, blocks stay on the platform that made them.
+
 ## Setting it up
 
 1. **In Stripe** (start in test mode):
    - Turn on **Bacs Direct Debit** (Settings → Payment methods), and cards if you allow them.
    - Add your company name, address and **VAT number** to your account and invoice settings, so Stripe's invoices are valid VAT invoices.
-   - Create a **restricted API key** with write access to: Customers, Products, Prices, Subscriptions, Invoices, Tax rates, Checkout Sessions, Customer portal, Billing meters and Meter events. It needs nothing else: no refunds, payouts or charges.
+   - Create a **restricted API key** with write access to: Customers, Products, Prices, Subscriptions, Invoices, Tax rates, Checkout Sessions, Customer portal, Billing meters, Meter events, Refunds and Payment methods, and read access to Charges and Payment intents. It needs nothing else, and no payouts. (Refunds, charges and payment methods are for [card fraud](#card-fraud).)
    - Add a **webhook endpoint** at `https://<panel domain>/hooks/stripe` for these events:
      - `checkout.session.completed`
      - `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`
      - `invoice.paid`, `invoice.payment_failed`
+     - `radar.early_fraud_warning.created`, `charge.dispute.created`, `review.opened`, `payment_method.attached` (card fraud)
 
      Copy its signing secret.
 2. **On the control server**, in `/etc/managehost/config.php`:
@@ -90,6 +123,9 @@ mh billing status              # catalogue IDs and each customer's plan, status 
 mh billing sync <id|all>       # bring subscriptions in line with the panel now
 mh billing report-usage        # send finished days' burst minutes to Stripe now
 mh billing sync-catalogue      # (re)create prices, meter, VAT rate and portal settings
+mh billing card-list           # cards blocked for fraud (here and by GhostParse), and changes waiting to be sent
+mh billing card-block <fingerprint> <reason>
+mh billing card-unblock <fingerprint>
 ```
 
 The control worker reports usage, applies the 14-day pause, retries failed syncs and checks every subscription once a day, at 13 minutes past each hour.
@@ -104,6 +140,7 @@ The control worker reports usage, applies the 14-day pause, retries failed syncs
 | `billing.allow_cards` | `true` | Offer cards as well as Bacs in Checkout |
 | `billing.alert_after_days` / `pause_after_days` | `7` / `14` | Admin alert, and pausing optional add-ons |
 | `billing.email_failed_payments` | `true` | Email the customer when a payment fails |
+| `billing.blocklist.secret` / `peer_url` | — | Share blocked cards with GhostParse (see [Card fraud](#card-fraud)) |
 | `billing.prices.<key>` | — | Price review: e.g. `'warm_standby' => 5900`, `'plan_production' => 62500`, `'burst_per_minute' => '0.3'` |
 
 **Price reviews** (twice a year): change `billing.prices`, then run `mh billing sync-catalogue`. A changed amount gets a new Stripe price that takes over the lookup key, and each subscription moves to it at its next sync (within a day, or straight away with `mh billing sync all`), prorated. Review add-ons, not plans.

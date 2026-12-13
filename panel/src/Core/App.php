@@ -158,6 +158,8 @@ final class App
         $r->post('/hooks/deploy/{id}', [Controllers\DeployController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
         // Stripe's billing events: authenticated by their signature.
         $r->post('/hooks/stripe', [Controllers\BillingController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
+        // Cards GhostParse blocked for fraud (same Stripe account): authenticated by the shared secret's signature.
+        $r->post('/hooks/blocked-cards', [Controllers\BillingController::class, 'blockedCards'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
         // A new cloud server setting itself up: authenticated by its single-use token and address.
         // These stay reachable when the panel is limited to some addresses (PanelGate).
         $open = ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false];

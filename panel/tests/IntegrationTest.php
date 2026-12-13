@@ -282,7 +282,7 @@ test('integration: AIDE reports unexpected file changes until accepted, and Clam
     $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
     file_put_contents("{$base}/clamav/test.hdb", md5($eicar) . ':' . strlen($eicar) . ":Eicar-Test-Signature\n");
     \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, [
-        'paths' => ['integrity' => "{$base}/integrity", 'aide_conf' => "{$base}/aide.conf", 'malware' => "{$base}/malware", 'clamav_db' => "{$base}/clamav"],
+        'paths' => ['integrity' => "{$base}/integrity", 'integrity_managed' => "{$base}/watched/", 'aide_conf' => "{$base}/aide.conf", 'malware' => "{$base}/malware", 'clamav_db' => "{$base}/clamav"],
         'security' => ['malware_min_memory_mb' => 1],
     ]));
     $system = new \ManageHost\Provisioning\System();
@@ -312,6 +312,20 @@ test('integration: AIDE reports unexpected file changes until accepted, and Clam
         $integrity->accept('test: expected change');
         assert_same('clean', \ManageHost\Security\Integrity::status()['status']);
         assert_true(str_contains((string) file_get_contents("{$base}/integrity/history.log"), 'test: expected change'));
+
+        // The panel rewriting its own files (a site's WAF rules) isn't a finding; anyone else editing them is.
+        $system->writeFile("{$base}/watched/app.conf", "a = 3 (rewritten by a job)\n", 0644);
+        $system->writeFile("{$base}/watched/new-site.conf", "rules\n", 0644);
+        $r = $integrity->check();
+        assert_same('clean', $r['status'], json_encode($r));
+        assert_same(2, $r['accepted_managed']);
+        file_put_contents("{$base}/watched/new-site.conf", "rules\nSecRuleEngine Off\n");
+        $system->removeFile("{$base}/watched/app.conf");
+        $r = $integrity->check();
+        assert_same(["{$base}/watched/new-site.conf"], $r['added'], 'edited after the panel wrote it: reported');
+        assert_same([], $r['removed'], 'removed by the panel: explained');
+        $integrity->accept('test: managed files');
+        assert_same([], \ManageHost\Security\Integrity::managed(), 'a new baseline starts the record again');
 
         // ClamAV over the sites' files.
         assert_true(\ManageHost\Security\Malware::available(), 'ClamAV is installed in the test container');
@@ -4054,6 +4068,144 @@ test('integration: billing through Stripe: catalogue, checkout, add-ons prorated
         $db->update('sites', $saved, 'id = ?', [$site['id']]);
         $db->query("UPDATE sites SET billing_paused = NULL WHERE user_id = ?", [$bobId]);
         $db->query("UPDATE users SET billing_plan = NULL, stripe_customer_id = NULL, stripe_subscription_id = NULL, billing_status = NULL, billing_period_end = NULL, billing_term_ends_at = NULL, billing_cancel_at = NULL, billing_past_due_since = NULL, billing_paused_at = NULL WHERE id = ?", [$bobId]);
+    }
+});
+
+test('integration: card fraud on hosting payments, left alone on GhostParse\'s, and blocked cards shared both ways', function () {
+    $db = Itest::$db;
+    $control = Config::all();
+    $secret = str_repeat('k', 64);
+    Config::set(Config::merge($control, ['billing' => ['enabled' => true, 'stripe' => ['secret_key' => 'rk_test_fake', 'webhook_secret' => 'whsec_test'],
+        'blocklist' => ['secret' => $secret, 'peer_url' => 'https://ghostparse.test/v1/billing/blocked-cards']]]));
+    $fake = new FakeStripe();
+    $sent = [];
+    $down = false;
+    $cards = new \ManageHost\Billing\CardBlocklist($db, $secret, 'https://ghostparse.test/v1/billing/blocked-cards', function (string $url, array $headers, string $body) use (&$sent, &$down): int {
+        if ($down) {
+            throw new \RuntimeException("GhostParse didn't answer: connection refused");
+        }
+        $sig = '';
+        foreach ($headers as $h) {
+            if (str_starts_with($h, 'X-Blocklist-Signature: ')) {
+                $sig = substr($h, 23);
+            }
+        }
+        $sent[] = ['url' => $url, 'body' => $body, 'sig' => $sig];
+        return 200;
+    });
+    $billing = new \ManageHost\Billing\Billing($db, $fake->client(), $cards);
+    $bobId = $db->insert('users', ['name' => 'Fraud Test', 'company' => 'Fraud Test Ltd', 'email' => 'fraud-test@example.test', 'password_hash' => 'x', 'role' => 'customer', 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $bob = fn () => $db->first('SELECT * FROM users WHERE id = ?', [$bobId]);
+    $fake->customers['cus_bob'] = ['id' => 'cus_bob', 'metadata' => ['managehost_user_id' => (string) $bobId]];
+    $db->update('users', ['stripe_customer_id' => 'cus_bob'], 'id = ?', [$bobId]);
+    $events = fn () => $db->all('SELECT * FROM billing_fraud_events ORDER BY id');
+    try {
+        // 1. GhostParse's customer on the shared Stripe account: none of ours to touch.
+        $fake->customers['cus_gp'] = ['id' => 'cus_gp', 'metadata' => ['account_id' => 'acct_gp1']];
+        $gp = $fake->charge('cus_gp', 'fp_gp_stolen');
+        $billing->handleEvent(FakeStripe::event('radar.early_fraud_warning.created', ['id' => 'issfr_gp', 'charge' => $gp['id'], 'actionable' => true, 'fraud_type' => 'unauthorized_use_of_card']));
+        $billing->handleEvent(FakeStripe::event('charge.dispute.created', ['id' => 'dp_gp', 'charge' => $gp['id'], 'reason' => 'fraudulent', 'amount' => 900]));
+        $billing->handleEvent(FakeStripe::event('review.opened', ['id' => 'prv_gp', 'charge' => $gp['id'], 'reason' => 'rule']));
+        assert_same([], $fake->refunds, 'no refund of a GhostParse payment');
+        assert_same([], $events());
+        assert_true(!$cards->isBlocked('fp_gp_stolen'));
+
+        // 2. A fraud warning on Bob's payment: refunded once, card blocked (shared, signed), removed, admins told. Sites untouched.
+        $ch = $fake->charge('cus_bob', 'fp_stolen');
+        $efw = FakeStripe::event('radar.early_fraud_warning.created', ['id' => 'issfr_1', 'charge' => $ch['id'], 'actionable' => true, 'fraud_type' => 'unauthorized_use_of_card'], 'evt_efw1');
+        assert_true($billing->handleEvent($efw));
+        assert_true(!$billing->handleEvent($efw), 'once');
+        assert_same([['charge' => $ch['id'], 'reason' => 'fraudulent']], $fake->refunds);
+        $refundReq = array_values(array_filter($fake->requests, fn ($r) => $r['path'] === '/v1/refunds'))[0];
+        assert_true(in_array('Idempotency-Key: mh-efw-refund-issfr_1', $refundReq['headers'], true), json_encode($refundReq['headers']));
+        assert_same([$ch['payment_method']], $fake->detached);
+        $row = $db->first("SELECT * FROM blocked_cards WHERE fingerprint = 'fp_stolen'");
+        assert_same(['local', $bobId], [$row['source'], (int) $row['user_id']]);
+        assert_same(1, count($sent));
+        $msg = json_decode($sent[0]['body'], true);
+        assert_same(['block', 'fp_stolen', 'managehost'], [$msg['action'], $msg['fingerprint'], $msg['source']]);
+        assert_true(!str_contains($sent[0]['body'], 'cus_bob') && !str_contains($sent[0]['body'], (string) $bob()['email']), 'no customer details leave');
+        assert_true(\ManageHost\Billing\CardBlocklist::verify($sent[0]['body'], $sent[0]['sig'], $secret));
+        $e = $events()[0];
+        assert_same(['fraud_warning', 'critical', $bobId, 'visa ending 4242, issued in GB'], [$e['kind'], $e['severity'], (int) $e['user_id'], $e['card']]);
+        assert_true(str_contains($e['message'], 'refunded') && str_contains($e['message'], 'here and on GhostParse') && str_contains($e['message'], 'sites keep running'), $e['message']);
+        $alert = array_values(array_filter((new \ManageHost\Alerts\Alerts($db))->events(time()), fn ($a) => str_starts_with($a['key'], 'billing.fraud:')));
+        assert_same(1, count($alert));
+        assert_same(['critical', "/customers/{$bobId}#billing"], [$alert[0]['severity'], $alert[0]['url']]);
+        assert_true(str_starts_with($alert[0]['subject'], 'Card fraud: '), $alert[0]['subject']);
+
+        // 3. Chargebacks: a fraud one blocks without a refund; others only tell the admins. A review tells them too.
+        $ch2 = $fake->charge('cus_bob', 'fp_disputed');
+        $billing->handleEvent(FakeStripe::event('charge.dispute.created', ['id' => 'dp_1', 'charge' => $ch2['id'], 'reason' => 'product_unacceptable', 'amount' => 59500]));
+        assert_true(!$cards->isBlocked('fp_disputed'));
+        $billing->handleEvent(FakeStripe::event('charge.dispute.created', ['id' => 'dp_2', 'charge' => $ch2['id'], 'reason' => 'fraudulent', 'amount' => 59500]));
+        assert_true($cards->isBlocked('fp_disputed'));
+        $billing->handleEvent(FakeStripe::event('review.opened', ['id' => 'prv_1', 'charge' => $ch2['id'], 'reason' => 'rule']));
+        assert_same(1, count($fake->refunds), 'a disputed payment is not refunded');
+        assert_same(['fraud_warning:critical', 'dispute:warning', 'dispute:critical', 'review:warning'], array_map(fn ($r) => "{$r['kind']}:{$r['severity']}", $events()));
+
+        // 4. A former customer (tagged ours, no panel account any more) is still ours.
+        $fake->customers['cus_gone'] = ['id' => 'cus_gone', 'metadata' => ['managehost_user_id' => '999999']];
+        $ch3 = $fake->charge('cus_gone', 'fp_gone');
+        $billing->handleEvent(FakeStripe::event('radar.early_fraud_warning.created', ['id' => 'issfr_3', 'charge' => $ch3['id'], 'actionable' => true]));
+        assert_same(2, count($fake->refunds));
+        assert_true($cards->isBlocked('fp_gone'));
+
+        // 5. GhostParse's blocks arrive signed. Replays, forgeries and junk are refused; an unblock only lifts its own blocks.
+        assert_same(['fp_stolen', 'fp_disputed', 'fp_gone'], array_map(fn ($s) => json_decode($s['body'], true)['fingerprint'], $sent), 'each block made here is shared');
+        $fromGp = function (array $change, ?string $sig = null) use ($cards, $secret): array {
+            $body = json_encode($change);
+            return $cards->receive($body, $sig ?? \ManageHost\Billing\CardBlocklist::sign($body, $secret));
+        };
+        assert_same([200, ['applied' => true]], $fromGp(['action' => 'block', 'fingerprint' => 'fp_gp_bad', 'reason' => 'Stripe Radar early fraud warning']));
+        assert_same([200, ['applied' => false]], $fromGp(['action' => 'block', 'fingerprint' => 'fp_gp_bad']));
+        assert_same(401, $fromGp(['action' => 'block', 'fingerprint' => 'fp_forged'], 'v1=00')[0]);
+        assert_same(401, $fromGp(['action' => 'block', 'fingerprint' => 'fp_forged'], \ManageHost\Billing\CardBlocklist::sign(json_encode(['action' => 'block', 'fingerprint' => 'fp_forged']), $secret, time() - 600))[0]);
+        assert_same(400, $fromGp(['action' => 'drop', 'fingerprint' => 'fp_forged'])[0]);
+        assert_same(400, $fromGp(['action' => 'block', 'fingerprint' => "x' OR 1=1 --"])[0]);
+        assert_true(!$cards->isBlocked('fp_forged'));
+        assert_same([200, ['applied' => false]], $fromGp(['action' => 'unblock', 'fingerprint' => 'fp_stolen']), 'our own block stays');
+        assert_true($cards->isBlocked('fp_stolen'));
+        assert_same(3, count($sent), 'GhostParse\'s blocks are not sent back');
+        assert_true(!$cards->unblock('fp_gp_bad'), 'and ours can\'t lift theirs');
+        assert_same(404, (new \ManageHost\Billing\CardBlocklist($db))->receive('{}', '')[0], 'not set up: not there');
+
+        // 6. That card on Bob: added through the portal, removed; paying a new subscription with it, refunded and removed.
+        $billing->handleEvent(FakeStripe::event('payment_method.attached', ['id' => 'pm_gp_bad', 'customer' => 'cus_bob', 'card' => ['brand' => 'visa', 'last4' => '0005', 'fingerprint' => 'fp_gp_bad']]));
+        assert_true(in_array('pm_gp_bad', $fake->detached, true));
+        $billing->handleEvent(FakeStripe::event('payment_method.attached', ['id' => 'pm_fine', 'customer' => 'cus_bob', 'card' => ['brand' => 'visa', 'last4' => '1111', 'fingerprint' => 'fp_fine']]));
+        assert_true(!in_array('pm_fine', $fake->detached, true), 'a good card stays');
+        $paid = $fake->charge('cus_bob', 'fp_gp_bad');
+        $fake->subscriptions['sub_900'] = ['id' => 'sub_900', 'object' => 'subscription', 'customer' => 'cus_bob', 'status' => 'active', 'start_date' => time(), 'cancel_at' => null, 'default_tax_rates' => [], 'items' => ['data' => []]];
+        $billing->handleEvent(FakeStripe::event('checkout.session.completed', ['id' => 'cs_x', 'mode' => 'subscription', 'customer' => 'cus_bob', 'subscription' => 'sub_900', 'client_reference_id' => (string) $bobId]));
+        assert_same($paid['id'], end($fake->refunds)['charge']);
+        assert_true(in_array($paid['payment_method'], $fake->detached, true));
+        assert_same('sub_900', $bob()['stripe_subscription_id'], 'the subscription is left for an admin to decide');
+        assert_same(['blocked_card', 'blocked_card'], array_slice(array_column($events(), 'kind'), -2));
+
+        // 7. GhostParse down: changes wait, in order, and go when it's back.
+        $down = true;
+        $cards->block('fp_a', 'stolen');
+        $cards->unblock('fp_a');
+        assert_same(2, (int) $db->scalar('SELECT COUNT(*) FROM card_blocklist_outbox WHERE sent_at IS NULL'));
+        assert_true(str_contains((string) $db->scalar('SELECT last_error FROM card_blocklist_outbox WHERE sent_at IS NULL ORDER BY id LIMIT 1'), 'connection refused'));
+        $down = false;
+        $before = count($sent);
+        assert_same(2, $cards->sync());
+        assert_same(['block fp_a', 'unblock fp_a'], array_map(fn ($s) => json_decode($s['body'], true)['action'] . ' ' . json_decode($s['body'], true)['fingerprint'], array_slice($sent, $before)));
+        assert_same(0, $cards->sync());
+
+        // 8. The customer page shows what happened.
+        $html = \ManageHost\Core\View::capture('customers/billing-card', ['customer' => $bob(), 'billing' => ['enabled' => true, 'quantities' => [], 'monthly' => 0, 'extras' => [], 'minutes' => 0, 'events' => [],
+            'fraud' => $db->all('SELECT * FROM billing_fraud_events WHERE user_id = ? ORDER BY id DESC LIMIT 5', [$bobId])]]);
+        assert_true(str_contains($html, 'Card fraud') && str_contains($html, 'https://dashboard.stripe.com/payments/' . $paid['id']), 'fraud on the billing card');
+    } finally {
+        Config::set($control);
+        $db->query('DELETE FROM billing_events WHERE user_id = ?', [$bobId]);
+        $db->query('DELETE FROM users WHERE id = ?', [$bobId]);
+        $db->query('DELETE FROM blocked_cards');
+        $db->query('DELETE FROM card_blocklist_outbox');
+        $db->query('DELETE FROM billing_fraud_events');
     }
 });
 

@@ -246,4 +246,15 @@ final class BillingController extends Controller
         }
         return Response::json(['received' => true, 'duplicate' => !$new]);
     }
+
+    /** A card GhostParse blocked (or unblocked), signed with billing.blocklist.secret. */
+    public function blockedCards(Request $request): Response
+    {
+        $body = (string) file_get_contents('php://input', false, null, 0, 4097);
+        if (strlen($body) > 4096) {
+            return Response::json(['error' => 'too large'], 413);
+        }
+        [$status, $reply] = \ManageHost\Billing\CardBlocklist::fromConfig($this->db())->receive($body, (string) ($request->server['HTTP_X_BLOCKLIST_SIGNATURE'] ?? ''));
+        return Response::json($reply, $status);
+    }
 }
