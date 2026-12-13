@@ -54,6 +54,9 @@ final class Clusters
         }
         (new Placements($this->db))->add($siteId, $serverId);
         $this->db->update('site_placements', ['in_rotation' => 0, 'rotation_hold' => $warm ? 'warming' : 'joining', 'status' => 'pending'], 'site_id = ? AND server_id = ?', [$siteId, $serverId]);
+        // Local database endpoints on every server serving it (the new one included) before the
+        // environment and the live release reach it.
+        (new DbClusters($this->db, $this->jobs, $this->system))->syncAccess($actor, false);
 
         $then = (new SiteService($this->db, $this->jobs))->appSyncThen($site);
         if ($this->db->scalar('SELECT 1 FROM site_env WHERE site_id = ? LIMIT 1', [$siteId])) {
@@ -126,6 +129,7 @@ final class Clusters
         $this->control()->syncDns($siteId);
         $this->db->update('site_placements', ['status' => 'removing'], 'site_id = ? AND server_id = ?', [$siteId, $serverId]);
         $this->syncDatabaseHosts($siteId, $actor);
+        (new DbClusters($this->db, $this->jobs, $this->system))->syncAccess($actor, false);
         $this->jobs->fanOut(
             [['type' => 'site.uninstall', 'server_id' => $serverId, 'site_id' => $siteId, 'payload' => ['site_id' => $siteId, 'archive' => false], 'delay' => 30]],
             (new SiteService($this->db, $this->jobs))->appSyncThen($site),

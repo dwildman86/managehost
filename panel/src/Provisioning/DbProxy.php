@@ -11,6 +11,8 @@ use ManageHost\Core\Config;
  *
  *   00-global.cfg        shared settings
  *   10-databases.cfg     127.0.0.1:<13300 + cluster> → that database cluster's current primary
+ *                        127.0.0.1:<23300 + server>  → a database server outside any cluster, for
+ *                                                      sites served from several servers
  *   20-redis-<site>.cfg  127.0.0.1:<45000 + site>    → that site's Redis primary
  *
  * Applications keep the same host and port through switchovers and
@@ -24,6 +26,7 @@ final class DbProxy
 {
     public const PORT_BASE = 13300;
     public const REDIS_PORT_BASE = 45000;
+    public const SERVER_PORT_BASE = 23300;
 
     public function __construct(private readonly System $system)
     {
@@ -32,6 +35,17 @@ final class DbProxy
     public static function port(int $clusterId): int
     {
         return self::PORT_BASE + $clusterId;
+    }
+
+    /** The local endpoint for a database server that isn't in a cluster. */
+    public static function serverPort(int $serverId): int
+    {
+        return self::SERVER_PORT_BASE + $serverId;
+    }
+
+    public static function isServerPort(int $port): bool
+    {
+        return $port > self::SERVER_PORT_BASE && $port < self::SERVER_PORT_BASE + 10000;
     }
 
     public static function redisPort(int $siteId): int
@@ -56,12 +70,25 @@ final class DbProxy
             . "defaults\n    mode tcp\n    log global\n    timeout connect 3s\n    timeout client 8h\n    timeout server 8h\n    timeout check 2s\n";
     }
 
-    /** @param list<array{cluster_id: int, name: string, host: string, port: int}> $frontends */
+    /**
+     * Frontends with a cluster_id follow that cluster's primary (health-checked, so a dead primary's
+     * connections are closed at once). Frontends with a server_id lead to one database server
+     * outside any cluster: there's nowhere else to go, so no checks, which would only add
+     * half-open connections to MySQL's per-host error count.
+     * @param list<array{cluster_id?: int, server_id?: int, name: string, host: string, port: int}> $frontends
+     */
     public static function render(array $frontends): string
     {
-        $cfg = "# Database clusters\n";
+        $cfg = "# Database clusters and servers\n";
         foreach ($frontends as $f) {
-            $id = (int) $f['cluster_id'];
+            if (!empty($f['server_id'])) {
+                $sid = (int) $f['server_id'];
+                $name = preg_replace('/[^a-z0-9-]/', '-', strtolower((string) $f['name']));
+                $cfg .= "\n# database server {$name}\nlisten mh-dbs-{$sid}\n    bind 127.0.0.1:" . self::serverPort($sid) . "\n"
+                    . '    server db ' . self::hostPort((string) $f['host'], (int) $f['port']) . "\n";
+                continue;
+            }
+            $id = (int) ($f['cluster_id'] ?? 0);
             if ($id < 1) {
                 throw new ProvisioningException('Invalid database endpoint');
             }
@@ -101,7 +128,7 @@ final class DbProxy
     public function apply(array $frontends): void
     {
         $this->writePart('10-databases.cfg', $frontends === [] ? null : self::render($frontends));
-        $this->system->log($frontends === [] ? 'database endpoints: none needed here' : 'database endpoints: ' . implode(', ', array_map(static fn ($f) => '127.0.0.1:' . self::port((int) $f['cluster_id']) . ' → ' . $f['host'] . ':' . $f['port'], $frontends)));
+        $this->system->log($frontends === [] ? 'database endpoints: none needed here' : 'database endpoints: ' . implode(', ', array_map(static fn ($f) => '127.0.0.1:' . (!empty($f['server_id']) ? self::serverPort((int) $f['server_id']) : self::port((int) $f['cluster_id'])) . ' → ' . $f['host'] . ':' . $f['port'], $frontends)));
     }
 
     /** Redis endpoint for one site on this server (null removes it). @param ?array{site_id: int, password: string, servers: list<array{host: string, port: int}>} $frontend */

@@ -19,6 +19,7 @@ A **database cluster** is a primary MySQL (Percona Server) node and a standby no
 **A stable endpoint.** Every server that runs a site using the cluster (and every member) runs a small HAProxy under Supervisor:
 - It listens on `127.0.0.1:<13300 + cluster id>` and forwards to whichever server is primary.
 - Sites get `DB_HOST=127.0.0.1` and `DB_PORT=<that port>` as platform-managed variables. These never change, so even apps that cache configuration (`config:cache`) are unaffected by a failover.
+- Sites on several servers whose databases aren't in a cluster get the same kind of endpoint, on `23300 + server id`, pointing at the one database server (see [CLUSTER.md](CLUSTER.md#serving-a-site-from-several-servers)).
 - When the primary changes, open connections to the old one are closed, so apps reconnect to the new one. Queue workers are restarted.
 
 **Where databases go.** A site's databases are created on its first server. When that server is in a cluster, they go on the cluster's current primary.

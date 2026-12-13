@@ -873,6 +873,15 @@ final class Worker
                     }
                 }
             }
+            // Hourly: local database endpoints match where every site's databases are (catches sites that
+            // were already on several servers, and anything a failed job left behind). Changes only.
+            if ((int) gmdate('i') === 13) {
+                try {
+                    (new DbClusters($this->db, $this->queue, $this->system))->syncAccess(null, false);
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "database endpoints: {$e->getMessage()}\n");
+                }
+            }
             if ((int) gmdate('i') === 7) {
                 Metrics::prune($this->db);
                 WafEvents::prune($this->db);

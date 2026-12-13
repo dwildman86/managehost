@@ -2534,10 +2534,28 @@ test('integration: adding a server to a live site installs and deploys it before
     assert_true($site['cf_cert_id'] !== $oldCert && Itest::$cf->certificates[$oldCert]['revoked'], 'new certificate everywhere, old one revoked');
     assert_same(['192.0.2.10', '192.0.2.20'], $aRecords(), 'both servers now take traffic');
     assert_true((int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE site_id = ? AND type = 'site.write_env' AND server_id = 2 AND status = 'done'", [$site['id']]) >= 1, 'environment published to the new server');
+    // Its databases aren't clustered: every server reaches them through the same local endpoint.
+    $dbServer = $db->scalar("SELECT MIN(d.server_id) FROM `databases` d JOIN servers s ON s.id = d.server_id WHERE d.site_id = ? AND s.db_cluster_id IS NULL", [$site['id']]);
+    if ($dbServer !== null) {
+        $port = \ManageHost\Provisioning\DbProxy::serverPort((int) $dbServer);
+        $env = $db->first("SELECT GROUP_CONCAT(CONCAT(name, '=', value) ORDER BY name) AS e FROM site_env WHERE site_id = ? AND name IN ('DB_HOST','DB_PORT')", [$site['id']])['e'];
+        assert_same("DB_HOST=127.0.0.1,DB_PORT={$port}", $env, 'a stable local endpoint');
+        foreach ([1, 2] as $sid) {
+            $ends = json_decode((string) $db->scalar('SELECT db_endpoints FROM servers WHERE id = ?', [$sid]), true) ?: [];
+            $mine = array_values(array_filter($ends, fn ($f) => (int) ($f['server_id'] ?? 0) === (int) $dbServer));
+            assert_same(1, count($mine), "server {$sid} has the endpoint: " . json_encode($ends));
+            assert_same($sid === (int) $dbServer ? '127.0.0.1' : true, $sid === (int) $dbServer ? $mine[0]['host'] : filter_var($mine[0]['host'], FILTER_VALIDATE_IP) !== false && $mine[0]['host'] !== '127.0.0.1');
+        }
+        assert_true(str_contains(\ManageHost\Provisioning\DbProxy::render($mine), "bind 127.0.0.1:{$port}") && !str_contains(\ManageHost\Provisioning\DbProxy::render($mine), 'check'), 'no health checks on a single database server');
+        fwrite(STDERR, "  (standalone endpoint checked for database server {$dbServer})\n");
+    }
 
     // Removing: the first server can't go; others are drained before anything is deleted.
     assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $clusters->removePlacement((int) $site['id'], 1, null));
     $clusters->removePlacement((int) $site['id'], 2, null);
+    if ($dbServer !== null) {
+        assert_same((string) $port, $db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'DB_PORT'", [$site['id']]), 'kept on one server again, so scaling never changes its settings');
+    }
     assert_same(['192.0.2.10'], $aRecords(), 'drained from DNS immediately');
     $uninstall = $db->first("SELECT * FROM jobs WHERE type = 'site.uninstall' AND server_id = 2 AND status = 'queued'");
     assert_true($uninstall !== null && $uninstall['run_after'] !== null, 'removal waits for in-flight requests');

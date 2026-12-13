@@ -176,3 +176,20 @@ test('autoscaling: picks the least-loaded pool server with headroom', function (
     assert_same(2, $choose([$s(2, 2.0, 4, 2000), $s(3, 0.4, 4, 2000)], [3]), 'already serving the site');
     assert_same(null, $choose([$s(2, 3.6, 4, 2000), $s(3, 0.1, 4, 2000, 0, 95)], []), 'no headroom anywhere');
 });
+
+test('db proxy: a database server outside any cluster gets its own local endpoint, without health checks', function () {
+    $cfg = \ManageHost\Provisioning\DbProxy::render([
+        ['cluster_id' => 4, 'name' => 'Acme DB', 'host' => '10.0.0.5', 'port' => 3306],
+        ['server_id' => 12, 'name' => 'host-12', 'host' => '10.0.0.12', 'port' => 3306],
+        ['server_id' => 1, 'name' => 'control', 'host' => '127.0.0.1', 'port' => 3306],
+    ]);
+    assert_same(23312, \ManageHost\Provisioning\DbProxy::serverPort(12));
+    assert_true(\ManageHost\Provisioning\DbProxy::isServerPort(23312) && !\ManageHost\Provisioning\DbProxy::isServerPort(13304) && !\ManageHost\Provisioning\DbProxy::isServerPort(3306));
+    assert_true(str_contains($cfg, "listen mh-dbs-12\n    bind 127.0.0.1:23312\n    server db 10.0.0.12:3306\n"), $cfg);
+    assert_true(str_contains($cfg, "listen mh-dbs-1\n    bind 127.0.0.1:23301\n    server db 127.0.0.1:3306\n"), $cfg);
+    assert_true(str_contains($cfg, 'server primary 10.0.0.5:3306 check'), 'clusters keep their checks');
+    file_put_contents('/tmp/mh-dbproxy-test2.cfg', \ManageHost\Provisioning\DbProxy::renderGlobal() . $cfg);
+    exec('haproxy -c -q -f /tmp/mh-dbproxy-test2.cfg 2>&1', $out, $code);
+    assert_same(0, $code, implode("\n", $out));
+    unlink('/tmp/mh-dbproxy-test2.cfg');
+});

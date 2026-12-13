@@ -282,6 +282,7 @@ sed -i -E 's/^bind-address[[:space:]].*/bind-address                   = */' /et
 systemctl restart mysql
 mysql -e "SELECT 1" > /dev/null || die "cannot connect to Percona Server as root over the socket"
 configure_binlog
+configure_connect_errors
 ok "$(mysql -Nse 'SELECT CONCAT(VERSION(), " · ", @@version_comment)'), buffer pool ${BUFFER_POOL_MB}M"
 
 
