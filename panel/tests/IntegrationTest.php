@@ -282,7 +282,7 @@ test('integration: AIDE reports unexpected file changes until accepted, and Clam
     $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
     file_put_contents("{$base}/clamav/test.hdb", md5($eicar) . ':' . strlen($eicar) . ":Eicar-Test-Signature\n");
     \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, [
-        'paths' => ['integrity' => "{$base}/integrity", 'aide_conf' => "{$base}/aide.conf", 'malware' => "{$base}/malware", 'clamav_db' => "{$base}/clamav"],
+        'paths' => ['integrity' => "{$base}/integrity", 'integrity_managed' => "{$base}/watched/", 'aide_conf' => "{$base}/aide.conf", 'malware' => "{$base}/malware", 'clamav_db' => "{$base}/clamav"],
         'security' => ['malware_min_memory_mb' => 1],
     ]));
     $system = new \ManageHost\Provisioning\System();
@@ -312,6 +312,20 @@ test('integration: AIDE reports unexpected file changes until accepted, and Clam
         $integrity->accept('test: expected change');
         assert_same('clean', \ManageHost\Security\Integrity::status()['status']);
         assert_true(str_contains((string) file_get_contents("{$base}/integrity/history.log"), 'test: expected change'));
+
+        // The panel rewriting its own files (a site's WAF rules) isn't a finding; anyone else editing them is.
+        $system->writeFile("{$base}/watched/app.conf", "a = 3 (rewritten by a job)\n", 0644);
+        $system->writeFile("{$base}/watched/new-site.conf", "rules\n", 0644);
+        $r = $integrity->check();
+        assert_same('clean', $r['status'], json_encode($r));
+        assert_same(2, $r['accepted_managed']);
+        file_put_contents("{$base}/watched/new-site.conf", "rules\nSecRuleEngine Off\n");
+        $system->removeFile("{$base}/watched/app.conf");
+        $r = $integrity->check();
+        assert_same(["{$base}/watched/new-site.conf"], $r['added'], 'edited after the panel wrote it: reported');
+        assert_same([], $r['removed'], 'removed by the panel: explained');
+        $integrity->accept('test: managed files');
+        assert_same([], \ManageHost\Security\Integrity::managed(), 'a new baseline starts the record again');
 
         // ClamAV over the sites' files.
         assert_true(\ManageHost\Security\Malware::available(), 'ClamAV is installed in the test container');

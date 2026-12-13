@@ -429,6 +429,8 @@ mh host-scan                          # both, then report to the panel (what the
 - site vhosts, PHP pools, Supervisor programs and SSH keys;
 - firewall rules and certificates.
 
+Other configuration the panel rewrites is still watched, but explained: a site's WAF rules (`/etc/managehost-waf/sites/`), Redis and database-proxy settings, and the isolation rules. Every file the panel writes or removes under `/etc` is recorded (content hash, mode, owner) in `managed.json` beside the baseline. A change is not reported when the file is exactly as the panel left it, or gone because the panel removed it. The same file edited by anyone else, or with its permissions changed, is reported. Taking a new baseline starts the record again.
+
 Updates and patching don't need accepting by hand:
 - `update.sh` takes a new baseline when it finishes.
 - After apt has run, a changed file is accepted only if a package owns it **and** `dpkg --verify` still matches it to that package.

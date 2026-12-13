@@ -23,6 +23,14 @@ use ManageHost\Provisioning\System;
  * packaged program altered behind dpkg's back shows up. Files that already
  * failed verification when the baseline was taken (replaced through
  * alternatives or package hooks) are reported only if they change again.
+ *
+ * The panel itself rewrites configuration under /etc in normal work: a
+ * site's WAF rules, Redis and database-proxy settings, the isolation rules.
+ * Every file it writes or removes there is recorded (content hash, mode,
+ * owner, group) in managed.json. A change is explained when the file is
+ * exactly what the panel last wrote, or gone because the panel removed it.
+ * The same file edited by anyone else, or its permissions changed, is
+ * still reported. A new baseline starts the record again.
  */
 final class Integrity
 {
@@ -67,6 +75,8 @@ final class Integrity
         }
         rename("{$dir}/aide.db.new", "{$dir}/aide.db");
         chmod("{$dir}/aide.db", 0600);
+        // The baseline now holds what the panel wrote: start its record again.
+        self::updateManaged(static fn (array $m): array => []);
         // Packaged files that already differ (replaced by alternatives, hooks, pip) belong to the baseline too.
         [, $verify] = $this->system->run(['dpkg', '--verify'], false);
         $known = [];
@@ -98,6 +108,10 @@ final class Integrity
             return $result;
         }
         $found = self::parseAide($out);
+
+        // Files the panel wrote (or removed) itself since the baseline, exactly as it left them.
+        $managed = self::explainManaged($found, self::managed());
+        $found = $managed['found'];
 
         // Package updates since the baseline explain changes to files they own that dpkg still verifies.
         [, $verify] = $this->system->run(['dpkg', '--verify'], false);
@@ -140,12 +154,115 @@ final class Integrity
             'packages' => array_slice($tampered, 0, self::KEEP),
             'counts' => ['added' => count($found['added']), 'removed' => count($found['removed']), 'changed' => count($found['changed']), 'packages' => count($tampered)],
             'accepted_after_updates' => $accepted,
+            'accepted_managed' => $managed['count'],
         ];
         $this->write($result);
         if (!$clean) {
             $this->system->log(sprintf('integrity: %d added, %d removed, %d changed, %d packaged file(s) failing verification', ...array_values($result['counts'])));
         }
         return $result;
+    }
+
+    private static function managedFile(): string
+    {
+        return self::stateDir() . '/managed.json';
+    }
+
+    /**
+     * Note a file the panel wrote ($content) or removed (null) under /etc.
+     * Does nothing where integrity monitoring isn't set up.
+     */
+    public static function recordManaged(string $path, ?string $content, int $mode = 0644, ?string $owner = null, ?string $group = null): void
+    {
+        // Where AIDE watches files the panel writes; elsewhere nothing is recorded.
+        if (!str_starts_with($path, (string) Config::get('paths.integrity_managed', '/etc/')) || !is_dir(self::stateDir())) {
+            return;
+        }
+        $entry = null;
+        if ($content !== null) {
+            clearstatcache(true, $path);
+            $st = @stat($path);
+            $entry = ['sha256' => hash('sha256', $content), 'mode' => $mode & 07777,
+                'uid' => $st ? (int) $st['uid'] : null, 'gid' => $st ? (int) $st['gid'] : null];
+        }
+        try {
+            self::updateManaged(static function (array $m) use ($path, $entry): array {
+                $m[$path] = $entry;
+                return $m;
+            });
+        } catch (\Throwable $e) {
+            error_log("integrity: could not record {$path}: {$e->getMessage()}");
+        }
+    }
+
+    /** @return array<string, array{sha256: string, mode: int, uid: ?int, gid: ?int}|null> */
+    public static function managed(): array
+    {
+        $m = json_decode((string) @file_get_contents(self::managedFile()), true);
+        return is_array($m) ? $m : [];
+    }
+
+    /** @param callable(array<string, mixed>): array<string, mixed> $change */
+    private static function updateManaged(callable $change): void
+    {
+        if (!is_dir(self::stateDir())) {
+            return;
+        }
+        $fh = fopen(self::managedFile(), 'c+');
+        if ($fh === false) {
+            throw new \RuntimeException('cannot open ' . self::managedFile());
+        }
+        try {
+            flock($fh, LOCK_EX);
+            $m = json_decode((string) stream_get_contents($fh), true);
+            $m = $change(is_array($m) ? $m : []);
+            ftruncate($fh, 0);
+            rewind($fh);
+            fwrite($fh, (string) json_encode($m, JSON_UNESCAPED_SLASHES));
+            fflush($fh);
+            @chmod(self::managedFile(), 0600);
+        } finally {
+            flock($fh, LOCK_UN);
+            fclose($fh);
+        }
+    }
+
+    /**
+     * Take out of AIDE's findings the files that are exactly as the panel left them.
+     * @param array{added: list<string>, removed: list<string>, changed: list<string>} $found
+     * @param array<string, mixed> $managed
+     * @param callable(string): ?array{sha256: string, mode: int, uid: int, gid: int} $probe how a file is now (tests)
+     * @return array{found: array{added: list<string>, removed: list<string>, changed: list<string>}, count: int}
+     */
+    public static function explainManaged(array $found, array $managed, ?callable $probe = null): array
+    {
+        $probe ??= static function (string $p): ?array {
+            clearstatcache(true, $p);
+            $st = @stat($p);
+            if ($st === false || !is_file($p)) {
+                return null;
+            }
+            return ['sha256' => (string) hash_file('sha256', $p), 'mode' => $st['mode'] & 07777, 'uid' => (int) $st['uid'], 'gid' => (int) $st['gid']];
+        };
+        $count = 0;
+        $asWritten = static function (string $p) use ($managed, $probe): bool {
+            $want = $managed[$p] ?? null;
+            if (!is_array($want)) {
+                return false;
+            }
+            $now = $probe($p);
+            return $now !== null && $now['sha256'] === $want['sha256'] && $now['mode'] === (int) $want['mode']
+                && ($want['uid'] === null || $now['uid'] === (int) $want['uid']) && ($want['gid'] === null || $now['gid'] === (int) $want['gid']);
+        };
+        foreach (['added', 'changed'] as $k) {
+            $keep = array_values(array_filter($found[$k], static fn (string $p): bool => !$asWritten($p)));
+            $count += count($found[$k]) - count($keep);
+            $found[$k] = $keep;
+        }
+        $keep = array_values(array_filter($found['removed'], static fn (string $p): bool => !(array_key_exists($p, $managed) && $managed[$p] === null && $probe($p) === null)));
+        $count += count($found['removed']) - count($keep);
+        $found['removed'] = $keep;
+        return ['found' => $found, 'count' => $count];
     }
 
     /** One line for host checks and lists. @param array<string, mixed> $s */

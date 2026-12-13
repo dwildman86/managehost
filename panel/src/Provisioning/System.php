@@ -111,6 +111,7 @@ class System
             @unlink($tmp);
             throw new ProvisioningException("Could not move file into place: {$path}");
         }
+        \ManageHost\Security\Integrity::recordManaged($path, $content, $mode, $owner, $group);
         $this->log("wrote {$path}");
     }
 
@@ -118,6 +119,7 @@ class System
     {
         if (is_file($path) || is_link($path)) {
             unlink($path);
+            \ManageHost\Security\Integrity::recordManaged($path, null);
             $this->log("removed {$path}");
         }
     }
