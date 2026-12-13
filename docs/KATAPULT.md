@@ -96,6 +96,7 @@ The *Servers* page shows the room left on each host. Tick **New sites can go her
        'file_storage_volume' => 'fsv_…',  // if sites use network storage (see STORAGE.md)
    ],
    ```
+   `cluster.db_host` is the address the *new servers* use to reach the database on the control server, so it's never `127.0.0.1` or `localhost`: on a new server those mean the new server itself. Use the control server's public IP, or its private IP if Katapult gives the servers a private network that reaches it (then also set `'private_network' => true`). The database listens on all addresses, and its port is opened in the firewall to each server's own address only, over verified TLS. After setting or changing it, run `sudo mh db-tls setup` so the database certificate names the address.
 4. **Check it** with **Create a pool server** on the *Servers* page. Then watch the job on the Activity page. If the server doesn't come up, look at `/var/log/managehost-bootstrap.log` on the VM.
 
 ### All settings
