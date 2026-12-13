@@ -36,12 +36,15 @@ composer require open-telemetry/sdk open-telemetry/exporter-otlp \
 # Symfony
 composer require open-telemetry/sdk open-telemetry/exporter-otlp \
   open-telemetry/opentelemetry-auto-symfony open-telemetry/opentelemetry-auto-pdo \
-  open-telemetry/opentelemetry-auto-psr18
+  open-telemetry/opentelemetry-auto-psr18 php-http/guzzle7-adapter
 
 # WordPress, or any PHP app
 composer require open-telemetry/sdk open-telemetry/exporter-otlp \
-  open-telemetry/opentelemetry-auto-wordpress open-telemetry/opentelemetry-auto-pdo
+  open-telemetry/opentelemetry-auto-wordpress open-telemetry/opentelemetry-auto-pdo \
+  php-http/guzzle7-adapter
 ```
+
+Every recipe needs an HTTP client for the exporter to send traces with: `php-http/guzzle7-adapter`, or any other PSR-18 client with PSR-17 factories. Without one, the SDK starts (ManageHost sets `OTEL_PHP_AUTOLOAD_ENABLED`), can't build the exporter, and logs `Error during opentelemetry initialization: No PSR-18 clients found` on every request. The Errors tab recognises that message and says what to install, and the Traces tab shows a warning while it's open.
 
 The `opentelemetry-auto-*` packages hook into the framework through PHP's `opentelemetry` extension. The installer and every update install it, with `protobuf` (which makes exporting faster), for each PHP version that has a package. Where a brand-new PHP version doesn't have one yet, the SDK still sends spans the app creates itself:
 

@@ -40,6 +40,7 @@ final class TraceController extends Controller
             'routes' => $traces->routes((int) $site['id'], $range),
             'pending' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type IN ('site.vhost','site.app_sync','site.app_services') AND status IN ('queued','running') LIMIT 1", [$site['id']]),
             'canEdit' => Auth::isAdmin(),
+            'setupProblem' => $this->setupProblem((int) $site['id']),
         ]);
     }
 
@@ -87,5 +88,17 @@ final class TraceController extends Controller
             default => 'Tracing is off. The site\'s PHP, workers and scheduler stop exporting traces in a moment.',
         };
         return $this->redirect("/sites/{$site['id']}/traces#settings", $message);
+    }
+
+    /** An open error that says the app can't send traces (see Tracing::setupAdvice), with its advice. */
+    private function setupProblem(int $siteId): ?array
+    {
+        $rows = $this->db()->all("SELECT id, message FROM site_errors WHERE site_id = ? AND status = 'open' AND message LIKE '%PSR-1%' ORDER BY last_seen DESC LIMIT 5", [$siteId]);
+        foreach ($rows as $r) {
+            if ($advice = Tracing::setupAdvice((string) $r['message'])) {
+                return ['id' => (int) $r['id'], 'advice' => $advice];
+            }
+        }
+        return null;
     }
 }

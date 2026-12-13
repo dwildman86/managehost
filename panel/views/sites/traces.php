@@ -1,7 +1,7 @@
 <?php
 /**
  * @var array $site @var array $filters @var int $page @var bool $more @var array $rows @var array $summary
- * @var list<string> $routes @var bool $pending @var bool $canEdit @var array $user
+ * @var list<string> $routes @var bool $pending @var bool $canEdit @var ?array $setupProblem @var array $user
  */
 $id = (int) $site['id'];
 $on = (bool) $site['tracing_enabled'];
@@ -17,6 +17,9 @@ $maxMs = max(1, ...array_map(static fn ($r) => (int) $r['duration_ms'], $rows ?:
 ?>
 <?= \ManageHost\Core\View::capture('partials/site-head', ['site' => $site, 'subtitle' => 'Requests and jobs followed through your code, the database and the services it calls']) ?>
 <?= \ManageHost\Core\View::capture('partials/site-tabs', ['site' => $site, 'active' => 'traces']) ?>
+<?php if ($setupProblem): ?>
+  <div class="alert alert-warning"><strong>Traces can't be sent.</strong> <?= e($setupProblem['advice']) ?> <a class="link" href="/sites/<?= $id ?>/errors/<?= (int) $setupProblem['id'] ?>">See the error</a></div>
+<?php endif; ?>
 
 <?php if ($on || $summary['total'] > 0): ?>
 <div class="stat-tiles">
@@ -101,7 +104,7 @@ $maxMs = max(1, ...array_map(static fn ($r) => (int) $r['duration_ms'], $rows ?:
   <details class="mt"<?= $on && $summary['last_at'] === null ? ' open' : '' ?>>
     <summary><strong>Setting up the app</strong></summary>
     <div class="stack mt">
-      <p>Add the OpenTelemetry SDK, its exporter and the instrumentation for your framework with Composer, commit the lockfile and deploy. ManageHost sets everything else (where to send traces, the site's token, the service name and sampling) in the site's environment, so there's no code to write and nothing to configure.</p>
+      <p>Add the OpenTelemetry SDK, its exporter and the instrumentation for your framework with Composer, commit the lockfile and deploy. ManageHost sets everything else (where to send traces, the site's token, the service name and sampling) in the site's environment, so there's no code to write and nothing to configure. Keep <code>php-http/guzzle7-adapter</code> (or another PSR-18 HTTP client) in every recipe: the exporter sends traces with it, and without one the SDK logs a warning on every request.</p>
       <p class="small muted">Laravel</p>
       <pre class="log-pre small">composer require open-telemetry/sdk open-telemetry/exporter-otlp \
   open-telemetry/opentelemetry-auto-laravel open-telemetry/opentelemetry-auto-pdo \
@@ -109,10 +112,11 @@ $maxMs = max(1, ...array_map(static fn ($r) => (int) $r['duration_ms'], $rows ?:
       <p class="small muted">Symfony</p>
       <pre class="log-pre small">composer require open-telemetry/sdk open-telemetry/exporter-otlp \
   open-telemetry/opentelemetry-auto-symfony open-telemetry/opentelemetry-auto-pdo \
-  open-telemetry/opentelemetry-auto-psr18</pre>
+  open-telemetry/opentelemetry-auto-psr18 php-http/guzzle7-adapter</pre>
       <p class="small muted">WordPress, or any other PHP app</p>
       <pre class="log-pre small">composer require open-telemetry/sdk open-telemetry/exporter-otlp \
-  open-telemetry/opentelemetry-auto-wordpress open-telemetry/opentelemetry-auto-pdo</pre>
+  open-telemetry/opentelemetry-auto-wordpress open-telemetry/opentelemetry-auto-pdo \
+  php-http/guzzle7-adapter</pre>
       <p class="small">The instrumentation packages need PHP's <code>opentelemetry</code> extension, which ManageHost installs on every server for each PHP version that has it. Without it, the SDK still sends spans you create yourself with its API. Turning tracing on or off, or changing the share recorded, restarts the site's queue workers gracefully.</p>
     </div>
   </details>

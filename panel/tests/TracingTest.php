@@ -220,3 +220,12 @@ test('tracing: the app\'s OpenTelemetry settings, and the site\'s token from thi
         @rmdir($dir);
     }
 });
+
+test('tracing: the SDK\'s "no HTTP client" warning is recognised and explained, other messages are not', function () {
+    $msg = 'OpenTelemetry: [warning] Error during opentelemetry initialization: No PSR-18 clients found. Make sure to install a package providing "psr/http-client-implementation". Example: "php-http/guzzle7-adapter".';
+    $advice = \ManageHost\Apm\Tracing::setupAdvice($msg);
+    assert_true($advice !== null && str_contains($advice, 'composer require php-http/guzzle7-adapter'), (string) $advice);
+    assert_true(\ManageHost\Apm\Tracing::setupAdvice('No PSR-17 request factories found. Make sure to install a package providing "psr/http-factory-implementation".') !== null);
+    assert_same(null, \ManageHost\Apm\Tracing::setupAdvice('RuntimeException: Queue connection refused'));
+    assert_same(null, \ManageHost\Apm\Tracing::setupAdvice('Undefined variable $psr18'));
+});
