@@ -68,7 +68,11 @@ The monitor requests `https://<origin>/` with the site's Host header and expects
 
 **Removing a server** takes it out of rotation first, then removes the site from it 30 seconds later. The first server can't be removed.
 
-**Databases.** The web and worker tier is redundant across servers. A site's databases live on its first server; put that server in a **database cluster** (primary + standby with automatic failover) for a redundant data tier. See [DATABASE-HA.md](DATABASE-HA.md). Redis runs on every server serving the site (one primary, replicas elsewhere, automatic failover) and the scheduler follows the Redis primary.
+**Databases.** The web and worker tier is redundant across servers. A site's databases live on its first server; put that server in a **database cluster** (primary + standby with automatic failover) for a redundant data tier. See [DATABASE-HA.md](DATABASE-HA.md).
+
+Every server serving the site reaches its databases the same way: `DB_HOST=127.0.0.1` and a fixed `DB_PORT`, a local endpoint (HAProxy, under Supervisor) that forwards to the server holding them. For a cluster it's `13300 + cluster id` and follows the primary; for a database server outside a cluster it's `23300 + server id`, on that server too. The endpoint is set up when the site first gains a second server, before the environment and the live release reach it, and is kept if the site goes back to one server, so autoscaling in and out never changes the site's settings. Apps must build their connection from `DB_HOST` and `DB_PORT` (Laravel and WordPress do); a hard-coded `DATABASE_URL` with `127.0.0.1:3306` only works on the first server.
+
+The endpoints check a cluster's primary by opening and closing a connection. MySQL counts those as failed connections and blocks an address after `max_connect_errors` of them, so the installer and every update set it out of reach (`/etc/mysql/mysql.conf.d/zz-managehost-connect.cnf`); the firewall and per-address grants already decide who may connect. Redis runs on every server serving the site (one primary, replicas elsewhere, automatic failover) and the scheduler follows the Redis primary.
 
 Token permissions for load balancing: *Account → Load Balancing: Monitors and Pools → Edit* and *Zone → Load Balancers → Edit*.
 

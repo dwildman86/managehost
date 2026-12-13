@@ -216,6 +216,7 @@ apply_system_config
 ok "system configuration re-applied and validated"
 repair_percona_tuning
 configure_binlog
+configure_connect_errors
 fail_point after-config
 "${INSTALLED_MH[@]}" migrate | sed 's/^/  /'
 fail_point after-migrate

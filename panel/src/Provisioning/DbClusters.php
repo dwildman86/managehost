@@ -248,9 +248,12 @@ final class DbClusters
     /**
      * Point every server's local endpoints at current primaries, open MySQL to
      * exactly the servers that use each cluster, give each site's database users
-     * those addresses and publish DB_HOST/DB_PORT.
+     * those addresses and publish DB_HOST/DB_PORT. Also the endpoints for sites on
+     * several servers whose databases aren't clustered (standaloneEndpoints()).
+     * $republishClusterSites = false (a site gained or lost a server): endpoints and
+     * firewalls only, without republishing every clustered site's settings.
      */
-    public function syncAccess(?int $actor): void
+    public function syncAccess(?int $actor, bool $republishClusterSites = true): void
     {
         $frontends = [];   // server id => list of frontends
         $allow = [];       // member server id => list of ips
@@ -263,9 +266,11 @@ final class DbClusters
                 foreach ((new Placements($this->db))->forSite($siteId) as $pl) {
                     $users[(int) $pl['server_id']] = $this->server((int) $pl['server_id']);
                 }
-                $this->setDbEnv($siteId, '127.0.0.1', DbProxy::port((int) $c['id']));
-                (new Clusters($this->db, $this->jobs, $this->system))->syncDatabaseHosts($siteId, $actor);
-                $this->jobs->dispatch('site.env_sync', ['site_id' => $siteId], $actor, $siteId, null, null, null, 0, self::PRIORITY);
+                if ($republishClusterSites) {
+                    $this->setDbEnv($siteId, '127.0.0.1', DbProxy::port((int) $c['id']));
+                    (new Clusters($this->db, $this->jobs, $this->system))->syncDatabaseHosts($siteId, $actor);
+                    $this->jobs->dispatch('site.env_sync', ['site_id' => $siteId], $actor, $siteId, null, null, null, 0, self::PRIORITY);
+                }
             }
             foreach ($users as $sid => $s) {
                 $frontends[$sid][] = ['cluster_id' => (int) $c['id'], 'name' => (string) $c['name'], 'host' => $this->address($primary), 'port' => (int) $primary['mysql_port']];
@@ -274,6 +279,9 @@ final class DbClusters
             foreach ($members as $m) {
                 $allow[(int) $m['id']] = array_values(array_unique([...($allow[(int) $m['id']] ?? []), ...$ips]));
             }
+        }
+        foreach ($this->standaloneEndpoints($actor) as $sid => $list) {
+            $frontends[$sid] = [...($frontends[$sid] ?? []), ...$list];
         }
         foreach ($this->db->all("SELECT id, db_endpoints FROM servers WHERE status IN ('active','offline') AND public_key IS NOT NULL") as $s) {
             $sid = (int) $s['id'];
@@ -408,6 +416,51 @@ final class DbClusters
             'SELECT DISTINCT d.site_id FROM `databases` d JOIN servers s ON s.id = d.server_id WHERE s.db_cluster_id = ? AND d.site_id IS NOT NULL',
             [$clusterId],
         ), 'site_id'));
+    }
+
+    /**
+     * Sites whose databases are on a server outside any cluster, served from several servers: every
+     * copy of the site reaches that one database through the same local endpoint
+     * (DB_HOST=127.0.0.1, DB_PORT=23300 + server), on the database server too. Once a site has it, it
+     * keeps it when it's back on one server, so scaling in and out never changes its settings (an
+     * app that caches its configuration would need a deploy each time).
+     * @return array<int, list<array{server_id: int, name: string, host: string, port: int}>> server id => frontends
+     */
+    private function standaloneEndpoints(?int $actor): array
+    {
+        $frontends = [];
+        $rows = $this->db->all(
+            "SELECT d.site_id, MIN(d.server_id) AS server_id FROM `databases` d JOIN servers s ON s.id = d.server_id
+              WHERE s.db_cluster_id IS NULL AND d.site_id IS NOT NULL AND d.status <> 'deleting' GROUP BY d.site_id",
+        );
+        foreach ($rows as $r) {
+            $siteId = (int) $r['site_id'];
+            $dbServer = $this->db->first('SELECT * FROM servers WHERE id = ?', [(int) $r['server_id']]);
+            if ($dbServer === null) {
+                continue;
+            }
+            $placements = (new Placements($this->db))->forSite($siteId);
+            $port = DbProxy::serverPort((int) $dbServer['id']);
+            $current = (string) $this->db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'DB_PORT' AND managed = 1", [$siteId]);
+            if (count($placements) < 2 && $current !== (string) $port) {
+                continue;
+            }
+            foreach ($placements as $p) {
+                $local = (int) $p['server_id'] === (int) $dbServer['id'];
+                $frontends[(int) $p['server_id']][] = [
+                    'server_id' => (int) $dbServer['id'], 'name' => (string) $dbServer['name'],
+                    'host' => $local ? '127.0.0.1' : $this->address($dbServer), 'port' => (int) $dbServer['mysql_port'],
+                ];
+            }
+            if ($current !== (string) $port || $this->db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'DB_HOST' AND managed = 1", [$siteId]) !== '127.0.0.1') {
+                $this->setDbEnv($siteId, '127.0.0.1', $port);
+                $this->jobs->dispatch('site.env_sync', ['site_id' => $siteId], $actor, $siteId, null, null, null, 0, self::PRIORITY);
+            }
+        }
+        foreach ($frontends as $sid => $list) {
+            $frontends[$sid] = array_values(array_unique($list, SORT_REGULAR));
+        }
+        return $frontends;
     }
 
     private function setDbEnv(int $siteId, string $host, int $port): void

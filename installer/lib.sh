@@ -83,6 +83,21 @@ configure_binlog() {
     fi
 }
 
+# Local database endpoints (HAProxy) check that a database server is up by opening
+# a connection and closing it. MySQL counts each as a failed connection from that
+# address and, after max_connect_errors (100 by default) with no successful one in
+# between, refuses the address until FLUSH HOSTS: a quiet site would be cut off
+# from its database. Addresses are already limited by the firewall and the grants,
+# so the count is set out of reach. Applied live as well.
+configure_connect_errors() {
+    [[ -d /etc/mysql/mysql.conf.d ]] || return 0
+    printf '%s\n' '# Managed by ManageHost: see configure_connect_errors in installer/lib.sh' '[mysqld]' 'max_connect_errors = 1000000000' \
+        > /etc/mysql/mysql.conf.d/zz-managehost-connect.cnf
+    mysql -e "SELECT 1" > /dev/null 2>&1 || return 0
+    mysql -e "SET GLOBAL max_connect_errors = 1000000000" > /dev/null 2>&1 || true
+    mysql -e "TRUNCATE TABLE performance_schema.host_cache" > /dev/null 2>&1 || true  # lift any block already in place
+}
+
 # Settings that belong in the stock nginx.conf's http block, where some Ubuntu
 # releases already set them (26.04 sets `server_tokens build`): declared again
 # in conf.d they would be duplicates and nginx would refuse to start.
