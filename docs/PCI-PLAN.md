@@ -23,7 +23,7 @@ confirm their site isn't open to script attacks that could affect the payment pa
 link or iframe to the payment page has to be the one the merchant meant, not one an
 attacker swapped in. That's where we come in. We provide:
 
-- a dedicated server;
+- their own server;
 - the firewall in blocking mode;
 - PHP that only runs the files that were deployed;
 - file checksums;
@@ -43,7 +43,7 @@ away or help them move to a hosted checkout before going live.
 
 ## 2. The decision: a node of their own isn't enough on its own
 
-A dedicated server keeps other customers' **code** off the merchant's machine. But PCI scope
+Their own server keeps other customers' **code** off the merchant's machine. But PCI scope
 also takes in everything that can **affect** that machine, and today that includes:
 
 - **The control server.** Every node runs, as root, the jobs it reads from the control
@@ -80,7 +80,7 @@ current features. The PCI platform runs a stricter configuration (the PCI mode i
 |---|---|
 | Autoscaling and warm standby can use shared pool servers | In PCI mode, only use pool servers dedicated to the same customer. Katapult nodes that join the pool get the customer's `user_id`. |
 | A server can be dedicated while other customers' sites are still on it | Refuse to dedicate it until those sites have moved. |
-| Changing a site's owner leaves it on another customer's dedicated server | Refuse the change, or move the site first. |
+| Changing a site's owner leaves it on another customer's own server | Refuse the change, or move the site first. |
 | Customer databases share the control server's MySQL | Already avoided on the separate platform; in PCI mode, also refuse to create a database on the control server. |
 
 ### Node trust and secrets (requirements 3, 4 and 8)

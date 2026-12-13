@@ -5420,7 +5420,7 @@ test('integration: self-service sign-up confirms the email, stays closed until t
         assert_true(str_contains($welcome['subject'], 'account is open') && $welcome['to'] === 'self-serve@example.test', json_encode($welcome));
         $alert = array_values(array_filter((new \ManageHost\Alerts\Alerts($db))->events(time()), fn ($a) => $a['key'] === "signup.open:{$user['id']}"));
         assert_same(1, count($alert));
-        assert_true(str_contains($alert[0]['subject'], 'Self Serve Ltd (Production)') && str_contains((string) $alert[0]['detail'], 'dedicated server'), json_encode($alert[0]));
+        assert_true(str_contains($alert[0]['subject'], 'Self Serve Ltd (Production)') && str_contains((string) $alert[0]['detail'], 'their own server'), json_encode($alert[0]));
         $count = count($mails);
         $billing->handleEvent(FakeStripe::event('invoice.paid', ['id' => 'in_self1', 'customer' => $user['stripe_customer_id']]));
         assert_same($count, count($mails), 'welcomed once');

@@ -18,7 +18,7 @@
       $disk = (float) $s['disk_total_gb'] > 0 ? round((float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100) : null; ?>
       <tr data-href="/servers/<?= (int) $s['id'] ?>">
         <td><a class="link" href="/servers/<?= (int) $s['id'] ?>"><strong><?= e($s['name']) ?></strong></a>
-          <small class="muted"><?= $s['role'] === 'control' ? 'control plane' : ($s['customer'] ? 'dedicated · ' . e($s['customer']) : 'shared node') ?><?= $s['provider'] === 'katapult' ? ' · Katapult' : '' ?><?= (int) $s['autoscale_pool'] ? ' · pool' : '' ?></small></td>
+          <small class="muted"><?= $s['role'] === 'control' ? 'control plane' : ($s['customer'] ? 'own server · ' . e($s['customer']) : 'shared node') ?><?= $s['provider'] === 'katapult' ? ' · Katapult' : '' ?><?= (int) $s['autoscale_pool'] ? ' · pool' : '' ?></small></td>
         <td><?= status_badge($s['status'] === 'offline' ? 'failed' : ($s['status'] === 'pending' ? 'pending' : 'active'), ucfirst($s['status'])) ?><?= !$s['public_key'] && $s['role'] === 'node' ? ' <span class="chip">' . ($s['provider'] === 'katapult' ? 'setting itself up' : 'awaiting approval') . '</span>' : '' ?></td>
         <td class="mono small"><?= e($s['private_ip'] ?: ($s['public_ipv4'] ?: '—')) ?></td>
         <td><?= (int) $s['sites'] ?></td>

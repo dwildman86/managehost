@@ -7,7 +7,7 @@ The server you install first is the **control server** (server #1). It runs:
 - the job queue;
 - everything that talks to Cloudflare.
 
-It also hosts sites. Add **nodes** to give a customer a **dedicated server**, or to serve a site from **several servers** for high availability.
+It also hosts sites. Add **nodes** to give a customer **their own server**, or to serve a site from **several servers** for high availability.
 
 ## Security model
 

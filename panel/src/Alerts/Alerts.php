@@ -320,7 +320,7 @@ final class Alerts
             $plan = (string) ($u['billing_plan'] ?? '');
             $planName = \ManageHost\Billing\Catalogue::PLANS[$plan]['name'] ?? $plan;
             $add("signup.open:{$u['id']}", 'billing', 'info', 'New customer: ' . ($u['company'] ?: $u['name']) . " ({$planName})",
-                'Signed up online and their first payment has cleared.' . ($plan === 'production' ? ' Production includes a dedicated server: add one on their page.' : ' Say hello.'),
+                'Signed up online and their first payment has cleared.' . ($plan === 'production' ? ' Production includes their own server: add one on their page.' : ' Say hello.'),
                 "/customers/{$u['id']}");
         }
         foreach ($this->db->all("SELECT id, critical, high FROM vuln_scans WHERE status = 'done' AND finished_at >= ? AND critical + high > 0", [$since]) as $v) {
