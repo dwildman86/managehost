@@ -237,6 +237,33 @@ page("platform.html",
         </ul>
       </div>
     </section>
+
+    <section class="detail" aria-labelledby="insight-title">
+      <div>
+        <p class="label"><span class="no">07</span>Insight</p>
+        <h2 id="insight-title">Knowing what your application is doing.</h2>
+      </div>
+      <div class="body">
+        <h3>Errors and performance</h3>
+        <p>PHP errors and uncaught exceptions are grouped by where they happen, counted, and tied to the release that first showed them. Every endpoint's request rate and response times (median, 95th and 99th percentile) are tracked, so a slow page stands out.</p>
+        <h3>Tracing</h3>
+        <p>Turn tracing on and add the official OpenTelemetry SDK with Composer: we set the rest. Each request and queue job is followed through your code, every database query, cache call and outside API, as a waterfall that shows where the time went. Every failing and slow trace is kept, plus a sample of the rest, with passwords, tokens and cookies taken out before anything is stored.</p>
+        <h3>Deploy guard</h3>
+        <p>For a while after each deploy we compare its error rate and response times with the release before it. If either gets clearly worse, the site switches back to the previous release, which takes a second, and you're told why.</p>
+        <h3>Slow queries</h3>
+        <p>Slow database queries are grouped by shape, with the values taken out, and ranked by the total time they cost. Each comes with an example and its typical duration.</p>
+        <h3>Background jobs</h3>
+        <p>We check that the scheduler ran on time and succeeded, that every queue worker is running and not restarting in a loop, that the queue isn't backing up, and how many jobs failed. Anything wrong raises an alert.</p>
+        <h3>Package audit</h3>
+        <p>Composer and npm lockfiles are read from each release, and WordPress plugins and themes from each install, then checked every day against public vulnerability databases. Each finding names the package, how serious it is, and the version that fixes it. Development-only packages are shown but don't raise alerts.</p>
+        <h3>Staging data</h3>
+        <p>Staging can be refreshed from production in one click. It gets its own copy of each database, never production's, and names, emails, phone numbers, addresses, IP addresses and passwords are replaced as it's copied. You can add your own rules for the columns that matter to your app.</p>
+        <h3>Capacity</h3>
+        <p>Disk, memory and database sizes are recorded daily and projected forward, so we see weeks ahead when a server will run short and act before it does.</p>
+        <h3>A monthly report</h3>
+        <p>Each month you get a short report of what the platform did for you: attacks blocked, backups taken, updates installed, vulnerabilities found and fixed. It's written to forward to your own clients.</p>
+      </div>
+    </section>
   </div>
 """ + CTA, current="platform.html", crumb="Platform", service="Managed PHP hosting platform", priority="0.9")
 
@@ -431,7 +458,7 @@ page("security.html",
         <p class="reveal">No host can promise nothing will ever get through: a zero-day in a framework, a stolen password, a plugin flaw. What matters is how quickly it's seen, how little it can touch, and how fast you're back. So every server is also built for that day.</p>
       </div>
       <div class="grid-2">
-        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🚨</div><h3>Alarms that ring in seconds</h3><p>A sentinel on every server watches for a site's PHP starting a program, anyone wiping disks, flushing firewalls or deleting a site's files, and tables being dropped outside a deploy. Network intrusion detection watches each server's traffic for attack tools, cryptocurrency miners and reverse shells. Daily file-integrity checks and malware scans catch what changes quietly.</p></article>
+        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🚨</div><h3>Alarms that ring in seconds</h3><p>A sentinel on every server watches for a site's PHP starting a program, anyone wiping disks, flushing firewalls or deleting a site's files, and tables being dropped outside a deploy. Network intrusion detection watches each server's traffic for attack tools, cryptocurrency miners and reverse shells. Daily file-integrity checks and malware scans catch what changes quietly, and they know our own changes from anyone else's: a config file we rewrote is expected, the same file edited by hand is not.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🪤</div><h3>Decoys an intruder can't resist</h3><p>Every site carries what looks like an old copy of its settings, with database, storage and panel credentials. They're fake, and nothing legitimate ever reads them. The moment anyone uses one, we know someone has read your files, the site is marked compromised, and their address is banned on every site we host.</p></article>
         <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🧊</div><h3>Contained automatically</h3><p>A web shell or a decoy database sign-in <strong>freezes</strong> the site: visitors see a maintenance page, its processes stop, its databases turn read-only and nobody can deploy or sign in as it. Repeated destructive commands <strong>isolate</strong> the server from everything but our control plane. Addresses seen attacking several sites are banned everywhere, for longer each time they come back.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🛟</div><h3>Nothing worth destroying</h3><p>Your app's database users can change rows but not drop tables. Servers can't delete or read backups: only our control plane can, and each server may upload just the one backup it's making. Every database can be put back to <strong>any second of the last seven days</strong>, and logs leave each server as they're written, kept off-site for a year.</p></article>
@@ -480,6 +507,8 @@ page("security.html",
         <article class="card reveal reveal-d1" data-spotlight><h3>Backups encrypted before they leave</h3><p>Files, uploads and databases are encrypted with XChaCha20-Poly1305 on the server, then stored off-site in S3-compatible storage. The key never travels with them.</p></article>
         <article class="card reveal" data-spotlight><h3>Engineers sign in with passkeys</h3><p>Every engineer on our panel needs a second factor: a passkey (Face ID, Touch ID, Windows Hello, a security key) or an authenticator app. Anything that could widen access (deleting, restoring, downloading a backup, changing who can sign in) asks for it again. Sessions end after 12 hours and only work in the browser that started them. Every action is in an audit log.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><h3>Servers trusted with the minimum</h3><p>Servers that run your sites never hold our Cloudflare credentials, and see only the rows of our database that concern them. A new server gets nothing until its key is approved.</p></article>
+        <article class="card reveal" data-spotlight><h3>Card details never reach us</h3><p>You pay by Direct Debit or card on Stripe's own pages, so card numbers never touch our servers. Our billing key can take payments and refunds but can't pay money out.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><h3>A stolen card stops everywhere</h3><p>When a bank reports a payment to us as fraud, it's refunded before it becomes a chargeback and the card is blocked, on our hosting and on our business email alike, so it can't simply be tried again elsewhere.</p></article>
       </div>
     </div>
   </section>
@@ -738,9 +767,12 @@ page("pricing.html",
         <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">⚛</div><h3>Post-quantum TLS</h3><p>X25519MLKEM768 from the browser to Cloudflare and from Cloudflare to us.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🐘</div><h3>PHP 8.6 to 8.3</h3><p>Every version side by side; each site picks its own.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">🛡</div><h3>Firewall and probe monitor</h3><p>ModSecurity with the OWASP rules, and bot and AI probe scoring.</p></article>
-        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🚀</div><h3>Git deploys</h3><p>Push to deploy, migrations once, rollback in a second.</p></article>
+        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🚀</div><h3>Git deploys</h3><p>Push to deploy, migrations once, and a bad release rolled back on its own.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🔒</div><h3>Encrypted backups</h3><p>Nightly and off-site, encrypted before they leave the server.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">👩‍💻</div><h3>Real engineers</h3><p>The people who built the platform answer your tickets.</p></article>
+        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">📈</div><h3>Errors and performance</h3><p>Every error grouped by release, every endpoint's response times tracked, and traces of the slow ones.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">📦</div><h3>Package audit</h3><p>Lockfiles, plugins and themes checked daily against known vulnerabilities.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">📊</div><h3>Capacity forecasts</h3><p>Disk and database growth projected, so nothing fills up unannounced.</p></article>
       </div>
     </div>
   </section>
@@ -758,9 +790,12 @@ page("pricing.html",
             <tr><td>PHP lock, code lock and outbound allowlist</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Git deploys, workers, scheduler, Redis</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Break-in alarms, decoy credentials, network intrusion detection and automatic containment</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+            <tr><td>Error tracking, endpoint performance, OpenTelemetry tracing and automatic rollback of bad deploys</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+            <tr><td>Slow queries, background job health and daily package audit</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Nightly encrypted backups</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Database recovery to any second of the last 7 days</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Staging on its own hostname</td><td class="c">–</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+            <tr><td>Staging refreshed from production, personal data replaced</td><td class="c">–</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Logs and metrics for your team</td><td class="c">–</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
             <tr><td>Autoscaling</td><td class="c">–</td><td class="c">Add-on</td><td class="c yes">✓</td></tr>
             <tr><td>Database and Redis failover</td><td class="c">–</td><td class="c">–</td><td class="c yes">✓</td></tr>
@@ -877,7 +912,10 @@ solution(
      ("A scheduler that never doubles up", "schedule:run fires on one server only, and moves with Redis if that server fails."),
      ("Redis per site, replicated", "A private, password-protected Redis with replicas across your servers. REDIS_HOST stays 127.0.0.1 through any failover."),
      ("storage/ that every server sees", "Shared paths like storage/app can live on network storage, so uploads look the same whichever server answers."),
-     ("Artisan from the panel", "Run artisan and composer commands as your site's user, with its PHP version, and watch the output live.")],
+     ("Artisan from the panel", "Run artisan and composer commands as your site's user, with its PHP version, and watch the output live."),
+     ("Traces without the setup", "Add the OpenTelemetry SDK and its Laravel package with Composer and switch tracing on: requests and queued jobs show every query, cache call and outside API as a waterfall."),
+     ("Bad deploys roll back", "Exceptions are grouped and tied to the release that brought them. If errors jump or responses slow after a deploy, the previous release goes back live by itself."),
+     ("Queues you can see into", "Failed jobs, queue backlogs and a scheduler that stopped running are spotted and alerted, and slow Eloquent queries are ranked by the time they cost.")],
     [("Which Laravel versions do you support?", "Any version that runs on PHP 8.3 to 8.6. Each site picks its own PHP version, so an older app and a new one can live side by side."),
      ("Can we use Horizon?", "Yes. Horizon is a long-running artisan command, so Supervisor keeps it running and restarts it after each deploy, like any other worker."),
      ("Where does our .env live?", "We manage it from the panel: variables you set, plus database and Redis settings the platform keeps up to date. Secrets are sealed so they can't be read back.")],
@@ -898,7 +936,10 @@ solution(
      ("Doctrine migrations once", "Release commands run on one server before the switch. A failed migration stops the deploy."),
      ("Environment managed for you", "APP_ENV, DATABASE_URL and your own variables from the panel, with secrets sealed."),
      ("API Platform ready", "An API security profile at Cloudflare with no browser challenges, and API rate limits per path."),
-     ("Logs and metrics", "Access, PHP error and worker logs, plus requests, errors and response times by the minute.")],
+     ("Logs and metrics", "Access, PHP error and worker logs, plus requests, errors and response times by the minute."),
+     ("Traces without the setup", "Add the OpenTelemetry SDK and its Symfony package with Composer and switch tracing on: requests and Messenger handlers show every Doctrine query and HTTP client call as a waterfall."),
+     ("Bad deploys roll back", "Exceptions are grouped and tied to the release that brought them. If errors jump or responses slow after a deploy, the previous release goes back live by itself."),
+     ("Slow queries, ranked", "Doctrine's slowest queries are grouped by shape and ranked by the total time they cost, with an example of each, so you know where an index will pay off.")],
     [("Do you support Symfony Flex and the Runtime component?", "Yes. It's a standard PHP-FPM setup, so anything that runs from public/index.php works as normal."),
      ("Where does var/ live?", "Code and cache are built on each server's own disk for speed. Anything your app must share between servers, like uploads, goes in a shared path."),
      ("Can we run several apps?", "Yes. Each app is its own site with its own user, PHP version and pool, on the same plan.")],
@@ -919,7 +960,10 @@ solution(
      ("A firewall that reads JSON", "ModSecurity inspects JSON request bodies, with exclusions per endpoint or field for payloads that look like code."),
      ("Scale on response time", "Autoscaling can watch response time, not just requests, so a slow endpoint gets help before users notice."),
      ("Signed webhooks in", "Deploy hooks from GitHub and GitLab are signed; your own inbound webhooks get WAF exclusions where they verify signatures."),
-     ("Post-quantum for clients", "Clients whose TLS library supports ML-KEM get post-quantum keys automatically; others use X25519.")],
+     ("Post-quantum for clients", "Clients whose TLS library supports ML-KEM get post-quantum keys automatically; others use X25519."),
+     ("Every endpoint timed", "Response times and error rates per route, not just per site, so you can see which endpoint got slower and since which release."),
+     ("Traces to the slow call", "Switch on OpenTelemetry tracing and a slow request opens as a waterfall: each query, cache call and upstream API, with tokens and passwords taken out before it's stored."),
+     ("Bad deploys roll back", "If errors jump or an endpoint slows down after a deploy, the previous release goes back live by itself, and you're told what changed.")],
     [("Will mobile apps and partners get challenged?", "No. The API profile turns off browser challenges and Bot Fight Mode for the zone, and relies on rate limits and the firewall instead."),
      ("Can we see latency?", "Yes. Requests, errors and response times by the minute, per server, in your panel."),
      ("Do you support gRPC or WebSockets?", "We host PHP over HTTP. Talk to us about real-time needs and we'll tell you honestly what fits.")],
@@ -940,7 +984,10 @@ solution(
      ("Your repos, your workflow", "Deploy keys per site and deploy on push from GitHub or GitLab. Your developers keep their CI."),
      ("Different PHP per client", "An old client on 8.3 and a new build on 8.6, on the same platform, no compromises."),
      ("Clear ownership", "Sites, databases and DNS zones are held against each of your clients, so it's always clear what belongs to whom."),
-     ("Moves handled", "We move each client's existing site across, test it with you, and switch at a quiet time.")],
+     ("Moves handled", "We move each client's existing site across, test it with you, and switch at a quiet time."),
+     ("A monthly report to forward", "What the platform did for each client's sites that month, written plainly enough to send straight on."),
+     ("Plugins checked daily", "Every client's plugins, themes and packages are checked against known vulnerabilities, with the version that fixes each one."),
+     ("Safe staging data", "Refresh staging from the live site with customers' names, emails and passwords replaced, so testing never exposes real people.")],
     [("Can we host WordPress for clients?", "Yes. Client WordPress and WooCommerce sites get the same isolation, plus plugins, themes, users and updates managed from the panel, and code that can't be changed from wp-admin. See <a href=\"wordpress-hosting.html\">WordPress hosting</a> for agency pricing."),
      ("Do our clients get a login?", "No. Only your team signs in to the panel, so nobody changes a setting behind your back. If a client needs logs or figures, you can share them, or ask us to."),
      ("Do you work under our brand?", "We work behind you. Talk to us about how you'd like support and introductions to work.")],
