@@ -206,6 +206,10 @@ final class CloudNodes
             $api->setFileStorageAssociations($volume, (string) ($v['name'] ?? ''), [...$assoc, $vmId]);
             $mount = (string) ($v['nfs_location'] ?? '');
         }
+        foreach (self::securityGroups() as $group) {
+            $g = $api->securityGroup($group);
+            $api->setSecurityGroupAssociations($group, [...array_map('strval', (array) ($g['associations'] ?? [])), $vmId]);
+        }
 
         $token = Sealer::fromVault((string) $s['enrol_token_sealed']);
         $bundle = (new NodeManager($this->db, $this->admin ?? throw new ProvisioningException('needs the MySQL administrator connection')))
@@ -285,6 +289,14 @@ final class CloudNodes
                     $api->setFileStorageAssociations($volume, (string) ($v['name'] ?? ''), array_values(array_diff(array_map('strval', (array) ($v['associations'] ?? [])), [(string) $s['provider_vm_id']])));
                 } catch (KatapultException $e) {
                     $this->system->log("could not remove the file storage association: {$e->getMessage()}");
+                }
+            }
+            foreach (self::securityGroups() as $group) {
+                try {
+                    $g = $api->securityGroup($group);
+                    $api->setSecurityGroupAssociations($group, array_values(array_diff(array_map('strval', (array) ($g['associations'] ?? [])), [(string) $s['provider_vm_id']])));
+                } catch (KatapultException $e) {
+                    $this->system->log("could not remove the server from security group {$group}: {$e->getMessage()}");
                 }
             }
             try {
@@ -584,6 +596,17 @@ fetch -X POST --data-urlencode "key=\$KEY" "\$BASE/key"
 rm -f /root/managehost.tar.gz
 echo "== \$(date -u) enrolled"
 SH;
+    }
+
+    /**
+     * Katapult security groups every new server joins (katapult.security_groups:
+     * one ID or a list). @return list<string>
+     */
+    public static function securityGroups(): array
+    {
+        $groups = Config::get('katapult.security_groups', []);
+        $groups = is_array($groups) ? $groups : [$groups];
+        return array_values(array_unique(array_filter(array_map(static fn ($g) => trim((string) $g), $groups), static fn (string $g) => $g !== '')));
     }
 
     public static function enrolDir(): string
