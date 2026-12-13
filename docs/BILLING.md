@@ -16,7 +16,6 @@ The prices and rules come from the pricing decision ("Customer pricing and billi
 | Backup storage beyond 10 GB | £5 per 10 GB | Set by an admin |
 | Extra staging environment | £35 each | Set by an admin |
 | Load balancing | £25 per site | Set by an admin |
-| Additional server (8 GB) | £149 each | Set by an admin |
 | Network file storage | £20 per 100 GB | Set by an admin |
 | Burst server-hours | £0.15 an hour beyond the allowance | Measured: 200 hours a month included on Critical, 100 on Production |
 
