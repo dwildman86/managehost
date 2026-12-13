@@ -3949,7 +3949,7 @@ test('integration: billing through Stripe: catalogue, checkout, add-ons prorated
     try {
         // 1. The catalogue: every price, the meter, VAT and the portal; a second run changes nothing.
         $log = $billing->syncCatalogue();
-        assert_same(12, count(array_filter($fake->prices, fn ($p) => $p['recurring']['usage_type'] === 'licensed')), implode("\n", $log));
+        assert_same(count(\ManageHost\Billing\Catalogue::PLANS) + count(\ManageHost\Billing\Catalogue::ADDONS), count(array_filter($fake->prices, fn ($p) => $p['recurring']['usage_type'] === 'licensed')), implode("\n", $log));
         $burst = array_values(array_filter($fake->prices, fn ($p) => $p['lookup_key'] === 'mh_burst_critical'))[0];
         assert_same(['12000', '0'], [$burst['tiers'][0]['up_to'], $burst['tiers'][0]['unit_amount']], '200 free hours on Critical');
         assert_same('0.25', $burst['tiers'][1]['unit_amount_decimal']);
