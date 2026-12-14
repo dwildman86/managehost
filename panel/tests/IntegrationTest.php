@@ -5641,6 +5641,7 @@ test('integration: when a server fails, its sites move to a spare with their dat
         $admin->exec('CREATE TABLE orders (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(40))');
         $admin->exec("INSERT INTO orders (note) VALUES ('in the backup')");
         file_put_contents("{$home}/public/page.html", 'from the backup');
+        (new \ManageHost\Backup\BackupKeys($db))->sync(); // the account's key reaches server 2, as the control worker does each minute
         $base = itest_as_node2(fn () => \ManageHost\Backup\BackupManager::fromConfig($db, $system)->backupSite($siteId, 'manual', 'full'));
         assert_same(2, (int) $db->scalar('SELECT server_id FROM backups WHERE id = ?', [$base]));
         $admin->exec("INSERT INTO orders (note) VALUES ('shipped after')");
