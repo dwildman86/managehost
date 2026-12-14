@@ -5638,6 +5638,7 @@ test('integration: when a server fails, its sites move to a spare with their dat
     try {
         // Server 2's backups: the binary log is followed, a full backup, then changes shipped, then changes that weren't.
         itest_as_node2(fn () => $pitr()->ship(2));
+        $admin->exec('DROP TABLE IF EXISTS orders');
         $admin->exec('CREATE TABLE orders (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(40))');
         $admin->exec("INSERT INTO orders (note) VALUES ('in the backup')");
         file_put_contents("{$home}/public/page.html", 'from the backup');
