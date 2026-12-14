@@ -105,6 +105,11 @@ final class SiteController extends Controller
             'autoscaleEvents' => $this->db()->all('SELECT e.*, s.name AS server_name FROM autoscale_events e LEFT JOIN servers s ON s.id = e.server_id WHERE e.site_id = ? ORDER BY e.id DESC LIMIT 6', [$site['id']]),
             'poolServers' => (int) $this->db()->scalar("SELECT COUNT(*) FROM servers WHERE autoscale_pool = 1 AND status = 'active' AND (user_id IS NULL OR user_id = ?)", [$site['user_id']]),
             'placements' => (new \ManageHost\Services\Placements($this->db()))->forSite((int) $site['id'], true),
+            'recovery' => $this->db()->first(
+                "SELECT r.*, f.name AS from_name, t.name AS to_name FROM site_recoveries r JOIN servers f ON f.id = r.from_server_id LEFT JOIN servers t ON t.id = r.to_server_id
+                  WHERE r.site_id = ? AND (r.finished_at IS NULL OR r.finished_at > UTC_TIMESTAMP() - INTERVAL 7 DAY) ORDER BY r.id DESC LIMIT 1",
+                [$site['id']],
+            ),
             'candidateServers' => Auth::isAdmin() ? $this->db()->all(
                 "SELECT id, name FROM servers WHERE status = 'active' AND public_key IS NOT NULL AND (user_id IS NULL OR user_id = ?)
                    AND id NOT IN (SELECT server_id FROM site_placements WHERE site_id = ?) ORDER BY id",

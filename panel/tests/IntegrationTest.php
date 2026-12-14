@@ -5596,3 +5596,121 @@ test('integration: shared hosting spreads new sites over the hosts with room, an
         }
     }
 });
+
+test('integration: when a server fails, its sites move to a spare with their database from the backup and shipped binary log, and it is fenced if it comes back', function () {
+    if (!getenv('MH_TEST_S3')) {
+        echo "    (skipped: set MH_TEST_S3)\n";
+        return;
+    }
+    $db = Itest::$db;
+    $saved = Config::all();
+    [, $agent] = itest_agent();
+    $db->update('servers', ['status' => 'active', 'last_seen_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
+    $system = new \ManageHost\Provisioning\System();
+    $recovery = fn () => new \ManageHost\Provisioning\Recovery($db, Itest::$queue, new TestSystem(), Itest::$cf->client(), fn (string $ip) => false);
+    /** Control and server 1 only: server 2 is down. */
+    $controlWork = function () use ($db): void {
+        for ($round = 0; $round < 80; $round++) {
+            $db->query("UPDATE jobs SET run_after = NULL WHERE status = 'queued' AND (server_id IS NULL OR server_id = 1)");
+            $did = false;
+            while ($job = Itest::$worker->claim()) {
+                ob_start(); Itest::$worker->process($job); ob_end_clean(); $did = true;
+            }
+            if (!$did) {
+                return;
+            }
+        }
+        throw new TestFailure('recovery jobs did not settle');
+    };
+
+    // A site on server 2 only, with its database there, no git: its public folder is only in backups.
+    $siteId = Itest::sites()->create(Itest::$alice, 'recover-me.test', Itest::$php, false, (int) Itest::$admin['id'], 'website', [2]);
+    itest_cluster_work($agent);
+    [$dbId, $name, $user] = (new DatabaseService($db, Itest::$queue))->create(Itest::$alice, 'rec', $siteId, (int) Itest::$admin['id']);
+    itest_cluster_work($agent);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+    assert_same(['active', 2], [$site['status'], (int) $db->scalar('SELECT server_id FROM `databases` WHERE id = ?', [$dbId])]);
+    $home = "/srv/mh-test/sites/{$site['system_user']}";
+    $admin = new PDO("mysql:unix_socket=/var/run/mysqld/mysqld.sock;dbname={$name}", 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pitr = fn () => \ManageHost\Backup\PointInTime::fromConfig($db, $system);
+    @unlink(\ManageHost\Provisioning\Paths::backups() . '/binlog-state.json');
+
+    try {
+        // Server 2's backups: the binary log is followed, a full backup, then changes shipped, then changes that weren't.
+        itest_as_node2(fn () => $pitr()->ship(2));
+        $admin->exec('CREATE TABLE orders (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(40))');
+        $admin->exec("INSERT INTO orders (note) VALUES ('in the backup')");
+        file_put_contents("{$home}/public/page.html", 'from the backup');
+        $base = itest_as_node2(fn () => \ManageHost\Backup\BackupManager::fromConfig($db, $system)->backupSite($siteId, 'manual', 'full'));
+        assert_same(2, (int) $db->scalar('SELECT server_id FROM backups WHERE id = ?', [$base]));
+        $admin->exec("INSERT INTO orders (note) VALUES ('shipped after')");
+        assert_same(1, itest_as_node2(fn () => $pitr()->ship(2)), 'a segment from server 2');
+        $admin->exec("INSERT INTO orders (note) VALUES ('never shipped')");
+
+        // Server 2 stops answering. Not yet: under the delay, or while it still answers on the network.
+        $db->update('servers', ['status' => 'offline', 'last_seen_at' => gmdate('Y-m-d H:i:s', time() - 4 * 60)], 'id = 2');
+        Config::set(Config::merge($saved, ['recovery' => ['after_minutes' => 10, 'probe_ports' => []]]));
+        assert_same(0, $recovery()->scan(), 'within the delay');
+        $db->update('servers', ['last_seen_at' => gmdate('Y-m-d H:i:s', time() - 11 * 60)], 'id = 2');
+        $db->insert('patch_runs', ['server_id' => 2, 'mode' => 'security', 'status' => 'waiting', 'started_at' => gmdate('Y-m-d H:i:s')]);
+        assert_same(0, $recovery()->scan(), 'a server rebooting for patches is left alone');
+        $db->query('DELETE FROM patch_runs WHERE server_id = 2');
+
+        $onTwo = $recovery()->sitesOn(2);
+        assert_true(in_array($siteId, $onTwo, true), json_encode($onTwo));
+        $held = new \ManageHost\Provisioning\Recovery($db, Itest::$queue, new TestSystem(), Itest::$cf->client(), fn (string $ip) => true);
+        assert_same(count($onTwo), $held->scan());
+        $rec = (int) $db->scalar('SELECT id FROM site_recoveries WHERE site_id = ? ORDER BY id DESC', [$siteId]);
+        assert_throws(\ManageHost\Provisioning\DeferJob::class, fn () => $held->step($rec));
+        assert_same('held', $db->scalar('SELECT state FROM site_recoveries WHERE id = ?', [$rec]), 'up but not reporting: nothing moves');
+        assert_same(0, $held->scan(), 'one recovery per site');
+
+        // Silent on the network too: every site on server 2 is recovered.
+        $controlWork();
+        $recs = $db->all('SELECT r.*, x.domain FROM site_recoveries r JOIN sites x ON x.id = r.site_id ORDER BY r.id');
+        foreach ($recs as $r) {
+            assert_same('done', $r['state'], "{$r['domain']}: {$r['message']}");
+        }
+        $r = $db->first('SELECT * FROM site_recoveries WHERE id = ?', [$rec]);
+        assert_same(1, (int) $r['to_server_id']);
+        assert_true(str_contains((string) $r['message'], 'is back, on control instead of web2'), $r['message']);
+
+        // The site serves from server 1 only, with its files and database as at the last shipped segment.
+        $placements = $db->all('SELECT server_id, status, in_rotation, rotation_hold FROM site_placements WHERE site_id = ? ORDER BY server_id', [$siteId]);
+        assert_same([[1, 'active', 1, null], [2, 'removing', 0, 'server_down']], array_map(fn ($p) => [(int) $p['server_id'], $p['status'], (int) $p['in_rotation'], $p['rotation_hold']], $placements));
+        $zone = $db->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]);
+        $a = array_values(array_map(fn ($x) => $x['content'], array_filter(Itest::$cf->records[$zone['cf_zone_id']], fn ($x) => $x['name'] === 'recover-me.test' && $x['type'] === 'A')));
+        assert_same(['192.0.2.10'], $a);
+        assert_same('from the backup', (string) @file_get_contents("{$home}/public/page.html"));
+        $d = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        assert_same([1, 'active'], [(int) $d['server_id'], $d['status']]);
+        $rows = $admin->query('SELECT note FROM orders ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+        assert_same(['in the backup', 'shipped after'], $rows, 'up to the last shipped segment');
+        $job = $db->first("SELECT * FROM jobs WHERE type = 'database.recover' AND database_id = ? ORDER BY id DESC", [$dbId]);
+        assert_true(str_contains((string) $job['log'], "on top of backup #{$base}") && !str_contains((string) $job['payload'], '"password":"'), (string) $job['log']);
+        $data = json_decode((string) $r['data'], true);
+        assert_same([(string) $dbId => true], $data['databases'], 'the new password is not kept');
+        // A site served elsewhere too just leaves server 2's rotation.
+        $ha = (int) $db->scalar("SELECT id FROM sites WHERE domain = 'bob-ha.test'");
+        assert_same(1, (int) $db->scalar('SELECT to_server_id FROM site_recoveries WHERE site_id = ?', [$ha]));
+        assert_same(0, (int) $db->scalar('SELECT in_rotation FROM site_placements WHERE site_id = ? AND server_id = 2', [$ha]));
+        $alerts = array_column((new \ManageHost\Alerts\Alerts($db))->events(time()), 'key');
+        assert_true(in_array("recovery.done:{$rec}", $alerts, true), json_encode($alerts));
+
+        // Server 2 comes back: the sites moved off it are uninstalled there, once.
+        $db->update('servers', ['status' => 'active', 'last_seen_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
+        $fenced = $recovery()->fence();
+        assert_same(count($onTwo), $fenced);
+        assert_same(0, $recovery()->fence(), 'not again while queued');
+        assert_true((bool) $db->scalar("SELECT 1 FROM jobs WHERE type = 'site.uninstall' AND site_id = ? AND server_id = 2 AND status = 'queued'", [$siteId]));
+        assert_same(0, $recovery()->scan(), 'nothing failed now');
+    } finally {
+        Config::set($saved);
+        // (The uninstalls aren't run: server 2 shares this machine with server 1.)
+        $db->query("DELETE FROM jobs WHERE status = 'queued' AND server_id = 2");
+        $db->query('DELETE FROM patch_runs WHERE server_id = 2');
+        $db->query("DELETE FROM site_placements WHERE server_id = 2 AND rotation_hold = 'server_down' AND site_id = ?", [$siteId]);
+        $db->query("UPDATE site_placements SET status = 'active', in_rotation = 1, rotation_hold = NULL WHERE server_id = 2 AND rotation_hold = 'server_down'");
+        $db->update('servers', ['status' => 'active', 'last_seen_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
+    }
+});

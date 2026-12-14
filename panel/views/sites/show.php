@@ -1,4 +1,4 @@
-<?php /** @var array $autoscaleEvents @var int $poolServers @var array $placements @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var array $downloads @var array $restoreTests @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
+<?php /** @var array $autoscaleEvents @var int $poolServers @var array $placements @var ?array $recovery @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var array $downloads @var array $restoreTests @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
 $isAdmin = $user['role'] === 'admin';
 ?>
 <section class="site-head card">
@@ -221,6 +221,17 @@ $isAdmin = $user['role'] === 'admin';
 </section>
 </div>
 
+<?php if ($recovery !== null && ($isAdmin || $recovery['state'] !== 'held')):
+  $active = in_array($recovery['state'], \ManageHost\Provisioning\Recovery::ACTIVE, true);
+  $tone = $active ? 'warning' : ($recovery['state'] === 'failed' ? 'danger' : 'success'); ?>
+<div class="alert alert-<?= $tone ?>" id="recovery">
+  <strong><?= $active ? 'Recovering from a failed server' : ($recovery['state'] === 'failed' ? 'Automatic recovery stopped' : ($recovery['state'] === 'cancelled' ? 'Recovery not needed' : 'Recovered from a failed server')) ?></strong>
+  · <?= e($recovery['from_name']) ?> stopped responding<?= $recovery['to_name'] ? '; now on ' . e($recovery['to_name']) : '' ?>.
+  <?= e((string) $recovery['message']) ?>
+  <small class="muted">Started <?= e($recovery['started_at']) ?> UTC<?= $recovery['finished_at'] ? ', finished ' . e($recovery['finished_at']) . ' UTC' : '' ?>.</small>
+</div>
+<?php endif; ?>
+
 <?php if ($isAdmin || count($placements) > 1): ?>
 <section class="card" id="servers">
   <header class="card-head"><h3><?= icon('server') ?> Servers</h3><?= count($placements) > 1 ? '<span class="chip chip-ok">Highly available</span>' : '' ?></header>
@@ -228,7 +239,7 @@ $isAdmin = $user['role'] === 'admin';
     <?php foreach ($placements as $i => $p): ?>
       <li class="list-row"><span class="grow"><?= $isAdmin ? '<a class="link" href="/servers/' . (int) $p['server_id'] . '">' . e($p['server_name']) . '</a>' : e($p['server_name']) ?>
         <small class="muted"><?= $i === 0 ? 'first server: databases' : ((int) ($p['autoscaled'] ?? 0) ? 'added by autoscaling' : 'web and workers') ?><?= $p['release_id'] ? ' · release ' . e($p['release_id']) : '' ?></small></span>
-        <?php if ($p['status'] === 'removing'): ?><?= status_badge('deleting', 'Removing') ?>
+        <?php if ($p['status'] === 'removing'): ?><?= status_badge('deleting', $p['rotation_hold'] === 'server_down' ? 'Server failed: moved off' : 'Removing') ?>
         <?php elseif (!(int) $p['in_rotation']): ?><?= status_badge('pending', ['joining' => 'Joining', 'patching' => 'Patching', 'warming' => 'Preparing warm standby', 'warm' => 'Warm standby'][$p['rotation_hold']] ?? 'Out of rotation') ?>
         <?php else: ?><?= status_badge($p['status']) ?><?php endif; ?>
         <?php if ($isAdmin && $i > 0 && $p['status'] !== 'removing'): ?>
@@ -248,7 +259,7 @@ $isAdmin = $user['role'] === 'admin';
         <select name="server_id"><?php foreach ($candidateServers as $c): ?><option value="<?= (int) $c['id'] ?>"><?= e($c['name']) ?></option><?php endforeach; ?></select>
         <button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>><?= icon('plus', 15) ?> Add server</button>
       </form>
-      <p class="hint">The site is installed and deployed on the new server before it receives traffic. With several servers, connect to databases with <code>DB_HOST</code> set to the first server's private address.</p>
+      <p class="hint">The site is installed and deployed on the new server before it receives traffic. Apps connect to their databases through <code>DB_HOST</code> and <code>DB_PORT</code>, which the platform sets on every server.</p>
     <?php endif; ?>
   <?php endif; ?>
 </section>

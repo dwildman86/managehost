@@ -66,6 +66,8 @@ On a site's overview, administrators can **Add server**. The site must use git d
 
 The monitor requests `https://<origin>/` with the site's Host header and expects `2xx`. Change `cloudflare.lb_monitor_path` and `cloudflare.lb_monitor_codes` if your app answers differently (for example, `/health`). If Authenticated Origin Pulls is on, check that your monitors are accepted by the origin. If not, point the monitor at a path that allows them, or adjust the expected codes.
 
+**If a server fails**, it leaves every site's rotation and the sites carry on from their other servers; a site served only from it moves to a spare, with its databases restored from the latest backup and binary logs. See [RECOVERY.md](RECOVERY.md).
+
 **Removing a server** takes it out of rotation first, then removes the site from it 30 seconds later. The first server can't be removed.
 
 **Databases.** The web and worker tier is redundant across servers. A site's databases live on its first server; put that server in a **database cluster** (primary + standby with automatic failover) for a redundant data tier. See [DATABASE-HA.md](DATABASE-HA.md).

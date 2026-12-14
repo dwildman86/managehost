@@ -142,7 +142,10 @@ final class Alerts
             $name = (string) $s['name'];
             $url = "/servers/{$id}";
             if ($s['status'] === 'offline' && !(int) $s['patching']) {
-                $add("server.offline:{$id}", 'server', 'critical', "{$name} is offline", 'Last heartbeat ' . ($s['last_seen_at'] ? $s['last_seen_at'] . ' UTC' : 'never') . '. Sites on it that have other servers carry on only with Cloudflare Load Balancing.', $url);
+                $recovery = \ManageHost\Provisioning\Recovery::enabled() && $s['role'] === 'node'
+                    ? ' Its sites are recovered on other servers once it has been silent for ' . \ManageHost\Provisioning\Recovery::afterMinutes() . ' minutes and stops answering on the network.'
+                    : ($s['role'] === 'control' ? ' The control server runs recovery itself, so its sites wait for it.' : ' Automatic recovery is off (recovery.enabled).');
+                $add("server.offline:{$id}", 'server', 'critical', "{$name} is offline", 'Last heartbeat ' . ($s['last_seen_at'] ? $s['last_seen_at'] . ' UTC' : 'never') . '.' . $recovery, $url);
                 continue; // its other figures are stale
             }
             if ($s['status'] !== 'active') {
@@ -182,6 +185,18 @@ final class Alerts
                     $add("db.lag:{$id}", 'database', 'warning', "{$name} is " . self::ago((int) $s['db_lag_seconds']) . ' behind its database primary', null, $cluster);
                 }
             }
+        }
+
+        // Sites being moved off a failed server.
+        try {
+            foreach ($this->db->all(
+                "SELECT r.id, r.site_id, r.state, r.message, s.domain, f.name AS from_name FROM site_recoveries r JOIN sites s ON s.id = r.site_id JOIN servers f ON f.id = r.from_server_id
+                  WHERE r.state IN ('planned','held','waiting_server','installing','databases','files','deploying') ORDER BY r.id",
+            ) as $r) {
+                $add("recovery.{$r['state']}:{$r['site_id']}", 'recovery', 'critical', $r['state'] === 'held' ? "{$r['domain']} isn't recovered: {$r['from_name']} still answers" : "Recovering {$r['domain']} from {$r['from_name']}", (string) $r['message'], "/sites/{$r['site_id']}");
+            }
+        } catch (\PDOException) {
+            // before the migration
         }
 
         $overdue = (int) Config::get('billing.alert_after_days', 7);
@@ -313,6 +328,18 @@ final class Alerts
         ) as $e) {
             $what = ['failover' => 'failed over', 'fenced' => 'fenced a primary', 'degraded' => 'is degraded', 'error' => 'reported an error'][$e['kind']];
             $add("db.event:{$e['id']}", 'database', $e['kind'] === 'fenced' ? 'warning' : 'critical', "Database cluster {$e['name']} {$what}", (string) $e['message'], "/db-clusters/{$e['cluster_id']}");
+        }
+        try {
+            foreach ($this->db->all(
+                "SELECT r.id, r.site_id, r.state, r.message, s.domain FROM site_recoveries r JOIN sites s ON s.id = r.site_id
+                  WHERE r.state IN ('done','failed') AND r.finished_at >= ? ORDER BY r.id",
+                [$since],
+            ) as $r) {
+                $add("recovery.{$r['state']}:{$r['id']}", 'recovery', $r['state'] === 'done' ? 'warning' : 'critical',
+                    $r['state'] === 'done' ? "{$r['domain']} recovered from a failed server" : "Recovering {$r['domain']} failed", (string) $r['message'], "/sites/{$r['site_id']}");
+            }
+        } catch (\PDOException) {
+            // before the migration
         }
         foreach ($this->db->all(
             "SELECT t.id, t.site_id, t.verdict_note, s.domain FROM restore_tests t JOIN sites s ON s.id = t.site_id

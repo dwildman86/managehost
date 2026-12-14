@@ -29,6 +29,7 @@ final class Worker
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
         'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
         'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish', 'site.deploy_build', 'job.unhold', 'checkout.check',
+        'site.recover',
     ];
 
     private bool $stop = false;
@@ -216,6 +217,9 @@ final class Worker
                 break;
             case 'site.placement_ready':
                 (new Clusters($this->db, $this->queue, $this->system, $this->cf()))->placementReady($site, (int) $payload['server_id'], $actor);
+                break;
+            case 'site.recover':
+                (new Recovery($this->db, $this->queue, $this->system, $this->cf()))->step((int) $payload['recovery_id'], $actor);
                 break;
             case 'site.placement_remove':
                 (new Clusters($this->db, $this->queue, $this->system, $this->cf()))->removePlacement($site, (int) $payload['server_id'], $actor);
@@ -492,6 +496,35 @@ final class Worker
                 // Closing re-applies the database's rights from its setting ('always' keeps them).
                 $this->databases()->closeSchema((int) $payload['database_id']);
                 break;
+            case 'database.recover':
+                // Recovery: this server takes over a database from a server that failed.
+                try {
+                    $this->databases()->create((int) $payload['database_id'], (string) $payload['password']);
+                    $this->db->update('databases', ['status' => 'pending'], 'id = ?', [(int) $payload['database_id']]);
+                    $r = \ManageHost\Backup\PointInTime::fromConfig($this->db, $this->system)->recoverOnto((int) $payload['database_id'], (int) $payload['from_server_id']);
+                } catch (\ManageHost\Backup\KeyNotReady $e) {
+                    throw new DeferJob(30, 'waiting for the account\'s backup key to reach this server');
+                } catch (\Throwable $e) {
+                    if (str_contains($e->getMessage(), "doesn't hold backup key") && strtotime((string) $job['created_at'] . ' UTC') > time() - 900) {
+                        throw new DeferJob(30, 'waiting for the account\'s backup key to reach this server');
+                    }
+                    $this->db->update('databases', ['status' => 'error'], 'id = ?', [(int) $payload['database_id']]);
+                    throw $e;
+                }
+                $this->databases()->applyGrants($this->db->first('SELECT * FROM `databases` WHERE id = ?', [(int) $payload['database_id']]));
+                $this->db->update('databases', ['status' => 'active'], 'id = ?', [(int) $payload['database_id']]);
+                $this->system->log("recovered on top of backup #{$r['base']} with {$r['transactions']} transaction(s) from {$r['segments']} segment(s): as it was at {$r['until']} UTC");
+                break;
+            case 'site.recover_files':
+                try {
+                    \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->recoverFiles($site, (int) $payload['from_server_id'], (bool) ($payload['public'] ?? false));
+                } catch (\Throwable $e) {
+                    if (str_contains($e->getMessage(), "doesn't hold backup key") && strtotime((string) $job['created_at'] . ' UTC') > time() - 900) {
+                        throw new DeferJob(30, 'waiting for the account\'s backup key to reach this server');
+                    }
+                    throw $e;
+                }
+                break;
             case 'database.rewind':
                 // Point-in-time recovery, on the server holding the database.
                 $r = \ManageHost\Backup\PointInTime::fromConfig($this->db, $this->system)->restore((int) $payload['database_id'], (int) $payload['at']);
@@ -675,6 +708,15 @@ final class Worker
         }
         if (!$this->control || $this->scope === 'node') {
             return;
+        }
+        try {
+            // Sites on a server that has failed move to a spare (Recovery).
+            $started = (new Recovery($this->db, $this->queue, $this->system))->scan();
+            if ($started > 0) {
+                fwrite(STDOUT, "recovery: started for {$started} site(s) on a failed server\n");
+            }
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "recovery: {$e->getMessage()}\n");
         }
         try {
             if (Config::get('cloudflare.api_token')) {
