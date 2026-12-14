@@ -5604,9 +5604,13 @@ test('integration: when a server fails, its sites move to a spare with their dat
     }
     $db = Itest::$db;
     $saved = Config::all();
-    [, $agent] = itest_agent();
+    [$nodeDb, $agent] = itest_agent();
     $db->update('servers', ['status' => 'active', 'last_seen_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
     $system = new \ManageHost\Provisioning\System();
+    // Server 2 holds no storage credentials: its backups go through the control server's broker.
+    $broker = new \ManageHost\Backup\BackupBroker($db, \ManageHost\Backup\S3Client::fromConfig(Config::get('backups.s3')), 5 * 1024 * 1024);
+    $store = fn () => new \ManageHost\Backup\BrokeredStore($nodeDb, fn () => $broker->runOnce(), 10);
+    $nodeBackups = fn () => new \ManageHost\Backup\BackupManager($nodeDb, $system, $store(), null);
     $recovery = fn () => new \ManageHost\Provisioning\Recovery($db, Itest::$queue, new TestSystem(), Itest::$cf->client(), fn (string $ip) => false);
     /** Control and server 1 only: server 2 is down. */
     $controlWork = function () use ($db): void {
@@ -5632,7 +5636,7 @@ test('integration: when a server fails, its sites move to a spare with their dat
     assert_same(['active', 2], [$site['status'], (int) $db->scalar('SELECT server_id FROM `databases` WHERE id = ?', [$dbId])]);
     $home = "/srv/mh-test/sites/{$site['system_user']}";
     $admin = new PDO("mysql:unix_socket=/var/run/mysqld/mysqld.sock;dbname={$name}", 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-    $pitr = fn () => \ManageHost\Backup\PointInTime::fromConfig($db, $system);
+    $pitr = fn () => new \ManageHost\Backup\PointInTime($nodeDb, $system, $store(), $nodeBackups());
     @unlink(\ManageHost\Provisioning\Paths::backups() . '/binlog-state.json');
 
     try {
@@ -5643,10 +5647,12 @@ test('integration: when a server fails, its sites move to a spare with their dat
         $admin->exec("INSERT INTO orders (note) VALUES ('in the backup')");
         file_put_contents("{$home}/public/page.html", 'from the backup');
         (new \ManageHost\Backup\BackupKeys($db))->sync(); // the account's key reaches server 2, as the control worker does each minute
-        $base = itest_as_node2(fn () => \ManageHost\Backup\BackupManager::fromConfig($db, $system)->backupSite($siteId, 'manual', 'full'));
+        $base = itest_as_node2(fn () => $nodeBackups()->backupSite($siteId, 'manual', 'full'));
+        $broker->runOnce(); // verified in storage
         assert_same(2, (int) $db->scalar('SELECT server_id FROM backups WHERE id = ?', [$base]));
         $admin->exec("INSERT INTO orders (note) VALUES ('shipped after')");
         assert_same(1, itest_as_node2(fn () => $pitr()->ship(2)), 'a segment from server 2');
+        $broker->runOnce();
         $admin->exec("INSERT INTO orders (note) VALUES ('never shipped')");
 
         // Server 2 stops answering. Not yet: under the delay, or while it still answers on the network.
