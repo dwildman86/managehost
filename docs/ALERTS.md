@@ -7,6 +7,8 @@ The control server checks the platform every minute and emails administrators wh
 | Alert | Kind | Severity |
 | --- | --- | --- |
 | A server is offline (no heartbeat for 5 minutes; not while it is being patched) | condition | critical |
+| A site is being recovered from a failed server, or is held because the server still answers ([RECOVERY.md](RECOVERY.md)) | condition | critical |
+| A recovery finished or failed | event | critical (done: warning) |
 | The control worker has stopped (no job processed for 5 minutes; raised by the heartbeat) | condition | critical |
 | Disk at or above `alerts.disk_percent` (90%) | condition | warning (critical from 97%) |
 | Network storage not mounted or not answering on a server that uses it | condition | critical |

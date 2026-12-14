@@ -344,6 +344,107 @@ final class PointInTime
     }
 
     /**
+     * Recovery onto this server, after the server holding the database failed
+     * (Recovery): the newest backup taken there, then every binary log segment
+     * it shipped after that backup, up to the last one. Nothing is shipped first
+     * (that server is gone) and nothing is cut: everything it shipped is replayed.
+     * The database (empty, or a half-finished earlier attempt) is replaced, and
+     * point-in-time recovery starts a new chain here.
+     * @return array{base: int, segments: int, transactions: int, until: ?string}
+     */
+    public function recoverOnto(int $databaseId, int $fromServerId): array
+    {
+        return $this->locked(fn () => $this->recoverLocked($databaseId, $fromServerId));
+    }
+
+    /** @return array{base: int, segments: int, transactions: int, until: ?string} */
+    private function recoverLocked(int $databaseId, int $fromServerId): array
+    {
+        $d = $this->db->first('SELECT * FROM `databases` WHERE id = ? AND site_id IS NOT NULL', [$databaseId])
+            ?? throw new ProvisioningException("Database {$databaseId} is not linked to a site");
+        $name = (string) $d['name'];
+        if (!Validator::dbIdentifier($name)) {
+            throw new ProvisioningException('Database has an invalid stored name');
+        }
+        $segments = $this->db->all(
+            "SELECT * FROM backups WHERE kind = 'binlog' AND label = ? AND server_id = ? AND verified_at IS NOT NULL ORDER BY binlog_from_file, binlog_from_pos, id",
+            [$name, $fromServerId],
+        );
+        $bases = $this->db->all(
+            "SELECT * FROM backups WHERE kind = 'site' AND site_id = ? AND server_id = ? AND verified_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 5",
+            [(int) $d['site_id'], $fromServerId],
+        );
+        if ($bases === []) {
+            throw new ProvisioningException("No stored backup of {$name} was taken on the failed server: it can't be recovered automatically");
+        }
+
+        $stage = $this->backups->stage("recover-{$databaseId}");
+        try {
+            [$base, $dump, $chain, $from] = self::pickBase($bases, $segments, $name, $stage, fn (array $b, string $dir) => $this->backups->fetch($b, $dir), $this->system);
+            $replay = "{$stage}/replay.sql";
+            $out = fopen($replay, 'wb') ?: throw new ProvisioningException('Cannot write the replay file');
+            $transactions = 0;
+            try {
+                foreach ($chain as $segment) {
+                    [$sql, $count] = self::cut($this->segmentText($segment, $stage), $from, PHP_INT_MAX);
+                    fwrite($out, $sql);
+                    $transactions += $count;
+                }
+            } finally {
+                fclose($out);
+            }
+            $pdo = $this->backups->mysql();
+            // Grants on the database survive dropping it.
+            $pdo->exec("DROP DATABASE IF EXISTS `{$name}`");
+            $pdo->exec("CREATE DATABASE `{$name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
+            $this->system->run(['mysql', ...$this->backups->mysqlArgs(), $name], true, $dump);
+            if ($chain !== []) {
+                $this->system->run(['mysql', ...$this->backups->mysqlArgs(), $name], true, $replay);
+            }
+        } finally {
+            $this->system->run(['rm', '-rf', '--one-file-system', $stage], false);
+        }
+        $until = $chain !== [] ? (string) end($chain)['finished_at'] : (string) $base['finished_at'];
+        $this->system->log(sprintf('%s recovered from backup #%d and %d transaction(s) in %d binary log segment(s): as it was at %s UTC', $name, $base['id'], $transactions, count($chain), $until));
+        try {
+            $this->restartChain($name);
+        } catch (\Throwable $e) {
+            $this->system->log("point-in-time recovery starts again with the next backup here ({$e->getMessage()})");
+        }
+        return ['base' => (int) $base['id'], 'segments' => count($chain), 'transactions' => $transactions, 'until' => $until];
+    }
+
+    /**
+     * Recovery: the newest backup with a dump of $name, and the segments that
+     * continue from it without a gap (none when its binary log position is
+     * unknown, or the first one is missing: then the backup alone).
+     * @param list<array<string, mixed>> $bases newest first
+     * @param list<array<string, mixed>> $segments ordered by from-position
+     * @param callable(array<string, mixed>, string): string $fetch downloads a backup into a folder, returns the tar
+     * @return array{array<string, mixed>, string, list<array<string, mixed>>, array{string, int}}
+     */
+    public static function pickBase(array $bases, array $segments, string $name, string $stage, callable $fetch, System $system): array
+    {
+        foreach ($bases as $base) {
+            $dir = "{$stage}/base-{$base['id']}";
+            $system->ensureDir($dir, 0700, 'root', 'root');
+            $tar = $fetch($base, $dir);
+            $system->run(['tar', '-xf', $tar, '-C', $dir, '--no-same-owner', './manifest.json', "./db-{$name}.sql.gz"], false);
+            @unlink($tar);
+            if (!is_file("{$dir}/db-{$name}.sql.gz")) {
+                continue;
+            }
+            $manifest = json_decode((string) @file_get_contents("{$dir}/manifest.json"), true);
+            $at = is_array($manifest) ? ($manifest['binlog'][$name] ?? null) : null;
+            $from = is_array($at) && count($at) === 2 ? [(string) $at[0], (int) $at[1]] : ['', 0];
+            $chain = $from[0] !== '' ? (self::chain($segments, $from) ?? []) : [];
+            $system->run(['gzip', '-d', "{$dir}/db-{$name}.sql.gz"]);
+            return [$base, "{$dir}/db-{$name}.sql", $chain, $from];
+        }
+        throw new ProvisioningException("None of the failed server's last backups holds {$name}");
+    }
+
+    /**
      * The newest backup whose dump the segments continue from.
      * @param list<array<string, mixed>> $bases
      * @param list<array<string, mixed>> $segments

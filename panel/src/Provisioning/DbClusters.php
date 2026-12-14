@@ -442,7 +442,9 @@ final class DbClusters
             $placements = (new Placements($this->db))->forSite($siteId);
             $port = DbProxy::serverPort((int) $dbServer['id']);
             $current = (string) $this->db->scalar("SELECT value FROM site_env WHERE site_id = ? AND name = 'DB_PORT' AND managed = 1", [$siteId]);
-            if (count($placements) < 2 && $current !== (string) $port) {
+            // Kept once set (scaling in and out changes nothing), also after the databases moved
+            // to another server (Recovery): the endpoint then follows them.
+            if (count($placements) < 2 && $current !== (string) $port && !DbProxy::isServerPort((int) $current)) {
                 continue;
             }
             foreach ($placements as $p) {

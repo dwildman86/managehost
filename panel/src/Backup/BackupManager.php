@@ -365,6 +365,48 @@ final class BackupManager
     }
 
     /**
+     * Recovery onto this server (Recovery): the site's files from the newest
+     * full backup taken on the failed server. Shared files (uploads, storage…)
+     * always; public/ too for a site that isn't deployed from git. Databases
+     * are left alone: they are recovered on their own, up to the last shipped
+     * binary log. Returns the backup used, or null when there is none.
+     */
+    public function recoverFiles(int $siteId, int $fromServerId, bool $withPublic): ?int
+    {
+        $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]) ?? throw new ProvisioningException("Site {$siteId} not found");
+        if (!Validator::systemUser((string) $site['system_user'])) {
+            throw new ProvisioningException('Site has invalid stored values');
+        }
+        $backup = $this->db->first(
+            "SELECT * FROM backups WHERE kind = 'site' AND scope = 'full' AND site_id = ? AND server_id = ? AND verified_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1",
+            [$siteId, $fromServerId],
+        );
+        if ($backup === null) {
+            $this->system->log('no full backup from the failed server: the site starts without its earlier files');
+            return null;
+        }
+        $stage = $this->stage("recover-files-{$siteId}");
+        try {
+            $bundle = $this->fetch($backup, $stage);
+            $this->system->ensureDir("{$stage}/bundle", 0700, 'root', 'root');
+            $this->system->run(['tar', '-xf', $bundle, '-C', "{$stage}/bundle", '--no-same-owner']);
+            $manifest = json_decode((string) @file_get_contents("{$stage}/bundle/manifest.json"), true);
+            if (!is_array($manifest) || ($manifest['domain'] ?? '') !== $site['domain']) {
+                throw new ProvisioningException('Backup manifest does not match this site');
+            }
+            if ($withPublic) {
+                $this->restoreFiles($site, $stage);
+            } elseif (is_file("{$stage}/bundle/shared.tar.gz")) {
+                $this->restoreShared($site, "{$stage}/bundle/shared.tar.gz");
+            }
+            $this->system->log("files from backup #{$backup['id']} ({$backup['finished_at']} UTC)");
+        } finally {
+            $this->system->run(['rm', '-rf', '--one-file-system', $stage], false);
+        }
+        return (int) $backup['id'];
+    }
+
+    /**
      * Swap the backup's public/ in for the site's, then its shared files.
      * @param array<string, mixed> $site
      */

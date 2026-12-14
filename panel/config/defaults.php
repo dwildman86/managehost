@@ -252,6 +252,13 @@ return [
         'spare_sites' => 10,               // keep room for at least this many new sites
         'keep_for_bursts' => 2,            // of katapult.max_nodes, servers hosts leave for autoscaling
     ],
+    // Automatic recovery of the sites on a server that has failed (docs/RECOVERY.md).
+    'recovery' => [
+        'enabled' => true,
+        'after_minutes' => 10,             // no heartbeat for this long (at least 5)...
+        'probe_ports' => [22, 443],        // ...and nothing answers on these ports
+        'timeout_minutes' => 90,           // a recovery still running after this is marked failed
+    ],
     // SQL files uploaded through the browser (Databases → Import).
     'imports' => [
         'max_bytes' => 21474836480,          // 20 GB
