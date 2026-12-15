@@ -309,7 +309,12 @@
         ui.figures.textContent = total ? `${size(done)} of ${size(total)} (${Math.floor(done / total * 100)}%)${extra || ''}` : (extra || '');
         ui.bar.style.width = total ? `${Math.min(100, done / total * 100)}%` : '100%';
       };
-      const fail = (msg) => { ui.error.textContent = msg; ui.error.hidden = false; ui.hint.hidden = true; };
+      // The error sits in the progress box: show it even when the upload never got going, and let the form be sent again.
+      const fail = (msg) => {
+        ui.box.hidden = false; ui.stage.textContent = 'Not imported'; ui.figures.textContent = ''; ui.bar.style.width = '0';
+        ui.error.textContent = msg; ui.error.hidden = false; ui.hint.hidden = true;
+        [ui.form, ui.resume].forEach((f) => { if (f) $$('button', f).forEach((btn) => { btn.disabled = false; }); });
+      };
       const form = async (url, data) => {
         const body = new URLSearchParams(data); body.append('_csrf', token());
         const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' }, body });
