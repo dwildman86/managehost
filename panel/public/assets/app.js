@@ -319,6 +319,8 @@
         const body = new URLSearchParams(data); body.append('_csrf', token());
         const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' }, body });
         const json = await res.json().catch(() => ({}));
+        // Imports need a recent sign-in check: confirm, then come back here and choose the file again.
+        if (res.status === 403 && json.confirm) { location.href = json.confirm; throw new Error('Confirm it\'s you, then choose the file again.'); }
         if (!res.ok) throw new Error(json.error || `Request failed (${res.status})`);
         return json;
       };
@@ -342,6 +344,7 @@
               await new Promise((r) => setTimeout(r, Math.min(30000, 1000 * 2 ** attempt)));
             }
             const json = await res.json().catch(() => ({}));
+            if (res.status === 403 && json.confirm) { location.href = json.confirm; throw new Error('Confirm it\'s you, then choose the same file to carry on.'); }
             if (!res.ok) throw new Error(json.error || `Upload failed (${res.status})`);
             offset = json.received;
             const secs = (Date.now() - started) / 1000;
