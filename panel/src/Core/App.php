@@ -128,6 +128,7 @@ final class App
         $r->post('/sites/{id}/wordpress/action', [Controllers\WordPressController::class, 'action']);
         $r->post('/sites/{id}/wordpress/salts', [Controllers\WordPressController::class, 'salts'], $confirm);
         $r->get('/sites/{id}/waf', [Controllers\WafController::class, 'show']);
+        $r->get('/sites/{id}/waf/rules-browser', [Controllers\WafController::class, 'rulesBrowser'], $admin);
         $r->post('/sites/{id}/waf', [Controllers\WafController::class, 'settings'], $admin);
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);
         $r->post('/sites/{id}/waf/probe', [Controllers\WafController::class, 'probe'], $admin);

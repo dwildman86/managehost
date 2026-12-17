@@ -255,14 +255,15 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
         <label class="field"><span>Only for fields <small class="muted">(optional, up to 8, space-separated)</small></span><input name="target" id="exclusion-field" value="<?= e($old['target'] ?? '') ?>" placeholder="ARGS:content ARGS:summary" spellcheck="false"><?= field_error($errors, 'target') ?></label>
         <label class="field"><span>Note</span><input name="note" value="<?= e($old['note'] ?? '') ?>" maxlength="255" placeholder="Rich-text editor posts HTML"></label>
       </div>
-      <div><button class="btn btn-sm"><?= icon('plus', 15) ?> Add exclusion</button></div>
+      <div style="display: flex; gap: 0.5rem;">
+        <button class="btn btn-sm"><?= icon('plus', 15) ?> Add exclusion</button>
+        <?php if ($isAdmin): ?>
+          <a href="/sites/<?= $id ?>/waf/rules-browser" class="btn btn-sm btn-secondary">Browse Rules</a>
+        <?php endif; ?>
+      </div>
     </form>
   <?php endif; ?>
 </section>
-
-<?php if ($isAdmin): ?>
-  <!-- WAF tuning UI temporarily disabled for debugging -->
-<?php endif; ?>
 
 <section class="card" id="events">
   <header class="card-head"><h3><?= icon('file') ?> Recent events</h3>

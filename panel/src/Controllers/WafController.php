@@ -187,6 +187,21 @@ final class WafController extends Controller
     // ==================== WAF Tuning UI API (v0.50.0) ====================
 
     /**
+     * Display the rule browser page.
+     * GET /sites/{id}/waf/rules-browser
+     */
+    public function rulesBrowser(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+
+        return $this->view('sites/waf-rules-browser', [
+            'title' => "{$site['domain']} · WAF Rules",
+            'site' => $site,
+            'user' => Auth::user(),
+        ]);
+    }
+
+    /**
      * Get rule catalog with optional filtering.
      * GET /sites/{id}/waf/rules?category=sqli&search=sql
      */
