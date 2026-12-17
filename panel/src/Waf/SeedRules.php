@@ -6,9 +6,8 @@
 
 declare(strict_types=1);
 
-require_once __DIR__ . '/bootstrap.php';
-
-use ManageHost\Core\Database;
+// This file is loaded by mh CLI which already has bootstrap loaded
+// No need to require bootstrap.php here
 
 $rules = [
     // SQL Injection (category: sqli)
