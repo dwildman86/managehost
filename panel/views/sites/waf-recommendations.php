@@ -104,11 +104,12 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             try {
+                const csrfToken = document.querySelector('input[name="_csrf"]').value;
                 const response = await fetch(`/sites/${siteId}/waf/recommendations/${recId}/apply`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': '<?= e(csrf_token()) ?>'
+                        'X-CSRF-TOKEN': csrfToken
                     }
                 });
 
@@ -134,11 +135,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const recId = btn.dataset.rec;
 
             try {
+                const csrfToken = document.querySelector('input[name="_csrf"]').value;
                 const response = await fetch(`/sites/${siteId}/waf/recommendations/${recId}/dismiss`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': '<?= e(csrf_token()) ?>'
+                        'X-CSRF-TOKEN': csrfToken
                     }
                 });
 

@@ -163,11 +163,12 @@ document.addEventListener('DOMContentLoaded', () => {
             };
 
             const siteId = <?= (int) $site['id'] ?>;
+            const csrfToken = document.querySelector('input[name="_csrf"]').value;
             const response = await fetch(`/sites/${siteId}/waf/test`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': '<?= e(csrf_token()) ?>'
+                    'X-CSRF-TOKEN': csrfToken
                 },
                 body: JSON.stringify(requestData)
             });

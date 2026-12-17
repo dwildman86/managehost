@@ -265,11 +265,9 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
 </section>
 
 <?php if ($isAdmin): ?>
-  <?php /* Temporarily disabled for debugging 500 error
   <?= \ManageHost\Core\View::capture('sites/waf-test', ['site' => $site, 'user' => $user]) ?>
   <?= \ManageHost\Core\View::capture('sites/waf-threshold', ['site' => $site, 'user' => $user]) ?>
   <?= \ManageHost\Core\View::capture('sites/waf-recommendations', ['site' => $site]) ?>
-  */ ?>
 <?php endif; ?>
 
 <section class="card" id="events">
