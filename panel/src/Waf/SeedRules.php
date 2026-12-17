@@ -6,6 +6,8 @@
 
 declare(strict_types=1);
 
+use ManageHost\Core\Database;
+
 // This file is loaded by mh CLI which already has bootstrap loaded
 // No need to require bootstrap.php here
 
