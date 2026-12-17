@@ -137,6 +137,17 @@ final class App
         $r->post('/sites/{id}/waf/egress', [Controllers\WafController::class, 'egress'], $admin);
         $r->post('/sites/{id}/waf/egress/allow', [Controllers\WafController::class, 'egressAllow'], $admin);
         $r->post('/sites/{id}/waf/exclusions/{exclusion}/delete', [Controllers\WafController::class, 'deleteExclusion'], $admin);
+        // WAF Tuning UI API endpoints (v0.50.0)
+        $r->get('/sites/{id}/waf/rules', [Controllers\WafController::class, 'ruleCatalog'], $admin);
+        $r->get('/sites/{id}/waf/rules/{rule}', [Controllers\WafController::class, 'ruleDetail'], $admin);
+        $r->get('/sites/{id}/waf/categories', [Controllers\WafController::class, 'ruleCategories'], $admin);
+        $r->post('/sites/{id}/waf/test', [Controllers\WafController::class, 'testRequest'], $admin);
+        $r->get('/sites/{id}/waf/threshold-analysis', [Controllers\WafController::class, 'thresholdAnalysis'], $admin);
+        $r->post('/sites/{id}/waf/threshold', [Controllers\WafController::class, 'updateThreshold'], $admin);
+        $r->get('/sites/{id}/waf/recommendations', [Controllers\WafController::class, 'recommendations'], $admin);
+        $r->post('/sites/{id}/waf/recommendations/{rec}/apply', [Controllers\WafController::class, 'applyRecommendation'], $admin);
+        $r->post('/sites/{id}/waf/recommendations/{rec}/dismiss', [Controllers\WafController::class, 'dismissRecommendation'], $admin);
+        $r->post('/sites/{id}/waf/exclusion-preview', [Controllers\WafController::class, 'exclusionPreview'], $admin);
         $r->get('/sites/{id}/checkout', [Controllers\CheckoutController::class, 'show']);
         $r->post('/sites/{id}/checkout/pages', [Controllers\CheckoutController::class, 'addPage'], $admin);
         $r->post('/sites/{id}/checkout/pages/{page}/check', [Controllers\CheckoutController::class, 'check'], $admin);

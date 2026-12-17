@@ -1304,13 +1304,18 @@ try {
             }
             break;
         case 'waf':
-            // mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rules> [--path=] [--fields=] [--note=] | unexclude <site> <id> | preset <site>
+            // mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rules> [--path=] [--fields=] [--note=] | unexclude <site> <id> | preset <site> | seed-rules
             requireConfig();
             requireControl();
             $sub = $args[0] ?? '';
             $target = $args[1] ?? '';
+            if ($sub === 'seed-rules') {
+                // Seed WAF rule catalog with CRS metadata
+                require_once dirname(__DIR__) . '/src/Waf/SeedRules.php';
+                break;
+            }
             if (!in_array($sub, ['list', 'mode', 'exclude', 'unexclude', 'preset'], true) || $target === '') {
-                fail('usage: mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rule ids|families, comma-separated> [--path=/x or /api.php?a=one,two] [--fields="ARGS:a ARGS:b"] [--note=…] | unexclude <site> <exclusion id> | preset <site>');
+                fail('usage: mh waf list <site> | mode <site> <off|detect|block> | exclude <site> <rule ids|families, comma-separated> [--path=/x or /api.php?a=one,two] [--fields="ARGS:a ARGS:b"] [--note=…] | unexclude <site> <exclusion id> | preset <site> | seed-rules');
             }
             $db = Database::connection();
             $site = ctype_digit($target) ? $db->first('SELECT * FROM sites WHERE id = ?', [(int) $target]) : $db->first('SELECT * FROM sites WHERE domain = ?', [strtolower($target)]);

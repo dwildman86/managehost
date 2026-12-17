@@ -45,6 +45,20 @@ On every site, for administrators and the site's customer:
 
 Administrators also change the mode, paranoia level, threshold and auto-ban, and manage exclusions. Next to each rule and event, **Allow…** pre-fills an exclusion for that rule on that path.
 
+### Advanced Tuning Tools (v0.50.0)
+
+The Firewall tab includes advanced tuning tools for administrators:
+
+- **Visual Rule Browser**: Browse OWASP CRS rules by category (SQL Injection, XSS, RCE, etc.) with descriptions, severity levels, and example payloads. Select rules without memorizing IDs.
+
+- **Request Simulator**: Test requests against WAF rules without affecting live traffic. Configure method, path, headers, body, and query parameters to see which rules would match and whether the request would be blocked.
+
+- **Threshold Tuner**: Interactive slider with real-time impact preview. Shows how many historical requests would be blocked at each threshold level, helping find the optimal balance between security and usability.
+
+- **Smart Recommendations**: AI-powered suggestions for exclusions based on traffic patterns. Analyzes WAF events to detect likely false positives and recommends exclusions with confidence scores.
+
+See [docs/WAF-TUNING.md](WAF-TUNING.md) for detailed documentation on these features.
+
 ### Exclusions
 
 A legitimate request flagged by a rule (an editor posting HTML, an API taking SQL-like filter strings) is handled by switching off **that rule, as narrowly as possible**:
