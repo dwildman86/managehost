@@ -140,6 +140,10 @@ final class Waf
      */
     public static function validPath(string $path): bool
     {
+        // Reject path traversal attempts
+        if (str_contains($path, '..')) {
+            return false;
+        }
         return strlen($path) <= 255 && self::pathParts($path) !== null;
     }
 

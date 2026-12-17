@@ -103,8 +103,8 @@ final class WafTester
             $validated['method'] = 'GET';
         }
 
-        // Validate URI
-        if (!preg_match('#^/[A-Za-z0-9._~:/?#\[\]@!$&\'()*+,;=%-]*$#D', $validated['uri'])) {
+        // Validate URI - basic check for valid URI format
+        if (!preg_match('/^\/[A-Za-z0-9._~\/:?#@!$&\'()*+,;=%\\[\\]-]*$/D', $validated['uri'])) {
             $validated['uri'] = '/';
         }
 
