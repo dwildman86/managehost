@@ -130,6 +130,10 @@ return [
     ],
     'cloudflare' => [
         'authenticated_origin_pulls' => true,
+        // Networks (AS numbers) blocked at the edge on every zone, whatever the zone's own settings:
+        // DigitalOcean (AS14061), the source of an attack that put a zone under attack mode.
+        // Addresses in firewall.allowlist still get through. Applied by `mh security sync --all` (run by every update).
+        'block_networks' => [14061],
         // TLS 1.3 on every zone with a site: Cloudflare's post-quantum key
         // agreement (X25519MLKEM768) to visitors needs it.
         'tls_1_3' => true,

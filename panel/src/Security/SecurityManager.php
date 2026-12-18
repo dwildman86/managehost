@@ -318,7 +318,14 @@ final class SecurityManager
         $contains = static fn (string $field, array $needles): array => array_map(static fn ($n) => "{$field} contains \"{$n}\"", $needles);
         $rules = [];
         if ($s['blocklist']) {
-            $rules[] = self::rule('blocklist', 'Platform IP blocklist (fail2ban + admins)', '(ip.src in $' . self::LIST_NAME . ')', 'block');
+            $expr = '(ip.src in $' . self::LIST_NAME . ')';
+            $networks = self::platformBlockedNetworks();
+            if ($networks !== []) {
+                // Networks blocked on every zone, whatever its own settings (allowlisted addresses excepted).
+                $allow = array_values(array_filter(array_map(static fn ($a) => \ManageHost\Security\Firewall::normalize((string) $a), (array) Config::get('firewall.allowlist', []))));
+                $expr .= ' or (ip.src.asnum in {' . implode(' ', $networks) . '}' . ($allow !== [] ? ' and not ip.src in {' . implode(' ', $allow) . '}' : '') . ')';
+            }
+            $rules[] = self::rule('blocklist', $networks !== [] ? 'Platform IP blocklist (fail2ban + admins) and networks blocked platform-wide' : 'Platform IP blocklist (fail2ban + admins)', $expr, 'block');
         }
 
         // Paths and URL payloads.
@@ -407,6 +414,21 @@ final class SecurityManager
             $rules[] = self::rule('challenge', 'Challenged countries, networks, Tor, VPNs and empty user agents', $expr, 'managed_challenge');
         }
         return $rules;
+    }
+
+    /**
+     * AS numbers blocked on every zone (cloudflare.block_networks): networks that attacked the platform.
+     * @return list<int>
+     */
+    public static function platformBlockedNetworks(): array
+    {
+        $out = [];
+        foreach ((array) Config::get('cloudflare.block_networks', []) as $a) {
+            if (preg_match('/^(?:AS)?([1-9][0-9]{0,9})$/i', trim((string) $a), $m) && (int) $m[1] <= 4294967295) {
+                $out[(int) $m[1]] = (int) $m[1];
+            }
+        }
+        return array_slice(array_values($out), 0, 100);
     }
 
     /** @param list<string> $items */

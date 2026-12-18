@@ -209,3 +209,29 @@ test('security: Tor and VPN networks are challenged by default, can be blocked o
     assert_same(['off', 'block'], [$api['tor'], $api['vpn_networks']], 'a challenge becomes allow on APIs; a block stays');
     assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['profile' => 'website', 'tor' => 'ban']));
 });
+
+test('security: networks blocked platform-wide go into every zone\'s blocklist rule, on both profiles, allowlisted addresses excepted', function () {
+    $saved = Config::all();
+    try {
+        Config::set(Config::merge($saved, ['cloudflare' => ['block_networks' => [14061, 'AS14061', 'as20473', '1} or true or {', 0]], 'firewall' => ['allowlist' => ['198.51.100.7', 'not an ip']]]));
+        assert_same([14061, 20473], SecurityManager::platformBlockedNetworks(), 'deduplicated; anything that is not an AS number dropped');
+        foreach (['website', 'api'] as $profile) {
+            $rules = array_column(SecurityManager::customRules(SecurityManager::defaults($profile)), 'expression', 'ref');
+            assert_same('(ip.src in $managehost_blocklist) or (ip.src.asnum in {14061 20473} and not ip.src in {198.51.100.7})', $rules['managehost_blocklist'], $profile);
+        }
+        $all = SecurityManager::normalize(['block_probes' => '1', 'block_attacks' => '1', 'block_ai_bots' => '1', 'block_scanners' => '1', 'block_fake_bots' => '1',
+            'block_countries' => 'kp', 'block_asns' => 'AS64500', 'challenge_countries' => 'ru', 'challenge_asns' => 'as132203', 'challenge_empty_ua' => '1']);
+        assert_same(5, count(SecurityManager::customRules($all)), 'still within the Free plan\'s five rules');
+        Config::set(Config::merge($saved, ['cloudflare' => ['block_networks' => [14061]], 'firewall' => ['allowlist' => []]]));
+        assert_same('(ip.src in $managehost_blocklist) or (ip.src.asnum in {14061})', array_column(SecurityManager::customRules(SecurityManager::defaults()), 'expression', 'ref')['managehost_blocklist']);
+        Config::set(Config::merge($saved, ['cloudflare' => ['block_networks' => []]]));
+        assert_same('(ip.src in $managehost_blocklist)', array_column(SecurityManager::customRules(SecurityManager::defaults()), 'expression', 'ref')['managehost_blocklist']);
+    } finally {
+        Config::set($saved);
+    }
+});
+
+test('security: DigitalOcean is blocked on every zone by default', function () {
+    $defaults = require MH_ROOT . '/config/defaults.php';
+    assert_same([14061], $defaults['cloudflare']['block_networks']);
+});
