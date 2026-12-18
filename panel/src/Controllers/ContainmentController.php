@@ -29,14 +29,16 @@ final class ContainmentController extends Controller
     {
         $site = Access::site((int) $request->param('id'));
         $this->containment()->freezeSite((int) $site['id'], $this->reason($request, 'Frozen by ' . (Auth::user()['name'] ?? 'an administrator')), Auth::id());
-        return $this->redirect("/sites/{$site['id']}", "{$site['domain']} is frozen: it shows a holding page, its processes are stopped and its databases are read-only.");
+        (new \ManageHost\Security\Incidents($this->db(), $this->jobs()))->note($site, Auth::id(), 'contain', 'Site frozen: holding page, processes stopped, databases read-only.');
+        return $this->redirect($request->string('back') === 'incident' ? "/sites/{$site['id']}/incident#contain" : "/sites/{$site['id']}", "{$site['domain']} is frozen: it shows a holding page, its processes are stopped and its databases are read-only.");
     }
 
     public function unfreeze(Request $request): Response
     {
         $site = Access::site((int) $request->param('id'));
         $this->containment()->unfreezeSite((int) $site['id'], Auth::id());
-        return $this->redirect("/sites/{$site['id']}", "{$site['domain']} is unfrozen. It's still marked compromised until you mark it clean.");
+        (new \ManageHost\Security\Incidents($this->db(), $this->jobs()))->note($site, Auth::id(), 'reopen', 'Site unfrozen.');
+        return $this->redirect($request->string('back') === 'incident' ? "/sites/{$site['id']}/incident#reopen" : "/sites/{$site['id']}", "{$site['domain']} is unfrozen. It's still marked compromised until you mark it clean.");
     }
 
     public function isolate(Request $request): Response

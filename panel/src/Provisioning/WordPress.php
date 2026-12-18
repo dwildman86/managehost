@@ -24,7 +24,7 @@ use ManageHost\Services\Placements;
  */
 final class WordPress
 {
-    public const OPS = ['install', 'adopt', 'plugin', 'theme', 'user', 'core', 'verify', 'refresh'];
+    public const OPS = ['install', 'adopt', 'plugin', 'theme', 'user', 'core', 'verify', 'refresh', 'reinstall'];
     public const ROLES = ['administrator', 'editor', 'author', 'contributor', 'subscriber', 'shop_manager', 'customer'];
     public const MU_PLUGIN = 'managehost.php';
     public const TIMEOUT = 900;
@@ -131,6 +131,7 @@ final class WordPress
                 'theme' => $this->theme($params),
                 'user' => $this->user($params),
                 'core' => $this->core($params),
+                'reinstall' => $this->reinstallAll(),
                 'verify', 'refresh' => false,
             };
             if ($this->panelManagesCode()) {
@@ -299,6 +300,41 @@ final class WordPress
         if ($aside !== null) {
             $this->asSite('rm -rf ' . escapeshellarg($aside));
         }
+        return true;
+    }
+
+    /**
+     * After a break-in (incident runbook, step 5): clean copies of WordPress core, then of every plugin and theme
+     * from WordPress.org, each into an empty folder so nothing planted inside survives. Those WordPress.org doesn't
+     * have (premium, custom) are left as they are and listed: reinstall them from their vendor.
+     */
+    private function reinstallAll(): bool
+    {
+        $this->requireClassicPanel('reinstall WordPress');
+        $this->core(['action' => 'reinstall']);
+        $kept = [];
+        foreach (['plugin', 'theme'] as $kind) {
+            [, $out] = $this->wp([$kind, 'list', '--field=name'], false, false);
+            foreach (array_filter(array_map('trim', explode("\n", $out))) as $name) {
+                if (!preg_match('/^[a-z0-9][a-z0-9_-]*$/', $name)) {
+                    continue;
+                }
+                [, $status] = $this->wp([$kind, 'get', $name, '--field=status'], false, false);
+                if (in_array(trim($status), ['must-use', 'dropin'], true)) {
+                    continue; // not installable packages (ManageHost's own must-use plugin is checked separately)
+                }
+                try {
+                    $this->installClean($kind, $name, false);
+                    if ($kind === 'plugin' && in_array(trim($status), ['active', 'active-network'], true)) {
+                        $this->wp(['plugin', 'activate', $name], false, false); // reinstalling never changes what's switched on
+                    }
+                } catch (ProvisioningException) {
+                    $kept[] = "{$kind} {$name}";
+                }
+            }
+        }
+        $this->system->log($kept === [] ? 'every plugin and theme reinstalled from WordPress.org'
+            : 'not on WordPress.org, left as they are (reinstall these from their vendor): ' . implode(', ', $kept));
         return true;
     }
 

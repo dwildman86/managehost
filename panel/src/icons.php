@@ -139,6 +139,8 @@ function job_label(string $type): string
         'site.dns_sync' => 'Update DNS / load balancer',
         'site.vhost' => 'Update web server config',
         'site.waf_test' => 'Test a request against the firewall',
+        'incident.collect' => 'Collect incident evidence',
+        'incident.evidence' => 'Assemble the incident evidence',
         'site.deploy' => 'Start deployment',
         'release.build' => 'Build release',
         'site.deploy_activate' => 'Switch servers to release',

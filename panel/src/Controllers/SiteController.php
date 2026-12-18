@@ -179,7 +179,8 @@ final class SiteController extends Controller
         $site = Access::site((int) $request->param('id'));
         $this->db()->update('sites', ['compromised_at' => null, 'compromised_reason' => null], 'id = ?', [$site['id']]);
         Auth::audit('site.compromised_clear', (string) $site['domain']);
-        return $this->redirect("/sites/{$site['id']}", "{$site['domain']} is marked clean.");
+        (new \ManageHost\Security\Incidents($this->db(), $this->jobs()))->note($site, Auth::id(), 'reopen', 'Marked as clean.');
+        return $this->redirect($request->string('back') === 'incident' ? "/sites/{$site['id']}/incident#reopen" : "/sites/{$site['id']}", "{$site['domain']} is marked clean.");
     }
 
     public function moveToNetwork(Request $request): Response
