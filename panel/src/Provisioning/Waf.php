@@ -140,10 +140,6 @@ final class Waf
      */
     public static function validPath(string $path): bool
     {
-        // Reject path traversal attempts
-        if (str_contains($path, '..')) {
-            return false;
-        }
         return strlen($path) <= 255 && self::pathParts($path) !== null;
     }
 
@@ -244,92 +240,5 @@ final class Waf
             }
         }
         return implode("\n", $out) . "\n";
-    }
-
-    /**
-     * Render a preview of the ModSecurity exclusion directive for UI display.
-     * This is for visualization only - actual rendering happens in render().
-     *
-     * @param list<string> $rules Rule IDs, ranges, or tags
-     * @param string $path Path prefix (optional)
-     * @param string $field Field target (optional)
-     * @return string Formatted ModSecurity directive preview
-     */
-    public static function renderExclusionPreview(array $rules, string $path = '', string $field = ''): string
-    {
-        // Validate inputs
-        $rules = array_values(array_unique(array_filter($rules, 'strlen')));
-        if (empty($rules)) {
-            return '# No rules selected';
-        }
-
-        // Validate rule format
-        $validRules = [];
-        foreach ($rules as $rule) {
-            if (self::validRuleIds($rule) || self::validTag($rule)) {
-                $validRules[] = $rule;
-            }
-        }
-
-        if (empty($validRules)) {
-            return '# Invalid rule IDs or tags';
-        }
-
-        // Validate path
-        if ($path !== '' && !self::validPath($path)) {
-            return '# Invalid path format';
-        }
-
-        // Validate field
-        if ($field !== '' && !self::validTarget($field)) {
-            return '# Invalid field format';
-        }
-
-        // Build ctl commands
-        $ctls = [];
-        foreach ($validRules as $item) {
-            $by = self::validTag($item) ? 'Tag' : 'Id';
-            if ($field !== '') {
-                $fields = self::targets($field) ?: [];
-                foreach ($fields as $f) {
-                    $ctls[] = "ctl:ruleRemoveTargetBy{$by}={$item};{$f}";
-                }
-            } else {
-                $ctls[] = "ctl:ruleRemoveBy{$by}={$item}";
-            }
-        }
-
-        $ctl = implode(',', $ctls);
-        $ruleList = implode(',', $validRules);
-
-        // Build preview
-        $preview = [];
-        $preview[] = "# WAF Exclusion Preview";
-        $preview[] = "# Rules: {$ruleList}";
-        if ($path !== '') {
-            $preview[] = "# Path: {$path}";
-        }
-        if ($field !== '') {
-            $preview[] = "# Field: {$field}";
-        }
-        $preview[] = "";
-
-        if ($path === '') {
-            $preview[] = "SecAction \"id:11001,phase:1,pass,nolog,t:none,{$ctl}\"";
-        } else {
-            [$base, $param, $values] = self::pathParts($path) ?? ['', null, []];
-            if ($param === null) {
-                $preview[] = "SecRule REQUEST_FILENAME \"@beginsWith {$base}\"";
-                $preview[] = "    \"id:11001,phase:1,pass,nolog,t:none,{$ctl}\"";
-            } else {
-                $rx = implode('|', array_map(static fn (string $v) => str_replace('.', '[.]', $v), $values));
-                $preview[] = "SecRule REQUEST_FILENAME \"@beginsWith {$base}\"";
-                $preview[] = "    \"id:11001,phase:1,pass,nolog,t:none,chain\"";
-                $preview[] = "    SecRule &ARGS_GET:{$param} \"@eq 1\" \"chain\"";
-                $preview[] = "    SecRule ARGS_GET:{$param} \"@rx ^(?:{$rx})\$\" \"t:none,{$ctl}\"";
-            }
-        }
-
-        return implode("\n", $preview);
     }
 }
