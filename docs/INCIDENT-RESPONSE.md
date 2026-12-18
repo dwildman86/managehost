@@ -47,6 +47,8 @@ Contain first and investigate second when any of these is true:
 | *Attack tools* on a server | The server |
 | A critical **network** event (interception tools, mining, shell output leaving the server) | The server |
 | Files changed outside an update (AIDE), malware found (ClamAV) | The site, or the server if it's outside the sites folder |
+| *Decoy mail* or *Decoy seen*: a decoy customer's address is being used | The site whose database held the decoy: its table has been copied |
+| *Bulk database read* or *Bulk download* that the customer can't explain | The site |
 | A customer or a third party tells you their data turned up somewhere | Every site that held it |
 
 Containment is cheap to undo and costs some downtime; an intruder left running costs much more. When unsure, contain.
@@ -208,7 +210,8 @@ If data was deleted, changed or encrypted, put it back as it was **one second be
 
    Any second of the last 7 days can be reached.
 4. **Files** (uploads changed or deleted): restore them from the last backup before the moment (**Backups → Restore**), or only the affected folders by hand from a downloaded backup.
-5. **Check** with the customer that the data looks right before reopening.
+5. **If the main bucket was emptied too**, the backups and binary logs are still in the locked copy at the second provider when one is set up (docs/OPERATIONS.md, *Locked copy at a second provider*). Download them with any S3 tool into the main bucket under the same keys, then restore as above.
+6. **Check** with the customer that the data looks right before reopening.
 
 ## 8. Reopen
 

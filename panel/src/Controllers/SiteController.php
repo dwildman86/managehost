@@ -97,6 +97,12 @@ final class SiteController extends Controller
             'zone' => $zone,
             'nameServers' => $zone ? (json_decode((string) $zone['name_servers'], true) ?: []) : [],
             'databases' => $this->db()->all('SELECT * FROM `databases` WHERE site_id = ? ORDER BY name', [$site['id']]),
+            'decoys' => Auth::isAdmin() ? array_column($this->db()->all(
+                "SELECT d.*, (SELECT COUNT(*) FROM decoy_mail m WHERE m.decoy_id = d.id AND m.from_site = 0) AS leaks FROM decoys d
+                  WHERE d.site_id = ? AND d.status <> 'removed' ORDER BY d.id",
+                [$site['id']],
+            ), null, 'database_id') : [],
+            'decoysEnabled' => \ManageHost\Security\Decoys::enabled(),
             'jobs' => $this->db()->all("SELECT * FROM jobs WHERE site_id = ? AND type <> 'site.log_tail' ORDER BY id DESC LIMIT 10", [$site['id']]),
             'phpVersions' => Validator::phpVersions(),
             'home' => rtrim((string) config('paths.sites_root', '/home/sites'), '/') . '/' . $site['system_user'],

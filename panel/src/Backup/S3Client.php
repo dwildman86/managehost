@@ -61,6 +61,32 @@ final class S3Client
 
     public function putFile(string $key, string $path): void
     {
+        $this->upload($key, $path, [], false);
+    }
+
+    /**
+     * Upload with an S3 Object Lock: nobody can delete or overwrite this version until $retainUntil, not even
+     * with these credentials (COMPLIANCE), or only with the bypass permission (GOVERNANCE). The bucket must
+     * have Object Lock on. Returns the version written.
+     */
+    public function putLocked(string $key, string $path, int $retainUntil, string $mode = 'COMPLIANCE'): ?string
+    {
+        if (!in_array($mode, ['COMPLIANCE', 'GOVERNANCE'], true)) {
+            throw new S3Exception("Unknown Object Lock mode {$mode}");
+        }
+        return $this->upload($key, $path, [
+            'x-amz-object-lock-mode' => $mode,
+            'x-amz-object-lock-retain-until-date' => gmdate('Y-m-d\TH:i:s\Z', $retainUntil),
+        ], true);
+    }
+
+    /**
+     * @param array<string, string> $headers sent when the object is created
+     * @param bool $md5 send Content-MD5 with each body (S3 requires it, or a checksum, when Object Lock applies)
+     */
+    private function upload(string $key, string $path, array $headers, bool $md5): ?string
+    {
+        clearstatcache(true, $path);
         $size = filesize($path);
         if ($size === false) {
             throw new S3Exception("Cannot read {$path}");
@@ -68,13 +94,84 @@ final class S3Client
         if ($size <= $this->partSize) {
             $fh = fopen($path, 'rb');
             try {
-                $this->request('PUT', $key, [], ['Content-Type' => 'application/octet-stream'], null, $fh, $size);
+                $extra = $md5 ? ['Content-MD5' => self::md5($fh, 0, $size)] : [];
+                [$response] = $this->request('PUT', $key, [], ['Content-Type' => 'application/octet-stream'] + $headers + $extra, null, $fh, $size);
             } finally {
                 fclose($fh);
             }
-            return;
+            return $response['x-amz-version-id'] ?? null;
         }
-        $this->multipartUpload($key, $path, $size);
+        return $this->multipartUpload($key, $path, $size, $headers, $md5);
+    }
+
+    /** Base64 MD5 of $length bytes from $offset (Content-MD5); leaves the handle at $offset. @param resource $fh */
+    private static function md5($fh, int $offset, int $length): string
+    {
+        fseek($fh, $offset);
+        $ctx = hash_init('md5');
+        $left = $length;
+        while ($left > 0 && !feof($fh)) {
+            $chunk = (string) fread($fh, min(1048576, $left));
+            if ($chunk === '') {
+                break;
+            }
+            hash_update($ctx, $chunk);
+            $left -= strlen($chunk);
+        }
+        fseek($fh, $offset);
+        return base64_encode(hash_final($ctx, true));
+    }
+
+    /**
+     * The bucket's Object Lock setting: null when it has none (it can't hold locked objects), else whether
+     * it's on and its default retention, if any.
+     * @return array{enabled: bool, mode: ?string, days: ?int}|null
+     */
+    public function objectLock(): ?array
+    {
+        try {
+            [, $body] = $this->request('GET', '', ['object-lock' => '']);
+        } catch (S3Exception $e) {
+            if (in_array($e->getCode(), [400, 404], true) || str_contains($e->getMessage(), 'ObjectLockConfigurationNotFound')) {
+                return null;
+            }
+            throw $e;
+        }
+        $xml = $this->xml($body);
+        $rule = $xml->Rule->DefaultRetention ?? null;
+        $days = $rule !== null ? ((int) $rule->Days ?: ((int) $rule->Years ? (int) $rule->Years * 365 : 0)) : 0;
+        return [
+            'enabled' => (string) ($xml->ObjectLockEnabled ?? '') === 'Enabled',
+            'mode' => $rule !== null && (string) $rule->Mode !== '' ? (string) $rule->Mode : null,
+            'days' => $days > 0 ? $days : null,
+        ];
+    }
+
+    /**
+     * An object's lock, from its headers: its mode and until when (UTC timestamp), or null when it isn't
+     * locked (or doesn't exist).
+     * @return array{mode: string, until: int}|null
+     */
+    public function retention(string $key, ?string $versionId = null): ?array
+    {
+        try {
+            [$headers] = $this->request('HEAD', $key, $versionId !== null ? ['versionId' => $versionId] : []);
+        } catch (S3Exception $e) {
+            if (in_array($e->getCode(), [400, 403, 404], true)) {
+                return null;
+            }
+            throw $e;
+        }
+        $mode = (string) ($headers['x-amz-object-lock-mode'] ?? '');
+        $until = strtotime((string) ($headers['x-amz-object-lock-retain-until-date'] ?? '')) ?: 0;
+        return $mode !== '' && $until > 0 ? ['mode' => $mode, 'until' => $until] : null;
+    }
+
+    /** Lock a version that's already there (PutObjectRetention), for storage that ignores the upload's lock headers. */
+    public function lock(string $key, ?string $versionId, int $retainUntil, string $mode = 'COMPLIANCE'): void
+    {
+        $xml = '<Retention xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Mode>' . $mode . '</Mode><RetainUntilDate>' . gmdate('Y-m-d\TH:i:s\Z', $retainUntil) . '</RetainUntilDate></Retention>';
+        $this->request('PUT', $key, ['retention' => ''] + ($versionId !== null ? ['versionId' => $versionId] : []), ['Content-Type' => 'application/xml', 'Content-MD5' => base64_encode(md5($xml, true))], $xml);
     }
 
     public function getFile(string $key, string $path): void
@@ -112,9 +209,10 @@ final class S3Client
         return $items;
     }
 
-    private function multipartUpload(string $key, string $path, int $size): void
+    /** @param array<string, string> $headers */
+    private function multipartUpload(string $key, string $path, int $size, array $headers = [], bool $md5 = false): ?string
     {
-        [, $body] = $this->request('POST', $key, ['uploads' => ''], ['Content-Type' => 'application/octet-stream']);
+        [, $body] = $this->request('POST', $key, ['uploads' => ''], ['Content-Type' => 'application/octet-stream'] + $headers);
         $uploadId = (string) $this->xml($body)->UploadId;
         if ($uploadId === '') {
             throw new S3Exception('S3 did not return an UploadId');
@@ -124,19 +222,21 @@ final class S3Client
         try {
             for ($n = 1, $offset = 0; $offset < $size; $n++, $offset += $this->partSize) {
                 $len = min($this->partSize, $size - $offset);
+                $sum = $md5 ? ['Content-MD5' => self::md5($fh, $offset, $len)] : [];
                 fseek($fh, $offset);
-                [$headers] = $this->request('PUT', $key, ['partNumber' => (string) $n, 'uploadId' => $uploadId], [], null, $fh, $len);
-                $parts[$n] = trim($headers['etag'] ?? '', '"');
+                [$partHeaders] = $this->request('PUT', $key, ['partNumber' => (string) $n, 'uploadId' => $uploadId], $sum, null, $fh, $len);
+                $parts[$n] = trim($partHeaders['etag'] ?? '', '"');
             }
             $xml = '<CompleteMultipartUpload>';
             foreach ($parts as $n => $etag) {
                 $xml .= "<Part><PartNumber>{$n}</PartNumber><ETag>\"{$etag}\"</ETag></Part>";
             }
             $xml .= '</CompleteMultipartUpload>';
-            [, $body] = $this->request('POST', $key, ['uploadId' => $uploadId], ['Content-Type' => 'application/xml'], $xml);
+            [$done, $body] = $this->request('POST', $key, ['uploadId' => $uploadId], ['Content-Type' => 'application/xml'], $xml);
             if (str_contains($body, '<Error>')) {
                 throw new S3Exception('S3 rejected CompleteMultipartUpload: ' . $body);
             }
+            return $done['x-amz-version-id'] ?? null;
         } catch (\Throwable $e) {
             try {
                 $this->request('DELETE', $key, ['uploadId' => $uploadId]);

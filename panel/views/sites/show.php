@@ -439,14 +439,33 @@ $isAdmin = $user['role'] === 'admin';
 </section>
 <?php endif; ?>
 
-<section class="card">
+<section class="card" id="databases">
   <header class="card-head"><h3><?= icon('database') ?> Databases</h3><a class="link" href="/databases">Manage</a></header>
   <?php if (!$databases): ?>
     <p class="muted">No databases are linked to this site. <a class="link" href="/databases">Create one</a>.</p>
   <?php else: ?>
     <ul class="list">
-      <?php foreach ($databases as $d): ?>
-        <li class="list-row"><span class="grow mono"><?= e($d['name']) ?></span><?= status_badge($d['status']) ?></li>
+      <?php foreach ($databases as $d): $decoy = $decoys[$d['id']] ?? null; ?>
+        <li class="list-row">
+          <span class="grow"><span class="mono"><?= e($d['name']) ?></span>
+            <?php if ($decoy): ?>
+              <small class="muted">
+                <?php if ($decoy['status'] === 'planted'): ?>Decoy customer <?= e($decoy['first_name'] . ' ' . $decoy['last_name']) ?> &lt;<?= e($decoy['email']) ?>&gt; in <code><?= e((string) $decoy['table_name']) ?></code><?= (int) $decoy['leaks'] > 0 ? ' · <strong>mail from outside: ' . (int) $decoy['leaks'] . '</strong>' : ($decoy['last_mail_at'] ? ' · the site last emailed it ' . e(substr((string) $decoy['last_mail_at'], 0, 10)) : '') ?>
+                <?php elseif ($decoy['status'] === 'failed'): ?>No decoy: <?= e((string) $decoy['error']) ?>
+                <?php else: ?>Decoy customer: <?= e($decoy['status']) ?>…<?php endif; ?>
+              </small>
+            <?php endif; ?>
+          </span>
+          <?php if (($user['role'] ?? '') === 'admin' && $decoysEnabled && $d['status'] === 'active'): ?>
+            <?php if ($decoy === null || $decoy['status'] === 'failed'): ?>
+              <form method="post" action="/databases/<?= (int) $d['id'] ?>/decoy" class="inline" data-confirm="Add a made-up customer to <?= e($d['name']) ?>'s users or customers table? Mail to its address from anyone but the site means the table was copied. It shows in the customer's own user lists, so tell them first."><?= csrf_field() ?><button class="btn btn-sm" title="A made-up customer whose address only this database knows"><?= $decoy ? 'Try again' : 'Add decoy customer' ?></button></form>
+            <?php if ($decoy): ?><form method="post" action="/databases/<?= (int) $d['id'] ?>/decoy/remove" class="inline"><?= csrf_field() ?><button class="btn btn-sm btn-ghost">Dismiss</button></form><?php endif; ?>
+            <?php elseif ($decoy['status'] === 'planted'): ?>
+              <form method="post" action="/databases/<?= (int) $d['id'] ?>/decoy/remove" class="inline" data-confirm="Remove the decoy customer from <?= e($d['name']) ?>? Its address stays watched."><?= csrf_field() ?><button class="btn btn-sm btn-ghost">Remove decoy</button></form>
+            <?php endif; ?>
+          <?php endif; ?>
+          <?= status_badge($d['status']) ?>
+        </li>
       <?php endforeach; ?>
     </ul>
   <?php endif; ?>

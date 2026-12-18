@@ -130,6 +130,17 @@ final class Alerts
                 $why . ($room === 0 ? ' New sites still go to the least busy host.' : ''), '/servers');
         }
 
+        // Backups that should be in the locked copy at the second provider by now.
+        if (\ManageHost\Backup\Offsite::enabled()) {
+            $late = \ManageHost\Backup\Offsite::late($this->db, $now);
+            if ($late !== []) {
+                $why = array_values(array_filter(array_column($late, 'error')));
+                $add('backup.offsite_late', 'backup', 'critical', count($late) . ' backup(s) not yet in the locked copy',
+                    'Backups finished more than ' . \ManageHost\Backup\Offsite::LATE_HOURS . ' hours ago are missing from the second provider, so they could still be deleted along with the main bucket. '
+                    . ($why !== [] ? 'Last error: ' . $why[0] : 'Check `mh backup offsite status` on the control server.'), '/backups');
+            }
+        }
+
         $percent = (int) Config::get('alerts.disk_percent', 90);
         $lag = (int) Config::get('alerts.replication_lag_seconds', 300);
         $servers = $this->db->all(

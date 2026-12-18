@@ -89,6 +89,10 @@ final class NodeAccess
             // Its sites' scheduler, workers and queues (AppHealth).
             'app_health' => ["SELECT * FROM {$m}.`app_health` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // Slow queries of the databases it hosts, by shape (Apm\SlowQueries).
+            // Decoy customers (Decoys): it plants and removes those in databases it holds, and looks for its sites' ones in requests.
+            'decoys' => ["SELECT id, site_id, database_id, first_name, last_name, email, token, status, table_name, key_column, key_value, email_column, error, planted_at, removed_at FROM {$m}.`decoys` WHERE database_id IN (SELECT id FROM {$m}.`databases` WHERE server_id = {$n}) OR site_id IN ({$placed})", 'SELECT, UPDATE (status, table_name, key_column, key_value, email_column, error, planted_at, removed_at)'],
+            // Rows read and bytes downloaded per site an hour (DataWatch): its own numbers only.
+            'data_reads' => ["SELECT * FROM {$m}.`data_reads` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             'slow_queries' => ["SELECT * FROM {$m}.`slow_queries` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // New lines of its sites' error logs (AppLogs), folded into issues by the control server: add only.
             'error_events' => ["SELECT * FROM {$m}.`error_events` WHERE server_id = {$n} AND site_id IN ({$placed})", 'INSERT'],

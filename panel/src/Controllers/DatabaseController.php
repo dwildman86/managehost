@@ -64,6 +64,25 @@ final class DatabaseController extends Controller
             : 'Nothing in a site\'s settings names this database: put the new password wherever the app keeps it.');
     }
 
+    /** Plant a decoy customer in this database's users or customers table (Decoys). */
+    public function decoy(Request $request): Response
+    {
+        $database = Access::database((int) $request->param('id'));
+        (new \ManageHost\Security\Decoys($this->db(), $this->jobs()))->plant($database, (int) Auth::id());
+        Auth::audit('database.decoy', $database['name']);
+        return $this->redirect("/sites/{$database['site_id']}#databases", 'Adding a decoy customer to ' . $database['name'] . '. Tell the customer: it shows in their own lists of users.');
+    }
+
+    public function removeDecoy(Request $request): Response
+    {
+        $database = Access::database((int) $request->param('id'));
+        $decoy = $this->db()->first("SELECT * FROM decoys WHERE database_id = ? AND status IN ('planting','planted','failed') ORDER BY id DESC LIMIT 1", [$database['id']])
+            ?? throw new \ManageHost\Core\HttpException(404);
+        (new \ManageHost\Security\Decoys($this->db(), $this->jobs()))->remove($decoy, (int) Auth::id());
+        Auth::audit('database.decoy_remove', "{$database['name']}: {$decoy['email']}");
+        return $this->redirect("/sites/{$database['site_id']}#databases", 'Removing the decoy customer. Mail to its address is still watched, in case the data was copied earlier.');
+    }
+
     /** When the app's user may change its tables: during deploys and console commands only, or always. */
     public function schema(Request $request): Response
     {

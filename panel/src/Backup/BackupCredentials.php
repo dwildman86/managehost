@@ -17,11 +17,11 @@ final class BackupCredentials
     /** Whether this server holds credentials it shouldn't. */
     public static function misplaced(): bool
     {
-        return !Placements::isControl() && trim((string) Config::get('backups.s3.secret_key', '')) !== '';
+        return !Placements::isControl() && (trim((string) Config::get('backups.s3.secret_key', '')) !== '' || trim((string) Config::get('backups.offsite.secret_key', '')) !== '');
     }
 
     /**
-     * Remove backups.s3 from config.php and secrets.php in $dir. Returns the files changed.
+     * Remove backups.s3 and backups.offsite from config.php and secrets.php in $dir. Returns the files changed.
      * @return list<string>
      */
     public static function scrub(string $dir): array
@@ -33,10 +33,10 @@ final class BackupCredentials
                 continue;
             }
             $items = require $file;
-            if (!is_array($items) || !isset($items['backups']) || !is_array($items['backups']) || !array_key_exists('s3', $items['backups'])) {
+            if (!is_array($items) || !isset($items['backups']) || !is_array($items['backups']) || (!array_key_exists('s3', $items['backups']) && !array_key_exists('offsite', $items['backups']))) {
                 continue;
             }
-            unset($items['backups']['s3']);
+            unset($items['backups']['s3'], $items['backups']['offsite']);
             $mode = fileperms($file) & 0777;
             $tmp = "{$file}.tmp-" . bin2hex(random_bytes(4));
             $php = "<?php\n// Storage credentials removed: on this server, backups go through the control server.\nreturn " . var_export($items, true) . ";\n";

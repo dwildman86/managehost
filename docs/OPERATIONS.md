@@ -191,7 +191,46 @@ mh backup test                               # on a node: an upload and a downlo
 
 **After updating**, `update.sh` removes `backups.s3` from each node's configuration (`mh backup scrub-credentials`). The Security checkup fails on any server that still holds them. Old keys may have been copied while they were on the nodes, so once every server is updated, **create a new S3 access key**, put it in the control server's `/etc/managehost/secrets.php`, and delete the old key at your storage provider.
 
-Krystal's object storage has no S3 Object Lock, so the bucket itself can't refuse deletes. Keeping the credentials on the control server alone is what stops a compromised node. For a copy that even the control server can't delete, use **Local copies** (below) on a machine that pulls from the control server.
+Krystal's object storage has no S3 Object Lock, so the main bucket itself can't refuse deletes. Keeping the credentials on the control server alone is what stops a compromised node. For a copy that even the control server can't delete, turn on the **locked copy at a second provider** (next section), or use **Local copies** (below) on a machine that pulls from the control server.
+
+### Locked copy at a second provider
+
+Every hour, after `mh backup run`, the control server copies each new object under this platform's prefix (site and server backups, binary logs, log archives) to a bucket at a second provider. Each copy is stored with **S3 Object Lock**, so nobody can delete or overwrite it until its retention ends: not an attacker who owns the control server, not someone with the provider password, and not us. The files are already encrypted, so the second provider only ever sees ciphertext.
+
+**Setting it up:**
+1. **Choose a provider that supports Object Lock**, in a different company from the main bucket: Backblaze B2, Wasabi or AWS S3 all work.
+2. **Create a bucket with Object Lock turned on.** This can only be chosen when the bucket is created, and it turns on versioning. Don't set a default retention: the panel sets one on each object.
+3. **Add a lifecycle rule** that expires objects **a few days after** `retain_days` (e.g. 33 days for 30) and removes old versions a day later. Nothing in ManageHost deletes from this bucket, so without the rule it only grows. Object Lock still refuses the rule until each object's retention has ended.
+4. **Create a key that can only write.** It needs to upload objects, set their retention, read their headers (HEAD) and read the bucket's Object Lock setting. It must not be able to delete objects or versions, change the bucket's lock or lifecycle settings, or bypass governance retention. On B2 this is an application key with `writeFiles`, `readFiles` and `writeFileRetentions` only; on AWS, an IAM policy allowing `s3:PutObject`, `s3:PutObjectRetention`, `s3:GetObject`, `s3:GetObjectRetention` and `s3:GetBucketObjectLockConfiguration`.
+5. **Put the settings in `/etc/managehost/secrets.php` on the control server** (never on a node; the Security checkup fails if a node holds the key):
+
+```php
+'backups' => ['offsite' => [
+    'endpoint'    => 'https://s3.eu-central-003.backblazeb2.com',
+    'region'      => 'eu-central-003',
+    'bucket'      => 'example-locked',
+    'access_key'  => '…',
+    'secret_key'  => '…',
+    'retain_days' => 30,           // how long each copy can't be deleted
+    'mode'        => 'COMPLIANCE', // or GOVERNANCE: removable only by a key allowed to bypass it
+]],
+```
+
+6. **Check it:** `mh backup offsite test` confirms the bucket has Object Lock on and writes a small probe that is locked for one day.
+
+```bash
+mh backup offsite test             # Object Lock is on; a locked probe can be written
+mh backup offsite status           # objects held, total size, last copy, anything late or failing
+mh backup offsite run --minutes=45 # copy now instead of waiting for the hour
+```
+
+**What you get:**
+- **Copies within about two hours** of a backup finishing. Each run copies the newest objects first, for up to 45 minutes. Anything that fails is retried on the next run, up to 5 times.
+- **Each copy is checked** for its size and its retention date after upload. If the lock wasn't applied with the upload, it is set straight after, then checked again.
+- **Alerts:** a critical alert, *backup(s) not yet in the locked copy*, when a finished backup is more than 6 hours old and still isn't in the locked bucket. The Security checkup warns while there's no locked copy, and fails while backups are late.
+- **Restoring from it:** download the object with any S3 tool (it has the same key as in the main bucket), then use `mh backup decrypt <in> <out>` as usual.
+
+**COMPLIANCE or GOVERNANCE.** In COMPLIANCE mode, nobody can shorten the retention, including the provider's account owner. That is the point, but a mistaken huge upload is also stuck until it expires. GOVERNANCE mode lets a specially allowed key remove it. Keep that key offline, never on a server.
 
 ### Downloading a backup
 
@@ -479,6 +518,73 @@ mh sentinel --once                       # one round in the foreground
 ausearch -k mh-site-exec                 # programs started by site users
 ausearch -k mh-destructive               # disk, firewall and process-killing tools
 ```
+
+## Watching for data theft: bulk reads and decoy customers
+
+These two features watch for someone **taking** data, which the other checks can miss if the attacker uses the site's own logins.
+
+### Bulk reads
+
+The control server compares each site's reads with what is normal for that site:
+- **Database rows read**, per minute, from MySQL's per-user statement counters. These are checked every minute on each database server.
+- **Bytes sent to one address**, per hour, from the site's access log. Only successful responses count.
+
+| Event | When | What happens |
+|---|---|---|
+| **Bulk database read** (`bulk_read_db`) | A site's database user reads more rows in a minute than `factor` × its usual peak (the 95th percentile of the last 14 days), and more than `db_rows_floor` | Critical alert, once an hour per site |
+| **Bulk download** (`bulk_download`) | One address downloads more in an hour than `factor` × the site's usual peak for one address, and more than `http_mb_floor` MB. The alert lists the paths that sent the most. | Critical alert, once an hour per address |
+
+**Learning what's normal.** For the first two days (fewer than 48 hours of history), the limit is 5 × the floor, so a new site doesn't alert on its first busy hour.
+
+**Alert only by default.** A bulk read can be a real export or report. To also **freeze** the site automatically, add `bulk_read_db` (or `bulk_download`) to `security.auto_freeze_on`.
+
+**Known heavy users.** Add the addresses or ranges of integrations that download a lot (a reporting tool, a partner's sync) to `data_watch.ignore_ips`.
+
+```php
+'data_watch' => [
+    'enabled' => true,
+    'factor' => 10,             // times the site's usual peak
+    'db_rows_floor' => 100000,  // rows a minute, at least
+    'http_mb_floor' => 500,     // MB an hour from one address, at least
+    'ignore_ips' => ['203.0.113.0/24'],
+],
+```
+
+### Decoy customers
+
+A decoy is a made-up customer row put into a site's own database, for example in `users`, `customers` or `wp_users`. It has an email address at a domain you own, and a username that no real person has. Nobody should ever see, email or look up that person. So if they show up anywhere, someone has a copy of the table.
+
+**Two ways a decoy gives the theft away:**
+- **Mail to the decoy's address.** Mail to the decoy domain is forwarded to the panel. Mail from the site's own domain (its password resets or newsletters) is just logged. Mail from anyone else is a critical **decoy mail** event: someone is using the stolen list, by spamming, phishing or testing the addresses.
+- **The decoy in a request.** If the decoy's username or address appears in a request to the site, for example someone trying to sign in as them, that is a critical **decoy seen** event with the requesting address.
+
+**Setting it up:**
+1. **Register a domain** used only for this. It shouldn't look linked to you. Point its MX at a mail service that can forward inbound mail to a webhook, such as Mailgun routes, SendGrid Inbound Parse, Postmark inbound or Cloudflare Email Workers.
+2. **Make a secret:** `openssl rand -hex 24`.
+3. **Forward all of the domain's mail** to `https://<panel>/hooks/decoy-mail/<secret>`. The hook accepts form posts or JSON, and raw MIME.
+4. **In `/etc/managehost/secrets.php` on the control server**, set:
+
+```php
+'data_watch' => [
+    'decoy_domain' => 'example-decoy-domain.com',
+    'decoy_webhook_secret' => '…',  // the value from step 2
+],
+```
+
+5. **On a site's page → Databases**, an admin clicks **Add decoy customer** for each database that should have one.
+
+**Decoys are opt-in, one database at a time**, because a decoy is a row in the customer's own data. Tell the customer before you add one. A decoy can:
+- appear in their admin screens and customer counts;
+- receive their newsletters;
+- be included in their exports.
+
+The panel only adds a decoy where it can do so safely:
+- the table has an email column and a single-column primary key;
+- every other required column can be filled in (a text, number, date or enum column, or one with a default);
+- no required column has to link to another table.
+
+Otherwise the decoy shows as **failed** with the reason. **Remove decoy** deletes exactly that row again.
+Once a decoy has been added, its address is watched even after it is removed, because a copy taken earlier still contains it.
 
 ## Network intrusion detection (Suricata)
 

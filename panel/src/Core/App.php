@@ -56,6 +56,8 @@ final class App
         $r->post('/databases/{id}/password', [Controllers\DatabaseController::class, 'password'], $confirm);
         $r->post('/databases/{id}/schema', [Controllers\DatabaseController::class, 'schema']);
         $r->post('/databases/{id}/rewind', [Controllers\DatabaseController::class, 'rewind'], $adminConfirm);
+        $r->post('/databases/{id}/decoy', [Controllers\DatabaseController::class, 'decoy'], $admin);
+        $r->post('/databases/{id}/decoy/remove', [Controllers\DatabaseController::class, 'removeDecoy'], $admin);
         $r->get('/databases/{id}/import', [Controllers\ImportController::class, 'show'], $admin);
         $r->post('/databases/{id}/import', [Controllers\ImportController::class, 'start'], $adminConfirm);
         $r->get('/imports/{id}', [Controllers\ImportController::class, 'status'], $admin);
@@ -175,6 +177,8 @@ final class App
         $r->post('/hooks/stripe', [Controllers\BillingController::class, 'webhook'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
         // Cards GhostParse blocked for fraud (same Stripe account): authenticated by the shared secret's signature.
         $r->post('/hooks/blocked-cards', [Controllers\BillingController::class, 'blockedCards'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
+        // Mail for decoy customers, from the inbound mail service: authenticated by the secret in the URL.
+        $r->post('/hooks/decoy-mail/{secret}', [Controllers\DecoyMailController::class, 'receive'], ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false]);
         // A new cloud server setting itself up: authenticated by its single-use token and address.
         // These stay reachable when the panel is limited to some addresses (PanelGate).
         $open = ['auth' => false, 'csrf' => false, 'session' => false, 'gate' => false];

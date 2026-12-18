@@ -561,6 +561,9 @@ final class Worker
                 // Control: a released server's database account works again.
                 $this->nodeAccess()->setLocked((int) $payload['server_id'], false);
                 break;
+            case 'database.decoy':
+                (new \ManageHost\Security\Decoys($this->db))->apply((int) $payload['decoy_id'], (string) $payload['action'], $this->mysqlPdo());
+                break;
             case 'database.delete':
                 $this->databases()->delete((int) $payload['database_id']);
                 break;
@@ -672,6 +675,20 @@ final class Worker
                 (new AppHealth($this->db, $this->system, fn (): \PDO => $this->mysqlPdo()))->collect($this->serverId);
             } catch (\Throwable $e) {
                 fwrite(STDERR, "app health: {$e->getMessage()}\n");
+            }
+            if (\ManageHost\Security\DataWatch::enabled()) {
+                try {
+                    // Rows each site's database user read this minute, against its normal (DataWatch).
+                    $statePath = rtrim((string) Config::get('paths.metrics_state', '/var/lib/managehost-agent/metrics'), '/') . '/data-watch-db.json';
+                    $watchState = json_decode((string) @file_get_contents($statePath), true) ?: [];
+                    $n = (new \ManageHost\Security\DataWatch($this->db))->checkDatabase($this->serverId, $this->mysqlPdo(), $watchState);
+                    file_put_contents($statePath, json_encode($watchState));
+                    if ($n > 0) {
+                        fwrite(STDOUT, "data watch: {$n} bulk read(s) reported\n");
+                    }
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "data watch: {$e->getMessage()}\n");
+                }
             }
             try {
                 (new \ManageHost\Apm\SlowQueries($this->db))->collect($this->serverId);
@@ -959,6 +976,7 @@ final class Worker
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);
                 \ManageHost\Security\SecurityEvents::prune($this->db);
+                \ManageHost\Security\DataWatch::prune($this->db);
                 \ManageHost\Security\Firewall::pruneStrikes($this->db);
                 if (!Config::get('backups.enabled', false)) {
                     // No bucket to archive logs to: they are kept here for the retention period.

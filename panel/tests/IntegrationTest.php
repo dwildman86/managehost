@@ -5206,6 +5206,164 @@ test('integration: incident response opens an incident, keeps the evidence from 
     }
 });
 
+test('integration: data defence: a locked copy at a second provider, bulk reads noticed, and decoy customers planted and watched', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $owner = $db->first('SELECT * FROM users WHERE id = ?', [$site['user_id']]);
+    $admin = (int) Itest::$admin['id'];
+    $saved = Config::all();
+    $service = new DatabaseService($db, Itest::$queue);
+    $dbId = null;
+    try {
+        // ---- 1. The locked copy (needs the S3 test server).
+        if ($endpoint = getenv('MH_TEST_S3')) {
+            $locked = new \ManageHost\Backup\S3Client($endpoint, 'us-east-1', 'mh-locked', 'testing', 'testing', true, 5 * 1048576);
+            $headers = $locked->sign('PUT', '', [], ['x-amz-bucket-object-lock-enabled' => 'true'], hash('sha256', ''));
+            $ch = curl_init("{$endpoint}/mh-locked");
+            curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => 'PUT', CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($headers), $headers)]);
+            curl_exec($ch);
+            Config::set(Config::merge(Config::all(), ['backups' => ['offsite' => ['endpoint' => $endpoint, 'region' => 'us-east-1', 'bucket' => 'mh-locked', 'access_key' => 'testing', 'secret_key' => 'testing', 'path_style' => true, 'retain_days' => 2, 'mode' => 'COMPLIANCE']]]));
+            assert_true(\ManageHost\Backup\Offsite::enabled());
+            $main = \ManageHost\Backup\S3Client::fromConfig((array) Config::get('backups.s3'));
+            $prefix = \ManageHost\Backup\Offsite::prefix();
+            $file = tempnam(sys_get_temp_dir(), 'mh-off');
+            file_put_contents($file, random_bytes(7 * 1048576)); // bigger than a part: sent in pieces
+            $key = "{$prefix}sites/bob-app.test/2026/itest-offsite.tar.mhenc";
+            $main->putFile($key, $file);
+            $main->putFile("{$prefix}logs/server-1/itest.mhlogs.mhenc", __FILE__);
+            $main->putFile('someone-else/not-ours.bin', __FILE__);
+            $backupId = (int) $db->insert('backups', ['site_id' => $site['id'], 'kind' => 'site', 'label' => 'bob-app.test', 'status' => 'done', 'trigger_type' => 'manual', 'storage_key' => $key, 'size_bytes' => 7 * 1048576, 'encrypted' => 1,
+                'started_at' => gmdate('Y-m-d H:i:s', time() - 8 * 3600), 'finished_at' => gmdate('Y-m-d H:i:s', time() - 7 * 3600)]);
+            assert_same([$backupId], array_map('intval', array_column(\ManageHost\Backup\Offsite::late($db), 'id')), 'late: not copied yet');
+            assert_true(isset(array_column((new \ManageHost\Alerts\Alerts($db))->conditions(time()), null, 'key')['backup.offsite_late']));
+
+            $offsite = \ManageHost\Backup\Offsite::fromConfig($db);
+            $tmp = '/srv/mh-test/backups/offsite-tmp';
+            $r = (new \ManageHost\Backup\Offsite($db, $main, $locked, $prefix, 2, 'COMPLIANCE', $tmp))->run(600);
+            assert_same(0, $r['failed'], implode('; ', $r['errors']));
+            assert_true($r['copied'] >= 2, json_encode($r));
+            assert_same([], \ManageHost\Backup\Offsite::late($db));
+            assert_same(null, $locked->head('someone-else/not-ours.bin'), 'only this platform\'s objects');
+            $row = $db->first('SELECT * FROM offsite_copies WHERE object_key = ?', [$key]);
+            assert_same('copied', $row['status']);
+            assert_same(7 * 1048576, (int) $row['size']);
+            $lock = $locked->retention($key, $row['version_id']);
+            assert_same('COMPLIANCE', $lock['mode']);
+            assert_true($lock['until'] > time() + 86400, 'locked for the retention');
+            // Nobody can delete that version now, not even with this key.
+            $delete = $locked->sign('DELETE', $key, ['versionId' => (string) $row['version_id']], [], hash('sha256', ''));
+            $ch = curl_init("{$endpoint}/mh-locked/" . implode('/', array_map('rawurlencode', explode('/', $key))) . '?versionId=' . rawurlencode((string) $row['version_id']));
+            curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => 'DELETE', CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($delete), $delete)]);
+            curl_exec($ch);
+            assert_true(curl_getinfo($ch, CURLINFO_RESPONSE_CODE) >= 400, 'deleting a locked copy is refused');
+            assert_same(7 * 1048576, $locked->head($key));
+            assert_same(0, (new \ManageHost\Backup\Offsite($db, $main, $locked, $prefix, 2, 'COMPLIANCE', $tmp))->run(600)['copied'], 'copied once');
+            assert_true(str_contains(implode("\n", $offsite->test()), 'Object Lock is on'));
+            // A bucket without Object Lock is refused by the test.
+            $plain = new \ManageHost\Backup\Offsite($db, $main, $main, $prefix, 2);
+            assert_throws(\ManageHost\Backup\S3Exception::class, fn () => $plain->test());
+            $db->query('DELETE FROM backups WHERE id = ?', [$backupId]);
+            @unlink($file);
+        }
+
+        // ---- 2. A database read in bulk.
+        [$dbId, $name, $user, $pw] = $service->create($owner, 'watched', (int) $site['id'], $admin);
+        assert_same('done', Itest::work()['status']);
+        Itest::$root->exec("CREATE TABLE `{$name}`.users (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL, email VARCHAR(255) NOT NULL UNIQUE, password VARCHAR(255) NOT NULL, created_at TIMESTAMP NULL)");
+        Itest::$root->exec("INSERT INTO `{$name}`.users (name, email, password) SELECT CONCAT('User ', n), CONCAT('u', n, '@example.com'), 'x' FROM (SELECT a.N + b.N * 10 + c.N * 100 + d.N * 1000 AS n FROM (SELECT 0 N UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) a, (SELECT 0 N UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) b, (SELECT 0 N UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) c, (SELECT 0 N UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) d) nums");
+        $app = new PDO("mysql:host=127.0.0.1;dbname={$name}", $user, $pw, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        Config::set(Config::merge(Config::all(), ['data_watch' => ['enabled' => true, 'db_rows_floor' => 1000, 'factor' => 10, 'http_mb_floor' => 1]]));
+        // Two weeks of a quiet site: its busiest minute reads 50 rows.
+        $now = time();
+        for ($h = 1; $h <= 72; $h++) {
+            $db->query('INSERT INTO data_reads (site_id, server_id, hour, db_rows, db_rows_max_minute, http_ip_bytes_max) VALUES (?, 1, ?, 500, 50, 20000)', [$site['id'], gmdate('Y-m-d H:00:00', $now - $h * 3600)]);
+        }
+        $watch = new \ManageHost\Security\DataWatch($db);
+        $state = [];
+        assert_same(0, $watch->checkDatabase(1, Itest::$root, $state, $now - 60), 'the first look only notes the counters');
+        $app->query('SELECT * FROM users WHERE id < 20')->fetchAll();
+        assert_same(0, $watch->checkDatabase(1, Itest::$root, $state, $now - 30), 'normal use');
+        $app->query('SELECT * FROM users')->fetchAll(); // 10,000 rows: a dump
+        assert_same(1, $watch->checkDatabase(1, Itest::$root, $state, $now), 'a dump');
+        $e = $db->first("SELECT * FROM security_events WHERE kind = 'bulk_read_db' AND site_id = ? ORDER BY id DESC LIMIT 1", [$site['id']]);
+        assert_same('critical', $e['severity']);
+        assert_true(str_contains($e['summary'], '10,') && str_contains((string) $e['detail'], $user), $e['summary'] . ' / ' . $e['detail']);
+        $app->query('SELECT * FROM users')->fetchAll();
+        assert_same(0, $watch->checkDatabase(1, Itest::$root, $state, $now + 1), 'once an hour');
+        assert_true((int) $db->scalar('SELECT db_rows_max_minute FROM data_reads WHERE site_id = ? AND server_id = 1 AND hour = ?', [$site['id'], gmdate('Y-m-d H:00:00', $now)]) >= 10000);
+
+        // ---- 3. One address downloading far more than anyone does.
+        $http = [];
+        \ManageHost\Security\DataWatch::tally($http, $now, '203.0.113.50', '/api/users?page=3', 30 * 1048576);
+        \ManageHost\Security\DataWatch::tally($http, $now, '203.0.113.51', '/', 15000);
+        assert_same(1, $watch->checkHttp((int) $site['id'], 1, 'bob-app.test', $http, $now));
+        assert_same(0, $watch->checkHttp((int) $site['id'], 1, 'bob-app.test', $http, $now), 'once per address an hour');
+        $e = $db->first("SELECT * FROM security_events WHERE kind = 'bulk_download' AND site_id = ? ORDER BY id DESC LIMIT 1", [$site['id']]);
+        assert_same('203.0.113.50', $e['client_ip']);
+        assert_true(str_contains((string) $e['detail'], '/api/users (30 MB)'), (string) $e['detail']);
+
+        // ---- 4. A decoy customer.
+        Config::set(Config::merge(Config::all(), ['data_watch' => ['decoy_domain' => 'decoys.platform.test', 'decoy_webhook_secret' => str_repeat('s', 32)]]));
+        $decoys = new \ManageHost\Security\Decoys($db, Itest::$queue);
+        $database = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        $decoyId = $decoys->plant($database, $admin);
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $decoys->plant($database, $admin), 'one per database');
+        assert_same('done', Itest::work()['status']);
+        $decoy = $db->first('SELECT * FROM decoys WHERE id = ?', [$decoyId]);
+        assert_same(['planted', 'users', 'id', 'email'], [$decoy['status'], $decoy['table_name'], $decoy['key_column'], $decoy['email_column']], (string) $decoy['error']);
+        $planted = Itest::$root->query("SELECT name, email, password FROM `{$name}`.users WHERE id = " . (int) $decoy['key_value'])->fetch(PDO::FETCH_ASSOC);
+        assert_same([$decoy['first_name'] . ' ' . $decoy['last_name'], $decoy['email']], [$planted['name'], $planted['email']]);
+        assert_true(str_starts_with($planted['password'], '$2y$'));
+
+        // The site emailing its customers (a newsletter) reaches the decoy too: expected.
+        assert_same(1, $decoys->mail("To: {$decoy['email']}", 'News <news@bob-app.test>', 'Our December offers'));
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM security_events WHERE kind = 'decoy_mail' AND site_id = ?", [$site['id']]));
+        // Anyone else: the table left the site.
+        assert_same(1, $decoys->mail(json_encode(['to' => [['email' => strtoupper($decoy['email'])]]]), 'Prize Desk <win@lottery.example>', 'You have won'));
+        $e = $db->first("SELECT * FROM security_events WHERE kind = 'decoy_mail' AND site_id = ?", [$site['id']]);
+        assert_true(str_contains($e['summary'], 'lottery.example') && str_contains((string) $e['detail'], 'You have won'));
+        assert_same(0, $decoys->mail('To: someone@decoys.platform.test', 'x@y.example', ''), 'no decoy named');
+        assert_same(2, (int) $db->scalar('SELECT COUNT(*) FROM decoy_mail WHERE decoy_id = ?', [$decoyId]));
+
+        // A request naming it, in the site's access log.
+        $home = '/srv/mh-test/sites/' . $site['system_user'];
+        $metrics = new \ManageHost\Provisioning\Metrics($db, new TestSystem());
+        $metrics->collectSite((int) $site['id'], (string) $site['system_user'], 1, '/srv/mh-test/metrics-state', $now - 60);
+        file_put_contents("{$home}/logs/access.log", '198.51.100.23 - - [' . date('d/M/Y:H:i:s O', $now) . '] "GET /api/users?email=' . rawurlencode($decoy['email']) . " HTTP/2.0\" 200 512 \"-\" \"curl\" cf_ray=abc-LHR rt=0.010\n", FILE_APPEND);
+        $metrics->collectSite((int) $site['id'], (string) $site['system_user'], 1, '/srv/mh-test/metrics-state', $now);
+        $e = $db->first("SELECT * FROM security_events WHERE kind = 'decoy_seen' AND site_id = ?", [$site['id']]);
+        assert_true($e !== null, 'a request naming the decoy');
+        assert_same('198.51.100.23', $e['client_ip']);
+
+        // Removing it takes the row out again.
+        $decoys->remove($decoy, $admin);
+        assert_same('done', Itest::work()['status']);
+        assert_same('removed', $db->scalar('SELECT status FROM decoys WHERE id = ?', [$decoyId]));
+        assert_same(0, (int) Itest::$root->query("SELECT COUNT(*) FROM `{$name}`.users WHERE email = " . Itest::$root->quote($decoy['email']))->fetchColumn());
+        assert_same(10000, (int) Itest::$root->query("SELECT COUNT(*) FROM `{$name}`.users")->fetchColumn(), 'nothing else touched');
+
+        // A table that can't take one says why.
+        Itest::$root->exec("CREATE TABLE `{$name}`.teams (id INT PRIMARY KEY)");
+        Itest::$root->exec("DROP TABLE `{$name}`.users");
+        Itest::$root->exec("CREATE TABLE `{$name}`.customers (id INT AUTO_INCREMENT PRIMARY KEY, email VARCHAR(191) NOT NULL, team_id INT NOT NULL, FOREIGN KEY (team_id) REFERENCES teams (id))");
+        $failed = $decoys->plant($database, $admin);
+        Itest::work();
+        $row = $db->first('SELECT status, error FROM decoys WHERE id = ?', [$failed]);
+        assert_same('failed', $row['status']);
+        assert_true(str_contains((string) $row['error'], 'team_id must link to another table'), (string) $row['error']);
+    } finally {
+        Config::set($saved);
+        $db->query("DELETE FROM security_events WHERE kind IN ('bulk_read_db','bulk_download','decoy_mail','decoy_seen')");
+        $db->query('DELETE FROM data_reads WHERE site_id = ?', [$site['id']]);
+        $db->query('DELETE FROM decoys WHERE site_id = ?', [$site['id']]);
+        $db->query('DELETE FROM offsite_copies');
+        if ($dbId !== null) {
+            $service->delete($db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]), $admin);
+            Itest::work();
+        }
+    }
+});
+
 test('integration: the code lock makes a git site\'s releases read-only to it, new ones from their build, and can be lifted', function () {
     $db = Itest::$db;
     $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
