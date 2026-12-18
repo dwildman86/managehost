@@ -138,6 +138,7 @@ function job_label(string $type): string
         'certificate.revoke' => 'Revoke old certificate',
         'site.dns_sync' => 'Update DNS / load balancer',
         'site.vhost' => 'Update web server config',
+        'site.waf_test' => 'Test a request against the firewall',
         'site.deploy' => 'Start deployment',
         'release.build' => 'Build release',
         'site.deploy_activate' => 'Switch servers to release',

@@ -351,5 +351,6 @@ return [
         'autoban_threshold' => 20,       // blocked requests from one address...
         'autoban_window_minutes' => 10,  // ...within this many minutes, across all sites
         'autoban_ttl_minutes' => 60,     // ban length
+        'test_port' => 8781,             // loopback-only entrance for live firewall tests (0: no live tests)
     ],
 ];

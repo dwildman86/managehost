@@ -32,7 +32,8 @@ final class WafController extends Controller
             'filterIp' => filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '',
             'filterRule' => ctype_digit($rule) ? $rule : '',
             'exclusions' => $this->db()->all('SELECT x.*, u.name AS user_name FROM waf_exclusions x LEFT JOIN users u ON u.id = x.created_by WHERE x.site_id = ? ORDER BY x.id', [$site['id']]),
-            'prefill' => ['rule_ids' => mb_substr($request->string('ex_rule'), 0, 32), 'path_prefix' => mb_substr($request->string('ex_path'), 0, 255)],
+            'prefill' => ['rule_ids' => mb_substr($request->string('ex_rule'), 0, 32), 'path_prefix' => mb_substr($request->string('ex_path'), 0, 255), 'target' => mb_substr($request->string('ex_field'), 0, 128)],
+            'test' => $this->service()->test($site, $request->int('test', 0) ?: null),
             'pending' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type = 'site.vhost' AND status IN ('queued','running') LIMIT 1", [$site['id']]),
             'probe' => \ManageHost\Provisioning\ProbeMonitor::overview($this->db(), (int) $site['id']),
             'egress' => \ManageHost\Provisioning\Egress::overview($this->db(), (int) $site['id']),
@@ -166,6 +167,16 @@ final class WafController extends Controller
             default => 'Probe monitor turned off for this site.',
         };
         return $this->redirect("/sites/{$site['id']}/waf#probe", $message);
+    }
+
+    /** Admin: send a request through the site's real firewall and show what it made of it. */
+    public function test(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $id = $this->service()->startTest($site, $request->string('test_method'), $request->string('test_path'), $request->string('test_type'),
+            $request->string('test_body'), $request->string('test_headers'), Auth::id());
+        Auth::audit('site.waf_test', "{$site['domain']} {$request->string('test_method')} " . mb_substr($request->string('test_path'), 0, 200));
+        return $this->redirect("/sites/{$site['id']}/waf?test={$id}#test");
     }
 
     public function addExclusion(Request $request): Response

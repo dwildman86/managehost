@@ -14,6 +14,7 @@
  * @var bool $ipv6
  * @var string $basicAuthFile
  * @var string $wafRules
+ * @var int $wafTestPort  loopback port of the live WAF tester's entrance (0: none)
  * @var string $probeLog
  * @var array{deny_dirs: list<string>, deny_files: list<string>, nocache_static: list<string>, nocache_php: list<string>, wordpress?: array{core: string, content: string}|null} $preset
  * @var list<string>|null $phpAllow  the only PHP files that run (null: any)
@@ -35,6 +36,7 @@ $ipv6 ??= true;
 $basicAuthFile ??= '';
 $noindex ??= false;
 $wafRules ??= '';
+$wafTestPort ??= 0;
 $probeLog ??= '';
 $phpAllow ??= null;
 $phpMapVar ??= '';
@@ -251,3 +253,22 @@ server {
     }
 <?php endif; ?>
 }
+<?php if ($wafRules !== '' && $wafTestPort > 0): ?>
+
+# Live firewall tests (WafLiveTest): the panel sends a request here from this server, and this
+# site's own firewall rules inspect it. Only reachable from the server itself, never logged as
+# traffic, and nothing reaches the site's code: try_files answers after ModSecurity has run.
+server {
+    listen 127.0.0.1:<?= (int) $wafTestPort ?>;
+    server_name <?= $names ?>;
+    access_log off;
+    root /nonexistent;
+    client_max_body_size 64m;
+
+    modsecurity on;
+    modsecurity_rules_file <?= $wafRules ?>;
+    modsecurity_rules 'SecRule REQUEST_HEADERS:<?= \ManageHost\Provisioning\WafLiveTest::HEADER ?> "@rx ^[a-f0-9]{32}$" "id:<?= \ManageHost\Provisioning\WafLiveTest::MARKER_RULE ?>,phase:1,pass,nolog,auditlog,t:none"';
+
+    location / { try_files /nonexistent =204; }
+}
+<?php endif; ?>

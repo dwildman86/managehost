@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 use ManageHost\Provisioning\Waf;
 use ManageHost\Provisioning\WafEvents;
+use ManageHost\Provisioning\WafLiveTest;
+use ManageHost\Services\WafService;
+use ManageHost\Provisioning\Templates;
 
 test('waf: per-site rules set the engine, paranoia, threshold and methods, then exclusions', function () {
     $site = ['id' => 4, 'domain' => 'shop.test', 'waf_mode' => 'block', 'waf_paranoia' => 2, 'waf_threshold' => 7];
@@ -122,4 +125,84 @@ test('waf: audit log lines become events without headers; matches below the thre
     assert_same('blocked', WafEvents::parse($line([$msg('200002', 'Failed to parse request body.')], 'Enabled', 400))['action'], 'unparseable body');
     assert_same(null, WafEvents::parse('not json'));
     assert_same('2026-11-29 09:30:36', WafEvents::parse($line($attack), new DateTimeZone('Europe/Paris'))['occurred_at'], 'local time converted to UTC');
+});
+
+test('waf live test: the audit entry for a test request gives every matched rule, its field, the score and the verdict', function () {
+    $token = str_repeat('ab', 16);
+    $msg = static fn (string $id, int $sev, string $text, string $match, string $data = '', array $tags = ['attack-xss', 'paranoia-level/1']) => ['message' => $text, 'details' => ['ruleId' => $id, 'severity' => (string) $sev, 'match' => $match, 'data' => $data, 'tags' => $tags]];
+    $line = static fn (array $messages, string $engine = 'Enabled', int $code = 403, string $tok = '') => json_encode(['transaction' => [
+        'client_ip' => '127.0.0.1', 'request' => ['method' => 'POST', 'uri' => '/profile', 'headers' => ['Host' => 'shop.test', 'X-MH-WAF-Test' => $tok ?: $token]],
+        'response' => ['http_code' => $code], 'producer' => ['secrules_engine' => $engine], 'messages' => $messages,
+    ]]) . "\n";
+    $marker = $msg('10990', 0, '', "Matched \"Operator `Rx' with parameter `^[a-f0-9]{32}$' against variable `REQUEST_HEADERS:X-MH-WAF-Test' (Value: `{$token}' )", '', []);
+    $xss = [
+        $marker,
+        $msg('941100', 2, 'XSS Attack Detected via libinjection', 'detected XSS using libinjection.', 'Matched Data: XSS data found within ARGS:json.bio: <script>alert(1)</script>'),
+        $msg('941110', 2, 'XSS Filter - Category 1: Script Tag Vector', "Matched \"Operator `Rx' with parameter `(?i)<script' against variable `ARGS:json.bio' (Value: `<script>alert(1)</script>' )"),
+        $msg('941110', 2, 'XSS Filter - Category 1: Script Tag Vector', "Matched \"Operator `Rx' with parameter `(?i)<script' against variable `ARGS:json.name' (Value: `<script>' )"),
+        $msg('949110', 2, 'Inbound Anomaly Score Exceeded (Total Score: 15)', "against variable `TX:ANOMALY_SCORE' (Value: `15' )", '', []),
+        $msg('980170', 0, 'Anomaly Scores', '', '', []),
+    ];
+    $r = WafLiveTest::analyse($line($xss), $token);
+    assert_same([15, true, 'Enabled', 403], [$r['score'], $r['blocking'], $r['engine'], $r['http_status']]);
+    assert_same([941100, 941110], array_column($r['rules'], 'id'), 'marker and summary rules left out, repeats merged');
+    assert_same(['ARGS:json.bio'], $r['rules'][0]['fields'], 'libinjection names the field in its data');
+    assert_same(['ARGS:json.bio', 'ARGS:json.name'], $r['rules'][1]['fields']);
+    assert_same(['critical', 5, 1, 'attack-xss'], [$r['rules'][1]['severity'], $r['rules'][1]['points'], $r['rules'][1]['pl'], $r['rules'][1]['family']]);
+
+    // Under the threshold: no 949110, so the score is added up from the severities.
+    $low = WafLiveTest::analyse($line([$marker, $msg('920350', 4, 'Host header is a numeric IP address', "against variable `REQUEST_HEADERS:Host' (Value: `1.2.3.4' )", '', ['attack-protocol', 'paranoia-level/1'])], 'DetectionOnly', 204), $token);
+    assert_same([3, false, 'DetectionOnly', ['REQUEST_HEADERS:Host']], [$low['score'], $low['blocking'], $low['engine'], $low['rules'][0]['fields']]);
+    // Nothing matched: still recorded (the marker rule), an empty list.
+    $clean = WafLiveTest::analyse($line([$marker], 'Enabled', 204), $token);
+    assert_same([[], 0, false, 204], [$clean['rules'], $clean['score'], $clean['blocking'], $clean['http_status']]);
+    // ModSecurity's own body checks refuse outright, whatever the score.
+    $body = WafLiveTest::analyse($line([$marker, $msg('200002', 2, 'Failed to parse request body.', '', '', [])], 'Enabled', 400), $token);
+    assert_same([true, true, 0], [$body['blocking'], $body['rules'][0]['engine'], $body['rules'][0]['points']]);
+    // Someone else's request, or a different test: not this one.
+    assert_same(null, WafLiveTest::analyse($line($xss, 'Enabled', 403, str_repeat('cd', 16)), $token));
+    assert_same(null, WafLiveTest::analyse('not json', $token));
+
+    // Fields an exclusion can name, and those it can't.
+    assert_same('ARGS:q', WafLiveTest::field("against variable `ARGS:q' (Value: `x' )", ''));
+    assert_same('REQUEST_COOKIES:session', WafLiveTest::field("against variable `REQUEST_COOKIES:session' (Value: `x' )", ''));
+    assert_same(null, WafLiveTest::field("against variable `REQUEST_URI' (Value: `/x' )", ''));
+    assert_same(null, WafLiveTest::field("against variable `TX:ANOMALY_SCORE' (Value: `5' )", ''));
+    assert_same(null, WafLiveTest::field("against variable `ARGS:a\"b' (Value: `x' )", ''), 'nothing that could break out of the rules file');
+
+    // The collector never records a test request, however it scored.
+    assert_same(null, WafEvents::parse($line($xss)), 'tests are not attacks');
+    array_shift($xss);
+    assert_true(WafEvents::parse($line($xss)) !== null, 'the same request without the marker is');
+});
+
+test('waf live test: requests are checked before they are sent', function () {
+    [$req, $errors] = WafService::testRequest('post', '/api/items?x=1', 'json', '{"a":1}', "Cookie: s=1\r\nX-Api-Key:  abc ");
+    assert_same([], $errors);
+    assert_same(['POST', '/api/items?x=1', 'application/json', '{"a":1}', [['Cookie', 's=1'], ['X-Api-Key', 'abc']]], [$req['method'], $req['path'], $req['content_type'], $req['body'], $req['headers']]);
+    assert_same(null, WafService::testRequest('GET', '/', 'json', '', '')[0]['content_type'], 'no body, no type');
+    $bad = static fn (string $m, string $p, string $t = '', string $b = '', string $h = '') => array_keys(WafService::testRequest($m, $p, $t, $b, $h)[1]);
+    assert_same(['test_method'], $bad('TRACE', '/'));
+    assert_same(['test_path'], $bad('GET', 'http://evil.test/'));
+    assert_same(['test_path'], $bad('GET', '/a b'));
+    assert_same(['test_path'], $bad('GET', "/a\r\nHost: x"));
+    assert_same(['test_type'], $bad('POST', '/', 'yaml', 'x'));
+    assert_same(['test_body'], $bad('GET', '/', 'form', 'a=1'));
+    assert_same(['test_body'], $bad('POST', '/', 'text', str_repeat('x', 65537)));
+    assert_same(['test_headers'], $bad('GET', '/', '', '', 'Host: other.test'));
+    assert_same(['test_headers'], $bad('GET', '/', '', '', 'X-MH-WAF-Test: ' . str_repeat('a', 32)));
+    assert_same(['test_headers'], $bad('GET', '/', '', '', 'not a header'));
+    assert_same(['test_headers'], $bad('GET', '/', '', '', implode("\n", array_map(static fn ($i) => "X-H{$i}: v", range(1, 11)))));
+});
+
+test('waf live test: each site gets a loopback-only test entrance with its own rules, unless its firewall is off or it is suspended', function () {
+    $conf = Templates::render('nginx-site.conf', vhost_vars(['wafRules' => '/etc/managehost-waf/sites/example.com.conf', 'wafTestPort' => 8781]));
+    $entrance = substr($conf, (int) strpos($conf, 'listen 127.0.0.1:8781;'));
+    assert_true(str_contains($entrance, "server_name example.com www.example.com;\n    access_log off;"), $conf);
+    assert_true(str_contains($entrance, 'modsecurity_rules_file /etc/managehost-waf/sites/example.com.conf;'));
+    assert_true(str_contains($entrance, '"id:10990,phase:1,pass,nolog,auditlog,t:none"'));
+    assert_true(str_contains($entrance, 'try_files /nonexistent =204;') && !str_contains($entrance, 'fastcgi_pass'), 'never reaches the site\'s code');
+    assert_true(!preg_match('/listen (?!127\.0\.0\.1)[^;]*8781/', $conf), 'loopback only');
+    assert_true(!str_contains(Templates::render('nginx-site.conf', vhost_vars(['wafRules' => '', 'wafTestPort' => 8781])), '8781'), 'firewall off: no entrance');
+    assert_true(!str_contains(Templates::render('nginx-site.conf', vhost_vars(['wafRules' => '/x.conf', 'wafTestPort' => 0])), '127.0.0.1:0'), 'live tests switched off');
 });

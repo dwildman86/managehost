@@ -403,6 +403,19 @@
       if (imp.dataset.watch) watch(imp.dataset.watch);
     }
 
+    // Firewall tester: example requests fill in the form.
+    const wafTest = $('[data-waf-test]');
+    if (wafTest) {
+      wafTest.querySelectorAll('[data-waf-example]').forEach((chip) => chip.addEventListener('click', () => {
+        const ex = JSON.parse(chip.dataset.wafExample);
+        wafTest.elements.test_method.value = ex.method;
+        wafTest.elements.test_path.value = ex.path;
+        wafTest.elements.test_type.value = ex.type;
+        wafTest.elements.test_body.value = ex.body;
+        wafTest.elements.test_path.focus();
+      }));
+    }
+
     // Auto-refresh pages with in-progress work, except while a one-time password is
     // on screen: it would be gone after the reload. Bring it into view instead.
     const auto = $('[data-autorefresh]');
