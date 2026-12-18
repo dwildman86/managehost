@@ -76,7 +76,7 @@ Every zone gets these rules through the Rulesets API when it's first linked, and
 
 | Rule (ref) | Phase | What it does | Default |
 | --- | --- | --- | --- |
-| `managehost_blocklist` | custom rules | `ip.src in $managehost_blocklist`, then **block** | always on |
+| `managehost_blocklist` | custom rules | `ip.src in $managehost_blocklist`, or a network blocked platform-wide (`ip.src.asnum in {…}`), then **block** | always on; DigitalOcean (AS14061) blocked platform-wide |
 | `managehost_probes` | custom rules | Blocks requests for `.env`, `.git/`, `phpinfo.php`, phpunit `eval-stdin.php`, SQL dumps and similar paths (*Block exploit probes*), WordPress and Joomla paths (*Not WordPress or Joomla*, below), and URLs carrying common attack payloads (*Block attack payloads in URLs*, below) | on |
 | `managehost_bots` | custom rules | Blocks by user agent: AI crawlers, self-identified scanners (*Block scanners*, below) and unverified "Googlebot"s | on |
 | `managehost_geo_block` | custom rules | `ip.src.country in {…}` or `ip.src.asnum in {…}`: blocked countries and networks | off |
@@ -97,6 +97,8 @@ Each is written as `(lower(url_decode(http.request.uri)) contains "…")`. These
 **Block scanners** (on): internet scanners and attack tools that name themselves in their user agent: Palo Alto Networks Cortex Xpanse, Censys, zgrab, masscan, Nmap, Nuclei, LeakIX, Driftnet, sqlmap, Nikto, WPScan, ffuf, gobuster, DirBuster, Nx-zDHub and similar, and AI attack agents when they announce themselves (`norma/`, ScopeWeaver, `spa-api-recon`, ReconProbe, HexStrike, CyberStrikeAI). Untick for a zone whose own security team scans it with one of these. (Palo Alto also offers an opt-out from its scans; the link is in its user agent.)
 
 **Networks (ASNs).** *Block networks* and *Challenge networks* take AS numbers (`AS132203` or `132203`, up to 100). The website profile challenges **Tencent Cloud (AS132203)** by default: a steady source of bots posing as old iPhones, from addresses that change every visit. A managed challenge lets people through; verified bots are exempt. The API profile never challenges, so it can only block networks.
+
+**Networks blocked platform-wide.** `cloudflare.block_networks` lists AS numbers blocked on **every** zone, on both profiles, whatever the zone's own settings: by default **DigitalOcean (AS14061)**, after an attack from one of its servers put a zone into "I'm Under Attack" mode. They're checked in the always-on blocklist rule, so they don't use one of the five custom rules. Addresses on `firewall.allowlist` still get through (an office, a monitor, a partner's server on DigitalOcean). The zone's DNS page lists them under *Block networks*. To add a network, put it in `/etc/managehost/config.php` (for example `'cloudflare' => ['block_networks' => [14061, 20473]]`) and run `mh security sync --all`; updates re-apply it to every managed zone. A site on the platform that needs webhooks or API calls from DigitalOcean servers needs those servers' addresses on the allowlist.
 
 **Tor, VPNs and hosting networks.** Two settings, each *Challenge* (the website profile's default), *Block* or *Allow*:
 
