@@ -68,8 +68,8 @@ $isAdmin = $user['role'] === 'admin';
   <div class="alert alert-error" id="frozen">
     <strong>This site is frozen</strong> (since <?= e($site['frozen_at']) ?> UTC): <?= e((string) $site['frozen_reason']) ?>.
     Visitors see a holding page, its processes, workers and scheduler are stopped, nobody can sign in as it, and its databases are read-only. Deploys and console commands are refused.
-    The steps are in docs/INCIDENT-RESPONSE.md.
     <?php if (($user['role'] ?? '') === 'admin'): ?>
+    <a class="btn btn-sm btn-primary" href="/sites/<?= (int) $site['id'] ?>/incident">Incident response</a>
     <form method="post" action="/sites/<?= (int) $site['id'] ?>/unfreeze" class="inline" data-confirm="Unfreeze <?= e($site['domain']) ?>? Do this once the way in is closed and its passwords and keys are changed.">
       <?= csrf_field() ?><button class="btn btn-sm">Unfreeze</button>
     </form>
@@ -81,6 +81,7 @@ $isAdmin = $user['role'] === 'admin';
     <strong>This site looks compromised</strong> (since <?= e($site['compromised_at']) ?> UTC): <?= e((string) $site['compromised_reason']) ?>.
     Find how they got in (a web shell, a stolen password, a vulnerable plugin), remove it, and change the site's passwords and keys.
     <?php if (($user['role'] ?? '') === 'admin'): ?>
+    <a class="btn btn-sm btn-primary" href="/sites/<?= (int) $site['id'] ?>/incident">Incident response</a>
     <form method="post" action="/sites/<?= (int) $site['id'] ?>/compromised/clear" class="inline" data-confirm="Mark <?= e($site['domain']) ?> as clean? Do this once the intruder's way in is closed and the secrets are changed.">
       <?= csrf_field() ?><button class="btn btn-sm">Mark as clean</button>
     </form>

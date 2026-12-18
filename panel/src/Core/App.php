@@ -95,6 +95,15 @@ final class App
         $r->get('/security/events', [Controllers\SecurityController::class, 'events'], $admin);
         $r->post('/sites/{id}/compromised/clear', [Controllers\SiteController::class, 'clearCompromised'], $adminConfirm);
         $r->post('/sites/{id}/freeze', [Controllers\ContainmentController::class, 'freeze'], $admin);
+        $r->get('/sites/{id}/incident', [Controllers\IncidentController::class, 'show'], $admin);
+        $r->post('/sites/{id}/incident', [Controllers\IncidentController::class, 'start'], $admin);
+        $r->post('/sites/{id}/incident/evidence', [Controllers\IncidentController::class, 'evidence'], $admin);
+        $r->get('/sites/{id}/incident/{incident}/evidence.tar.gz', [Controllers\IncidentController::class, 'download'], $adminConfirm);
+        $r->post('/sites/{id}/incident/note', [Controllers\IncidentController::class, 'note'], $admin);
+        $r->post('/sites/{id}/incident/ban', [Controllers\IncidentController::class, 'ban'], $admin);
+        $r->post('/sites/{id}/incident/wordpress', [Controllers\IncidentController::class, 'wordpress'], $adminConfirm);
+        $r->post('/sites/{id}/incident/rotate', [Controllers\IncidentController::class, 'rotate'], $adminConfirm);
+        $r->post('/sites/{id}/incident/close', [Controllers\IncidentController::class, 'close'], $admin);
         $r->post('/sites/{id}/unfreeze', [Controllers\ContainmentController::class, 'unfreeze'], $adminConfirm);
         $r->get('/security/scans/{id}', [Controllers\SecurityController::class, 'showScan'], $admin);
         $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);

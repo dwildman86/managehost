@@ -92,6 +92,7 @@ final class Itest
                 'ssl' => "{$base}/ssl",
                 'backups' => "{$base}/backups",
                 'downloads' => "{$base}/downloads",
+                'incidents' => "{$base}/incidents",
                 'htpasswd' => "{$base}/htpasswd",
                 'node_key' => "{$base}/keys/node.key",
                 'otel_key' => "{$base}/keys/otel.key",
@@ -5108,6 +5109,96 @@ test('integration: containment freezes a site (databases read-only, deploys refu
         $db->query('UPDATE sites SET frozen_at = NULL, frozen_reason = NULL, compromised_at = NULL, compromised_reason = NULL WHERE id = ?', [$site['id']]);
         $service->delete($db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]), (int) Itest::$admin['id']);
         Itest::work();
+    }
+});
+
+test('integration: incident response opens an incident, keeps the evidence from every server, lists planted files, changes secrets and writes the report', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    assert_true(!empty($site['deploy_repo']), 'a git site');
+    $home = '/srv/mh-test/sites/' . $site['system_user'];
+    $admin = (int) Itest::$admin['id'];
+    $incidents = new \ManageHost\Security\Incidents($db, Itest::$queue);
+    $planted = "{$home}/shared/storage/app/public/cache.php";
+    @mkdir(dirname($planted), 0755, true);
+    file_put_contents($planted, '<?php eval($_POST["x"]);');
+    $compiled = "{$home}/shared/storage/framework/views/abc123.php";
+    @mkdir(dirname($compiled), 0755, true);
+    file_put_contents($compiled, '<?php echo 1;');
+    $id = null;
+    try {
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $incidents->open($site, gmdate('Y-m-d H:i', time() + 7200), $admin), 'not in the future');
+        $incident = $incidents->open($site, gmdate('Y-m-d\TH:i', time() - 3600), $admin);
+        $id = (int) $incident['id'];
+        assert_same('INC-' . gmdate('Y-m-d') . '-bob-app.test', $incident['name']);
+        assert_same($id, (int) $incidents->open($site, '2026-01-01 00:00', $admin)['id'], 'one open incident per site');
+
+        $incidents->collectEvidence($incident, $admin);
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $incidents->collectEvidence($db->first('SELECT * FROM incidents WHERE id = ?', [$id]), $admin), 'not twice at once');
+        $collect = $db->first("SELECT * FROM jobs WHERE type = 'incident.collect' ORDER BY id DESC LIMIT 1");
+        assert_same(1, (int) $collect['server_id']);
+        assert_same(100, (int) $collect['priority'], 'ahead of other jobs');
+        Itest::work();
+        $incident = $db->first('SELECT * FROM incidents WHERE id = ?', [$id]);
+        assert_same('ready', $incident['evidence_status'], (string) $incident['evidence_error']);
+        assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM incident_chunks c JOIN incident_parts p ON p.id = c.part_id WHERE p.incident_id = ?', [$id]), 'chunks removed once checked');
+
+        $part = $db->first('SELECT * FROM incident_parts WHERE incident_id = ? AND server_id = 1', [$id]);
+        assert_same('done', $part['status']);
+        $summary = json_decode((string) $part['summary'], true);
+        $paths = array_column($summary['suspicious'], 'why', 'path');
+        assert_same('code in shared/ (survives deploys)', $paths[$planted] ?? null, json_encode($summary['suspicious']));
+        assert_true(!isset($paths[$compiled]), 'compiled views are expected');
+        assert_true($summary['files'] > 0 && $summary['sent'] === true);
+
+        // The bundle: the panel's records and the server's archive, checksummed, also offered for download.
+        $bundle = (string) $incident['evidence_path'];
+        assert_same("/srv/mh-test/incidents/{$incident['name']}.tar.gz", $bundle);
+        assert_same($incident['evidence_sha256'], hash_file('sha256', $bundle));
+        assert_same($incident['evidence_sha256'], hash_file('sha256', \ManageHost\Security\Evidence::downloadPath($id)));
+        $out = sys_get_temp_dir() . '/mh-inc-' . bin2hex(random_bytes(3));
+        mkdir($out);
+        exec('tar -xzf ' . escapeshellarg($bundle) . ' -C ' . escapeshellarg($out), $_, $code);
+        assert_same(0, $code);
+        $dir = "{$out}/{$incident['name']}";
+        foreach (['README.txt', 'MANIFEST.sha256', 'control/security-events.tsv', 'control/audit-log.tsv', 'server-1.tar.gz'] as $f) {
+            assert_true(is_file("{$dir}/{$f}"), $f);
+        }
+        exec('cd ' . escapeshellarg($dir) . ' && sha256sum -c --quiet MANIFEST.sha256 2>&1', $check, $code);
+        assert_same(0, $code, implode("\n", $check));
+        exec('tar -xzf ' . escapeshellarg("{$dir}/server-1.tar.gz") . ' -C ' . escapeshellarg($dir), $_, $code);
+        foreach (['ps.txt', 'files.tsv', 'suspicious.tsv', 'planted.tar.gz', 'collected.txt', 'MANIFEST.sha256'] as $f) {
+            assert_true(is_file("{$dir}/server-1/{$f}"), "server-1/{$f}");
+        }
+        assert_true(str_contains((string) file_get_contents("{$dir}/server-1/files.tsv"), $planted));
+        exec('tar -tzf ' . escapeshellarg("{$dir}/server-1/planted.tar.gz"), $listed);
+        assert_true(in_array(ltrim($planted, '/'), $listed, true), 'the planted file is copied');
+        assert_true(!in_array(ltrim($compiled, '/'), $listed, true), 'compiled views are not');
+        exec('rm -rf ' . escapeshellarg($out));
+
+        // Step 6: the webhook secret and SSH keys.
+        $secret = (string) $site['webhook_secret'];
+        [$done, $secrets] = $incidents->rotate($site, ['webhook', 'ssh_keys'], $admin);
+        Itest::work();
+        assert_true($secret !== (string) $db->scalar('SELECT webhook_secret FROM sites WHERE id = ?', [$site['id']]), 'new webhook secret');
+        assert_same(2, count($done), json_encode($done));
+        assert_same([], $secrets);
+
+        $incidents->note($site, $admin, 'note', 'Way in: an upload form without type checks.');
+        $report = $incidents->report($db->first('SELECT * FROM incidents WHERE id = ?', [$id]), $site, 'Ops');
+        assert_true(str_contains($report, 'Reference: ' . $incident['name']));
+        assert_true(str_contains($report, 'Way in: an upload form without type checks.'));
+        assert_true(str_contains($report, 'Evidence collected: ' . $bundle));
+        $incidents->close($db->first('SELECT * FROM incidents WHERE id = ?', [$id]), $admin);
+        assert_same(null, $incidents->current($site));
+        $again = $incidents->open($site, gmdate('Y-m-d H:i'), $admin);
+        assert_same($incident['name'] . '-2', $again['name'], 'a second incident the same day');
+        $incidents->close($again, $admin);
+    } finally {
+        @unlink($planted);
+        @unlink($compiled);
+        $db->query("DELETE FROM incidents WHERE site_id = ?", [$site['id']]);
+        exec('rm -rf /srv/mh-test/incidents');
     }
 });
 

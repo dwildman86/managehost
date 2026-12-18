@@ -461,6 +461,20 @@ final class Worker
                 $checks = \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->restoreTest($site, $payload);
                 $this->db->update('jobs', ['payload' => json_encode($payload + ['checks' => $checks], JSON_THROW_ON_ERROR)], 'id = ?', [(int) $job['id']]);
                 break;
+            case 'incident.collect':
+                (new \ManageHost\Security\Evidence($this->db, $this->system))->collectOnServer($this->serverId, $payload);
+                break;
+            case 'incident.evidence':
+                try {
+                    $s3 = Config::get('backups.enabled', false) ? \ManageHost\Backup\S3Client::fromConfig((array) Config::get('backups.s3', [])) : null;
+                    (new \ManageHost\Security\Evidence($this->db, $this->system))->assemble((int) $payload['incident_id'], \ManageHost\Security\LogArchive::fromConfig($this->db, $s3));
+                } catch (DeferJob $e) {
+                    throw $e;
+                } catch (\Throwable $e) {
+                    $this->db->update('incidents', ['evidence_status' => 'failed', 'evidence_error' => mb_substr($e->getMessage(), 0, 1000)], 'id = ?', [(int) $payload['incident_id']]);
+                    throw $e;
+                }
+                break;
             case 'site.waf_test':
                 (new WafLiveTest($this->db))->run((int) $payload['test_id'], fn (int $id) => $this->node()->refreshVhost($id));
                 break;

@@ -347,6 +347,10 @@ return [
     'checkout' => [
         'check_hours' => 24,          // how often each monitored checkout page is fetched and compared (PCI asks for weekly or more)
     ],
+    // Incident response (site → Incident). Evidence bundles go in paths.incidents (default /root/incidents).
+    'incidents' => [
+        'max_upload_mb' => 500,       // a server's evidence archive larger than this stays on that server
+    ],
     // Web application firewall (ModSecurity + OWASP CRS). Per-site settings live on the site.
     'waf' => [
         'enabled' => true,

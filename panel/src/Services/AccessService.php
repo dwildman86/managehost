@@ -66,6 +66,14 @@ final class AccessService
         $this->sync($site, $actorId);
     }
 
+    /** Remove every SSH key (after a break-in: the customer adds back only the ones they still trust). Returns how many. @param array<string, mixed> $site */
+    public function removeAllKeys(array $site, int $actorId): int
+    {
+        $n = $this->db->query('DELETE FROM ssh_keys WHERE site_id = ?', [$site['id']])->rowCount();
+        $this->sync($site, $actorId);
+        return $n;
+    }
+
     /**
      * Generate a password, hash it here (SHA-512 crypt) and send only the hash
      * to the worker. Returns the plaintext to show once.

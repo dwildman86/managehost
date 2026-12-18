@@ -295,7 +295,7 @@ final class WordPressService
         if (!AppPresets::isWordPress($site)) {
             throw new ValidationException(['wordpress' => 'Set the site up for WordPress first.']);
         }
-        if (!in_array($op, ['plugin', 'theme', 'user', 'core', 'verify', 'refresh'], true)) {
+        if (!in_array($op, ['plugin', 'theme', 'user', 'core', 'verify', 'refresh', 'reinstall'], true)) {
             throw new ValidationException(['wordpress' => 'Unknown action.']);
         }
         $action = (string) ($params['action'] ?? '');
@@ -350,6 +350,13 @@ final class WordPressService
                     }
                     $clean['minor'] = !empty($params['minor']);
                     break;
+                case 'reinstall':
+                    // After a break-in: core, every plugin and every theme from WordPress.org, into empty folders.
+                    if (!self::managesCode($site)) {
+                        throw new ProvisioningException('This site\'s WordPress comes from its git repository: deploy a clean commit instead');
+                    }
+                    $clean = [];
+                    break;
                 default:
                     $clean = [];
             }
@@ -400,6 +407,7 @@ final class WordPressService
                 default => 'Remove user #' . ($params['id'] ?? ''),
             },
             'core' => match ($a) { 'update-db' => 'Update the database', 'reinstall' => 'Reinstall WordPress\'s core files', default => 'Update WordPress' . (!empty($params['minor']) ? ' (minor)' : '') },
+            'reinstall' => 'Reinstall WordPress, every plugin and every theme from WordPress.org',
             'verify' => 'Check files',
             'refresh' => 'Refresh',
             default => $op,

@@ -19,6 +19,7 @@ if (!\ManageHost\Provisioning\AppPresets::isWordPress($site) && (!empty($site['d
 }
 if (\ManageHost\Core\Auth::isAdmin()) {
     $tabs['console'] = ["{$base}/console", 'terminal', 'Console'];
+    $tabs['incident'] = ["{$base}/incident", 'lock', 'Incident'];
 }
 ?>
 <nav class="site-tabs" aria-label="Site sections">

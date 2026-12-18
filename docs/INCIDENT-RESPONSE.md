@@ -16,7 +16,24 @@ Practise it (see the end) so nobody reads it for the first time during an incide
 
 **Who does this.** One administrator is the *incident lead*: they decide, and they keep the incident log. Others help with the steps they're given. Everyone needs the panel and SSH to the servers.
 
-**The incident log.** Open a shared note the moment you start, named `INC-<yyyy-mm-dd>-<site or server>`. Write down, with the time in UTC, everything you see and do, as you go. The panel's audit log records the panel side, but not what you looked at, what you decided or why. The written report in step 9 is built from this log.
+**The incident log.** Open the incident in the panel (below) the moment you start: it is named `INC-<yyyy-mm-dd>-<site>`. Write down, with the time in UTC, everything you see and do, as you go. The panel logs its own buttons there for you, but not what you looked at, what you decided or why. The written report in step 9 is built from this log. For a server rather than a site, keep the same log in a shared note.
+
+### From the panel
+
+Each site has an **Incident** tab (administrators only; the frozen and compromised banners on the site's page link to it). **Open incident** names the incident and starts its log. The page then has a button for each step that has commands to run:
+
+| Step | On the Incident tab |
+|---|---|
+| 2. Contain | **Freeze the site**, **Isolate** each server holding it, **Ban** an address at the edge for 30 days. The site's recent security events are listed. |
+| 3. Keep the evidence | **Collect evidence** runs every command in step 3: on each server holding the site (ahead of any other job there) and on the control server. It only reads. Each server's archive comes back to the control server, is checked against its checksum, and goes into one bundle at `/root/incidents/<incident>.tar.gz`, with `README.txt` and `MANIFEST.sha256`. **Download the evidence** asks you to confirm it's you. Files that look planted are listed on the page with the reason: code or `.htaccess` in `shared/` or an uploads folder, code added to a release after it was built, and code changed in the window. Laravel's compiled views are left out. They are copied into `planted.tar.gz`, never removed. An archive over `incidents.max_upload_mb` (default 500) stays on its server; the page says where. |
+| 4. Find the way in | Links to the site's logs, firewall events, deploys, vulnerable packages, and SSH and SFTP access. |
+| 5. Rebuild | Git sites: deploy a clean commit, turn on the code lock. WordPress: **Reinstall WordPress, plugins and themes**: core, then every plugin and theme from WordPress.org into an empty folder, keeping which are switched on. Those not on WordPress.org are listed in the job's log. **Refresh the PHP lock** once the clean code is live. |
+| 6. Change every secret | Tick what to change and press **Change them**. The choices are database passwords, WordPress salts, removing every SSH key, turning off the SFTP password, a new deploy key, a new webhook secret, and a new backup key. A database password that no site setting names is shown once. App and third-party keys are still changed on the Environment tab. |
+| 7. Restore | Links to **Databases → Restore to a moment** and to backups. |
+| 8. Reopen | **Unfreeze**, **Mark as clean** and **Close the incident**. |
+| 9. Tell the customer | The report template, with the timeline filled in from the log. |
+
+The commands below are what those buttons run. Use them by hand for a server-wide incident, or when the panel can't be trusted.
 
 ## 1. Decide quickly whether to contain
 
