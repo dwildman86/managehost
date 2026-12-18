@@ -7,7 +7,6 @@ $tabs = [
     'environment' => ["{$base}/environment", 'key', 'Environment'],
     'wordpress' => ["{$base}/wordpress", 'wordpress', 'WordPress'],
     'waf' => ["{$base}/waf", 'shield', 'Firewall'],
-    // 'waf-rules' => ["{$base}/waf/rules-browser", 'list', 'Rules'], // Temporarily disabled
     'checkout' => ["{$base}/checkout", 'lock', 'Checkout'],
     'metrics' => ["{$base}/metrics", 'chart', 'Metrics'],
     'errors' => ["{$base}/errors", 'bug', 'Errors'],
