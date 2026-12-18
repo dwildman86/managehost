@@ -5146,9 +5146,13 @@ test('integration: incident response opens an incident, keeps the evidence from 
         $part = $db->first('SELECT * FROM incident_parts WHERE incident_id = ? AND server_id = 1', [$id]);
         assert_same('done', $part['status']);
         $summary = json_decode((string) $part['summary'], true);
-        $paths = array_column($summary['suspicious'], 'why', 'path');
-        assert_same('code in shared/ (survives deploys)', $paths[$planted] ?? null, json_encode($summary['suspicious']));
-        assert_true(!isset($paths[$compiled]), 'compiled views are expected');
+        // Found under shared/, or under network/ when shared/ is a link to network storage.
+        $found = static fn (string $tail) => array_values(array_filter($summary['suspicious'], static fn ($f) => str_ends_with($f['path'], $tail)));
+        $hit = $found('/storage/app/public/cache.php');
+        assert_same('code in shared/ (survives deploys)', $hit[0]['why'] ?? null, json_encode($summary['suspicious']));
+        $planted = $hit[0]['path'];
+        assert_same([], $found('/storage/framework/views/abc123.php'), 'compiled views are expected');
+        assert_same([], $found('/.cache/composer/.htaccess'), 'so is Composer\'s cache');
         assert_true($summary['files'] > 0 && $summary['sent'] === true);
 
         // The bundle: the panel's records and the server's archive, checksummed, also offered for download.
@@ -5173,7 +5177,7 @@ test('integration: incident response opens an incident, keeps the evidence from 
         assert_true(str_contains((string) file_get_contents("{$dir}/server-1/files.tsv"), $planted));
         exec('tar -tzf ' . escapeshellarg("{$dir}/server-1/planted.tar.gz"), $listed);
         assert_true(in_array(ltrim($planted, '/'), $listed, true), 'the planted file is copied');
-        assert_true(!in_array(ltrim($compiled, '/'), $listed, true), 'compiled views are not');
+        assert_same([], array_filter($listed, static fn ($l) => str_contains($l, 'framework/views')), 'compiled views are not');
         exec('rm -rf ' . escapeshellarg($out));
 
         // Step 6: the webhook secret and SSH keys.

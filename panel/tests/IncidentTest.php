@@ -12,6 +12,7 @@ test('incident: files that look planted, and the ones that are expected', functi
     assert_same('code in shared/ (survives deploys)', Evidence::suspicious('shared/storage/app/public/x.php', $old, $since));
     assert_same('code in an uploads folder', Evidence::suspicious('public_html/wp-content/uploads/2026/12/a.phtml', $old, $since));
     assert_same('code in shared/ (survives deploys)', Evidence::suspicious('/shared/public/.htaccess', $old, $since));
+    assert_same('code in shared/ (survives deploys)', Evidence::suspicious('/network/storage/app/public/x.php', $old, $since), 'shared/ on network storage');
     assert_same('code in an uploads folder', Evidence::suspicious('public_html/wp-content/uploads/.user.ini', $old, $since));
     // Pictures in uploads are not.
     assert_same(null, Evidence::suspicious('public_html/wp-content/uploads/2026/12/a.jpg', $new, $since));
@@ -19,6 +20,7 @@ test('incident: files that look planted, and the ones that are expected', functi
     assert_same(null, Evidence::suspicious('shared/storage/framework/views/0a1b2c.php', $new, $since));
     assert_same(null, Evidence::suspicious('shared/storage/framework/cache/data/ab/cd.php', $new, $since));
     assert_same(null, Evidence::suspicious('logs/php.sh', $new, $since));
+    assert_same(null, Evidence::suspicious('tmp/.cache/composer/.htaccess', $new, $since));
     // Code in a release: only when it arrived more than 15 minutes after the release was built.
     $built = $since + 600;
     assert_same(null, Evidence::suspicious('releases/20261217/app/Http/Kernel.php', $built + 30, $since, $built));

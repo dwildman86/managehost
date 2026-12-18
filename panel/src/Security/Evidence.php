@@ -34,8 +34,8 @@ final class Evidence
     private const CHUNK = 4 * 1024 * 1024;
     /** File names inside upload and shared folders that are code or server configuration, not data. */
     public const SUSPICIOUS = '/\.(?:php\d?|phtml|pht|phar|phps|inc|cgi|pl|py|sh|so)$|(?:^|\/)\.htaccess$|(?:^|\/)\.user\.ini$/i';
-    /** Folders where frameworks keep compiled PHP of their own (Laravel's views and cache). */
-    private const EXPECTED = '#/storage/framework/(?:views|cache)/#';
+    /** Folders where tools keep files of their own: Laravel's compiled views and cache, Composer's cache. */
+    private const EXPECTED = '#/storage/framework/(?:views|cache)/|^/tmp/\.cache/composer/#';
 
     public function __construct(private readonly Database $db, private readonly System $system)
     {
@@ -240,8 +240,9 @@ final class Evidence
         if (!$code) {
             return null;
         }
-        if (preg_match('#/(?:shared|uploads?)/#i', $rel)) {
-            return str_contains($rel, '/shared/') ? 'code in shared/ (survives deploys)' : 'code in an uploads folder';
+        if (preg_match('#^/(?:shared|network)/|/(?:shared|uploads?)/#i', $rel)) {
+            // network/ is where shared/ lives when the site's files are on network storage.
+            return preg_match('#^/(?:shared|network)/|/shared/#', $rel) ? 'code in shared/ (survives deploys)' : 'code in an uploads folder';
         }
         if ($releaseBuilt !== null) {
             // A deploy writes its whole release at once: code that arrived later was put there by something else.
