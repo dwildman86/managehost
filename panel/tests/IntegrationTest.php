@@ -3248,6 +3248,99 @@ test('integration: the WAF inspects requests per site (detect, block, exclusions
     }
 });
 
+test('integration: a live firewall test goes through the site\'s real nginx and ModSecurity, shows every rule and field, and is never counted as an attack', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $id = (int) $site['id'];
+    $before = ['waf_mode' => $site['waf_mode'], 'waf_paranoia' => $site['waf_paranoia'], 'waf_threshold' => $site['waf_threshold'], 'waf_autoban' => $site['waf_autoban']];
+    $waf = new \ManageHost\Services\WafService($db, Itest::$queue);
+    $vhost = static fn () => (string) file_get_contents('/etc/nginx/managehost/sites/bob-app.test.conf');
+    $apply = function () use ($db, $id) {
+        $job = Itest::work();
+        assert_same('done', $job['status'], (string) $job['log']);
+        exec('(pgrep -x nginx >/dev/null && nginx -s reload || nginx) 2>&1', $o);
+        usleep(600000);
+        return $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    };
+    $run = function (string $method, string $path, string $type = '', string $body = '', string $headers = '') use ($waf, $db, $id) {
+        $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+        $testId = $waf->startTest($site, $method, $path, $type, $body, $headers, null);
+        $job = Itest::work();
+        assert_same(['site.waf_test', 'done', 1], [$job['type'], $job['status'], (int) $job['server_id']], (string) $job['log']);
+        $t = $waf->test($site, $testId);
+        assert_same('done', $t['status'], (string) $t['error']);
+        return $t;
+    };
+    $ids = static fn (array $t) => array_column($t['rules'], 'id');
+    $events = static fn () => (int) $db->scalar('SELECT COUNT(*) FROM waf_events WHERE site_id = ?', [$id]);
+
+    try {
+        $waf->saveSettings($site, 'block', 1, 5, false, null);
+        $site = $apply();
+        assert_true(str_contains($vhost(), 'listen 127.0.0.1:8781;') && str_contains($vhost(), 'id:10990'), $vhost());
+        (new \ManageHost\Provisioning\WafEvents($db))->collect(1);
+        $seen = $events();
+
+        // An attack: blocked, with each rule, the field it matched and the score.
+        $t = $run('GET', '/search?q=%3Cscript%3Ealert(document.cookie)%3C%2Fscript%3E');
+        assert_same(['blocked', 403, 'block', 5], [$t['verdict'], (int) $t['http_status'], $t['mode'], (int) $t['threshold']]);
+        assert_true(in_array(941100, $ids($t), true) && (int) $t['score'] >= 10, json_encode($t['rules']));
+        $rule = $t['rules'][array_search(941110, $ids($t), true)] ?? $t['rules'][0];
+        assert_same(['ARGS:q'], $rule['fields'], json_encode($rule));
+        assert_same('/search', $t['path_only']);
+
+        // Ordinary requests: allowed, no rules. Headers and bodies are sent as written.
+        $t = $run('POST', '/api/items', 'json', '{"name":"Widget","price":9.99,"tags":["a","b"]}', 'Cookie: session=abc123');
+        assert_same(['allowed', [], 0, 204], [$t['verdict'], $t['rules'], (int) $t['score'], (int) $t['http_status']]);
+        $t = $run('POST', '/contact', 'form', 'name=Sam&message=%3Cb%20onmouseover%3Dalert(1)%3Ehi%3C%2Fb%3E');
+        assert_same('blocked', $t['verdict']);
+        assert_true(in_array('ARGS:message', array_merge(...array_column($t['rules'], 'fields')), true), json_encode($t['rules']));
+
+        // The site's own exclusions apply: the field the test named, on the path it named.
+        $waf->addExclusion($site, 'attack-xss', '/contact', 'ARGS:message', 'rich text', null);
+        $site = $apply();
+        $t = $run('POST', '/contact', 'form', 'name=Sam&message=%3Cb%20onmouseover%3Dalert(1)%3Ehi%3C%2Fb%3E');
+        assert_same('allowed', $t['verdict'], json_encode($t['rules']));
+        assert_same('blocked', $run('POST', '/contact', 'form', 'name=%3Cb%20onmouseover%3Dalert(1)%3E&message=hi')['verdict'], 'other fields still checked');
+
+        // Detect mode: over the threshold, but let through.
+        $waf->saveSettings($site, 'detect', 1, 5, false, null);
+        $site = $apply();
+        $t = $run('GET', "/items?id=1'%20OR%20'1'='1");
+        assert_same(['would_block', 'detect', 204], [$t['verdict'], $t['mode'], (int) $t['http_status']]);
+        // Paranoia level 2 rules count towards the score once the site raises it.
+        $quiet = '/search?q=%22hello%22%3B%28%29%7B%7D%27%27%27';
+        $low = $run('GET', $quiet);
+        $waf->saveSettings($site, 'detect', 3, 5, false, null);
+        $site = $apply();
+        assert_true((int) $run('GET', $quiet)['score'] > (int) $low['score'], 'stricter paranoia, higher score');
+
+        // Tests never become events, bans or traffic, and the site's real access log never sees them.
+        $access = (string) @file_get_contents(\ManageHost\Provisioning\Paths::siteHome((string) $site['system_user']) . '/logs/access.log');
+        (new \ManageHost\Provisioning\WafEvents($db))->collect(1);
+        assert_same($seen, $events(), 'not counted as attacks');
+        assert_true(!str_contains($access, '/contact'), 'not in the access log');
+
+        // An older vhost without the entrance gets one on the first test.
+        file_put_contents('/etc/nginx/managehost/sites/bob-app.test.conf', preg_replace('/\n# Live firewall tests.*\z/s', "\n", $vhost()));
+        exec('nginx -s reload');
+        usleep(400000);
+        assert_true(!str_contains($vhost(), '8781'));
+        assert_same('would_block', $run('GET', '/search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E')['verdict']);
+        assert_true(str_contains($vhost(), 'listen 127.0.0.1:8781;'));
+
+        // Nothing to test when the firewall is off.
+        $waf->saveSettings($site, 'off', 1, 5, false, null);
+        $site = $apply();
+        assert_true(!str_contains($vhost(), '8781'), 'no entrance without a firewall');
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $waf->startTest($site, 'GET', '/', '', '', '', null));
+    } finally {
+        $db->query("DELETE FROM waf_exclusions WHERE site_id = ? AND note = 'rich text'", [$id]);
+        $db->update('sites', $before, 'id = ?', [$id]);
+        exec('nginx -s stop 2>/dev/null');
+    }
+});
+
 test('integration: the probe monitor gets a JSON line per request, records alerts, throttles in enforce mode and bans at the edge', function () {
     $db = Itest::$db;
     $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");

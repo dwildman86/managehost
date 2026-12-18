@@ -116,6 +116,122 @@ final class WafService
         $this->apply($site, $actor);
     }
 
+    public const TEST_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+    public const TEST_TYPES = [
+        'form' => 'application/x-www-form-urlencoded',
+        'json' => 'application/json',
+        'xml' => 'application/xml',
+        'text' => 'text/plain',
+    ];
+    public const TEST_MAX_BODY = 65536;
+    public const TEST_MAX_HEADERS = 10;
+    /** Headers a test can't set: the tester sets them, or they'd change how nginx reads the request. */
+    private const TEST_RESERVED = ['host', 'content-length', 'transfer-encoding', 'connection', 'content-type', 'expect', 'upgrade', 'te', 'trailer', 'proxy-connection', 'keep-alive', 'x-mh-waf-test'];
+
+    /**
+     * A test request as typed, checked: [the request, errors by field].
+     * @return array{0: array{method: string, path: string, content_type: ?string, body: ?string, headers: list<array{string, string}>}, 1: array<string, string>}
+     */
+    public static function testRequest(string $method, string $path, string $type, string $body, string $headers): array
+    {
+        $method = strtoupper(trim($method));
+        $path = trim($path);
+        $errors = [];
+        if (!in_array($method, self::TEST_METHODS, true)) {
+            $errors['test_method'] = 'Choose a method.';
+        }
+        if ($path === '' || $path[0] !== '/' || strlen($path) > 2048 || preg_match('/[\x00-\x20\x7f#]/', $path)) {
+            $errors['test_path'] = 'A path starting with /, with its query string if any, and no spaces (encode them as %20 or +): /search?q=hello';
+        }
+        if ($type !== '' && !isset(self::TEST_TYPES[$type])) {
+            $errors['test_type'] = 'Choose a body type.';
+        }
+        if (strlen($body) > self::TEST_MAX_BODY) {
+            $errors['test_body'] = 'Up to 64 KB of body.';
+        } elseif ($body !== '' && in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) {
+            $errors['test_body'] = 'Send a body with POST, PUT, PATCH or DELETE.';
+        }
+        $list = [];
+        foreach (preg_split('/\r\n|\n|\r/', trim($headers)) ?: [] as $line) {
+            if (trim($line) === '') {
+                continue;
+            }
+            if (!preg_match('/^([A-Za-z0-9-]{1,64})\s*:\s*(.{0,1000})$/D', trim($line), $m) || preg_match('/[\x00-\x08\x0a-\x1f\x7f]/', $m[2])) {
+                $errors['test_headers'] = 'One header per line, as Name: value.';
+                break;
+            }
+            if (in_array(strtolower($m[1]), self::TEST_RESERVED, true)) {
+                $errors['test_headers'] = "{$m[1]} is set by the tester (choose the body type for Content-Type).";
+                break;
+            }
+            $list[] = [$m[1], trim($m[2])];
+        }
+        if (count($list) > self::TEST_MAX_HEADERS) {
+            $errors['test_headers'] = 'Up to ' . self::TEST_MAX_HEADERS . ' headers.';
+        }
+        return [[
+            'method' => $method, 'path' => $path, 'content_type' => $type !== '' && $body !== '' && isset(self::TEST_TYPES[$type]) ? self::TEST_TYPES[$type] : null,
+            'body' => $body !== '' ? $body : null, 'headers' => $list,
+        ], $errors];
+    }
+
+    /**
+     * Queue a live firewall test: the request is sent through the site's real nginx and ModSecurity on one of
+     * its servers (WafLiveTest). Returns the test's id.
+     * @param array<string, mixed> $site
+     */
+    public function startTest(array $site, string $method, string $path, string $type, string $body, string $headers, ?int $actor): int
+    {
+        [$req, $errors] = self::testRequest($method, $path, $type, $body, $headers);
+        if ($site['waf_mode'] === 'off') {
+            $errors['test_path'] = 'The firewall is off for this site: set it to detect or block first.';
+        } elseif ($site['status'] !== 'active') {
+            $errors['test_path'] = 'Only a live site can be tested (this one is ' . $site['status'] . ').';
+        }
+        $server = $this->db->scalar(
+            "SELECT p.server_id FROM site_placements p JOIN servers s ON s.id = p.server_id
+             WHERE p.site_id = ? AND p.status = 'active' AND COALESCE(s.waf_available, 1) = 1 ORDER BY p.rotation_hold IS NULL DESC, p.server_id LIMIT 1",
+            [$site['id']],
+        );
+        if (!$errors && !$server) {
+            $errors['test_path'] = 'None of this site\'s servers can run the firewall right now.';
+        }
+        if (!$errors && (int) $this->db->scalar('SELECT COUNT(*) FROM waf_live_tests WHERE site_id = ? AND created_at >= ?', [$site['id'], gmdate('Y-m-d H:i:s', time() - 3600)]) >= 60) {
+            $errors['test_path'] = '60 tests an hour per site at most. Try again shortly.';
+        }
+        if ($errors) {
+            throw new ValidationException($errors);
+        }
+        $id = (int) $this->db->insert('waf_live_tests', [
+            'site_id' => $site['id'], 'server_id' => (int) $server, 'user_id' => $actor, 'method' => $req['method'], 'path' => $req['path'],
+            'content_type' => $req['content_type'], 'body' => $req['body'],
+            'headers' => $req['headers'] !== [] ? json_encode($req['headers'], JSON_UNESCAPED_SLASHES) : null, 'status' => 'queued', 'created_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $this->jobs->dispatch('site.waf_test', ['test_id' => $id], $actor, (int) $site['id'], null, (int) $server, null, 0, 10);
+        return $id;
+    }
+
+    /**
+     * A site's test (the latest when no id is given), decoded for the page.
+     * @param array<string, mixed> $site
+     * @return array<string, mixed>|null
+     */
+    public function test(array $site, ?int $id = null): ?array
+    {
+        $row = $id !== null
+            ? $this->db->first('SELECT t.*, s.name AS server_name FROM waf_live_tests t LEFT JOIN servers s ON s.id = t.server_id WHERE t.id = ? AND t.site_id = ?', [$id, $site['id']])
+            : $this->db->first('SELECT t.*, s.name AS server_name FROM waf_live_tests t LEFT JOIN servers s ON s.id = t.server_id WHERE t.site_id = ? ORDER BY t.id DESC LIMIT 1', [$site['id']]);
+        if ($row === null) {
+            return null;
+        }
+        $row['rules'] = (array) json_decode((string) $row['rules'], true);
+        $row['headers'] = (array) json_decode((string) $row['headers'], true);
+        $row['headers_text'] = implode("\n", array_map(static fn ($h) => "{$h[0]}: {$h[1]}", $row['headers']));
+        $row['type'] = (string) (array_search((string) $row['content_type'], self::TEST_TYPES, true) ?: '');
+        $row['path_only'] = self::path((string) $row['path']);
+        return $row;
+    }
+
     /** Re-render the WAF config on every server running the site. @param array<string, mixed> $site */
     public function apply(array $site, ?int $actor): void
     {

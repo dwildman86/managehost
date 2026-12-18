@@ -130,6 +130,7 @@ final class App
         $r->get('/sites/{id}/waf', [Controllers\WafController::class, 'show']);
         $r->post('/sites/{id}/waf', [Controllers\WafController::class, 'settings'], $admin);
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);
+        $r->post('/sites/{id}/waf/test', [Controllers\WafController::class, 'test'], $admin);
         $r->post('/sites/{id}/waf/probe', [Controllers\WafController::class, 'probe'], $admin);
         $r->post('/sites/{id}/waf/php-lock', [Controllers\WafController::class, 'phpLock'], $admin);
         $r->post('/sites/{id}/waf/code-lock', [Controllers\WafController::class, 'codeLock'], $admin);

@@ -140,6 +140,9 @@ final class WafEvents
             if (!ctype_digit($id)) {
                 continue;
             }
+            if ($id === WafLiveTest::MARKER_RULE) {
+                return null; // a live test from the panel (only the test entrance has this rule): not an attack
+            }
             if (in_array($id, Waf::BLOCKING_RULES, true)) {
                 $blocking = true;
                 if (preg_match('/Total Score: (\d+)/', (string) ($m['message'] ?? ''), $s)) {

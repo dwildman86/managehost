@@ -753,6 +753,7 @@ final class NodeProvisioner
             'basicAuthFile' => $site['basic_auth_user'] && is_file($htpasswd) ? $htpasswd : '',
             'noindex' => ($site['environment'] ?? 'production') !== 'production',
             'wafRules' => $wafFile,
+            'wafTestPort' => WafLiveTest::port(),
             'probeLog' => $probeLog,
             'preset' => AppPresets::nginx($site),
             'phpAllow' => $suspended ? null : $this->phpAllow($site),

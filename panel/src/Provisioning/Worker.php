@@ -461,6 +461,9 @@ final class Worker
                 $checks = \ManageHost\Backup\BackupManager::fromConfig($this->db, $this->system)->restoreTest($site, $payload);
                 $this->db->update('jobs', ['payload' => json_encode($payload + ['checks' => $checks], JSON_THROW_ON_ERROR)], 'id = ?', [(int) $job['id']]);
                 break;
+            case 'site.waf_test':
+                (new WafLiveTest($this->db))->run((int) $payload['test_id'], fn (int $id) => $this->node()->refreshVhost($id));
+                break;
             case 'site.staging_refresh':
                 (new StagingData($this->db, $this->system, fn (): \PDO => $this->mysqlPdo(true)))->run($payload, (string) $job['created_at']);
                 break;
@@ -927,6 +930,7 @@ final class Worker
             if ((int) gmdate('i') === 7) {
                 Metrics::prune($this->db);
                 WafEvents::prune($this->db);
+                WafLiveTest::prune($this->db);
                 \ManageHost\Security\CheckoutMonitor::prune($this->db);
                 \ManageHost\Security\EdgeAnalytics::prune($this->db);
                 \ManageHost\Reports\ValueReport::prune($this->db);

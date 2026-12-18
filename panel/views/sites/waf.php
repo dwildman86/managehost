@@ -1,4 +1,4 @@
-<?php /** @var array $probe @var array $site @var array $servers @var array $overview @var array $events @var array $exclusions @var string $filterIp @var string $filterRule @var array $prefill @var bool $pending @var array $user @var array $errors @var array $old */
+<?php /** @var array $probe @var array $site @var array $servers @var array $overview @var array $events @var array $exclusions @var string $filterIp @var string $filterRule @var array $prefill @var array|null $test @var bool $pending @var array $user @var array $errors @var array $old */
 use ManageHost\Core\Chart;
 $isAdmin = $user['role'] === 'admin';
 $id = (int) $site['id'];
@@ -82,6 +82,91 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
     <?php endif; ?>
   </section>
 </div>
+
+<?php if ($isAdmin): ?>
+<section class="card" id="test">
+  <?php
+    $tv = $test ?? [];
+    $tRunning = $test !== null && in_array($test['status'], ['queued', 'running'], true);
+    $tf = static fn (string $k, string $fallback = '') => (string) ($old[$k] ?? $fallback);
+  ?>
+  <header class="card-head"><h3><?= icon('activity') ?> Test a request</h3><span class="muted small">through this site’s real firewall</span></header>
+  <p class="small muted">Send a request through this site’s own nginx and firewall rules, on one of its servers, and see exactly what the firewall does with it: whether it would be blocked, its score against the threshold, and every rule that matched. Use it to check that a form or API call your app really sends gets through, or that an attack is stopped. The request never reaches the site’s code, and tests are never counted as attacks or get anyone banned.</p>
+  <?php if ($mode === 'off'): ?>
+    <p class="small muted">Set the firewall to detect or block to test it.</p>
+  <?php else: ?>
+  <form method="post" action="/sites/<?= $id ?>/waf/test" class="stack mt" data-waf-test>
+    <?= csrf_field() ?>
+    <div class="inline-form small">
+      <span class="muted">Examples:</span>
+      <button type="button" class="chip" data-waf-example='{"method":"GET","path":"/search?q=1%27%20OR%20%271%27=%271","type":"","body":""}'>SQL injection in a query</button>
+      <button type="button" class="chip" data-waf-example='{"method":"POST","path":"/contact","type":"form","body":"name=Sam&message=%3Cscript%3Ealert(document.cookie)%3C%2Fscript%3E"}'>XSS in a form field</button>
+      <button type="button" class="chip" data-waf-example='{"method":"POST","path":"/api/items","type":"json","body":"{\"name\":\"Widget\",\"price\":9.99}"}'>Ordinary JSON</button>
+      <button type="button" class="chip" data-waf-example='{"method":"GET","path":"/download?file=..%2F..%2F..%2Fetc%2Fpasswd","type":"","body":""}'>Path traversal</button>
+    </div>
+    <div class="grid-2 tight">
+      <label class="field"><span>Method</span>
+        <select name="test_method">
+          <?php foreach (\ManageHost\Services\WafService::TEST_METHODS as $m): ?>
+            <option <?= $tf('test_method', (string) ($tv['method'] ?? 'GET')) === $m ? 'selected' : '' ?>><?= $m ?></option>
+          <?php endforeach; ?>
+        </select></label>
+      <label class="field"><span>Path and query</span><input name="test_path" value="<?= e($tf('test_path', (string) ($tv['path'] ?? '/'))) ?>" placeholder="/search?q=hello" spellcheck="false" required><?= field_error($errors, 'test_path') ?></label>
+    </div>
+    <div class="grid-2 tight">
+      <label class="field"><span>Body type</span>
+        <select name="test_type">
+          <option value="">No body</option>
+          <?php foreach (['form' => 'Form (urlencoded)', 'json' => 'JSON', 'xml' => 'XML', 'text' => 'Plain text'] as $k => $label): ?>
+            <option value="<?= $k ?>" <?= $tf('test_type', (string) ($tv['type'] ?? '')) === $k ? 'selected' : '' ?>><?= e($label) ?></option>
+          <?php endforeach; ?>
+        </select><?= field_error($errors, 'test_type') ?></label>
+      <label class="field"><span>Extra headers <small class="muted">(optional, one per line)</small></span><textarea name="test_headers" rows="2" class="plain textarea-code" spellcheck="false" placeholder="Cookie: session=abc"><?= e($tf('test_headers', (string) ($tv['headers_text'] ?? ''))) ?></textarea><?= field_error($errors, 'test_headers') ?></label>
+    </div>
+    <label class="field"><span>Body <small class="muted">(up to 64 KB)</small></span><textarea name="test_body" rows="4" class="plain textarea-code" spellcheck="false" placeholder="name=Sam&amp;message=Hello"><?= e($tf('test_body', (string) ($tv['body'] ?? ''))) ?></textarea><?= field_error($errors, 'test_body') ?></label>
+    <div><button class="btn btn-sm btn-primary"><?= icon('play', 15) ?> Send test</button></div>
+  </form>
+  <?php endif; ?>
+
+  <?php if ($test !== null): ?>
+    <div class="mt" <?= $tRunning ? 'data-autorefresh="2000"' : '' ?>>
+      <h4><?= e($test['method']) ?> <code><?= e(mb_strimwidth((string) $test['path'], 0, 120, '…')) ?></code></h4>
+      <?php if ($tRunning): ?>
+        <div class="alert alert-info">Sending the request through the firewall on <?= e((string) $test['server_name']) ?>…</div>
+      <?php elseif ($test['status'] === 'failed'): ?>
+        <div class="alert alert-error">The test didn’t run: <?= e((string) $test['error']) ?></div>
+      <?php else: ?>
+        <?php
+          $v = (string) $test['verdict'];
+          [$badge, $label, $line] = match ($v) {
+              'blocked' => ['failed', 'Blocked', 'The firewall refused this request (HTTP ' . (int) $test['http_status'] . '). Visitors sending it get a 403.'],
+              'would_block' => ['pending', 'Would be blocked', 'This request scored over the threshold. In detect mode it still reaches the site; switched to blocking, it would be refused.'],
+              default => ['active', 'Allowed', $test['rules'] ? 'Some rules matched, but the score stayed under the threshold, so it gets through.' : 'No rule matched. It gets through.'],
+          };
+        ?>
+        <p><?= status_badge($badge, $label) ?> <strong>score <?= (int) $test['score'] ?></strong> <span class="muted">· blocks at <?= (int) $test['threshold'] ?></span> <span class="small muted">· tested <?= e(time_ago((string) $test['finished_at'])) ?> on <?= e((string) $test['server_name']) ?></span></p>
+        <p class="small muted"><?= e($line) ?></p>
+        <?php if ($test['rules']): ?>
+          <div class="table-wrap"><table class="table">
+            <thead><tr><th>Rule</th><th>Points</th><th>Matched</th><th></th></tr></thead>
+            <tbody>
+            <?php foreach ($test['rules'] as $r): $field = $r['fields'][0] ?? ''; ?>
+              <tr>
+                <td><code><?= (int) $r['id'] ?></code> <span class="small"><?= e((string) $r['msg']) ?></span><?php if (!empty($r['pl'])): ?><br><span class="small muted">paranoia level <?= (int) $r['pl'] ?><?= !empty($r['family']) ? ' · ' . e((string) $r['family']) : '' ?></span><?php endif; ?></td>
+                <td><?= !empty($r['engine']) ? '<span class="small">refused outright</span>' : (int) $r['points'] ?></td>
+                <td class="small"><?php if ($r['fields']): ?><code><?= e(implode(' ', $r['fields'])) ?></code><br><?php endif; ?><span class="muted"><?= e(mb_strimwidth((string) $r['data'], 0, 140, '…')) ?></span></td>
+                <td class="right small nowrap"><?php if (empty($r['engine'])): ?><a class="link" href="?test=<?= (int) $test['id'] ?>&ex_rule=<?= (int) $r['id'] ?>&ex_path=<?= e(rawurlencode((string) $test['path_only'])) ?><?= $field !== '' ? '&ex_field=' . e(rawurlencode($field)) : '' ?>#exclusions">Exclude…</a><?php endif; ?></td>
+              </tr>
+            <?php endforeach; ?>
+            </tbody>
+          </table></div>
+          <p class="hint">“Exclude…” fills in an exclusion for that rule, limited to this path<?= array_filter(array_column($test['rules'], 'fields')) ? ' and the field it matched' : '' ?>. Check it before adding: only exclude what your app really sends. Then test again: the form above still holds this request.</p>
+        <?php endif; ?>
+      <?php endif; ?>
+    </div>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
 
 <section class="card flush" id="probe">
   <?php $pm = (string) ($site['probe_mode'] ?? 'observe'); $pt = $probe['totals']; ?>
@@ -250,7 +335,7 @@ $wouldBlock = $mode === 'block' ? (int) $t['blocked'] : (int) $t['detected'];
       <div class="grid-2 tight">
         <label class="field"><span>Rule ids, range or families <small class="muted">(942100, 941000-941999, attack-sqli; several separated by commas)</small></span><input name="rule_ids" value="<?= e($old['rule_ids'] ?? $prefill['rule_ids']) ?>" placeholder="942100" spellcheck="false"><?= field_error($errors, 'rule_ids') ?></label>
         <label class="field"><span>Only under path <small class="muted">(optional; /api.php?a=send,draft for some values of one parameter)</small></span><input name="path_prefix" value="<?= e($old['path_prefix'] ?? $prefill['path_prefix']) ?>" placeholder="/api/import" spellcheck="false"><?= field_error($errors, 'path_prefix') ?></label>
-        <label class="field"><span>Only for fields <small class="muted">(optional, up to 8, space-separated)</small></span><input name="target" value="<?= e($old['target'] ?? '') ?>" placeholder="ARGS:content ARGS:summary" spellcheck="false"><?= field_error($errors, 'target') ?></label>
+        <label class="field"><span>Only for fields <small class="muted">(optional, up to 8, space-separated)</small></span><input name="target" value="<?= e($old['target'] ?? $prefill['target']) ?>" placeholder="ARGS:content ARGS:summary" spellcheck="false"><?= field_error($errors, 'target') ?></label>
         <label class="field"><span>Note</span><input name="note" value="<?= e($old['note'] ?? '') ?>" maxlength="255" placeholder="Rich-text editor posts HTML"></label>
       </div>
       <div><button class="btn btn-sm"><?= icon('plus', 15) ?> Add exclusion</button></div>

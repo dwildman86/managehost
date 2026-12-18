@@ -101,6 +101,8 @@ final class NodeAccess
             // Content-Security-Policy reports for checkout pages (CspReports).
             'csp_reports' => ["SELECT * FROM {$m}.`csp_reports` WHERE server_id = {$n}", 'SELECT, INSERT'],
             'waf_events' => ["SELECT * FROM {$m}.`waf_events` WHERE server_id = {$n}", 'SELECT, INSERT'],
+            // Live firewall tests sent through its nginx (WafLiveTest): the request in, the verdict out.
+            'waf_live_tests' => ["SELECT * FROM {$m}.`waf_live_tests` WHERE server_id = {$n} AND site_id IN ({$placed})", 'SELECT, UPDATE (status, verdict, mode, score, threshold, rules, http_status, error, finished_at)'],
             'egress_events' => ["SELECT * FROM {$m}.`egress_events` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (hits, last_seen, host, mode)'],
             // The platform's own servers, which every site may reach even with an outbound allowlist.
             'egress_peers' => ["SELECT id, public_ipv4, public_ipv6, private_ip FROM {$m}.`servers`", 'SELECT'],

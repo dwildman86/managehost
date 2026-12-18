@@ -43,7 +43,7 @@ On every site, for administrators and the site's customer:
 - the top source addresses, and whether they are banned;
 - recent events: time, server, result and score, address, method and URI, user agent, and each rule that matched with the data it matched on. Filter by address or by rule.
 
-Administrators also change the mode, paranoia level, threshold and auto-ban, and manage exclusions. Next to each rule and event, **Allow…** pre-fills an exclusion for that rule on that path.
+Administrators also change the mode, paranoia level, threshold and auto-ban, manage exclusions, and [test requests](#testing-a-request) against the site's real firewall. Next to each rule and event, **Allow…** pre-fills an exclusion for that rule on that path.
 
 ### Exclusions
 
@@ -75,9 +75,23 @@ mh waf preset example.org      # the exclusions the site's application preset ne
 mh waf mode example.org block
 ```
 
-**Tuning an application before blocking.** Exclusions don't need to wait for real traffic to show up false positives: replay the application's own legitimate requests (its forms, editors, uploads, webhooks, sign-in) against ModSecurity with the CRS in detect mode, read which rules fire on which fields, and exclude those. Then check that attacks on the same pages are still blocked, and switch to block.
+**Tuning an application before blocking.** Exclusions don't need to wait for real traffic to show up false positives: send the application's own legitimate requests (its forms, editors, uploads, webhooks, sign-in) through the [live tester](#testing-a-request) with the site in detect mode, read which rules fire on which fields, and exclude those. Then check that attacks on the same pages are still blocked, and switch to block.
 
 WordPress sites have their own set of exclusions, tested against WordPress and WooCommerce: see [WORDPRESS.md](WORDPRESS.md#firewall-waf).
+
+### Testing a request
+
+**Test a request**, on the Firewall tab (administrators), sends a request you write through the site's **real** firewall and shows what it does with it. Nothing is simulated: the request goes through the site's own nginx and ModSecurity on one of its servers, with its own rules file, so the mode, paranoia level, threshold and every exclusion apply exactly as they do to visitors.
+
+Write the method, the path with its query string, a body (form, JSON, XML or plain text, up to 64 KB) and up to 10 extra headers (cookies, API keys). Example buttons fill in an SQL injection, an XSS attempt, ordinary JSON and a path traversal. The result shows:
+
+- the verdict: **Blocked** (block mode, over the threshold), **Would be blocked** (detect mode, over the threshold) or **Allowed**;
+- the anomaly score against the site's threshold;
+- **every rule that matched**, not only those that tipped it over: its id and message, paranoia level and family, the points it added, the field it matched (`ARGS:message`, `ARGS:json.bio`, `REQUEST_COOKIES:session`) and the matched data.
+
+**Exclude…** next to a rule fills in an exclusion for that rule, limited to the request's path and the field it matched. Check it, add it, and send the same request again (the form keeps it) to see it get through, then try an attack on the same page to see it is still stopped.
+
+How it works: each site's vhost has a second server block, listening only on `127.0.0.1:8781` (`waf.test_port`; `0` switches live tests off) with the site's names and the same per-site rules file. The panel queues a `site.waf_test` job on one of the site's servers, which sends the request there with a one-time token header. A marker rule that exists only in that block (id `10990`) makes ModSecurity write an audit entry for the request even when nothing matches; the job finds the entry by its token and records the verdict. That block answers `204` itself once ModSecurity has run, so the request never reaches the site's PHP, and it has no access log. The WAF collector skips any entry carrying the marker, so tests are never counted as attacks, never appear in the events list and never get anyone banned. Vhosts written before this existed get the block on the first test. Tests are kept for 30 days; each site can run 60 an hour.
 
 ### Paranoia levels
 
