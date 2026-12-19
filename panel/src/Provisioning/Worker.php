@@ -566,6 +566,12 @@ final class Worker
                 break;
             case 'database.delete':
                 $this->databases()->delete((int) $payload['database_id']);
+                \ManageHost\Data\Browser::dropAccounts($this->mysqlPdo(), (int) $payload['database_id']);
+                break;
+            case 'database.export':
+                // The Data tab: a .sql.gz or CSV made here and sent to the panel (Data\Exporter).
+                (new \ManageHost\Data\Exporter($this->db, $this->mysqlPdo(true), $this->system, $this->serverId, $this->control))
+                    ->run((int) $payload['export_id'], isset($payload['token_sealed']) ? (string) $payload['token_sealed'] : null);
                 break;
             default:
                 throw new ProvisioningException("Unknown job type {$type}");
@@ -862,6 +868,12 @@ final class Worker
                 fwrite(STDERR, "restore tests: {$e->getMessage()}\n");
             }
             \ManageHost\Services\ImportService::prune($this->db);
+            try {
+                \ManageHost\Data\Requests::prune($this->db);
+                (new \ManageHost\Data\Exports($this->db))->expire();
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "data tab: {$e->getMessage()}\n");
+            }
             if ((int) gmdate('i') % 10 === 3) {
                 try {
                     $queued = \ManageHost\Services\WordPressService::scheduleChecks($this->db, $this->queue);

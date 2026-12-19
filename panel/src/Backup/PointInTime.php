@@ -167,6 +167,27 @@ final class PointInTime
         )) {
             return;
         }
+        // Run by someone in the panel's Data tab (they confirmed it was them): a warning that names them.
+        $panel = $this->db->first(
+            "SELECT r.id, r.user_id FROM db_requests r
+              WHERE r.database_id = ? AND r.kind = 'query' AND r.writes = 1 AND r.status IN ('running','done')
+                AND r.created_at >= UTC_TIMESTAMP() - INTERVAL 1 HOUR AND r.summary REGEXP '(^|[^A-Za-z_])(DROP|TRUNCATE)[[:space:]]'
+              ORDER BY r.id DESC LIMIT 1",
+            [(int) $d['id']],
+        );
+        if ($panel !== null) {
+            (new \ManageHost\Security\SecurityEvents($this->db))->record(
+                $serverId,
+                (int) $d['site_id'],
+                'table_dropped',
+                'warning',
+                "Tables dropped or emptied in {$d['name']} ({$d['domain']})",
+                "Run from the panel's Data tab (request #{$panel['id']}, by user #{$panel['user_id']}), who confirmed it was them: see the database's History. "
+                    . 'Point-in-time recovery can put the database back as it was before (Databases → Restore to a moment): ' . implode('; ', array_slice($found, 0, 10)),
+                'drop:' . $d['name'] . ':' . md5(implode("\n", $found)) . ':' . intdiv(time(), 300),
+            );
+            return;
+        }
         $open = $d['schema_open_until'] !== null && strtotime($d['schema_open_until'] . ' UTC') > time() - 600;
         $routine = $open || $d['schema_changes'] === 'always';
         (new \ManageHost\Security\SecurityEvents($this->db))->record(

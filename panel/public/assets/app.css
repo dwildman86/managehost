@@ -592,3 +592,72 @@ form:has(input[name="app_type"][value="wordpress"]:checked) .wp-new { display: f
   .issues td.issue-actions { margin-top: 10px; }
   .issues td.issue-actions .inline-actions { justify-content: flex-start; }
 }
+
+/* Data tab: tables on the left, the chosen view on the right. */
+.data-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 18px; align-items: start; }
+.data-tables { position: sticky; top: 12px; max-height: calc(100vh - 24px); display: flex; flex-direction: column; }
+.data-tables input[type="search"] { width: 100%; }
+.pad-sm { padding: 12px 14px; margin: 0; }
+.data-table-list { overflow-y: auto; flex: 1; border-top: 1px solid var(--border); }
+.data-table-list button { display: flex; width: 100%; justify-content: space-between; gap: 8px; padding: 8px 14px; border: 0; background: none; color: var(--text); font: 13px var(--mono); text-align: left; cursor: pointer; }
+.data-table-list button:hover { background: var(--surface-2); }
+.data-table-list button[aria-current="true"] { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.data-table-list button span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-table-list .muted { font-family: var(--font); font-size: 11.5px; white-space: nowrap; }
+.data-main { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.data-toolbar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between; padding: 14px 16px; }
+.data-toolbar.flush-x { padding: 0 0 12px; }
+.data-title { margin: 0; font: 600 15px var(--mono); overflow-wrap: anywhere; }
+.data-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.data-actions input[type="search"] { width: 220px; max-width: 100%; }
+.data-filters { display: flex; flex-direction: column; gap: 8px; padding: 0 16px 12px; }
+.data-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.data-filter select, .data-filter input { width: auto; min-width: 120px; }
+.data-grid-wrap { max-height: 65vh; overflow: auto; border-top: 1px solid var(--border); }
+.data-grid th { position: sticky; top: 0; z-index: 1; white-space: nowrap; cursor: pointer; user-select: none; text-transform: none; letter-spacing: 0; font: 600 12px var(--mono); }
+.data-grid th[aria-sort="ascending"]::after { content: " ▲"; }
+.data-grid th[aria-sort="descending"]::after { content: " ▼"; }
+.data-grid th .data-key { color: var(--warning); margin-left: 4px; }
+.data-grid td { font: 12.5px var(--mono); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 7px 12px; }
+.card .data-grid th, .card .data-grid td { padding-left: 12px; padding-right: 12px; }
+.data-grid tbody tr { cursor: pointer; }
+.data-grid.static tbody tr { cursor: default; }
+.data-null { color: var(--muted); font-style: italic; }
+.data-hidden { color: var(--muted); letter-spacing: 2px; cursor: pointer; }
+.data-pager { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 16px; border-top: 1px solid var(--border); }
+.data-pager select { width: auto; }
+.sql-editor { position: relative; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.sql-editor:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.sql-editor pre, .sql-editor textarea { margin: 0; padding: 12px 14px; font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; letter-spacing: 0; }
+.sql-editor pre { position: absolute; inset: 0; overflow: hidden; pointer-events: none; color: var(--text); }
+.sql-editor textarea { position: relative; display: block; min-height: 160px; border: 0; background: transparent; color: transparent; caret-color: var(--text); resize: vertical; box-shadow: none !important; }
+.sql-editor textarea::placeholder { color: var(--muted); }
+.sql-editor textarea::selection { background: var(--primary-soft); color: transparent; }
+.sql-kw { color: var(--primary); font-weight: 600; }
+.sql-str { color: var(--success); }
+.sql-num { color: var(--warning); }
+.sql-com { color: var(--muted); font-style: italic; }
+.sql-id { color: var(--info); }
+.data-query-actions { margin-top: 10px; flex-wrap: wrap; gap: 8px; }
+.data-saved { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0; }
+.data-saved .chip { cursor: pointer; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+.data-saved .chip button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 0 0 6px; }
+.data-result { margin-top: 14px; }
+.data-result .data-grid-wrap { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.data-dialog { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 48px); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 20px; box-shadow: 0 20px 60px rgba(0, 0, 0, .25); }
+.data-dialog::backdrop { background: rgba(10, 14, 22, .55); }
+.data-dialog h3 { margin: 0; font-family: var(--mono); font-size: 15px; }
+.data-row-fields { display: grid; gap: 12px; max-height: 60vh; overflow-y: auto; padding-right: 4px; }
+.data-row-fields .field > span { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; font-family: var(--mono); }
+.data-row-fields .field > span small { font-family: var(--font); font-weight: 400; color: var(--muted); }
+.data-row-fields textarea { min-height: 70px; }
+.data-row-fields .check { font-size: 12.5px; }
+.data-structure h4 { margin: 18px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.data-structure .table td { font-size: 12.5px; }
+@media (max-width: 900px) {
+  .data-layout { grid-template-columns: 1fr; }
+  .data-tables { position: static; max-height: 260px; }
+  .data-actions input[type="search"] { width: 100%; }
+  .data-grid td { max-width: 200px; }
+}
+.data-app [hidden] { display: none !important; }

@@ -247,7 +247,7 @@ require_target() {
 # Stop everything on the new server that acts on its copy (jobs, cron, queue workers),
 # so the platform never runs in two places at once.
 quiesce_target() {
-    remote "for u in managehost-worker managehost-agent managehost-heartbeat managehost-backup.timer; do ${SYSTEMCTL} stop \$u 2>/dev/null || true; done
+    remote "for u in managehost-worker managehost-agent managehost-heartbeat managehost-dbagent managehost-backup.timer; do ${SYSTEMCTL} stop \$u 2>/dev/null || true; done
         rm -f /etc/cron.d/managehost-*
         supervisorctl stop all > /dev/null 2>&1 || true"
 }
@@ -562,7 +562,7 @@ step_finish() {
     step "Finishing"
     PANEL_DOMAIN="$(cfg app.panel_domain)"
     # This server must never run jobs, cron or backups again alongside the new one.
-    for u in managehost-worker managehost-agent managehost-heartbeat managehost-backup.timer managehost-probe managehost-update-check.timer managehost-cloudflare-ips.timer; do
+    for u in managehost-worker managehost-agent managehost-heartbeat managehost-dbagent managehost-backup.timer managehost-probe managehost-update-check.timer managehost-cloudflare-ips.timer; do
         svc disable "${u}" > /dev/null 2>&1 || true
         svc stop "${u}" > /dev/null 2>&1 || true
     done

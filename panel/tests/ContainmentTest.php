@@ -62,7 +62,7 @@ test('panel gate: open by default; limited to listed addresses (and the server i
         }
         foreach (\ManageHost\Core\App::routes()->all() as [$m, $p, , , $opts]) {
             $open = ($opts['gate'] ?? true) === false;
-            $expected = str_starts_with($p, '/hooks/') || str_starts_with($p, '/enrol/') || str_starts_with($p, '/c/') || $p === '/imports/{id}/download';
+            $expected = str_starts_with($p, '/hooks/') || str_starts_with($p, '/enrol/') || str_starts_with($p, '/c/') || $p === '/imports/{id}/download' || $p === '/exports/{id}/upload';
             assert_same($expected, $open, "{$m} {$p}");
         }
         foreach (['203.0.113.7' => true, '203.0.113.8' => false, '198.51.100.200' => true, '2001:db8:1:5::9' => true, '2001:db8:2::1' => false, '127.0.0.1' => true, '192.0.2.10' => true] as $ip => $ok) {

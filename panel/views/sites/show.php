@@ -464,6 +464,7 @@ $isAdmin = $user['role'] === 'admin';
               <form method="post" action="/databases/<?= (int) $d['id'] ?>/decoy/remove" class="inline" data-confirm="Remove the decoy customer from <?= e($d['name']) ?>? Its address stays watched."><?= csrf_field() ?><button class="btn btn-sm btn-ghost">Remove decoy</button></form>
             <?php endif; ?>
           <?php endif; ?>
+          <?php if ($d['status'] === 'active'): ?><a class="btn btn-sm" href="/databases/<?= (int) $d['id'] ?>/data"><?= icon('list', 14) ?> Data</a><?php endif; ?>
           <?= status_badge($d['status']) ?>
         </li>
       <?php endforeach; ?>

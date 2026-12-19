@@ -226,6 +226,8 @@ return [
         'audit' => '/var/lib/managehost/audit',                   // advisory feeds, on the control server
         'imports' => '/var/lib/managehost/imports',               // uploads, on the control server
         'import_staging' => '/var/lib/managehost-agent/imports',  // downloaded copies, on a node
+        'exports' => '/var/lib/managehost/exports',               // the Data tab's exports, on the control server
+        'export_staging' => '/var/lib/managehost-agent/exports',  // exports being made, on the database's server
         'otel_log' => '/var/log/managehost-otel/traces.log',      // exports apps send to the receiver, on a node
         'otel_key' => '/var/lib/managehost-agent/otel.key',       // the key sites' tracing tokens are made with, on a node
     ],
@@ -360,6 +362,11 @@ return [
     ],
     // Data being taken in bulk (docs/OPERATIONS.md, Bulk reads): rows a site's database reads in a minute, and
     // bytes one address downloads from a site in an hour, against the site's own normal.
+    // The Data tab (Databases → a database): browse, edit, query and export in the panel.
+    'data_browser' => [
+        'max_rows' => 1000,   // rows a query shows (Export CSV gets them all)
+        'timeout' => 30,      // seconds a query or change may run before it is stopped
+    ],
     'data_watch' => [
         'enabled' => true,
         'factor' => 10,               // alert above 10 × the site's usual peak (95th percentile of the last 14 days)...

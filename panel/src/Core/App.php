@@ -59,6 +59,20 @@ final class App
         $r->post('/databases/{id}/decoy', [Controllers\DatabaseController::class, 'decoy'], $admin);
         $r->post('/databases/{id}/decoy/remove', [Controllers\DatabaseController::class, 'removeDecoy'], $admin);
         $r->get('/databases/{id}/import', [Controllers\ImportController::class, 'show'], $admin);
+        // The Data tab (instead of phpMyAdmin): changes check for a recent "confirm it's you" themselves.
+        $r->get('/databases/{id}/data', [Controllers\DataController::class, 'show']);
+        $r->get('/databases/{id}/data/tables', [Controllers\DataController::class, 'tables']);
+        $r->get('/databases/{id}/data/structure', [Controllers\DataController::class, 'structure']);
+        $r->get('/databases/{id}/data/rows', [Controllers\DataController::class, 'rows']);
+        $r->get('/databases/{id}/data/history', [Controllers\DataController::class, 'history']);
+        $r->post('/databases/{id}/data/query', [Controllers\DataController::class, 'query']);
+        $r->post('/databases/{id}/data/row', [Controllers\DataController::class, 'save']);
+        $r->post('/databases/{id}/data/row/delete', [Controllers\DataController::class, 'delete']);
+        $r->post('/databases/{id}/data/saved', [Controllers\DataController::class, 'saveQuery']);
+        $r->post('/databases/{id}/data/saved/{query}/delete', [Controllers\DataController::class, 'deleteQuery']);
+        $r->get('/databases/{id}/exports', [Controllers\DataController::class, 'exports']);
+        $r->post('/databases/{id}/exports', [Controllers\DataController::class, 'export']);
+        $r->get('/exports/{id}/download', [Controllers\DataController::class, 'download']);
         $r->post('/databases/{id}/import', [Controllers\ImportController::class, 'start'], $adminConfirm);
         $r->get('/imports/{id}', [Controllers\ImportController::class, 'status'], $admin);
         $r->post('/imports/{id}/chunk', [Controllers\ImportController::class, 'chunk'], $admin);
@@ -188,6 +202,8 @@ final class App
         }
         // The database's server fetching an uploaded SQL file: token + its own address.
         $r->get('/imports/{id}/download', [Controllers\ImportController::class, 'download'], $open);
+        // The database's server sending a finished export: token + its own address.
+        $r->post('/exports/{id}/upload', [Controllers\DataController::class, 'receive'], $open);
         $r->get('/enrol/{server}/{token}/package', [Controllers\EnrolController::class, 'package'], $open);
         $r->get('/enrol/{server}/{token}/bundle', [Controllers\EnrolController::class, 'bundle'], $open);
         $r->post('/enrol/{server}/{token}/key', [Controllers\EnrolController::class, 'key'], $open);

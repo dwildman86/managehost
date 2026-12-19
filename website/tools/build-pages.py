@@ -185,6 +185,7 @@ page("platform.html",
       <div class="body">
         <h3>Databases</h3>
         <p>Percona Server 8.4. For high availability, a primary and a standby on two servers, with the standby copied continuously over TLS. Switchovers for maintenance lose nothing. Automatic failover kicks in when the primary has been unreachable for longer than your chosen delay. The old primary stops accepting writes before then, so two primaries never run at once.</p>
+        <p>You don't need phpMyAdmin. The panel browses, edits, queries and exports each database through accounts that can reach only that database, with no extra login or public admin page. Anything that changes data asks you to confirm it's you, and every change and export is recorded.</p>
         <h3>Redis</h3>
         <p>A private, password-protected instance per site. On several servers, one is primary and the others replicate from it. If the primary's server goes quiet, a replica is promoted, and the local endpoint follows within a couple of seconds.</p>
         <h3>Files</h3>
