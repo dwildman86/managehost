@@ -165,6 +165,17 @@ return [
         'restore_test_hours' => 48,   // restore test copies are removed after this
         'point_in_time' => true,      // ship each database's binary log every 5 minutes (docs/OPERATIONS.md)
         'point_in_time_days' => 7,    // how far back a database can be put back to a moment
+        // A locked copy of the backup bucket at a second provider, which nobody can delete for retain_days
+        // (S3 Object Lock; docs/OPERATIONS.md). Credentials go in secrets.php on the control server only.
+        'offsite' => [
+            'endpoint' => '',
+            'region' => 'us-east-1',
+            'bucket' => '',
+            'access_key' => '',
+            'secret_key' => '',
+            'retain_days' => 30,
+            'mode' => 'COMPLIANCE',   // or GOVERNANCE (removable by an account allowed to bypass it)
+        ],
     ],
     // Customer billing through Stripe (docs/BILLING.md). The restricted key and
     // webhook signing secret go in config.php under billing.stripe.
@@ -346,6 +357,19 @@ return [
     ],
     'checkout' => [
         'check_hours' => 24,          // how often each monitored checkout page is fetched and compared (PCI asks for weekly or more)
+    ],
+    // Data being taken in bulk (docs/OPERATIONS.md, Bulk reads): rows a site's database reads in a minute, and
+    // bytes one address downloads from a site in an hour, against the site's own normal.
+    'data_watch' => [
+        'enabled' => true,
+        'factor' => 10,               // alert above 10 × the site's usual peak (95th percentile of the last 14 days)...
+        'db_rows_floor' => 100000,    // ...and never below this many rows a minute
+        'http_mb_floor' => 500,       // ...or this many MB from one address in an hour
+        'ignore_ips' => [],           // addresses or ranges of known heavy integrations, e.g. '203.0.113.0/24'
+        // Decoy customers (site page → Databases): a domain whose mail is forwarded to
+        // https://<panel>/hooks/decoy-mail/<decoy_webhook_secret> (secrets.php; openssl rand -hex 24).
+        'decoy_domain' => '',
+        'decoy_webhook_secret' => '',
     ],
     // Incident response (site → Incident). Evidence bundles go in paths.incidents (default /root/incidents).
     'incidents' => [

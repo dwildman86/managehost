@@ -151,6 +151,16 @@ final class Checkup
             ? self::check('backup_keys', 'warn', 'Site backups still made with the platform key', 'Each account\'s backups should use its own key. These servers haven\'t received their accounts\' keys yet: check the control worker is running (mh backup keys sync).', $shared, '/backups')
             : self::check('backup_keys', 'ok', 'Each account\'s backups use its own key', 'A server only holds the keys of the accounts whose sites it hosts.');
 
+        // A copy nobody on the platform can delete: the control server holds the main bucket's credentials.
+        if (!\ManageHost\Backup\Offsite::enabled()) {
+            $checks[] = self::check('backups_offsite', 'warn', 'No locked copy of the backups', 'Whoever takes the control server can delete every backup. Add a second bucket with S3 Object Lock at another provider (docs/OPERATIONS.md, Locked copy at a second provider).', [], '/backups');
+        } else {
+            $late = \ManageHost\Backup\Offsite::late($this->db);
+            $checks[] = $late
+                ? self::check('backups_offsite', 'fail', 'Backups missing from the locked copy', 'These finished more than ' . \ManageHost\Backup\Offsite::LATE_HOURS . ' hours ago and aren\'t at the second provider yet: run mh backup offsite status on the control server.', array_map(static fn ($b) => "#{$b['id']} {$b['label']}", $late), '/backups')
+                : self::check('backups_offsite', 'ok', 'Backups are copied, locked, to a second provider', 'Nobody can delete them for ' . \ManageHost\Backup\Offsite::retainDays() . ' days, not even from the control server.');
+        }
+
         // A backup is only as good as a restore: has each live site been test-restored lately?
         $untested = array_column($this->db->all(
             "SELECT s.domain FROM sites s WHERE s.status = 'active' AND s.environment = 'production'

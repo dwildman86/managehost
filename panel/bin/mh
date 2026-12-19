@@ -1029,7 +1029,52 @@ try {
                     }
                     $result = $manager->runScheduled();
                     out("backups finished: {$result['ok']} ok, {$result['failed']} failed");
+                    if (\ManageHost\Services\Placements::isControl() && \ManageHost\Backup\Offsite::enabled()) {
+                        // The locked copy at the second provider (docs/OPERATIONS.md); its problems raise alerts, not this run's.
+                        try {
+                            $r = \ManageHost\Backup\Offsite::fromConfig($db)?->run(2700);
+                            if ($r !== null) {
+                                out("locked copies: {$r['copied']} copied (" . round($r['bytes'] / 1048576) . " MB), {$r['failed']} failed, {$r['pending']} still to copy");
+                                foreach (array_slice($r['errors'], 0, 5) as $err) {
+                                    out("  {$err}");
+                                }
+                            }
+                        } catch (\Throwable $e) {
+                            out('locked copies: ' . $e->getMessage());
+                        }
+                    }
                     exit($result['failed'] > 0 ? 2 : 0);
+                case 'offsite':
+                    \ManageHost\Services\Placements::isControl() || fail('the locked copy is made by the control server');
+                    $offsite = \ManageHost\Backup\Offsite::fromConfig($db) ?? fail('the locked copy is off: set backups.offsite (docs/OPERATIONS.md, Locked copy at a second provider)');
+                    switch ($args[1] ?? 'status') {
+                        case 'test':
+                            foreach ($offsite->test() as $line) {
+                                out($line);
+                            }
+                            break;
+                        case 'run':
+                            $lock = fopen(Paths::backups() . '/.offsite-lock', 'c');
+                            if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+                                fail('another copy run is in progress');
+                            }
+                            $r = $offsite->run((int) ($opts['minutes'] ?? 45) * 60);
+                            out("{$r['copied']} copied (" . round($r['bytes'] / 1048576) . " MB), {$r['failed']} failed, {$r['pending']} still to copy");
+                            foreach ($r['errors'] as $err) {
+                                out("  {$err}");
+                            }
+                            exit($r['failed'] > 0 ? 2 : 0);
+                        case 'status':
+                            $row = $db->first("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes, MAX(copied_at) AS last FROM offsite_copies WHERE status = 'copied' AND retain_until > UTC_TIMESTAMP()");
+                            out("{$row['n']} locked copies (" . round((int) $row['bytes'] / 1073741824, 1) . ' GB), last ' . ($row['last'] ?? 'never'));
+                            foreach (\ManageHost\Backup\Offsite::late($db) as $b) {
+                                out("  missing: backup #{$b['id']} {$b['label']} ({$b['finished_at']})" . ($b['error'] ? ": {$b['error']}" : ''));
+                            }
+                            break;
+                        default:
+                            fail('usage: mh backup offsite status|test|run [--minutes=45]');
+                    }
+                    break;
                 case 'site':
                     $siteId = (int) ($args[1] ?? 0) ?: (int) $db->scalar('SELECT id FROM sites WHERE domain = ?', [(string) ($args[1] ?? '')]);
                     $siteId || fail('usage: mh backup site <id|domain>');
@@ -1066,7 +1111,7 @@ try {
                     out('encryption: ' . (Config::get('backups.encryption_key') ? 'on' : 'OFF — set backups.encryption_key'));
                     break;
                 default:
-                    fail('usage: mh backup run|site <id>|server|prune|binlogs|rewind <database> <time>|test|key|keys|decrypt <in> <out>');
+                    fail('usage: mh backup run|site <id>|server|prune|binlogs|rewind <database> <time>|offsite status|test|run|test|key|keys|decrypt <in> <out>');
             }
             break;
 

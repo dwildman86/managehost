@@ -380,6 +380,7 @@
         e.preventDefault();
         const file = ui.form.file.files[0];
         if (!file) return;
+        if (!/\.(sql|sql\.gz|gz)$/i.test(file.name)) { fail(`${file.name} isn't a .sql or .sql.gz file.`); ui.error.hidden = false; ui.box.hidden = false; return; }
         if (ui.form.drop_existing.checked && !confirm('Drop everything in this database before importing?')) return;
         ui.form.hidden = true; ui.error.hidden = true;
         try {

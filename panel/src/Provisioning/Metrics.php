@@ -64,8 +64,30 @@ final class Metrics
         $routes = [];
         $failures = [];
         $seen = is_array($state['routes_seen'] ?? null) ? $state['routes_seen'] : [];
-        $buckets = $this->readAccessLog("{$home}/logs/access.log", $state, $routes, $seen, $failures);
+        $watch = is_array($state['data_watch'] ?? null) ? $state['data_watch'] : [];
+        $watch['decoys'] = \ManageHost\Security\Decoys::enabled() ? \ManageHost\Security\Decoys::tokens($this->db, $siteId) : [];
+        $buckets = $this->readAccessLog("{$home}/logs/access.log", $state, $routes, $seen, $failures, $watch);
         $state['routes_seen'] = $seen;
+        if (\ManageHost\Security\DataWatch::enabled()) {
+            try {
+                // Bytes each address downloaded this hour, against the site's normal (DataWatch).
+                $domain = (string) ($this->db->scalar('SELECT domain FROM sites WHERE id = ?', [$siteId]) ?: "site #{$siteId}");
+                (new \ManageHost\Security\DataWatch($this->db))->checkHttp($siteId, $serverId, $domain, $watch, $now);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "data watch {$user}: {$e->getMessage()}\n");
+            }
+        }
+        if (!empty($watch['seen'])) {
+            foreach ($watch['seen'] as $seen) {
+                // A request naming a decoy customer: someone is working through a copy of the site's data.
+                (new \ManageHost\Security\SecurityEvents($this->db))->record($serverId, $siteId, 'decoy_seen', 'critical',
+                    "A request named a decoy customer of this site, from {$seen['ip']}",
+                    "{$seen['request']}\n\nThe address exists only in the site's database (site page → Databases → decoy), so whoever sent this has a copy of that table. Open an incident for the site and ban the address if it isn't the customer's own staff.",
+                    "decoy_seen:{$seen['id']}:{$seen['ip']}:" . gmdate('Y-m-d', $now), $seen['ip'], $now);
+            }
+        }
+        unset($watch['decoys'], $watch['seen']);
+        $state['data_watch'] = $watch;
 
         // CPU: delta of the user's cumulative CPU ticks since the last run.
         [$ticks, $rssKb] = self::processUsage($user);
@@ -139,9 +161,10 @@ final class Metrics
      * @param array<string, array<string, mixed>> $routes requests by hour and route (Apm\Routes::add), filled in
      * @param array{hour?: string, routes?: array<string, true>} $seen routes kept this hour, updated in place
      * @param array<int, string> $failures unix second => "METHOD path" of 5xx answers, filled in
+     * @param array<string, mixed> $watch bytes per address and hour (DataWatch::tally), updated in place
      * @return array<string, list<array{0: int, 1: float, 2: int}>> minute => [status, seconds, bytes]
      */
-    private function readAccessLog(string $path, array &$state, array &$routes = [], array &$seen = [], array &$failures = []): array
+    private function readAccessLog(string $path, array &$state, array &$routes = [], array &$seen = [], array &$failures = [], array &$watch = []): array
     {
         clearstatcache(true, $path);
         $stat = is_link($path) ? false : @stat($path);
@@ -172,6 +195,14 @@ final class Metrics
                     $at = $ts->getTimestamp();
                     $status = (int) $m[4];
                     $buckets[gmdate('Y-m-d H:i:00', $at)][] = [$status, (float) $m[6], (int) $m[5]];
+                    if ($status < 400) {
+                        \ManageHost\Security\DataWatch::tally($watch, $at, (string) strstr($line, ' ', true), (string) ($m[3] ?? ''), (int) $m[5]);
+                    }
+                    foreach ($watch['decoys'] ?? [] as $d) {
+                        if (count($watch['seen'] ?? []) < 20 && stripos(rawurldecode($line), $d['token']) !== false) {
+                            $watch['seen'][] = ['id' => $d['id'], 'ip' => (string) strstr($line, ' ', true), 'request' => mb_substr(trim($line), 0, 1000)];
+                        }
+                    }
                     if (($m[2] ?? '') !== '') {
                         Routes::add($routes, $seen, $at, $m[2], $m[3], $status, (float) $m[6], Routes::upstreamSeconds($m[7] ?? null));
                         if ($status >= 500 && count($failures) < 5000) {

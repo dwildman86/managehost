@@ -15,7 +15,7 @@ $badge = ['uploading' => 'pending', 'queued' => 'pending', 'downloading' => 'pen
 <section class="card" data-sql-import data-start="/databases/<?= (int) $database['id'] ?>/import" data-resume="<?= $active && $active[0]['status'] === 'uploading' ? (int) $active[0]['id'] : '' ?>" data-resume-name="<?= $active ? e((string) $active[0]['filename']) : '' ?>" data-resume-size="<?= $active ? (int) $active[0]['size_bytes'] : '' ?>" data-watch="<?= $active && $active[0]['status'] !== 'uploading' ? (int) $active[0]['id'] : '' ?>">
   <header class="card-head"><h3><?= icon('upload') ?> Upload</h3></header>
   <form class="stack" data-import-form <?= $active ? 'hidden' : '' ?>>
-    <label class="field"><span>SQL file</span><input type="file" name="file" accept=".sql,.gz,application/sql,application/gzip" required></label>
+    <label class="field"><span>SQL file</span><input type="file" name="file" required><?php /* no accept=: iOS has no file type for .sql and greys those files out; the name is checked when the upload starts */ ?></label>
     <label class="check"><input type="checkbox" name="drop_existing" value="1"> <span><strong>Empty the database first</strong> – drop every table, view, routine and event in <span class="mono"><?= e($database['name']) ?></span> before importing</span></label>
     <div><button class="btn btn-primary"><?= icon('upload', 15) ?> Upload and import</button></div>
   </form>
@@ -23,7 +23,7 @@ $badge = ['uploading' => 'pending', 'queued' => 'pending', 'downloading' => 'pen
     <div class="alert alert-info small" data-import-resume-note>An upload of <strong><?= e((string) $active[0]['filename']) ?></strong> stopped at <?= e(ImportService::human((int) $active[0]['received_bytes'])) ?> of <?= e(ImportService::human((int) $active[0]['size_bytes'])) ?>. Choose the same file to carry on, or cancel it.
       <form method="post" action="/imports/<?= (int) $active[0]['id'] ?>/cancel" class="inline"><?= csrf_field() ?><button class="link">Cancel it</button></form></div>
     <form class="stack" data-import-resume>
-      <label class="field"><span>The same file</span><input type="file" name="file" accept=".sql,.gz" required></label>
+      <label class="field"><span>The same file</span><input type="file" name="file" required></label>
       <div><button class="btn btn-primary">Carry on uploading</button></div>
     </form>
   <?php endif; ?>

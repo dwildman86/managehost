@@ -1,5 +1,5 @@
 <?php /** @var list<array<string, mixed>> $events */
-$kinds = ['site_shell' => 'Program from site PHP', 'destructive' => 'Destructive command', 'table_dropped' => 'Tables dropped', 'canary_db' => 'Decoy used (database)', 'canary_http' => 'Decoy used (storage/admin link)', 'canary_panel' => 'Decoy used (panel sign-in)', 'attack_tool' => 'Attack tool found'];
+$kinds = ['site_shell' => 'Program from site PHP', 'destructive' => 'Destructive command', 'table_dropped' => 'Tables dropped', 'canary_db' => 'Decoy used (database)', 'canary_http' => 'Decoy used (storage/admin link)', 'canary_panel' => 'Decoy used (panel sign-in)', 'attack_tool' => 'Attack tool found', 'bulk_read_db' => 'Bulk database read', 'bulk_download' => 'Bulk download', 'decoy_mail' => 'Mail to a decoy customer', 'decoy_seen' => 'Decoy customer in a request'];
 ?>
 <section class="hero">
   <div>

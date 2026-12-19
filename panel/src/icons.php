@@ -141,6 +141,7 @@ function job_label(string $type): string
         'site.waf_test' => 'Test a request against the firewall',
         'incident.collect' => 'Collect incident evidence',
         'incident.evidence' => 'Assemble the incident evidence',
+        'database.decoy' => 'Add or remove a decoy customer',
         'site.deploy' => 'Start deployment',
         'release.build' => 'Build release',
         'site.deploy_activate' => 'Switch servers to release',
