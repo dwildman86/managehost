@@ -137,6 +137,7 @@ managed_paths() {
         /etc/systemd/system/managehost-agent.service \
         /etc/systemd/system/managehost-backup-broker.service \
         /etc/systemd/system/managehost-heartbeat.service \
+        /etc/systemd/system/managehost-dbagent.service \
         /etc/systemd/system/managehost-probe.service \
         /etc/systemd/system/managehost-egress.service \
         /etc/systemd/system/managehost-egress-dns.service \
@@ -393,7 +394,7 @@ ensure_runtime_dirs() {
     install -d -m 0700 -o root -g root "${MH_ETC}/ssl"
     install -d -m 0755 /etc/nginx/managehost /etc/nginx/managehost/sites /etc/nginx/managehost/snippets
     install -d -m 0750 -o managehost -g adm /var/log/managehost
-    install -d -m 0700 -o managehost -g managehost /var/lib/managehost /var/lib/managehost/sessions /var/lib/managehost/imports /var/lib/managehost/downloads
+    install -d -m 0700 -o managehost -g managehost /var/lib/managehost /var/lib/managehost/sessions /var/lib/managehost/imports /var/lib/managehost/downloads /var/lib/managehost/exports
     install -d -m 0750 -o root -g managehost "${MH_STATE}"
     install -d -m 0755 /home/sites
     install -d -m 0700 /var/backups/managehost
@@ -544,6 +545,8 @@ apply_system_config() {
         render managehost-backup-broker.service /etc/systemd/system/managehost-backup-broker.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     fi
     render managehost-heartbeat.service /etc/systemd/system/managehost-heartbeat.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
+    # The panel's Data tab: answers browse, edit and query requests for the databases on this server.
+    render managehost-dbagent.service /etc/systemd/system/managehost-dbagent.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     render managehost-probe.service /etc/systemd/system/managehost-probe.service "PANEL_DIR=${INSTALL_DIR}"
     render managehost-egress.service /etc/systemd/system/managehost-egress.service
     render managehost-egress-dns.service /etc/systemd/system/managehost-egress-dns.service
@@ -591,6 +594,8 @@ reload_services() {
     start_security_tools
     svc enable managehost-heartbeat.service > /dev/null 2>&1 || true
     svc restart managehost-heartbeat.service > /dev/null 2>&1 || true
+    svc enable managehost-dbagent.service > /dev/null 2>&1 || true
+    svc restart managehost-dbagent.service > /dev/null 2>&1 || true
     # Behavioural probe monitor (python3); `probe.enabled => false` in the config turns it off.
     if command -v python3 > /dev/null && [[ "$("/usr/bin/php${PANEL_PHP}" "${INSTALL_DIR}/bin/mh" config-get probe.enabled 2>/dev/null || echo true)" != "false" ]]; then
         svc enable managehost-probe.service > /dev/null 2>&1 || true

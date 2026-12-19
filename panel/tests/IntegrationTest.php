@@ -92,6 +92,8 @@ final class Itest
                 'ssl' => "{$base}/ssl",
                 'backups' => "{$base}/backups",
                 'downloads' => "{$base}/downloads",
+                'exports' => "{$base}/exports",
+                'export_staging' => "{$base}/export-staging",
                 'incidents' => "{$base}/incidents",
                 'htpasswd' => "{$base}/htpasswd",
                 'node_key' => "{$base}/keys/node.key",
@@ -5357,6 +5359,204 @@ test('integration: data defence: a locked copy at a second provider, bulk reads 
         $db->query('DELETE FROM data_reads WHERE site_id = ?', [$site['id']]);
         $db->query('DELETE FROM decoys WHERE site_id = ?', [$site['id']]);
         $db->query('DELETE FROM offsite_copies');
+        if ($dbId !== null) {
+            $service->delete($db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]), $admin);
+            Itest::work();
+        }
+    }
+});
+
+test('integration: the Data tab browses, edits, queries and exports through accounts that reach one database only', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    $owner = $db->first('SELECT * FROM users WHERE id = ?', [$site['user_id']]);
+    $admin = (int) Itest::$admin['id'];
+    $service = new DatabaseService($db, Itest::$queue);
+    $saved = Config::all();
+    $dbId = null;
+    $agent = new \ManageHost\Data\Agent($db, static fn (): PDO => Database::connect('', 0, null, 'root', '', '/var/run/mysqld/mysqld.sock')->pdo(), 1);
+    \ManageHost\Data\Requests::$inline = static function () use ($agent): void { $agent->tick(); };
+    try {
+        [$dbId, $name] = $service->create($owner, 'browse', (int) $site['id'], $admin);
+        assert_same('done', Itest::work()['status']);
+        $database = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        $other = ['name' => (string) Config::get('db.name', 'managehost_itest')]; // the panel's own database
+        Itest::$root->exec("CREATE TABLE `{$name}`.teams (id INT PRIMARY KEY, title VARCHAR(50) NOT NULL)");
+        Itest::$root->exec("CREATE TABLE `{$name}`.users (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, email VARCHAR(191) NOT NULL UNIQUE, name VARCHAR(100) NULL, password VARCHAR(255) NOT NULL DEFAULT '', role ENUM('member','owner') NOT NULL DEFAULT 'member', bio TEXT NULL, avatar BLOB NULL, team_id INT NULL, KEY idx_team (team_id), FOREIGN KEY (team_id) REFERENCES teams (id))");
+        Itest::$root->exec("INSERT INTO `{$name}`.teams VALUES (1, 'Red')");
+        Itest::$root->exec("INSERT INTO `{$name}`.users (email, name, password, avatar, team_id) VALUES ('ann@example.com', 'Ann', 'secret-hash', 0xFF00FE, 1), ('bob@example.com', 'Bob', 'x', NULL, NULL), ('cat@example.com', NULL, 'y', NULL, 1)");
+        Itest::$root->exec("CREATE TABLE `{$name}`.notes (body TEXT)");
+        Itest::$root->exec("CREATE VIEW `{$name}`.team_users AS SELECT u.email, t.title FROM `{$name}`.users u JOIN `{$name}`.teams t ON t.id = u.team_id");
+        $req = new \ManageHost\Data\Requests($db);
+        $ask = fn (string $kind, array $r, bool $writes = false) => $req->ask($database, $kind, $r, $admin, $writes, $r['sql'] ?? $kind);
+
+        // What's there.
+        $tables = $ask('tables', []);
+        assert_same(['notes', 'team_users', 'teams', 'users'], array_column($tables['tables'], 'name'));
+        assert_true($tables['tables'][1]['view']);
+        $st = $ask('structure', ['table' => 'users']);
+        assert_same(['id', 'email', 'name', 'password', 'role', 'bio', 'avatar', 'team_id'], array_column($st['columns'], 'name'));
+        assert_same(['member', 'owner'], $st['columns'][4]['options']);
+        assert_true($st['columns'][3]['sensitive'] && !$st['columns'][1]['sensitive']);
+        assert_same(['PRIMARY', 'email', 'idx_team'], array_column($st['indexes'], 'name'));
+        assert_same('teams', $st['foreign'][0]['table']);
+        assert_true(str_contains((string) $st['create'], 'CREATE TABLE `users`'));
+        assert_same('users', $ask('structure', ['table' => 'teams'])['referenced_by'][0]['table']);
+        assert_same(null, $db->scalar('SELECT result FROM db_requests WHERE database_id = ? AND result IS NOT NULL LIMIT 1', [$dbId]), 'answers are cleared once read');
+
+        // Rows: pages, sorting, filters, search; binary shown as bytes.
+        $page = $ask('rows', ['table' => 'users', 'per' => 2, 'page' => 1, 'sort' => 'email', 'dir' => 'desc']);
+        assert_same(3, $page['total']);
+        assert_same(['id'], $page['key']);
+        assert_same(['cat@example.com', 'bob@example.com'], array_column($page['rows'], 1));
+        $all = $ask('rows', ['table' => 'users']);
+        assert_same(['bin' => 3, 'hex' => 'ff00fe'], $all['rows'][0][6]);
+        $f = $ask('rows', ['table' => 'users', 'filters' => [['column' => 'name', 'op' => 'null'], ['column' => 'team_id', 'op' => '=', 'value' => '1']]]);
+        assert_same(['cat@example.com'], array_column($f['rows'], 1));
+        assert_same(0, $ask('rows', ['table' => 'users', 'search' => "bob' OR '1'='1"])['total'], 'quotes are only text');
+        assert_same(['bob@example.com'], array_column($ask('rows', ['table' => 'users', 'search' => 'bob@'])['rows'], 1));
+        assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('rows', ['table' => "users` UNION SELECT 1 --"]));
+        assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('rows', ['table' => 'user']));
+
+        // Changing rows needs the panel to have confirmed it (writes = 1), and goes by the primary key.
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('save', ['table' => 'users', 'key' => ['id' => 2], 'values' => ['name' => 'Bobby']]));
+        assert_true(str_contains($e->getMessage(), 'confirmed'), $e->getMessage());
+        $r = $ask('save', ['table' => 'users', 'key' => ['id' => '2'], 'values' => ['name' => ['null' => false, 'value' => 'Bobby'], 'bio' => ['null' => true]]], true);
+        assert_same(1, $r['affected']);
+        assert_same('Bob', $r['before']['name']);
+        assert_same('Bobby', $r['after']['name']);
+        assert_same('Bobby', Itest::$root->query("SELECT name FROM `{$name}`.users WHERE id = 2")->fetchColumn());
+        $r = $ask('save', ['table' => 'users', 'key' => null, 'values' => ['email' => ['value' => 'dan@example.com'], 'role' => ['value' => 'owner']]], true);
+        assert_same('4', $r['insert_id']);
+        assert_same('owner', $r['after']['role']);
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('save', ['table' => 'users', 'key' => null, 'values' => ['email' => ['value' => 'ann@example.com']]], true));
+        assert_true(str_contains($e->getMessage(), 'Duplicate'), $e->getMessage());
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('save', ['table' => 'users', 'key' => ['id' => '1'], 'values' => ['email' => ['null' => true]]], true));
+        assert_true(str_contains($e->getMessage(), "can't be empty"), $e->getMessage());
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('save', ['table' => 'notes', 'key' => ['body' => 'x'], 'values' => ['body' => 'y']], true));
+        assert_true(str_contains($e->getMessage(), 'no primary key'), $e->getMessage());
+        assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('save', ['table' => 'team_users', 'key' => null, 'values' => ['email' => 'x']], true));
+        $r = $ask('delete', ['table' => 'users', 'key' => ['id' => '4']], true);
+        assert_same(1, $r['affected']);
+        assert_same('dan@example.com', $r['before']['email']);
+        assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('delete', ['table' => 'users', 'key' => ['id' => '4']], true));
+
+        // Queries: reads as the read-only account, writes only when confirmed, never beyond this database.
+        $q = $ask('query', ['sql' => 'SELECT email FROM users ORDER BY id'], false);
+        assert_same([['ann@example.com'], ['bob@example.com'], ['cat@example.com']], $q['rows']);
+        assert_same('email', $q['columns'][0]['name']);
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('query', ['sql' => "UPDATE users SET name = 'x'"], false));
+        assert_true(str_contains($e->getMessage(), 'confirm'), $e->getMessage());
+        assert_same(null, Itest::$root->query("SELECT name FROM `{$name}`.users WHERE id = 3")->fetchColumn(), 'not run');
+        // Even a write dressed up as a read is refused by the read-only account.
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('query', ['sql' => "SELECT * FROM users FOR UPDATE"], false));
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('query', ['sql' => "SELECT email FROM `{$other['name']}`.users"], false));
+        assert_true(str_contains($e->getMessage(), 'denied') || str_contains($e->getMessage(), 'Not allowed'), $e->getMessage());
+        assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('query', ['sql' => 'SELECT * FROM mysql.user'], false));
+        $q = $ask('query', ['sql' => "SELECT LOAD_FILE('/etc/hostname') AS f"], false);
+        assert_same([[null]], $q['rows'], 'no FILE privilege: LOAD_FILE gives NULL');
+        $q = $ask('query', ['sql' => "UPDATE users SET name = 'Cat' WHERE id = 3"], true);
+        assert_same(1, $q['affected']);
+        assert_true($q['write']);
+        $q = $ask('query', ['sql' => 'ALTER TABLE notes ADD COLUMN id INT AUTO_INCREMENT PRIMARY KEY FIRST'], true);
+        assert_same(0, $q['affected']);
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('query', ['sql' => 'CREATE VIEW v AS SELECT 1'], true));
+        assert_true(str_contains($e->getMessage(), 'denied') || str_contains($e->getMessage(), 'Not allowed'), 'no views: they would belong to the panel account');
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('query', ['sql' => "CREATE TABLE `{$other['name']}`.planted (id INT)"], true));
+        assert_true(str_contains($e->getMessage(), 'denied') || str_contains($e->getMessage(), 'Not allowed'), $e->getMessage());
+        // The accounts: local only, this database only, made without the binary log.
+        $grants = Itest::$root->query("SHOW GRANTS FOR 'mh_ro_{$dbId}'@'localhost'")->fetchAll(PDO::FETCH_COLUMN);
+        assert_same(2, count($grants));
+        assert_true(str_contains($grants[1], "GRANT SELECT, SHOW VIEW ON `{$name}`.*"), $grants[1]);
+        $grants = implode("\n", Itest::$root->query("SHOW GRANTS FOR 'mh_rw_{$dbId}'@'localhost'")->fetchAll(PDO::FETCH_COLUMN));
+        assert_true(str_contains($grants, "GRANT USAGE ON *.* TO `mh_rw_{$dbId}`@`localhost`") && str_contains($grants, "ON `{$name}`.* TO"), $grants);
+        assert_true(!str_contains($grants, 'FILE') && !str_contains($grants, 'CREATE VIEW') && !str_contains($grants, 'TRIGGER') && !str_contains($grants, 'CREATE ROUTINE'), $grants);
+
+        // Long reads stop at the row limit (and the server stops sending), and at the time limit.
+        Config::set(Config::merge(Config::all(), ['data_browser' => ['max_rows' => 10, 'timeout' => 2]]));
+        $q = $ask('query', ['sql' => 'SELECT a.id FROM users a, users b, users c, users d'], false);
+        assert_same(10, count($q['rows']));
+        assert_true($q['more']);
+        assert_same(3, count($ask('query', ['sql' => 'SELECT id FROM users'], false)['rows']), 'the account still works after being cut off');
+        $t = microtime(true);
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('query', ['sql' => 'SELECT SLEEP(10) FROM users'], false));
+        assert_true(microtime(true) - $t < 8 && str_contains($e->getMessage(), 'Stopped after 2 seconds'), $e->getMessage());
+        $t = microtime(true);
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $ask('query', ['sql' => 'UPDATE users SET name = SLEEP(10) WHERE id = 1'], true));
+        assert_true(microtime(true) - $t < 8 && str_contains($e->getMessage(), 'Stopped after 2 seconds'), $e->getMessage());
+        assert_same('Ann', Itest::$root->query("SELECT name FROM `{$name}`.users WHERE id = 1")->fetchColumn(), 'rolled back');
+        Config::set($saved);
+
+        // Requests nobody picked up are never run later.
+        \ManageHost\Data\Requests::$inline = null;
+        $late = $req->submit($database, 'query', ['sql' => "UPDATE users SET name = 'late'"], $admin, true, 'late');
+        $e = assert_throws(\ManageHost\Data\BrowserException::class, fn () => $req->wait($late, 9));
+        assert_true(str_contains($e->getMessage(), "didn't answer"), $e->getMessage());
+        assert_same(0, $agent->tick());
+        assert_same('expired', $db->scalar('SELECT status FROM db_requests WHERE id = ?', [$late]));
+        $db->query("UPDATE db_requests SET status = 'queued', created_at = UTC_TIMESTAMP(3) - INTERVAL 2 MINUTE WHERE id = ?", [$late]);
+        assert_same(0, $agent->tick(), 'too old to start');
+        \ManageHost\Data\Requests::$inline = static function () use ($agent): void { $agent->tick(); };
+
+        // A DROP run from the Data tab is a warning that says where it came from, not an unexplained critical.
+        $ask('query', ['sql' => 'DROP TABLE notes'], true);
+        assert_true((bool) $db->scalar("SELECT 1 FROM db_requests WHERE database_id = ? AND writes = 1 AND summary REGEXP '(^|[^A-Za-z_])(DROP|TRUNCATE)[[:space:]]'", [$dbId]));
+
+        // Exports: the whole database as .sql.gz, a table and a query as CSV; made by the job, then downloadable.
+        $exports = new \ManageHost\Data\Exports($db);
+        $id = $exports->request($database, 'database', null, null, 'sql', $admin, Itest::$queue);
+        assert_same('done', Itest::work()['status']);
+        $row = $exports->available($id);
+        assert_true($row !== null, 'ready');
+        $sql = gzdecode((string) file_get_contents(\ManageHost\Data\Exports::path($id)));
+        assert_true(str_contains($sql, 'CREATE TABLE `users`') && str_contains($sql, 'ann@example.com') && str_contains($sql, 'CREATE TABLE `teams`'), substr($sql, 0, 300));
+        assert_true(!str_contains($sql, 'CREATE DATABASE') && !str_contains($sql, 'GTID_PURGED'));
+        assert_true(str_ends_with((string) $row['filename'], '.sql.gz') && str_starts_with((string) $row['filename'], $name));
+        $id = $exports->request($database, 'table', 'users', null, 'csv', $admin, Itest::$queue);
+        Itest::work();
+        $csv = (string) file_get_contents(\ManageHost\Data\Exports::path($id));
+        assert_true(str_starts_with($csv, "\xEF\xBB\xBFid,email,name"), substr($csv, 0, 60));
+        assert_same(3, (int) $db->scalar('SELECT rows_written FROM db_exports WHERE id = ?', [$id]));
+        $id = $exports->request($database, 'query', null, "SELECT email FROM users WHERE team_id = 1 ORDER BY id", 'csv', $admin, Itest::$queue);
+        Itest::work();
+        assert_same("\xEF\xBB\xBFemail\nann@example.com\ncat@example.com\n", (string) file_get_contents(\ManageHost\Data\Exports::path($id)));
+        $e = assert_throws(\ManageHost\Core\ValidationException::class, fn () => $exports->request($database, 'query', null, 'DELETE FROM users', 'csv', $admin, Itest::$queue));
+        assert_true(str_contains(implode(' ', $e->errors), 'reads'));
+        $id = $exports->request($database, 'table', 'nope', null, 'sql', $admin, Itest::$queue);
+        assert_same('failed', Itest::work()['status']);
+        assert_same('failed', $db->scalar('SELECT status FROM db_exports WHERE id = ?', [$id]));
+
+        // From another server: pieces sent with its token, only from its address.
+        $token = bin2hex(random_bytes(24));
+        $oldIp = $db->scalar('SELECT private_ip FROM servers WHERE id = 1');
+        $ip = (string) ($oldIp ?? '10.20.30.40');
+        $db->query('UPDATE servers SET private_ip = ? WHERE id = 1', [$ip]);
+        $remote = $db->insert('db_exports', ['database_id' => $dbId, 'server_id' => 1, 'scope' => 'database', 'format' => 'sql', 'filename' => 'x.sql.gz', 'status' => 'running', 'size_bytes' => 10, 'token_hash' => hash('sha256', $token), 'created_at' => gmdate('Y-m-d H:i:s')]);
+        $piece = static function (string $data) { $s = fopen('php://memory', 'r+b'); fwrite($s, $data); rewind($s); return $s; };
+        assert_throws(\ManageHost\Core\HttpException::class, fn () => $exports->receive($remote, str_repeat('0', 48), $ip, 0, $piece('12345')));
+        assert_throws(\ManageHost\Core\HttpException::class, fn () => $exports->receive($remote, $token, '198.51.100.9', 0, $piece('12345')));
+        assert_same(5, $exports->receive($remote, $token, $ip, 0, $piece('12345')));
+        assert_same(5, $exports->receive($remote, $token, $ip, 0, $piece('12345')), 'a retry of a piece already received');
+        assert_same(10, $exports->receive($remote, $token, $ip, 5, $piece('67890')));
+        assert_same('1234567890', (string) file_get_contents(\ManageHost\Data\Exports::path($remote)));
+        assert_same('ready', $db->scalar('SELECT status FROM db_exports WHERE id = ?', [$remote]));
+        assert_throws(\ManageHost\Core\HttpException::class, fn () => $exports->receive($remote, $token, $ip, 10, $piece('x')), 'the token is spent');
+        $db->query('UPDATE servers SET private_ip = ? WHERE id = 1', [$oldIp]);
+
+        // Expired exports are removed.
+        $db->query('UPDATE db_exports SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id = ?', [$remote]);
+        assert_true($exports->expire() >= 1);
+        assert_true(!is_file(\ManageHost\Data\Exports::path($remote)));
+
+        // Deleting the database removes its accounts.
+        $service->delete($db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]), $admin);
+        Itest::work();
+        assert_same(0, (int) Itest::$root->query("SELECT COUNT(*) FROM mysql.user WHERE user IN ('mh_ro_{$dbId}', 'mh_rw_{$dbId}')")->fetchColumn());
+        $dbId = null;
+    } finally {
+        \ManageHost\Data\Requests::$inline = null;
+        \ManageHost\Data\Browser::closeAll();
+        Config::set($saved);
         if ($dbId !== null) {
             $service->delete($db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]), $admin);
             Itest::work();

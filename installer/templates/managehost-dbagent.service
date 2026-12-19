@@ -1,0 +1,16 @@
+[Unit]
+Description=ManageHost database agent (answers the panel's Data tab for the databases on this server)
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/php{{PANEL_PHP}} {{PANEL_DIR}}/bin/mh db-agent
+Restart=always
+RestartSec=3
+Nice=5
+MemoryMax=768M
+
+[Install]
+WantedBy=multi-user.target

@@ -103,6 +103,7 @@ function job_label(string $type): string
         'cloud.provision' => 'Create cloud server',
         'alerts.test' => 'Send a test alert',
         'database.import' => 'Import SQL file',
+        'database.export' => 'Export data',
         'cloud.destroy' => 'Remove cloud server',
         'cloud.stop' => 'Shut down cloud server',
         'server.refresh' => 'Refresh a restarted server',

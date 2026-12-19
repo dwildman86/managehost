@@ -24,7 +24,7 @@
       <tbody>
       <?php foreach ($databases as $d): ?>
         <tr>
-          <td class="mono"><strong><?= e($d['name']) ?></strong></td>
+          <td class="mono"><strong><?php if ($d['status'] === 'active'): ?><a class="link" href="/databases/<?= (int) $d['id'] ?>/data"><?= e($d['name']) ?></a><?php else: ?><?= e($d['name']) ?><?php endif; ?></strong></td>
           <td><?= $d['domain'] ? '<a class="link" href="/sites/' . (int) $d['site_id'] . '">' . e($d['domain']) . '</a>' : '<span class="muted">—</span>' ?></td>
           <?php if ($user['role'] === 'admin'): ?><td class="small"><?= $d['owner_role'] === 'customer' ? '<a class="link" href="/customers/' . (int) $d['user_id'] . '">' . e($d['owner_name']) . '</a>' : '<span class="muted">Internal</span>' ?></td><?php endif; ?>
           <td class="small"><?php if ($d['schema_changes'] === 'always'): ?><span class="badge badge-warning" title="The app's user can create, alter and drop tables at any time">Any time</span><?php elseif ($d['schema_open_until'] !== null && strtotime($d['schema_open_until'] . ' UTC') > time()): ?><span class="badge badge-info" title="Until <?= e($d['schema_open_until']) ?> UTC">Open for a deploy</span><?php else: ?><span class="badge badge-success" title="The app's user works with rows; tables change only during deploys and console commands">Deploys only</span><?php endif; ?></td>
@@ -33,6 +33,7 @@
             <details class="menu">
               <summary class="icon-btn" aria-label="Actions">⋯</summary>
               <div class="menu-body">
+                <?php if ($d['status'] === 'active'): ?><a class="menu-item" href="/databases/<?= (int) $d['id'] ?>/data"><?= icon('list', 15) ?> Browse, query and export…</a><?php endif; ?>
                 <?php if ($user['role'] === 'admin' && $d['status'] === 'active'): ?><a class="menu-item" href="/databases/<?= (int) $d['id'] ?>/import"><?= icon('upload', 15) ?> Import SQL file…</a><?php endif; ?>
                 <form method="post" action="/databases/<?= (int) $d['id'] ?>/password" data-confirm="Generate a new password for <?= e($d['db_user']) ?>? Apps using the old one will stop connecting.">
                   <?= csrf_field() ?><button class="menu-item" <?= $d['status'] !== 'active' ? 'disabled' : '' ?>><?= icon('key', 15) ?> Reset password</button>

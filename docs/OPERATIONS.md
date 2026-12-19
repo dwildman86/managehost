@@ -48,6 +48,7 @@ systemctl reload nginx php8.5-fpm && systemctl start managehost-worker
 ```bash
 mh check                                   # config, database, Cloudflare token, PHP-FPM versions
 systemctl status managehost-worker         # provisioning worker
+systemctl status managehost-dbagent        # answers the Data tab
 journalctl -u managehost-worker -f         # follow job processing
 mh create-admin --email=ops@example.com    # another administrator (prints a password)
 mh cloudflare-ips --firewall               # refresh Cloudflare ranges now (also runs weekly)
@@ -295,6 +296,54 @@ Site archives contain `files.tar.gz` (the `public/` folder) plus `db-<name>.sql.
   For a single customer database: `mysqldump --single-transaction u3_shop | gzip > u3_shop.sql.gz`.
 - Copy `/home/sites`, `/etc/managehost` and the backup folder off the server (restic, borg or rclone).
 
+## Working with a database's data (the Data tab)
+
+Each database has a **Data** tab (**Databases → the database's name**, or **Data** next to it on the site's page). It does what customers would otherwise install phpMyAdmin for, without a separate login or a public admin script:
+
+- **Browse.** Pick a table, then page, sort, search and filter its rows (equals, not equal, greater or less than, contains, doesn't contain, starts or ends with, is or isn't NULL). Values in columns that look secret (passwords and hashes, tokens, API and private keys, two-factor secrets, card numbers, IBANs) are masked until you click them.
+- **Edit.** Add, change and delete rows in a form. This works for tables with a primary key, because that is how the panel finds the same row again. Each change runs in a transaction that re-reads the row first.
+- **Query.** Run one SQL statement at a time, with highlighting, **Ctrl+Enter** to run, **Explain**, and saved queries for the database.
+- **Structure.** Columns, indexes, foreign keys (both ways) and the `CREATE TABLE` statement.
+- **Export.** The whole database as `.sql.gz`, one table as `.sql.gz` or CSV, or the result of a query as CSV.
+- **History.** Who browsed, ran, changed and exported what, and when.
+- **Import** links to the existing SQL import.
+
+### Who can do what
+
+| | Admins and full-access users | View-only users |
+|---|---|---|
+| Tables and structure | ✓ | ✓ |
+| Rows, query results, history, exports | ✓ | No |
+| Statements that change data, row edits | After **confirm it's you** | No |
+
+Statements that only read (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN`, `WITH … SELECT`) run straight away. Anything else asks for the second factor again unless it was given in the last 10 minutes, then runs. Every change is written to the audit log (`database.query`, `database.row_insert`, `database.row_update`, `database.row_delete`) with what changed. Masked values are written as `[hidden]`.
+
+Exports are free and logged: requesting one (`database.export`) and each download (`database.export_download`) are in the audit log. An export can be downloaded for `backups.download_hours` (24 by default), then it is deleted.
+
+### How it works
+
+Nothing new is opened between servers. The panel writes the request to the control database, and **`managehost-dbagent`** on the database's server picks it up (within about 150 ms), runs it and writes back the answer. The panel removes the answer from the control database once it has shown it. A request that isn't picked up within 8 seconds is marked expired and is never run later.
+
+The agent runs each request as one of two MySQL accounts made for that database only, with a new random password each time the agent starts:
+
+- `mh_ro_<id>` can only read, and its session is read-only;
+- `mh_rw_<id>` can read and change data and tables. It **can't** create views, triggers, stored procedures or events, or reach any other database.
+
+Neither account can read or write files on the server, `KILL` other queries, change users or grants, or set global variables. The panel also refuses more than one statement at a time, `USE`, `LOAD DATA`, `INTO OUTFILE`, and changes to users, grants and databases. These accounts aren't the site's own database user, so the Data tab doesn't count towards **bulk read** alerts. A **decoy customer** shows up in the Data tab like any other row.
+
+**Limits** (in `/etc/managehost/config.php`):
+
+```php
+'data_browser' => [
+    'max_rows' => 1000,  // rows a query shows; export as CSV for more
+    'timeout' => 30,     // seconds a statement may run
+],
+```
+
+Exports have no row or time limit. A `DROP TABLE` or `TRUNCATE` run from the Data tab still raises the **Tables dropped** event, but as a warning that names the request and user, because someone confirmed it.
+
+**If the Data tab says the server didn't answer:** run `systemctl status managehost-dbagent` on the database's server, and `journalctl -u managehost-dbagent -n 50` for why.
+
 ## Policy links in the panel
 
 To show your company name and links to your Terms, Privacy, Acceptable Use and Cookie policies under the sign-in form and at the foot of every panel page, add to `/etc/managehost/config.php`:
@@ -362,7 +411,7 @@ A customer can have several people who sign in. Add them under **People who can 
 - Failed passkey and 2FA attempts are written to the panel auth log, so fail2ban bans repeat offenders at Cloudflare.
 - **Each authenticator code works once.** The panel remembers the last code it accepted for each account. A code that has been seen, for example on a phishing page or over someone's shoulder, can't be used again, even within its 30 seconds.
 - **Other sessions are signed out** when someone changes their password, adds or removes their authenticator app, or removes a passkey. The same happens when an admin sets a new password for them or resets their two-factor (in the panel or with `mh reset-2fa`). The session that made the change stays signed in.
-- **Confirm it's you.** Changes that would let someone keep or widen access ask for the second factor again (or the password, for an account with no second factor) unless it was given in the last 10 minutes (`security.confirm_minutes`): passwords and two-factor settings, adding or removing passkeys, team members, SSH keys and site owners, deleting sites and databases, restoring and downloading backups, database rewinds and imports, unfreezing sites, releasing servers, deploy settings and the site console. Freezing a site, isolating a server and banning an address never ask, so nothing slows down containment.
+- **Confirm it's you.** Changes that would let someone keep or widen access ask for the second factor again (or the password, for an account with no second factor) unless it was given in the last 10 minutes (`security.confirm_minutes`): passwords and two-factor settings, adding or removing passkeys, team members, SSH keys and site owners, deleting sites and databases, restoring and downloading backups, database rewinds and imports, statements and row changes in the Data tab, unfreezing sites, releasing servers, deploy settings and the site console. Freezing a site, isolating a server and banning an address never ask, so nothing slows down containment.
 - **Sessions end after 12 hours** however busy they are (`app.session_max`, in seconds; `0` turns it off), and a session only works in the browser that signed in: the same cookie from a different browser is signed out. After updating to this version everyone is signed out once.
 
 ## Panel access gate
@@ -373,7 +422,7 @@ Set `panel.allowed_ips` to the addresses and ranges your team works from, and th
 'panel' => ['allowed_ips' => ['203.0.113.7', '198.51.100.0/24', '2001:db8:10::/48']],
 ```
 
-The server itself (and `127.0.0.1`) is always let in. What stays open, because other systems call it: deploy and Stripe webhooks, node enrolment, decoy credentials' endpoints, and import downloads. The security checkup warns while the list is empty. If you lock yourself out, edit `/etc/managehost/config.php` on the control server over SSH.
+The server itself (and `127.0.0.1`) is always let in. What stays open, because other systems call it: deploy and Stripe webhooks, node enrolment, decoy credentials' endpoints, import downloads and export uploads. The security checkup warns while the list is empty. If you lock yourself out, edit `/etc/managehost/config.php` on the control server over SSH.
 
 **Customers from anywhere.** With self-service sign-up, customers have to reach the panel from wherever they are. Set `'customers_anywhere' => true` under `panel`. Then, from outside the gate, the sign-up and sign-in pages and customers' own pages answer as normal. Admin pages still answer with a bare 404. An admin account can't sign in from outside, with a password or a passkey: it fails like a wrong password, and is logged for fail2ban. An admin session used from outside gets the same 404. The gate still keeps your team's side of the panel to your own addresses. Cloudflare Access in front of the whole panel would stop customers too, so use `allowed_ips` for the team when customers sign in from anywhere.
 
@@ -399,6 +448,7 @@ Set up Access **first**, then tell the panel. The other way round, the panel ans
 | `/hooks/*` | GitHub/GitLab deploy webhooks, Stripe |
 | `/enrol/*` | New servers joining |
 | `/imports/*` | Your database server fetching uploaded SQL files |
+| `/exports/*/upload` | Your database server sending a finished export |
 | `/c/*` | Decoy credentials (an intruder using them must reach the panel to be caught) |
 
 Cloudflare uses the most specific path, so these bypass while everything else needs a sign-in.

@@ -46,6 +46,7 @@ declare(strict_types=1);
  *   mh malware scan [--full] | status | ignore <path>   ClamAV scan of the sites' files (root)
  *   mh host-scan                       Both of the above, then report to the panel (daily timer, root)
  *   mh sentinel [--once]               Watch the audit log, plant decoy credentials, send logs off the server (service, root)
+ *   mh db-agent [--once]               Answer the panel's Data tab for the databases on this server (service, root)
  *   mh logs fetch --server=<id> [--since=] [--until=] [--source=] [--grep=]
  *                                      Read a server's logs back from the control server and its archives (control)
  *   mh logs archive [--force] | prune  Pack waiting logs into the backup bucket now / remove those past retention (control)
@@ -503,6 +504,25 @@ try {
                 exit(1);
             }
             break;
+
+        case 'db-agent':
+            // managehost-dbagent.service: the panel's Data tab for the databases on this server.
+            requireRoot();
+            requireConfig();
+            $db = Database::connection();
+            $agent = new \ManageHost\Data\Agent($db, static fn (): PDO => adminPdo(), Placements::localServerId());
+            if (in_array('--once', $args, true)) {
+                out('answered ' . $agent->tick() . ' request(s)');
+                exit(0);
+            }
+            $stop = false;
+            if (function_exists('pcntl_async_signals')) {
+                pcntl_async_signals(true);
+                pcntl_signal(SIGTERM, function () use (&$stop) { $stop = true; });
+                pcntl_signal(SIGINT, function () use (&$stop) { $stop = true; });
+            }
+            $agent->run(static function () use (&$stop): bool { return $stop; });
+            exit(0);
 
         case 'sentinel':
             // managehost-sentinel.service: audit log, decoy credentials (SecuritySentinel, Canaries).

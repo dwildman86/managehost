@@ -122,6 +122,9 @@ final class NodeAccess
             'log_chunks' => ["SELECT id, server_id, source, line_count, bytes, gz, sha256, first_at FROM {$m}.`log_chunks` WHERE server_id = {$n}", 'INSERT (server_id, source, line_count, bytes, gz, sha256, first_at)'],
             'canaries' => ["SELECT id, site_id, kind, value FROM {$m}.`canaries` WHERE site_id IN ({$placed})", 'SELECT'],
             'probe_alerts' => ["SELECT * FROM {$m}.`probe_alerts` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE (action)'],
+            // The panel's Data tab (Data\Agent): requests for this server's databases, answered here.
+            'db_requests' => ["SELECT * FROM {$m}.`db_requests` WHERE server_id = {$n}", 'SELECT, UPDATE (status, result, rows_returned, affected, duration_ms, error, started_at, finished_at)'],
+            'db_exports' => ["SELECT * FROM {$m}.`db_exports` WHERE server_id = {$n}", 'SELECT, UPDATE (status, size_bytes, rows_written, error, finished_at)'],
             'db_imports' => ["SELECT * FROM {$m}.`db_imports` WHERE server_id = {$n}", 'SELECT, UPDATE (status, processed_bytes, statements, error, started_at, finished_at, updated_at)'],
             'patch_runs' => ["SELECT * FROM {$m}.`patch_runs` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // Vulnerability scans: its own results, for its own sites only.

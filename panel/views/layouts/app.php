@@ -44,6 +44,8 @@ $isActive = static fn (string $href): bool => $href === $best;
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <?php require __DIR__ . '/../partials/pwa-head.php'; ?>
 <script src="/assets/app.js?v=<?= MH_VERSION ?>" defer></script>
+<?php foreach (($scripts ?? []) as $src): ?><script src="<?= e($src) ?>?v=<?= MH_VERSION ?>" defer></script>
+<?php endforeach; ?>
 </head>
 <body<?= \ManageHost\Core\Auth::viewOnly() ? ' class="view-only"' : '' ?>>
 <div class="shell">
