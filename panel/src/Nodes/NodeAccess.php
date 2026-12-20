@@ -56,7 +56,7 @@ final class NodeAccess
         $siteCols = implode(', ', array_map(fn ($c) => $this->q($c), array_diff($this->columns('sites'), self::SITE_HIDDEN)));
         $heartbeat = 'status, agent_version, os_release, kernel, load1, cpu_count, mem_used_mb, mem_total_mb, disk_used_gb, disk_total_gb, '
             . 'pending_updates, security_updates, reboot_required, updates_checked_at, last_patched_at, last_seen_at, booted_at, '
-            . 'db_healthy, db_unhealthy_since, db_read_only, db_replica_io, db_replica_sql, db_lag_seconds, db_last_error, db_gtid_executed, db_fenced, db_checked_at, shared_storage_ok, waf_available, host_checks, host_checked_at';
+            . 'db_healthy, db_unhealthy_since, db_read_only, db_replica_io, db_replica_sql, db_lag_seconds, db_last_error, db_gtid_executed, db_fenced, db_checked_at, shared_storage_ok, waf_available, host_checks, host_checked_at, binlog_round_at, binlog_errors';
 
         return [
             'jobs' => ["SELECT * FROM {$m}.`jobs` WHERE server_id = {$n}", 'SELECT, UPDATE (status, attempts, started_at, finished_at, log, payload, run_after)'],

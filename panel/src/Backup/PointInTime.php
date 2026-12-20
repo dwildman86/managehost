@@ -85,9 +85,15 @@ final class PointInTime
     private function shipLocked(int $serverId, ?string $only): int
     {
         $pdo = $this->backups->mysql();
-        if ((int) $pdo->query('SELECT @@log_bin')->fetchColumn() !== 1 || $this->clustered($serverId)) {
+        if ($this->clustered($serverId)) {
+            $this->round($serverId, []);
             return 0;
         }
+        if ((int) $pdo->query('SELECT @@log_bin')->fetchColumn() !== 1) {
+            $this->round($serverId, ['the binary log is off in MySQL']);
+            return 0;
+        }
+        $errors = [];
         [$curFile, $curPos] = self::status($pdo);
         $sizes = [];
         foreach ($pdo->query('SHOW BINARY LOGS')->fetchAll(\PDO::FETCH_NUM) as $row) {
@@ -145,9 +151,28 @@ final class PointInTime
                 // The account's key hasn't reached this server yet: try again next round.
             } catch (\Throwable $e) {
                 $this->system->log("could not ship the binary log of {$name}: {$e->getMessage()}");
+                $errors[] = "{$name}: " . mb_substr($e->getMessage(), 0, 200);
             }
         }
+        $this->round($serverId, $errors);
         return $shipped;
+    }
+
+    /**
+     * Every round leaves a mark, even with nothing to ship, so a timer that has
+     * stopped shows on the control server (Alerts).
+     * @param list<string> $errors
+     */
+    private function round(int $serverId, array $errors): void
+    {
+        try {
+            $this->db->update('servers', [
+                'binlog_round_at' => gmdate('Y-m-d H:i:s'),
+                'binlog_errors' => $errors === [] ? null : mb_substr(implode('; ', $errors), 0, 1000),
+            ], 'id = ?', [$serverId]);
+        } catch (\PDOException $e) {
+            $this->system->log("could not record the binary log round: {$e->getMessage()}");
+        }
     }
 
     /**

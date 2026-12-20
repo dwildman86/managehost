@@ -46,6 +46,10 @@ final class FakeCloudflare
     public array $graphqlUnknownFields = [];
     /** Phases that reject writes, to simulate plan limits. @var list<string> */
     public array $failPhases = [];
+    /** The account's audit log (GET /accounts/acct/audit_logs). @var list<array<string, mixed>> */
+    public array $auditLog = [];
+    /** Answer the audit log with this HTTP status (403: the token lacks the permission). */
+    public ?int $auditStatus = null;
     private mixed $caKey = null;
     private mixed $caCert = null;
 
@@ -106,6 +110,22 @@ final class FakeCloudflare
         }
         if (preg_match('#^/zones/(\w+)$#', $path, $m)) {
             return isset($this->zones[$m[1]]) ? $ok($this->zones[$m[1]]) : $err(404, 1001, 'zone not found');
+        }
+        if (preg_match('#^/zones/(\w+)/settings$#', $path, $m) && $method === 'GET') {
+            $all = [];
+            foreach (['tls_client_auth' => ($this->originPulls[$m[1]] ?? false) ? 'on' : 'off'] + ($this->settings[$m[1]] ?? []) as $k => $v) {
+                $all[] = ['id' => $k, 'value' => $v];
+            }
+            return $ok($all);
+        }
+        if ($path === '/accounts/acct/audit_logs' && $method === 'GET') {
+            if ($this->auditStatus !== null) {
+                return $err($this->auditStatus, 10000, 'Authentication error');
+            }
+            $rows = array_values(array_filter($this->auditLog, static fn ($e) => !isset($query['since']) || $e['when'] >= $query['since']));
+            usort($rows, static fn ($a, $b) => strcmp($a['when'], $b['when']));
+            $per = (int) ($query['per_page'] ?? 100);
+            return $ok(array_slice($rows, ((int) ($query['page'] ?? 1) - 1) * $per, $per));
         }
         if (preg_match('#^/zones/(\w+)/settings/(\w+)$#', $path, $m)) {
             if ($method === 'GET') {

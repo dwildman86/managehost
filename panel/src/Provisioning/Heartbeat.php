@@ -21,6 +21,7 @@ final class Heartbeat
 {
     private int $lastOk;
     private int $lastAlertCheck = 0;
+    private int $lastDeadman = 0;
     private bool $leaseFenced = false;
     /** @var array{role: string, auto: bool, after: int, is_primary: bool}|null */
     private ?array $role = null;
@@ -70,10 +71,28 @@ final class Heartbeat
             if ($this->control) {
                 $this->db->query("UPDATE servers SET status = 'offline' WHERE status = 'active' AND last_seen_at < UTC_TIMESTAMP() - INTERVAL 5 MINUTE");
                 $this->watchWorker($now);
+                $this->deadman($now, null);
             }
         } catch (\Throwable $e) {
             fwrite(STDERR, "heartbeat: {$e->getMessage()}\n");
             $this->leaseCheck($now);
+            if ($this->control) {
+                $this->deadman($now, $e->getMessage());
+            }
+        }
+    }
+
+    /** Control server: tell the outside check, once a minute, whether alerts can reach anyone. */
+    private function deadman(int $now, ?string $dbError): void
+    {
+        if ($now - $this->lastDeadman < 60) {
+            return;
+        }
+        $this->lastDeadman = $now;
+        try {
+            \ManageHost\Alerts\Deadman::tick($this->db, $now, $dbError);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "dead-man's switch: {$e->getMessage()}\n");
         }
     }
 

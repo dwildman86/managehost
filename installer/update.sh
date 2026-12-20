@@ -25,6 +25,12 @@
 #                  or switch a detached checkout to the remote's default branch)
 #   --no-fetch     use the checkout exactly as it is (no git fetch/pull)
 #   --force        allow re-installing the same version, a downgrade, or a dirty checkout
+#   --allow-unsigned
+#                  update even though the release isn't signed by a key in
+#                  /etc/managehost/release-signers (only matters once that file exists)
+#
+# Signed releases: once /etc/managehost/release-signers lists the release keys, updates
+# only go to a release tag (vX.Y.Z) signed by one of them: the newest such tag, or --ref.
 #
 set -Eeuo pipefail
 
@@ -32,16 +38,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=installer/lib.sh
 . "${SCRIPT_DIR}/lib.sh"
+# shellcheck source=installer/release-verify.sh
+. "${SCRIPT_DIR}/release-verify.sh"
 
 ORIG_ARGS=("$@")
-REF=""; FETCH=yes; FORCE=no
+REF=""; FETCH=yes; FORCE=no; ALLOW_UNSIGNED=no
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --ref) REF="$2"; shift 2 ;;
         --ref=*) REF="${1#--ref=}"; shift ;;
         --no-fetch) FETCH=no; shift ;;
         --force) FORCE=yes; shift ;;
-        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+        --allow-unsigned) ALLOW_UNSIGNED=yes; shift ;;
+        -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
 done
@@ -70,7 +79,17 @@ fi
 if [[ "${FETCH}" == "yes" ]] && git_ rev-parse --git-dir > /dev/null 2>&1; then
     BEFORE="$(git_ rev-parse HEAD)"
     git_ fetch --tags --quiet origin || die "git fetch failed (network or credentials?) — use --no-fetch to update from the checkout as it is"
-    if [[ -n "${REF}" ]]; then
+    if release_signing_required && [[ "${ALLOW_UNSIGNED}" != "yes" ]]; then
+        # Signed releases only: check the tag before any of its code runs (this script included).
+        TAG="${REF}"
+        if [[ -z "${TAG}" ]]; then
+            TAG="$(release_newest_verified)" || die "no release tag is signed by a key in ${RELEASE_SIGNERS}: nothing to update to (docs/OPERATIONS.md, Signed releases)"
+        fi
+        SIGNER="$(release_tag_verified "${TAG}")" || die "${TAG} isn't a release tag signed by a key in ${RELEASE_SIGNERS}: not updating. If the git host was tampered with, this is what stopped it."
+        TARGET="$(git_ rev-parse "refs/tags/${TAG}^{commit}")"
+        git_ checkout --quiet --detach "${TARGET}" || die "cannot check out ${TAG}"
+        ok "${TAG} is signed by ${SIGNER}"
+    elif [[ -n "${REF}" ]]; then
         git_ checkout --quiet "${REF}" || die "cannot check out ${REF}"
     elif git_ symbolic-ref -q HEAD > /dev/null; then
         git_ pull --ff-only --quiet || die "cannot fast-forward the current branch"
@@ -102,6 +121,19 @@ if [[ "${FETCH}" == "yes" ]] && git_ rev-parse --git-dir > /dev/null 2>&1; then
 fi
 if git_ rev-parse --git-dir > /dev/null 2>&1 && [[ -n "$(git_ status --porcelain -- panel installer)" && "${FORCE}" != "yes" ]]; then
     die "the checkout has local changes in panel/ or installer/ (commit/stash them, or use --force)"
+fi
+# Nothing from the new code runs before this point.
+if release_signing_required; then
+    if [[ "${ALLOW_UNSIGNED}" == "yes" ]]; then
+        warn "updating WITHOUT checking the release signature (--allow-unsigned)"
+    else
+        git_ rev-parse --git-dir > /dev/null 2>&1 || die "signed releases are required (${RELEASE_SIGNERS}) but ${REPO_DIR} isn't a git checkout"
+        [[ -z "$(git_ status --porcelain -- panel installer)" ]] || die "signed releases are required: the checkout has local changes in panel/ or installer/, which no signature covers"
+        HEAD_TAG="$(release_head_verified)" || die "this checkout isn't at a release tag signed by a key in ${RELEASE_SIGNERS} (update to a signed tag, or --allow-unsigned if you must)"
+        ok "the checkout is ${HEAD_TAG}, signed by an allowed release key"
+    fi
+else
+    warn "releases aren't signature-checked: list your release keys in ${RELEASE_SIGNERS} (docs/OPERATIONS.md, Signed releases)"
 fi
 
 # The new code reads the server's config (with new defaults) to tell us its settings.

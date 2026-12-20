@@ -19,6 +19,14 @@ $short = static function (string $name) use ($zone): string {
 
 <?php if ($error): ?><div class="alert alert-error"><?= e($error) ?></div><?php endif; ?>
 
+<?php foreach ($drift ?? [] as $d): ?>
+  <div class="alert <?= $d['severity'] === 'critical' ? 'alert-error' : 'alert-warning' ?>"><strong><?= e((string) $d['subject']) ?>.</strong> <?= e((string) $d['detail']) ?>
+    <?php if (str_starts_with((string) $d['alert_key'], 'cloudflare.drift:') && ($user['role'] ?? '') === 'admin' && (int) ($zone['managed_settings'] ?? 1)): ?>
+      <form method="post" action="/dns/<?= (int) $zone['id'] ?>/manage" class="inline-form" data-confirm="Put ManageHost's settings back on <?= e($zone['name']) ?>?"><?= csrf_field() ?><button class="btn btn-sm"><?= icon('shield') ?> Apply recommended settings</button></form>
+    <?php endif; ?>
+  </div>
+<?php endforeach; ?>
+
 <?php if (!(int) ($zone['managed_settings'] ?? 1)):
     $others = [];
     foreach ($records as $r) {

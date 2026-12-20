@@ -50,6 +50,7 @@ final class DnsController extends Controller
             'nameServers' => json_decode((string) $zone['name_servers'], true) ?: [],
             'types' => DnsService::TYPES,
             'managedIds' => $this->managedRecordIds((int) $zone['id']),
+            'drift' => $this->db()->all("SELECT alert_key, severity, subject, detail FROM alerts WHERE status = 'open' AND alert_key IN (?, ?)", ["cloudflare.drift:{$zone['id']}", "cloudflare.exposed:{$zone['id']}"]),
             'security' => \ManageHost\Security\SecurityManager::settingsFor($zone),
             'edge' => $this->db()->first(
                 "SELECT COALESCE(SUM(CASE WHEN action IN ('block','drop','connection_close','force_connection_close','deny') THEN events END), 0) AS blocked,
@@ -152,10 +153,24 @@ final class DnsController extends Controller
     public function manage(Request $request): Response
     {
         $zone = Access::zone((int) $request->param('id'));
-        if ((int) ($zone['managed_settings'] ?? 1) === 1) {
-            return $this->redirect("/dns/{$zone['id']}", 'ManageHost already manages this zone\'s settings.');
-        }
         $cf = Client::fromConfig();
+        if ((int) ($zone['managed_settings'] ?? 1) === 1) {
+            // Already managed: put back what someone changed in Cloudflare (CloudflareWatch found drift).
+            $cf->hardenZone((string) $zone['cf_zone_id']);
+            if ((int) $zone['aop_enabled'] === 1) {
+                $cf->ensureAuthenticatedOriginPulls((string) $zone['cf_zone_id']);
+            }
+            if (!empty($zone['tls13_at'])) {
+                $cf->ensureModernTls((string) $zone['cf_zone_id'], Client::originPostQuantumMode((string) \ManageHost\Core\Config::get('cloudflare.origin_post_quantum', 'auto')));
+            }
+            Auth::audit('zone.settings_reapplied', $zone['name']);
+            try {
+                (new \ManageHost\Security\CloudflareWatch($this->db(), $cf))->drift();
+            } catch (\Throwable) {
+                // the hourly check catches up
+            }
+            return $this->redirect("/dns/{$zone['id']}", 'ManageHost\'s settings are back on the zone: SSL Full (strict), Always Use HTTPS, TLS 1.2+, TLS 1.3 and origin pulls.');
+        }
         $cf->hardenZone((string) $zone['cf_zone_id']);
         $this->db()->update('zones', ['managed_settings' => 1], 'id = ?', [$zone['id']]);
         $zone['managed_settings'] = 1;

@@ -1711,15 +1711,25 @@ try {
                 if ($code !== 0) {
                     $status['error'] = 'git fetch failed: ' . mb_substr(trim($output), 0, 300);
                 }
-                [, $tags] = $system->run([...$git, 'tag', '--list', 'v*', '--sort=-v:refname'], false);
-                $latest = trim(strtok($tags, "\n") ?: '');
-                $candidates = preg_match('/^v(\d+\.\d+\.\d+)$/', $latest, $m) ? [$m[1]] : [];
-                // Releases aren't always tagged: the VERSION file on the branch self-update follows counts too.
-                [, $head] = $system->run([...$git, 'symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], false);
-                $branch = trim($head) !== '' ? trim($head) : 'origin/main';
-                [$vcode, $version] = $system->run([...$git, 'show', "{$branch}:panel/VERSION"], false);
-                if ($vcode === 0 && preg_match('/^\d+\.\d+\.\d+$/', trim($version))) {
-                    $candidates[] = trim($version);
+                $etc = dirname(getenv('MH_CONFIG') ?: '/etc/managehost/config.php');
+                $signers = "{$etc}/release-signers";
+                $status['signed_only'] = is_file($signers) && preg_match('/^\s*[^#\s]/m', (string) file_get_contents($signers)) === 1;
+                if ($status['signed_only']) {
+                    // Signed releases only (installer/release-verify.sh): what update.sh would install.
+                    $latest = trim((string) shell_exec('REPO_DIR=' . escapeshellarg($repo) . ' MH_ETC=' . escapeshellarg($etc)
+                        . ' bash -c ' . escapeshellarg('git_() { git -c "safe.directory=${REPO_DIR}" -C "${REPO_DIR}" "$@"; }; . "${REPO_DIR}/installer/release-verify.sh"; release_newest_verified') . ' 2>/dev/null'));
+                    $candidates = preg_match('/^v(\d+\.\d+\.\d+)$/', $latest, $m) ? [$m[1]] : [];
+                } else {
+                    [, $tags] = $system->run([...$git, 'tag', '--list', 'v*', '--sort=-v:refname'], false);
+                    $latest = trim(strtok($tags, "\n") ?: '');
+                    $candidates = preg_match('/^v(\d+\.\d+\.\d+)$/', $latest, $m) ? [$m[1]] : [];
+                    // Releases aren't always tagged: the VERSION file on the branch self-update follows counts too.
+                    [, $head] = $system->run([...$git, 'symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], false);
+                    $branch = trim($head) !== '' ? trim($head) : 'origin/main';
+                    [$vcode, $version] = $system->run([...$git, 'show', "{$branch}:panel/VERSION"], false);
+                    if ($vcode === 0 && preg_match('/^\d+\.\d+\.\d+$/', trim($version))) {
+                        $candidates[] = trim($version);
+                    }
                 }
                 usort($candidates, 'version_compare');
                 if ($candidates !== []) {

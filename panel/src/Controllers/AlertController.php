@@ -23,6 +23,8 @@ final class AlertController extends Controller
             'admins' => $this->db()->all("SELECT name, email, alert_emails FROM users WHERE role = 'admin' AND is_active = 1 ORDER BY name"),
             'from' => (string) Config::get('alerts.from', ''),
             'enabled' => (bool) Config::get('alerts.enabled', true),
+            'deadman' => \ManageHost\Alerts\Deadman::state($this->db()),
+            'pushLast' => $this->db()->first("SELECT * FROM alert_deliveries WHERE channel = 'push' ORDER BY id DESC LIMIT 1"),
             'testPending' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE type = 'alerts.test' AND status IN ('queued','running') LIMIT 1"),
         ]);
     }

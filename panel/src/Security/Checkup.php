@@ -268,6 +268,27 @@ final class Checkup
         $checks[] = $offline
             ? self::check('servers_offline', 'fail', 'Servers not reporting in', 'They haven\'t sent a heartbeat for over five minutes, so nothing below is current for them.', array_column($offline, 'name'), '/servers')
             : self::check('servers_offline', 'ok', 'Every server is reporting in', '', [], '/servers');
+        $deadman = \ManageHost\Alerts\Deadman::state($this->db);
+        $now = $this->now ?? time();
+        $checks[] = match (true) {
+            $deadman === null => self::check('deadman', 'warn', 'Nothing outside the platform notices if it stops', 'If the control server goes down, nobody is alerted. Set alerts.deadman_url to a check at healthchecks.io (or Better Stack, Cronitor) expecting a ping every minute (docs/ALERTS.md).', [], '/alerts'),
+            strtotime($deadman['at'] . ' UTC') < $now - 300 => self::check('deadman', 'fail', 'The dead-man\'s switch has stopped pinging', 'Last ping ' . $deadman['at'] . ' UTC. Check managehost-heartbeat on the control server.', [], '/alerts'),
+            !$deadman['ok'] => self::check('deadman', 'fail', 'The dead-man\'s switch is reporting a problem', '', array_map('strval', (array) $deadman['problems']), '/alerts'),
+            default => self::check('deadman', 'ok', 'An outside check is told every minute that alerts work', '', [], '/alerts'),
+        };
+        $signers = dirname(Config::path() ?? '/etc/managehost/config.php') . '/release-signers';
+        $signed = @is_file($signers) && preg_match('/^\s*[^#\s]/m', (string) @file_get_contents($signers)) === 1;
+        $checks[] = $signed
+            ? self::check('signed_releases', 'ok', 'Updates only install releases signed with your key', '', [], null)
+            : self::check('signed_releases', 'warn', 'Updates install whatever the git host serves', 'Someone who takes over the git repository could push code that every server installs as root on its next update. Sign release tags with a key kept off the git host, and list it in /etc/managehost/release-signers on each server (docs/OPERATIONS.md, Signed releases).', [], null);
+        if (CloudflareWatch::enabled()) {
+            $cf = \ManageHost\Alerts\WatchState::get($this->db, 'cloudflare') ?? [];
+            $checks[] = match (true) {
+                !isset($cf['audit_at']) => self::check('cloudflare_watch', 'info', 'The Cloudflare account watch hasn\'t run yet', 'It runs every five minutes on the control server.', [], null),
+                !empty($cf['audit_error']) => self::check('cloudflare_watch', 'warn', 'Changes in the Cloudflare account aren\'t being watched', (string) $cf['audit_error'] . '. Zone settings and DNS are still checked hourly.', [], null),
+                default => self::check('cloudflare_watch', 'ok', 'Changes made in Cloudflare outside the panel are reported', '', [], null),
+            };
+        }
 
         $security = array_filter($servers, static fn ($s) => (int) $s['security_updates'] > 0);
         $checks[] = $security
