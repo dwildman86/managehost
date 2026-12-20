@@ -61,6 +61,9 @@ final class UserController extends Controller
         $data = $this->validated($request, true, null, true);
         $id = $this->db()->insert('users', [...$data, 'company' => null, 'notes' => null, 'account_id' => (int) $customer['id'], 'created_at' => gmdate('Y-m-d H:i:s')]);
         Auth::audit('customer.member_add', "{$data['email']} → " . ($customer['company'] ?: $customer['name']) . " (#{$id})");
+        if ($holder = (new \ManageHost\Security\AccountNotices($this->db()))->holder((int) $customer['id'])) {
+            \ManageHost\Security\AccountNotices::tell((int) $holder['id'], 'member', "{$data['name']} can now sign in to your account", "{$data['name']} ({$data['email']}) was added to your account by " . \ManageHost\Security\AccountWatch::actor() . ' and can now sign in to work on your sites.');
+        }
         return $this->redirect("/customers/{$customer['id']}#people", "{$data['name']} can now sign in. Send them the panel address; they'll be asked to set up two-factor if that's required for customers.");
     }
 
@@ -69,6 +72,9 @@ final class UserController extends Controller
         $member = $this->db()->first("SELECT * FROM users WHERE id = ? AND account_id = ? AND role = 'member'", [(int) $request->param('member'), (int) $request->param('id')]) ?? throw new HttpException(404);
         $this->db()->query('DELETE FROM users WHERE id = ?', [$member['id']]); // their sessions end with the row
         Auth::audit('customer.member_remove', "{$member['email']} (account #{$member['account_id']})");
+        if ($holder = (new \ManageHost\Security\AccountNotices($this->db()))->holder((int) $member['account_id'])) {
+            \ManageHost\Security\AccountNotices::tell((int) $holder['id'], 'member', "{$member['name']} can no longer sign in to your account", "{$member['name']} ({$member['email']}) was removed from your account by " . \ManageHost\Security\AccountWatch::actor() . '.');
+        }
         return $this->redirect("/customers/{$member['account_id']}#people", "{$member['name']} can no longer sign in.");
     }
 
@@ -93,6 +99,9 @@ final class UserController extends Controller
         $data = $this->validated($request, true);
         $id = $this->db()->insert('users', [...$data, 'created_at' => gmdate('Y-m-d H:i:s')]);
         Auth::audit($data['role'] === 'admin' ? 'user.create' : 'customer.create', $data['email']);
+        if ($data['role'] === 'admin') {
+            \ManageHost\Security\AccountWatch::event(\ManageHost\Security\AccountWatch::KIND_ACCOUNT, 'critical', "New administrator {$data['email']} added by " . (Auth::user()['email'] ?? 'someone'), 'Administrators can do anything in the panel. If nobody on the team expected this, switch the account off from Team and check the audit log.', 'admin-added:' . $id);
+        }
         return $data['role'] === 'admin'
             ? $this->redirect('/users', "Admin account created for {$data['email']}.")
             : $this->redirect("/customers/{$id}", "Customer {$data['name']} added.");
@@ -122,6 +131,26 @@ final class UserController extends Controller
             Auth::endOtherSessions($id); // a reset password or second factor signs them out everywhere
         }
         Auth::audit('user.update', "#{$id}");
+        $by = Auth::user()['email'] ?? 'someone';
+        if ($data['role'] === 'admin' && $existing['role'] !== 'admin') {
+            \ManageHost\Security\AccountWatch::event(\ManageHost\Security\AccountWatch::KIND_ACCOUNT, 'critical', "{$data['email']} was made an administrator by {$by}", 'Administrators can do anything in the panel. If nobody on the team expected this, change the role back from Team and check the audit log.', 'admin-added:' . $id . ':' . time());
+        }
+        if ($request->bool('reset_2fa') && $existing['role'] === 'admin') {
+            \ManageHost\Security\AccountWatch::event(\ManageHost\Security\AccountWatch::KIND_ACCOUNT, 'critical', "Two-factor authentication was removed from administrator {$data['email']} by {$by}", 'Their authenticator app and passkeys were removed; they\'ll be asked to set up a second factor at their next sign-in.', 'admin-2fa-reset:' . $id . ':' . time());
+        }
+        if ($id !== Auth::id() && (isset($data['password_hash']) || $request->bool('reset_2fa') || $data['email'] !== $existing['email'])) {
+            $changed = array_filter([
+                isset($data['password_hash']) ? 'your password was reset' : null,
+                $request->bool('reset_2fa') ? 'your authenticator app and passkeys were removed' : null,
+                $data['email'] !== $existing['email'] ? "your sign-in email changed to {$data['email']}" : null,
+            ]);
+            $text = ucfirst(implode(', ', $changed)) . ' by ' . \ManageHost\Security\AccountWatch::actor() . '.';
+            \ManageHost\Security\AccountNotices::tell($id, 'account', 'Your account was changed', $text);
+            if ($data['email'] !== $existing['email']) {
+                // The old address hears about it too: it may be the only one the real person still reads.
+                \ManageHost\Security\AccountNotices::tell($id, 'account_old_email', 'Your account was changed', $text, null, (string) $existing['email']);
+            }
+        }
         if ($data['role'] === 'member') {
             return $this->redirect("/customers/{$existing['account_id']}#people", "{$data['name']} updated.");
         }
@@ -158,6 +187,8 @@ final class UserController extends Controller
             $errors['password'] = 'Set a password so this account can sign in.';
         } elseif ($password !== '' && strlen($password) < 12) {
             $errors['password'] = 'Use at least 12 characters.';
+        } elseif ($password !== '' && ($breached = \ManageHost\Security\BreachedPasswords::refuse($password)) !== null) {
+            $errors['password'] = $breached;
         }
         if ($errors) {
             throw new ValidationException($errors);

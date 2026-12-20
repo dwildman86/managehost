@@ -1,4 +1,4 @@
-<?php /** @var array $user @var ?string $totpSecret @var ?string $totpUri @var array $errors @var array $passkeys @var bool $mustSetup @var bool $required */ ?>
+<?php /** @var array $user @var ?string $totpSecret @var ?string $totpUri @var array $errors @var array $passkeys @var bool $mustSetup @var bool $required @var array $devices @var string $thisDevice @var array $notices */ ?>
 <div id="security"></div>
 <?php if ($mustSetup): ?>
   <div class="alert alert-warning"><strong>Set up a second factor to continue.</strong> Administrator accounts control every customer site and server setting, so they must have a passkey or an authenticator app. Add either one below.</div>
@@ -77,6 +77,35 @@
   </div>
   <p class="field-error" id="passkey-register-error" hidden></p>
   <p class="hint mt" data-passkey-unsupported hidden>This browser doesn't support passkeys. Use a current version of Safari, Chrome, Edge or Firefox.</p>
+</section>
+
+<section class="card" id="devices">
+  <header class="card-head"><h3><?= icon('user') ?> Where you've signed in</h3>
+    <form method="post" action="/account/sessions/end" data-confirm="Sign out every other browser? This one stays signed in."><?= csrf_field() ?><button class="btn btn-sm">Sign out everywhere else</button></form>
+  </header>
+  <p class="muted">A sign-in from a browser or country that isn't on this list is emailed to you, as is every change to your password, two-factor and passkeys<?= ($user['role'] ?? '') === 'customer' ? ', every export of your databases, and SSH keys added to your sites' : '' ?>.</p>
+  <?php if ($devices): ?>
+    <ul class="list">
+      <?php foreach ($devices as $d): ?>
+        <li class="list-row">
+          <span class="favicon"><?= icon('globe', 15) ?></span>
+          <span class="grow"><strong><?= e(\ManageHost\Security\SignIns::describe((string) $d['user_agent'])) ?></strong><?= hash_equals((string) $d['token_hash'], $thisDevice) ? ' ' . status_badge('active', 'This browser') : '' ?>
+            <small class="muted">Last <?= e(time_ago($d['last_seen_at'])) ?> from <?= e((string) $d['last_ip']) ?><?= $d['country'] ? ' (' . e(\ManageHost\Security\SignIns::countryName((string) $d['country'])) . ')' : '' ?> · first <?= e(date('M j, Y', strtotime($d['first_seen_at']))) ?></small></span>
+          <form method="post" action="/account/devices/<?= (int) $d['id'] ?>/delete" data-confirm="Forget this browser? Signing in from it again will be emailed as a new sign-in."><?= csrf_field() ?><button class="icon-btn" aria-label="Forget this browser" title="Forget"><?= icon('trash', 16) ?></button></form>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  <?php else: ?>
+    <p class="small muted">Browsers are listed here from your next sign-in.</p>
+  <?php endif; ?>
+  <?php if ($notices): ?>
+    <h4 class="mt">Recent emails about your account</h4>
+    <ul class="list small">
+      <?php foreach ($notices as $n): ?>
+        <li class="list-row"><span class="grow"><strong><?= e($n['subject']) ?></strong> <small class="muted"><?= e(time_ago($n['created_at'])) ?><?= $n['ip'] ? ' · ' . e($n['ip']) : '' ?> · <?= e(['queued' => 'sending', 'sent' => 'emailed', 'failed' => 'not emailed', 'skipped' => 'not emailed'][$n['status']] ?? $n['status']) ?></small></span></li>
+      <?php endforeach; ?>
+    </ul>
+  <?php endif; ?>
 </section>
 
 <section class="card" id="app">

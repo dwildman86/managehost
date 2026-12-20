@@ -94,6 +94,7 @@ final class SignupController extends Controller
         }
         Auth::login($user, false);
         Auth::audit('customer.signup', (string) $user['billing_plan'], $request->ip());
+        \ManageHost\Security\SignIns::signedIn($user, 'new account', $request->ip());
         Session::flash('success', 'Welcome. Your email is confirmed. Set up payment to open your account.');
         return Response::redirect('/billing');
     }

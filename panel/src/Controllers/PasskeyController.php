@@ -70,6 +70,7 @@ final class PasskeyController extends Controller
         ]);
         Auth::forget();
         Auth::audit('account.passkey_added', $name);
+        \ManageHost\Security\AccountNotices::tell((int) $user['id'], 'passkey', 'A passkey was added to your account', "A passkey named “{$name}” was added. It can now be used to sign in.");
         Session::flash('success', "Passkey “{$name}” added. You can now sign in with it.");
         return Response::json(['ok' => true, 'redirect' => '/account?passkey=added#passkeys']);
     }
@@ -85,6 +86,10 @@ final class PasskeyController extends Controller
         $this->db()->query('DELETE FROM passkeys WHERE id = ?', [$passkey['id']]);
         Auth::endOtherSessions((int) $user['id']);
         Auth::audit('account.passkey_removed', $passkey['name']);
+        \ManageHost\Security\AccountNotices::tell((int) $user['id'], 'passkey', 'A passkey was removed from your account', "The passkey named “{$passkey['name']}” was removed, and other sessions were signed out.");
+        if ($user['role'] === 'admin' && $remaining === 0 && !$user['has_totp']) {
+            \ManageHost\Security\AccountWatch::event(\ManageHost\Security\AccountWatch::KIND_ACCOUNT, 'critical', "Administrator {$user['email']} removed their last second factor", 'Their account now signs in with a password alone.', 'admin-2fa-off:' . $user['id'] . ':' . time());
+        }
         return $this->redirect('/account#security', "Passkey “{$passkey['name']}” removed.");
     }
 
@@ -141,9 +146,11 @@ final class PasskeyController extends Controller
         if ($pending !== null) {
             Auth::complete2fa();
             Auth::audit('auth.login', "password + passkey ({$passkey['name']})", $ip);
+            \ManageHost\Security\SignIns::signedIn($user, "password and passkey ({$passkey['name']})", $ip);
         } else {
             Auth::login($user, false);
             Auth::audit('auth.login', "passkey ({$passkey['name']})", $ip);
+            \ManageHost\Security\SignIns::signedIn($user, "passkey ({$passkey['name']})", $ip);
         }
         return Response::json(['ok' => true, 'redirect' => '/']);
     }

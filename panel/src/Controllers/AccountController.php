@@ -26,6 +26,9 @@ final class AccountController extends Controller
         return $this->view('account', [
             'title' => 'Account',
             'passkeys' => $this->db()->all('SELECT * FROM passkeys WHERE user_id = ? ORDER BY id', [$user['id']]),
+            'devices' => (new \ManageHost\Security\SignIns($this->db()))->devices((int) $user['id']),
+            'thisDevice' => preg_match('/^[a-f0-9]{64}$/', (string) ($_COOKIE[\ManageHost\Security\SignIns::COOKIE] ?? '')) ? hash('sha256', (string) $_COOKIE[\ManageHost\Security\SignIns::COOKIE]) : '',
+            'notices' => (new \ManageHost\Security\AccountNotices($this->db()))->recent((int) $user['id'], 8),
             'mustSetup' => Auth::needs2faSetup(),
             'required' => Auth::requires2fa($user),
             'totpSecret' => $pending,
@@ -47,11 +50,31 @@ final class AccountController extends Controller
         if ($new !== ($request->post['password_confirmation'] ?? null)) {
             throw new ValidationException(['password' => 'The two new passwords do not match.']);
         }
-        $this->db()->update('users', ['password_hash' => Auth::hash($new)], 'id = ?', [Auth::id()]);
+        if (($breached = \ManageHost\Security\BreachedPasswords::refuse($new)) !== null) {
+            throw new ValidationException(['password' => $breached]);
+        }
+        $this->db()->update('users', ['password_hash' => Auth::hash($new), 'password_breached_at' => null, 'password_checked_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [Auth::id()]);
         Session::regenerate();
         Auth::endOtherSessions(Auth::id());
         Auth::audit('account.password');
+        \ManageHost\Security\AccountNotices::tell(Auth::id(), 'password', 'Your password was changed', 'The password for your account was changed, and every other session was signed out.');
         return $this->redirect('/account', 'Password changed. Any other sessions on this account have been signed out.');
+    }
+
+    /** Forget a browser: the next sign-in from it is emailed as new. */
+    public function forgetDevice(Request $request): Response
+    {
+        $this->db()->query('DELETE FROM user_devices WHERE id = ? AND user_id = ?', [(int) $request->param('id'), Auth::id()]);
+        Auth::audit('account.device_forgotten', '#' . (int) $request->param('id'));
+        return $this->redirect('/account#devices', 'Browser forgotten. Signing in from it again will be emailed to you as a new sign-in.');
+    }
+
+    /** Sign out every other browser (the one in use carries on). */
+    public function endSessions(Request $request): Response
+    {
+        Auth::endOtherSessions(Auth::id());
+        Auth::audit('account.sessions_ended');
+        return $this->redirect('/account#devices', 'Every other session has been signed out.');
     }
 
     /** Administrators choose whether platform alerts are emailed to them. */
@@ -77,6 +100,7 @@ final class AccountController extends Controller
         Session::forget('_totp_pending');
         Auth::forget();
         Auth::audit('account.2fa_enabled');
+        \ManageHost\Security\AccountNotices::tell(Auth::id(), '2fa', 'Two-factor authentication was turned on', 'An authenticator app was set up for your account. Signing in now needs a code from it (or a passkey).');
         return $this->redirect('/account', 'Two-factor authentication is on.');
     }
 
@@ -93,6 +117,10 @@ final class AccountController extends Controller
         $this->db()->update('users', ['totp_secret' => null, 'totp_last_step' => null], 'id = ?', [Auth::id()]);
         Auth::endOtherSessions(Auth::id());
         Auth::audit('account.2fa_disabled');
+        \ManageHost\Security\AccountNotices::tell(Auth::id(), '2fa', 'Two-factor authentication was turned off', 'The authenticator app was removed from your account.' . ((int) $user['passkey_count'] > 0 ? ' Your passkeys still work.' : ' Signing in now needs only your password.'));
+        if ($user['role'] === 'admin' && (int) $user['passkey_count'] === 0) {
+            \ManageHost\Security\AccountWatch::event(\ManageHost\Security\AccountWatch::KIND_ACCOUNT, 'critical', "Administrator {$user['email']} turned off two-factor authentication", 'Their account now signs in with a password alone. If they didn\'t mean to, or say it wasn\'t them, reset their password and second factor from Team.', 'admin-2fa-off:' . $user['id'] . ':' . time());
+        }
         return $this->redirect('/account', 'Two-factor authentication is off.', 'warning');
     }
 }

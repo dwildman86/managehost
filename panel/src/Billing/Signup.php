@@ -71,6 +71,8 @@ final class Signup
             $errors['password'] = 'Use at least 12 characters.';
         } elseif (strlen($password) > 1024) {
             $errors['password'] = 'That password is too long.';
+        } elseif (($breached = \ManageHost\Security\BreachedPasswords::refuse($password)) !== null) {
+            $errors['password'] = $breached;
         }
         $plan = (string) ($in['plan'] ?? '');
         if (!in_array($plan, self::plans(), true)) {

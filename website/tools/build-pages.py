@@ -472,6 +472,7 @@ page("security.html",
             <tr><td>A web shell runs a command</td><td>Alert within a second</td><td>Site frozen; engineers emailed</td></tr>
             <tr><td>Someone reads your files and tries the credentials they find</td><td>Decoy credentials used</td><td>Site marked compromised; address banned on every site for 30 days</td></tr>
             <tr><td>Your database or files are copied out in bulk</td><td>Rows read a minute, or bytes sent to one address, far above the site's usual peak</td><td>Alert straight away, with the paths involved; the site can be frozen automatically</td></tr>
+            <tr><td>Someone exports your database from the panel</td><td>Every export and download, and who made it</td><td>You're emailed each time; one person taking more than usual alerts our engineers</td></tr>
             <tr><td>A stolen customer list is used</td><td>Mail to, or a sign-in as, a decoy customer you agreed we could add</td><td>Alert straight away: your table has been copied</td></tr>
             <tr><td>A ransomware-style wipe or a dropped table</td><td>Destructive command or <code>DROP TABLE</code> alert</td><td>Server isolated after repeats; the database can be put back to the second before</td></tr>
             <tr><td>Code tries to rewrite your app</td><td>Nothing to see: the release is read-only</td><td>The write fails</td></tr>
@@ -532,7 +533,8 @@ page("security.html",
             <tr><td>SQL injection, XSS, file inclusion</td><td>ModSecurity with the OWASP Core Rule Set, tuned per site</td><td>Every site</td></tr>
             <tr><td>Automated and AI-driven probing</td><td>Probe monitor scores, throttles and bans at the edge; decoy URLs ban attack tools on sight</td><td>Every server, every zone</td></tr>
             <tr><td>Traffic floods and distributed attacks</td><td>Cloudflare's “I’m Under Attack” mode switched on automatically; engineers alerted</td><td>Every website zone</td></tr>
-            <tr><td>Credential stuffing</td><td>Login and API rate limits; fail2ban bans at Cloudflare</td><td>Edge and server</td></tr>
+            <tr><td>Credential stuffing</td><td>Login and API rate limits; fail2ban bans at Cloudflare; passwords found in known breaches refused</td><td>Edge and server</td></tr>
+            <tr><td>A stolen panel login</td><td>You're emailed about every sign-in from a new browser or country and every change to your password or two-factor; a new administrator alerts our engineers at once</td><td>Every account</td></tr>
             <tr><td>A web shell planted through an upload or plugin flaw</td><td>PHP lock: only the files in your release run; PHP never runs in upload folders. If one runs a command anyway, the site is frozen</td><td>Every site</td></tr>
             <tr><td>A backdoor hidden in your code</td><td>Code lock: releases are read-only to your app</td><td>Every git-deployed site</td></tr>
             <tr><td>An intruder who read your files</td><td>Decoy credentials raise the alarm and ban them everywhere</td><td>Every site</td></tr>

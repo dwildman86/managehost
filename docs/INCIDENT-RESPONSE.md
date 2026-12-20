@@ -48,6 +48,8 @@ Contain first and investigate second when any of these is true:
 | A critical **network** event (interception tools, mining, shell output leaving the server) | The server |
 | Files changed outside an update (AIDE), malware found (ClamAV) | The site, or the server if it's outside the sites folder |
 | *Decoy mail* or *Decoy seen*: a decoy customer's address is being used | The site whose database held the decoy: its table has been copied |
+| *Admin account change* nobody on the team made (a new administrator, two-factor removed) | The account that made it: deactivate it under **Team**, and undo the change |
+| A customer says a *new sign-in* or *export* email wasn't them | Their account: reset its password and two-factor under **Customers → the customer**, and check the audit log for what was exported |
 | *Bulk database read* or *Bulk download* that the customer can't explain | The site |
 | *Cloudflare changed outside the panel* by someone you don't know: a new member or API token, SSL loosened, a Worker added | The Cloudflare account: change its password and two-factor, revoke tokens and members you don't recognise, then **Apply recommended settings** on each zone. Check every zone's DNS records and Workers for anything added. |
 | A release tag that **isn't signed** turns up where you expected a signed one, or an update refuses one | Nothing on the servers (they didn't install it). The git host: check who pushed it, revoke their access and tokens |

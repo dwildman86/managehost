@@ -221,6 +221,8 @@ final class App
         $r->get('/account', [Controllers\AccountController::class, 'show'], $setup);
         $r->post('/account/password', [Controllers\AccountController::class, 'password'], $setup + ['confirm' => true]);
         $r->post('/account/alerts', [Controllers\AccountController::class, 'alerts'], $setup);
+        $r->post('/account/devices/{id}/delete', [Controllers\AccountController::class, 'forgetDevice'], $setup);
+        $r->post('/account/sessions/end', [Controllers\AccountController::class, 'endSessions'], $setup + ['confirm' => true]);
         $r->post('/account/2fa/enable', [Controllers\AccountController::class, 'enableTwoFactor'], $setup);
         $r->post('/account/2fa/disable', [Controllers\AccountController::class, 'disableTwoFactor'], $setup + ['confirm' => true]);
         $r->post('/account/passkeys/options', [Controllers\PasskeyController::class, 'registerOptions'], $setup + ['confirm' => true]);
