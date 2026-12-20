@@ -6721,3 +6721,128 @@ test('integration: new browsers and countries email the person, risky account ch
         Config::set($saved);
     }
 });
+
+test('integration: servers report failed services and what is running out; domains are watched for expiry, moves and certificates issued elsewhere', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    $now = time();
+    $zoneId = null;
+    $cust = null;
+    try {
+        // A real heartbeat reads MySQL's connections and the kernel's file handles, and keeps them on the server.
+        $hb = new \ManageHost\Provisioning\Heartbeat($db, new \ManageHost\Provisioning\MysqlAdmin(fn () => \ManageHost\Core\Database::connect('', 0, null, 'root', '', '/run/mysqld/mysqld.sock')->pdo(), new AptTestSystem()), 1, false);
+        $hb->beat($now);
+        $res = json_decode((string) $db->scalar('SELECT resources FROM servers WHERE id = 1'), true);
+        assert_true(is_array($res) && $res['at'] === gmdate('Y-m-d H:i:s', $now), 'saved with the heartbeat');
+        assert_true(($res['mysql']['max'] ?? 0) > 0 && ($res['mysql']['connected'] ?? 0) >= 1, 'MySQL connections read');
+        assert_true(isset($res['files']['max']) && $res['files']['max'] > 0, 'file handles read');
+        assert_same([], $res['failed'], 'no systemd here: nothing failed');
+
+        // What the alerts make of a bad reading.
+        $res['failed'] = ['managehost-dbagent.service'];
+        $res['mysql']['refused'] = 3;
+        $res['oom_at'] = gmdate('Y-m-d H:i:s', $now - 120);
+        $res['oom_detail'] = 'php-fpm8.4 (pid 9)';
+        $res['oom_count'] = 1;
+        $db->update('servers', ['resources' => json_encode($res), 'status' => 'active', 'last_seen_at' => gmdate('Y-m-d H:i:s', $now)], 'id = 1');
+        $keys = array_column((new \ManageHost\Alerts\Alerts($db))->conditions($now), 'severity', 'key');
+        assert_same('critical', $keys['server.failed:1'] ?? null);
+        assert_same('critical', $keys['server.mysql:1'] ?? null);
+        assert_same('warning', $keys['server.oom:' . $res['oom_at'] . ':1'] ?? null);
+        // A reading older than 10 minutes says nothing (the server-offline alert covers silence).
+        $res['at'] = gmdate('Y-m-d H:i:s', $now - 1200);
+        $db->update('servers', ['resources' => json_encode($res)], 'id = 1');
+        assert_true(!isset(array_column((new \ManageHost\Alerts\Alerts($db))->conditions($now), 'key', 'key')['server.failed:1']));
+        $db->update('servers', ['resources' => null], 'id = 1');
+
+        // Domains: a zone and a site whose DNS is elsewhere.
+        $cust = $db->insert('users', ['name' => 'Dom Owner', 'email' => 'dom@watch.test', 'password_hash' => 'x', 'role' => 'customer', 'portal_access' => 1, 'created_at' => gmdate('Y-m-d H:i:s')]);
+        $zoneId = $db->insert('zones', ['user_id' => $cust, 'name' => 'domwatch.test', 'cf_zone_id' => 'cf-domwatch', 'status' => 'pending', 'name_servers' => json_encode(['bob.ns.cloudflare.com', 'uma.ns.cloudflare.com']), 'created_at' => gmdate('Y-m-d H:i:s')]);
+        $rdap = [
+            'domwatch.test' => ['expires' => gmdate('Y-m-d\TH:i:s\Z', $now + 20 * 86400), 'ns' => ['uma.ns.cloudflare.com', 'bob.ns.cloudflare.com'], 'registrar' => 'Good Registrar Ltd'],
+        ];
+        $ct = [];
+        $asked = [];
+        \ManageHost\Security\DomainWatch::$fake = function (string $url) use (&$rdap, &$ct, &$asked): array {
+            $asked[] = $url;
+            if (preg_match('#^https://rdap\.org/domain/(.+)$#', $url, $m)) {
+                $d = $rdap[rawurldecode($m[1])] ?? null;
+                return $d === null ? [404, ''] : [200, json_encode([
+                    'events' => [['eventAction' => 'expiration', 'eventDate' => $d['expires']]],
+                    'nameservers' => array_map(fn ($n) => ['ldhName' => $n], $d['ns']),
+                    'status' => $d['status'] ?? ['active'],
+                    'entities' => [['roles' => ['registrar'], 'vcardArray' => ['vcard', [['fn', [], 'text', $d['registrar']]]]]],
+                ])];
+            }
+            if (str_starts_with($url, 'https://api.certspotter.com/')) {
+                parse_str((string) parse_url($url, PHP_URL_QUERY), $q);
+                $after = $q['after'] ?? null;
+                return [200, json_encode(array_values(array_filter($ct, fn ($c) => $after === null || (int) $c['id'] > (int) $after)))];
+            }
+            return [0, ''];
+        };
+        $watch = new \ManageHost\Security\DomainWatch($db);
+        $watch->sync();
+        assert_same($cust, (int) $db->scalar("SELECT user_id FROM domain_watch WHERE domain = 'domwatch.test'"));
+        assert_same(1, $watch->checkRegistrations($now, 500) >= 1 ? 1 : 0);
+        $w = $db->first("SELECT * FROM domain_watch WHERE domain = 'domwatch.test'");
+        assert_same(['bob.ns.cloudflare.com', 'uma.ns.cloudflare.com'], json_decode($w['nameservers'], true));
+        assert_same(1, (int) $w['ns_matched'], 'pointing at Cloudflare');
+        assert_same('Good Registrar Ltd', $w['registrar']);
+        // 20 days to go: a warning, and the customer is emailed once.
+        $p = array_column($watch->problems($now), null, 'key');
+        assert_same('warning', $p['domain.expiry:domwatch.test']['severity'] ?? null);
+        assert_true(str_contains($p['domain.expiry:domwatch.test']['subject'], 'expires in 19 days') || str_contains($p['domain.expiry:domwatch.test']['subject'], 'expires in 20 days'));
+        $n = $db->first("SELECT * FROM account_notices WHERE user_id = ? AND kind = 'domain_expiry'", [$cust]);
+        assert_true($n !== null && str_contains($n['body'], 'Good Registrar Ltd'));
+        assert_same(30, (int) $db->scalar("SELECT notified_days FROM domain_watch WHERE domain = 'domwatch.test'"));
+
+        // A day later: moved to another registrar with other nameservers.
+        $rdap['domwatch.test'] = ['expires' => gmdate('Y-m-d\TH:i:s\Z', $now + 365 * 86400), 'ns' => ['ns1.evil.example', 'ns2.evil.example'], 'registrar' => 'Other Registrar Inc'];
+        $watch->checkRegistrations($now + 86401, 500);
+        $ev = $db->all("SELECT * FROM security_events WHERE kind = 'domain_change' ORDER BY id");
+        assert_same(2, count($ev));
+        assert_true(str_contains($ev[0]['summary'], 'moved to another registrar: Other Registrar Inc') && $ev[0]['severity'] === 'critical');
+        assert_true(str_contains($ev[1]['summary'], "domwatch.test's nameservers changed") && $ev[1]['severity'] === 'critical');
+        $p = array_column($watch->problems($now + 86401), null, 'key');
+        assert_same('critical', $p['domain.ns:domwatch.test']['severity'] ?? null, 'still not on Cloudflare');
+        assert_true(!isset($p['domain.expiry:domwatch.test']), 'renewed');
+        assert_same(null, $db->scalar("SELECT notified_days FROM domain_watch WHERE domain = 'domwatch.test'"), 'renewal resets the reminders');
+        $alertKeys = array_column((new \ManageHost\Alerts\Alerts($db))->conditions($now + 86401), 'key');
+        assert_true(in_array('domain.ns:domwatch.test', $alertKeys, true), 'raised as an alert');
+
+        // Certificates: the first look only learns where the log is up to.
+        $ct = [
+            ['id' => '100', 'dns_names' => ['domwatch.test', '*.domwatch.test'], 'issuer' => ['friendly_name' => 'Google Trust Services WE1'], 'not_before' => '2026-11-01T00:00:00Z', 'not_after' => '2027-01-30T00:00:00Z'],
+            ['id' => '101', 'dns_names' => ['old.domwatch.test'], 'issuer' => ['friendly_name' => 'ZeroSSL'], 'not_before' => '2025-01-01T00:00:00Z', 'not_after' => '2025-04-01T00:00:00Z'],
+        ];
+        assert_same(0, $watch->checkCertificates($now, 50));
+        assert_same('101', $db->scalar("SELECT ct_after FROM domain_watch WHERE domain = 'domwatch.test'"));
+        // Six hours on: Cloudflare renewed (expected), and someone got a Let's Encrypt certificate for one name.
+        $ct[] = ['id' => '102', 'dns_names' => ['*.domwatch.test', 'domwatch.test'], 'issuer' => ['friendly_name' => 'Let\'s Encrypt E6'], 'not_before' => '2026-12-20T00:00:00Z', 'not_after' => '2027-03-20T00:00:00Z'];
+        $ct[] = ['id' => '103', 'dns_names' => ['login.domwatch.test'], 'issuer' => ['friendly_name' => 'Let\'s Encrypt R11'], 'not_before' => '2026-12-20T00:00:00Z', 'not_after' => '2027-03-20T00:00:00Z'];
+        assert_same(0, $watch->checkCertificates($now + 3600, 50), 'not again within six hours');
+        assert_same(1, $watch->checkCertificates($now + 6 * 3600 + 1, 50));
+        $ev = $db->first("SELECT * FROM security_events WHERE kind = 'certificate_issued'");
+        assert_true(str_contains($ev['summary'], 'login.domwatch.test was issued outside Cloudflare (by Let\'s Encrypt R11)') && $ev['severity'] === 'warning');
+        assert_same('103', $db->scalar("SELECT ct_after FROM domain_watch WHERE domain = 'domwatch.test'"));
+
+        // A deleted zone stops being watched.
+        $db->query('DELETE FROM zones WHERE id = ?', [$zoneId]);
+        $zoneId = null;
+        $watch->sync();
+        assert_same(false, (bool) $db->scalar("SELECT 1 FROM domain_watch WHERE domain = 'domwatch.test'"));
+    } finally {
+        \ManageHost\Security\DomainWatch::$fake = null;
+        $db->query("DELETE FROM security_events WHERE kind IN ('domain_change', 'certificate_issued')");
+        $db->query("DELETE FROM domain_watch WHERE domain = 'domwatch.test'");
+        if ($zoneId !== null) {
+            $db->query('DELETE FROM zones WHERE id = ?', [$zoneId]);
+        }
+        if ($cust !== null) {
+            $db->query('DELETE FROM users WHERE id = ?', [$cust]);
+        }
+        $db->update('servers', ['resources' => null], 'id = 1');
+        Config::set($saved);
+    }
+});

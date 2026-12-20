@@ -391,6 +391,22 @@ return [
         'export_notices' => true,      // email the customer who holds the database about every export and download
         'export_alert_per_day' => 5,   // a security event when one person downloads more exports than this in a day
     ],
+    // Domains the platform serves (docs/OPERATIONS.md, Domains): registration expiry, nameservers and
+    // registrar from RDAP daily; certificates issued for them from Certificate Transparency (Cert Spotter).
+    'domains' => [
+        'watch' => true,
+        'expiry_days' => 30,          // alert (and email the customer) this many days before a registration runs out
+        'ct' => true,
+        'certspotter_token' => '',    // optional, in secrets.php: higher Cert Spotter limits for many domains
+        'ct_ignore' => [],            // names whose certificates come from elsewhere on purpose, e.g. 'mail.example.com', '*.shop.example.com'
+    ],
+    // What runs out before CPU, memory or disk do, read by each server's heartbeat once a minute.
+    'resources' => [
+        'ignore_units' => [],         // failed systemd units to ignore, e.g. 'cloud-init*.service'
+        'inode_percent' => 85,        // inodes used on any filesystem (critical from 95)
+        'files_percent' => 80,        // open file handles against fs.file-max (critical from 95)
+        'mysql_percent' => 85,        // MySQL connections against max_connections (refused connections: critical)
+    ],
     'data_watch' => [
         'enabled' => true,
         'factor' => 10,               // alert above 10 × the site's usual peak (95th percentile of the last 14 days)...

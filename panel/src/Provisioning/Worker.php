@@ -816,6 +816,22 @@ final class Worker
                         fwrite(STDERR, "cloudflare watch: {$e->getMessage()}\n");
                     }
                 }
+                if (\ManageHost\Security\DomainWatch::enabled()) {
+                    try {
+                        // Domain registrations (expiry, nameservers, registrar) daily, a few an hour;
+                        // certificates issued for them (Certificate Transparency) every six hours.
+                        $domains = new \ManageHost\Security\DomainWatch($this->db);
+                        if ((int) gmdate('i') === 23) {
+                            $domains->sync();
+                            $domains->checkRegistrations();
+                        }
+                        if ((int) gmdate('i') === 53 && ($n = $domains->checkCertificates()) > 0) {
+                            fwrite(STDOUT, "domain watch: {$n} certificate(s) issued outside Cloudflare\n");
+                        }
+                    } catch (\Throwable $e) {
+                        fwrite(STDERR, "domain watch: {$e->getMessage()}\n");
+                    }
+                }
                 try {
                     // The same addresses seen across many sites and servers.
                     foreach ((new \ManageHost\Security\Correlator($this->db))->run($firewall) as $line) {

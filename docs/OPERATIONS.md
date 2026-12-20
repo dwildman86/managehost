@@ -156,7 +156,7 @@ mh backup keys export <key id>      # print one key, to keep offline (audited)
 mh backup decrypt <file> <out.tar>  # picks the right key itself; --key=BASE64 to give one by hand
 ```
 
-**Recovering after losing the control server.** The platform key opens the server backup. Its `config.tar.gz` holds `/etc/managehost`, including `vault.key`, and its database dump holds the sealed customer keys. So keeping the platform key offline is enough to recover every customer's backups:
+**Recovering after losing the control server.** Keep the platform key and `/etc/managehost/vault.key` somewhere off the platform (a password manager, or printed in a safe), and rebuild a control server from them once to be sure it works. Then run `mh backup keys confirm-offline "where they are"`: the security checkup asks again after a year. The platform key opens the server backup. Its `config.tar.gz` holds `/etc/managehost`, including `vault.key`, and its database dump holds the sealed customer keys. So keeping the platform key offline is enough to recover every customer's backups:
 
 1. Decrypt the server backup with `mh backup decrypt … --key=<platform key>`.
 2. Restore `/etc/managehost` and the panel database.
@@ -449,6 +449,27 @@ A customer can have several people who sign in. Add them under **People who can 
 - **Confirm it's you.** Changes that would let someone keep or widen access ask for the second factor again (or the password, for an account with no second factor) unless it was given in the last 10 minutes (`security.confirm_minutes`): passwords and two-factor settings, adding or removing passkeys, team members, SSH keys and site owners, deleting sites and databases, restoring and downloading backups, database rewinds and imports, statements and row changes in the Data tab, unfreezing sites, releasing servers, deploy settings and the site console. Freezing a site, isolating a server and banning an address never ask, so nothing slows down containment.
 - **Passwords found in known breaches are refused** when anyone sets one (sign-up, Account, Team). The panel sends Have I Been Pwned's Pwned Passwords service the first 5 characters of the password's SHA-1 and compares the rest itself, so neither the password nor its full hash leaves the server. At sign-in the password is checked again, at most once a week per person; if it has turned up in a breach since, a red banner asks them to change it. If the service can't be reached, nothing is refused. `security.breached_passwords => false` turns this off; the server needs to reach `api.pwnedpasswords.com` over HTTPS.
 - **Sessions end after 12 hours** however busy they are (`app.session_max`, in seconds; `0` turns it off), and a session only works in the browser that signed in: the same cookie from a different browser is signed out. After updating to this version everyone is signed out once.
+
+### Failed services and running out
+
+Each server's heartbeat also reads, once a minute:
+
+- **Failed services:** every systemd unit in the failed state, whatever it is (the panel's own services, the sentinel, the database agent, nginx, PHP-FPM, MySQL, Redis, fail2ban, Suricata, and anything installed later). Fix it, then `systemctl reset-failed <unit>`. Units you expect to fail can be listed in `resources.ignore_units` (patterns such as `cloud-init*.service`).
+- **Out-of-memory kills:** the kernel's counter, and which process it killed (from the kernel log).
+- **Inodes:** the fullest filesystem. Millions of small files (sessions, cache, mail queues) stop new files being written while the disk still shows free space.
+- **Open files:** handles in use against the kernel's limit.
+- **MySQL connections:** in use against `max_connections`, and connections refused because it was full.
+
+The thresholds are `resources.inode_percent` (85), `resources.files_percent` (80) and `resources.mysql_percent` (85). The latest reading is kept on the server's row (`servers.resources`); one older than 10 minutes raises nothing, because a silent server is already an *offline* alert.
+
+### Domains
+
+The control server watches every domain the platform serves (each zone, and the registered domain of any site whose DNS is elsewhere):
+
+- **Registration, daily,** from the registry's RDAP service (`rdap.org` finds the right one): when it expires, the registrar, the nameservers and its status. An expiry within `domains.expiry_days` (30) is an alert, and the customer is emailed at 30 days, at 7 days and once it lapses (if they have a login). A domain in redemption or pending delete is critical. A move to another **registrar**, or **nameservers** that change (or that stop being the zone's Cloudflare ones after they were), is a critical security event: it's how domains are stolen. Some country registries don't publish RDAP; those show on the security checkup and are skipped.
+- **Certificates, every six hours,** from Certificate Transparency logs via Cert Spotter. Everything public in front of our sites comes from Cloudflare's edge, whose certificates cover the zone and its wildcard (origin certificates come from Cloudflare's own CA and aren't logged). Any other certificate for a customer's names means someone else proved control of that name: a hijack, a dangling DNS record, a phishing copy, or the customer using another service (a mail host, a SaaS on a subdomain). Those are security events; list the names that are expected in `domains.ct_ignore`. The first look at a domain only learns where the log is up to.
+
+Cert Spotter's free limits suit a few dozen domains; with more, put an API key in `domains.certspotter_token` (in `secrets.php`). DNS records changed in Cloudflare outside the panel are reported by the Cloudflare account watch. `domains.watch => false` and `domains.ct => false` turn these off. The control server needs HTTPS to `rdap.org` (and the registries it redirects to) and `api.certspotter.com`.
 
 ### Telling people about their account
 

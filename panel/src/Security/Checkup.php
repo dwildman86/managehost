@@ -291,6 +291,26 @@ final class Checkup
         $checks[] = BreachedPasswords::enabled()
             ? self::check('breached_passwords', 'ok', 'Passwords found in known breaches are refused', '', [], null)
             : self::check('breached_passwords', 'warn', 'Passwords found in known breaches are accepted', 'security.breached_passwords is off.', [], null);
+        try {
+            $offline = $this->db->scalar("SELECT MAX(created_at) FROM audit_log WHERE action = 'backup.keys_offline'");
+            $checks[] = $offline !== null && strtotime($offline . ' UTC') > $now - 365 * 86400
+                ? self::check('keys_offline', 'ok', 'The backup keys are kept offline (confirmed ' . substr((string) $offline, 0, 10) . ')', '', [], null)
+                : self::check('keys_offline', 'warn', 'Nobody has confirmed an offline copy of the backup keys this year', 'If the control server is lost, the backups can only be opened with the platform backup key (backups.encryption_key) and /etc/managehost/vault.key. Keep both somewhere off the platform (a password manager, printed in a safe), ideally rebuild the control server from them once, then run `mh backup keys confirm-offline "where they are"` (docs/OPERATIONS.md, Recovering after losing the control server).', [], null);
+            if (DomainWatch::enabled()) {
+                $dw = $this->db->first('SELECT COUNT(*) AS n, SUM(checked_at IS NOT NULL) AS checked, SUM(error IS NOT NULL) AS errors, SUM(ct_error IS NOT NULL) AS ct_errors, MAX(ct_error) AS ct_error FROM domain_watch');
+                $checks[] = match (true) {
+                    (int) ($dw['n'] ?? 0) === 0 || (int) $dw['checked'] === 0 => self::check('domain_watch', 'info', 'Domain registrations haven\'t been checked yet', 'They are checked daily from the control server (registration expiry, nameservers, registrar, and certificates issued for them).', [], null),
+                    (int) $dw['ct_errors'] > 0 => self::check('domain_watch', 'warn', 'Certificates issued for customer domains aren\'t all being watched', (string) $dw['ct_error'] . '.', [], null),
+                    default => self::check('domain_watch', 'ok', 'Domain expiry, nameserver and registrar changes, and certificates issued elsewhere are reported', (int) $dw['errors'] > 0 ? "{$dw['errors']} domain(s) have no registration data (some country registries don't publish it)." : '', [], null),
+                };
+            }
+            $stale = array_column($this->db->all("SELECT name FROM servers WHERE status = 'active' AND (resources IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(resources, '$.at')) < ?)", [gmdate('Y-m-d H:i:s', $now - 900)]), 'name');
+            $checks[] = $stale === []
+                ? self::check('resources', 'ok', 'Failed services, out-of-memory kills, inodes, open files and MySQL connections are watched on every server', '', [], null)
+                : self::check('resources', 'warn', 'Some servers aren\'t reporting failed services or running-out resources', 'Run the updater on them: their heartbeat is older than this release.', array_map('strval', $stale), null);
+        } catch (\PDOException) {
+            // before the migration
+        }
         $signers = dirname(Config::path() ?? '/etc/managehost/config.php') . '/release-signers';
         $signed = @is_file($signers) && preg_match('/^\s*[^#\s]/m', (string) @file_get_contents($signers)) === 1;
         $checks[] = $signed

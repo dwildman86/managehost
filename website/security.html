@@ -214,6 +214,7 @@
             <tr><td>A web shell planted through an upload or plugin flaw</td><td>PHP lock: only the files in your release run; PHP never runs in upload folders. If one runs a command anyway, the site is frozen</td><td>Every site</td></tr>
             <tr><td>A backdoor hidden in your code</td><td>Code lock: releases are read-only to your app</td><td>Every git-deployed site</td></tr>
             <tr><td>An intruder who read your files</td><td>Decoy credentials raise the alarm and ban them everywhere</td><td>Every site</td></tr>
+            <tr><td>Your domain stolen or left to expire</td><td>Registration, registrar and nameservers checked daily; certificates anyone else gets issued for your names spotted in the public logs; you're emailed before it expires</td><td>Every domain</td></tr>
             <tr><td>Someone gets into our Cloudflare account</td><td>Changes and sign-ins our panel didn't make are flagged within five minutes; every zone's encryption settings and DNS are checked hourly against what we set</td><td>Every site</td></tr>
             <tr><td>Ransomware, or deleted and damaged data</td><td>Database users that can't drop tables; backups servers can't delete, with an optional locked copy at a second provider; point-in-time recovery to any second of the last 7 days</td><td>Every database</td></tr>
             <tr><td>Miners, reverse shells and attack tools</td><td>No shell functions in PHP; network intrusion detection; outbound allowlist</td><td>Every server</td></tr>
