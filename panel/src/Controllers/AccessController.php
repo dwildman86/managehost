@@ -31,6 +31,11 @@ final class AccessController extends Controller
         $site = Access::site((int) $request->param('id'));
         $this->service()->addKey($site, $request->string('name'), (string) ($request->post['public_key'] ?? ''), Auth::id());
         Auth::audit('site.ssh_key_add', $site['domain']);
+        $holder = (new \ManageHost\Security\AccountNotices($this->db()))->holder($site['user_id'] !== null ? (int) $site['user_id'] : null);
+        if ($holder !== null) {
+            \ManageHost\Security\AccountNotices::tell((int) $holder['id'], 'ssh_key', "An SSH key was added to {$site['domain']}", 'Whoever holds this key can now sign in to ' . $site['domain'] . ' over SSH/SFTP and change its files. Added by ' . \ManageHost\Security\AccountWatch::actor() . '.');
+        }
+        \ManageHost\Security\AccountWatch::checkAddress("SSH key added to {$site['domain']}", (int) $site['id']);
         return $this->redirect("/sites/{$site['id']}#access", 'SSH key added.');
     }
 

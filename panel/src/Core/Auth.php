@@ -22,7 +22,7 @@ final class Auth
             return null;
         }
         $row = Database::connection()->first(
-            "SELECT id, name, email, role, account_id, view_only, session_epoch, max_sites, max_databases, alert_emails, billing_past_due_since, signup_status, totp_secret IS NOT NULL AS has_totp,
+            "SELECT id, name, email, role, account_id, view_only, session_epoch, max_sites, max_databases, alert_emails, billing_past_due_since, signup_status, password_breached_at, totp_secret IS NOT NULL AS has_totp,
                     (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) AS passkey_count
                FROM users WHERE id = ? AND is_active = 1 AND (role = 'admin' OR portal_access = 1)",
             [$id],

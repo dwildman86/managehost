@@ -96,6 +96,11 @@ $isActive = static fn (string $href): bool => $href === $best;
       <?php if (($user['role'] ?? '') === 'customer' && !empty($user['billing_past_due_since']) && !str_starts_with($currentPath, '/billing')): ?>
         <div class="alert alert-error" role="status"><strong>A payment has failed.</strong> Your sites keep running. <a class="link" href="/billing">Pay or update your payment details</a>.</div>
       <?php endif; ?>
+      <?php if (!empty($user['password_breached_at']) && !str_starts_with($currentPath, '/account')): ?>
+        <div class="alert alert-error" role="status"><strong>Your password has appeared in a known data breach.</strong> Attackers try these first. <a class="link" href="/account">Change it now</a>.</div>
+      <?php elseif (!empty($user['password_breached_at'])): ?>
+        <div class="alert alert-error" role="status"><strong>Your password has appeared in a known data breach.</strong> Choose a new one below (it's checked against breaches too).</div>
+      <?php endif; ?>
       <?php foreach ($flash as $f): ?>
         <div class="alert alert-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
       <?php endforeach; ?>

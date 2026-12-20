@@ -42,6 +42,7 @@ final class AuthController extends Controller
         if ($user === null) {
             throw new ValidationException(['email' => 'Those credentials do not match an active account.']);
         }
+        \ManageHost\Security\BreachedPasswords::checkAtSignIn($this->db(), $user, $password);
         $passkeys = (int) $this->db()->scalar('SELECT COUNT(*) FROM passkeys WHERE user_id = ?', [$user['id']]);
         $needs2fa = $user['totp_secret'] !== null || $passkeys > 0;
         Auth::login($user, $needs2fa);
@@ -49,6 +50,7 @@ final class AuthController extends Controller
             return Response::redirect('/login/2fa');
         }
         Auth::audit('auth.login', '', $request->ip());
+        \ManageHost\Security\SignIns::signedIn($user, 'password', $request->ip());
         return Response::redirect('/');
     }
 
@@ -83,6 +85,7 @@ final class AuthController extends Controller
         }
         Auth::complete2fa();
         Auth::audit('auth.login', 'with 2FA', $request->ip());
+        \ManageHost\Security\SignIns::signedIn($this->db()->first('SELECT * FROM users WHERE id = ?', [$userId]) ?? ['id' => $userId], 'password and authenticator code', $request->ip());
         return Response::redirect('/');
     }
 

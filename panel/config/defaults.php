@@ -50,6 +50,15 @@ return [
         // Dangerous actions (deletes, restores, unfreezing, team changes, the console...) ask for a passkey
         // or authenticator code again unless the person confirmed in the last this-many minutes.
         'confirm_minutes' => 10,
+        // Email people about their own account: a sign-in from a new browser or country, a changed
+        // password or second factor, an SSH key added to their site, an export of their data.
+        // Sent by the control worker through GhostParse (mail.ghostparse.api_key, alerts.from).
+        'account_notices' => true,
+        'notice_from_name' => null,   // defaults to app.name
+        // Refuse new passwords found in known breaches, and ask people to change one that turns up
+        // later (Have I Been Pwned's range API: only 5 characters of the SHA-1 leave the server).
+        'breached_passwords' => true,
+        'breached_passwords_url' => 'https://api.pwnedpasswords.com/range/',
         // The network IDS (Suricata with ManageHost's signatures, installed on every server): alerts become security events.
         'ids' => true,
         // Containment (docs/INCIDENT-RESPONSE.md). Freeze a site by itself when its PHP starts a
@@ -379,6 +388,8 @@ return [
     'data_browser' => [
         'max_rows' => 1000,   // rows a query shows (Export CSV gets them all)
         'timeout' => 30,      // seconds a query or change may run before it is stopped
+        'export_notices' => true,      // email the customer who holds the database about every export and download
+        'export_alert_per_day' => 5,   // a security event when one person downloads more exports than this in a day
     ],
     'data_watch' => [
         'enabled' => true,

@@ -973,6 +973,12 @@ final class Worker
             } catch (\Throwable $e) {
                 fwrite(STDERR, "alerts: {$e->getMessage()}\n");
             }
+            try {
+                // Emails to people about their own account (new sign-ins, security changes, exports).
+                (new \ManageHost\Security\AccountNotices($this->db))->send();
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "account notices: {$e->getMessage()}\n");
+            }
             if (\ManageHost\Cloud\CloudNodes::enabled()) {
                 foreach ($this->cloud()->reapIdle() as $id) {
                     fwrite(STDOUT, "cloud server #{$id} has been empty for a while: removing it\n");
@@ -1020,6 +1026,7 @@ final class Worker
                 \ManageHost\Alerts\Alerts::prune($this->db);
                 \ManageHost\Security\SecurityEvents::prune($this->db);
                 \ManageHost\Security\DataWatch::prune($this->db);
+                \ManageHost\Security\AccountNotices::prune($this->db);
                 \ManageHost\Security\Firewall::pruneStrikes($this->db);
                 if (!Config::get('backups.enabled', false)) {
                     // No bucket to archive logs to: they are kept here for the retention period.

@@ -353,6 +353,8 @@ Statements that only read (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN`, `WITH … SE
 
 Exports are free and logged: requesting one (`database.export`) and each download (`database.export_download`) are in the audit log. An export can be downloaded for `backups.download_hours` (24 by default), then it is deleted.
 
+The customer who holds the database is **emailed about every export and every download**, with what was exported and who by (an administrator shows as "Name (*your app name* team)"), so data never leaves without them knowing. Customers without a panel login aren't emailed. A person downloading more than `data_browser.export_alert_per_day` (5) exports in a day raises a security event for the team, once a day, and so does a download from an address that person never signed in from. `data_browser.export_notices => false` stops the customer emails (the alerts stay).
+
 ### How it works
 
 Nothing new is opened between servers. The panel writes the request to the control database, and **`managehost-dbagent`** on the database's server picks it up (within about 150 ms), runs it and writes back the answer. The panel removes the answer from the control database once it has shown it. A request that isn't picked up within 8 seconds is marked expired and is never run later.
@@ -445,7 +447,32 @@ A customer can have several people who sign in. Add them under **People who can 
 - **Each authenticator code works once.** The panel remembers the last code it accepted for each account. A code that has been seen, for example on a phishing page or over someone's shoulder, can't be used again, even within its 30 seconds.
 - **Other sessions are signed out** when someone changes their password, adds or removes their authenticator app, or removes a passkey. The same happens when an admin sets a new password for them or resets their two-factor (in the panel or with `mh reset-2fa`). The session that made the change stays signed in.
 - **Confirm it's you.** Changes that would let someone keep or widen access ask for the second factor again (or the password, for an account with no second factor) unless it was given in the last 10 minutes (`security.confirm_minutes`): passwords and two-factor settings, adding or removing passkeys, team members, SSH keys and site owners, deleting sites and databases, restoring and downloading backups, database rewinds and imports, statements and row changes in the Data tab, unfreezing sites, releasing servers, deploy settings and the site console. Freezing a site, isolating a server and banning an address never ask, so nothing slows down containment.
+- **Passwords found in known breaches are refused** when anyone sets one (sign-up, Account, Team). The panel sends Have I Been Pwned's Pwned Passwords service the first 5 characters of the password's SHA-1 and compares the rest itself, so neither the password nor its full hash leaves the server. At sign-in the password is checked again, at most once a week per person; if it has turned up in a breach since, a red banner asks them to change it. If the service can't be reached, nothing is refused. `security.breached_passwords => false` turns this off; the server needs to reach `api.pwnedpasswords.com` over HTTPS.
 - **Sessions end after 12 hours** however busy they are (`app.session_max`, in seconds; `0` turns it off), and a session only works in the browser that signed in: the same cookie from a different browser is signed out. After updating to this version everyone is signed out once.
+
+### Telling people about their account
+
+Each browser someone signs in from gets a long-lived random cookie (`mh_device`, stored only as a hash), and the panel remembers the countries they've signed in from (Cloudflare's `CF-IPCountry`). The person is emailed when:
+
+- they sign in from a **browser** that hasn't been used for their account before, or from a **country** they haven't signed in from (with the browser, address and country, and what to do if it wasn't them);
+- their **password** is changed, their **authenticator app** is turned on or off, or a **passkey** is added or removed;
+- an administrator **resets** their password or second factor, or **changes their email** (the old address is told too);
+- someone is **added to or removed from** their customer account, or an **SSH key** is added to one of their sites;
+- one of their databases is **exported** or an export is **downloaded** (see the Data tab, above).
+
+The first sign-in after updating only learns the browser, so nobody is emailed about the one they always use. Everyone can see their browsers on their **Account** page under *Where you've signed in*, **forget** one (signing in from it again is then emailed as new), **sign out everywhere else**, and see the recent emails about their account.
+
+For the team, these are **security events** (alerted at once, and listed under Security → Events):
+
+| | |
+| --- | --- |
+| A new administrator, or someone made an administrator | critical |
+| An administrator's two-factor removed, by themselves or by another admin | critical |
+| An administrator signing in from a new country | warning |
+| More than `data_browser.export_alert_per_day` exports downloaded by one person in a day | warning (critical above 3 ×) |
+| An SSH key added, or an export downloaded, from an address the person didn't sign in from and never has | warning |
+
+The emails are sent by the control worker through GhostParse (`mail.ghostparse.api_key`, `alerts.from`); the panel's web process can't read that key, so it queues them. One that can't be sent within 3 days is dropped rather than sent late. `security.account_notices => false` stops them.
 
 ## Panel access gate
 

@@ -276,6 +276,21 @@ final class Checkup
             !$deadman['ok'] => self::check('deadman', 'fail', 'The dead-man\'s switch is reporting a problem', '', array_map('strval', (array) $deadman['problems']), '/alerts'),
             default => self::check('deadman', 'ok', 'An outside check is told every minute that alerts work', '', [], '/alerts'),
         };
+        $stuck = 0;
+        try {
+            $stuck = (int) $this->db->scalar("SELECT COUNT(*) FROM account_notices WHERE status = 'queued' AND created_at < ?", [gmdate('Y-m-d H:i:s', $now - 900)]);
+        } catch (\PDOException) {
+            // not migrated yet
+        }
+        $checks[] = match (true) {
+            !AccountNotices::enabled() => self::check('account_notices', 'warn', 'People aren\'t told about sign-ins and changes to their account', 'security.account_notices is off: a new browser, a changed password or an export of a customer\'s data goes unnoticed by the person it concerns.', [], null),
+            !\ManageHost\Mail\GhostParse::configured() => self::check('account_notices', 'warn', 'Emails about sign-ins and account changes can\'t be sent', 'Set mail.ghostparse.api_key and alerts.from (docs/ALERTS.md). Until then they only show on each person\'s Account page.', [], null),
+            $stuck > 0 => self::check('account_notices', 'warn', "{$stuck} email" . ($stuck === 1 ? '' : 's') . ' about sign-ins or account changes waiting to send', 'GhostParse isn\'t accepting them; see the error on the Alerts page test.', [], '/alerts'),
+            default => self::check('account_notices', 'ok', 'People are emailed about new sign-ins, security changes and exports of their data', '', [], null),
+        };
+        $checks[] = BreachedPasswords::enabled()
+            ? self::check('breached_passwords', 'ok', 'Passwords found in known breaches are refused', '', [], null)
+            : self::check('breached_passwords', 'warn', 'Passwords found in known breaches are accepted', 'security.breached_passwords is off.', [], null);
         $signers = dirname(Config::path() ?? '/etc/managehost/config.php') . '/release-signers';
         $signed = @is_file($signers) && preg_match('/^\s*[^#\s]/m', (string) @file_get_contents($signers)) === 1;
         $checks[] = $signed

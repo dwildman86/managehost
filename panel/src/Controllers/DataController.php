@@ -222,6 +222,7 @@ final class DataController extends Controller
             'table' => "table {$export['table_name']}",
             default => 'query ' . mb_substr((string) $export['query'], 0, 600),
         } . " as {$export['filename']}");
+        \ManageHost\Security\AccountWatch::exported($database, $export, false);
         return Response::json(['export' => self::exportRow($export)]);
     }
 
@@ -244,6 +245,7 @@ final class DataController extends Controller
         }
         $this->db()->query('UPDATE db_exports SET downloads = downloads + 1 WHERE id = ?', [$export['id']]);
         Auth::audit('database.export_download', "{$database['name']}: {$export['filename']}");
+        \ManageHost\Security\AccountWatch::exported($database, $export, true);
         $path = Exports::path((int) $export['id']);
         set_time_limit(0);
         while (ob_get_level() > 0) {

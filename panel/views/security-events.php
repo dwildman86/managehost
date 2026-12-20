@@ -1,5 +1,5 @@
 <?php /** @var list<array<string, mixed>> $events */
-$kinds = ['site_shell' => 'Program from site PHP', 'destructive' => 'Destructive command', 'table_dropped' => 'Tables dropped', 'canary_db' => 'Decoy used (database)', 'canary_http' => 'Decoy used (storage/admin link)', 'canary_panel' => 'Decoy used (panel sign-in)', 'attack_tool' => 'Attack tool found', 'bulk_read_db' => 'Bulk database read', 'bulk_download' => 'Bulk download', 'decoy_mail' => 'Mail to a decoy customer', 'decoy_seen' => 'Decoy customer in a request', 'cloudflare_change' => 'Cloudflare changed outside the panel'];
+$kinds = ['site_shell' => 'Program from site PHP', 'destructive' => 'Destructive command', 'table_dropped' => 'Tables dropped', 'canary_db' => 'Decoy used (database)', 'canary_http' => 'Decoy used (storage/admin link)', 'canary_panel' => 'Decoy used (panel sign-in)', 'attack_tool' => 'Attack tool found', 'bulk_read_db' => 'Bulk database read', 'bulk_download' => 'Bulk download', 'decoy_mail' => 'Mail to a decoy customer', 'decoy_seen' => 'Decoy customer in a request', 'cloudflare_change' => 'Cloudflare changed outside the panel', 'admin_sign_in' => 'Admin sign-in from a new country', 'account_change' => 'Admin account change', 'export_volume' => 'Many exports downloaded', 'unusual_address' => 'Change from an unfamiliar address'];
 ?>
 <section class="hero">
   <div>

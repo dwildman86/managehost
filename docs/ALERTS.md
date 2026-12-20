@@ -41,6 +41,10 @@ The control server checks the platform every minute and emails administrators wh
 | `app_health.failed_per_hour` (10) jobs failed in the last hour | condition | warning |
 | New critical or high vulnerabilities in packages a site runs, one email per site ([PACKAGES.md](PACKAGES.md)) | event | critical if any is critical, else warning |
 | A server's disk, memory or CPU is on course to reach its level within `capacity.warn_days` (30) ([CAPACITY.md](CAPACITY.md)) | condition | warning (critical within 7 days) |
+| A new administrator, someone made an administrator, or an administrator's two-factor removed (by themselves or another admin) ([OPERATIONS.md](OPERATIONS.md#telling-people-about-their-account)) | event | critical |
+| An administrator signed in from a country they haven't signed in from before | event | warning |
+| One person downloaded more than `data_browser.export_alert_per_day` (5) database exports in a day | event | warning (critical above 3 times that) |
+| An SSH key added, or an export downloaded, from an address the person didn't sign in from and never has | event | warning |
 
 **Conditions** are emailed when they start, again every `alerts.repeat_hours` (6) while they last, and once more when they clear. A condition that clears before anyone was emailed stays quiet. **Events** are emailed once.
 
@@ -51,6 +55,10 @@ The control server checks the platform every minute and emails administrators wh
 - **Hourly limit:** at most `alerts.max_per_hour` (12) emails an hour; anything held back goes in the next one. Mind GhostParse's own limits: 1,000 emails a day per account on its plans, 120 API requests a minute.
 - **Failures:** a refused or failed send is recorded on the Alerts page and retried after five minutes, with nothing lost in between.
 - **If the worker stops,** the alerts can't run there, so the control server's heartbeat (a separate service) notices and sends the *worker stopped* alert itself.
+
+## Emails to account holders
+
+Alerts go to the team. Separately, each person is emailed about **their own account**: a sign-in from a new browser or country, changes to their password, two-factor and passkeys, people added to or removed from their customer account, SSH keys added to their sites, and every export and download of their databases. These go through the same GhostParse sender (`alerts.from`, named `security.notice_from_name` or `app.name`), from the control worker within a minute, with a person's waiting notices in one email. They are also listed on that person's **Account** page. See [OPERATIONS.md](OPERATIONS.md#telling-people-about-their-account).
 
 ## If the alerts themselves stop
 

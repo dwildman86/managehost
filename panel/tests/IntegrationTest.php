@@ -6559,3 +6559,165 @@ test('integration: when a server fails, its sites move to a spare with their dat
         $db->update('servers', ['status' => 'active', 'last_seen_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
     }
 });
+
+test('integration: new browsers and countries email the person, risky account changes alert the team, exports tell the customer', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    Config::set(Config::merge($saved, [
+        'alerts' => ['from' => 'alerts@wildye.test'],
+        'mail' => ['ghostparse' => ['api_key' => 'ek_live_test']],
+        'app' => ['name' => 'WILDYE', 'url' => 'https://panel.wildye.test'],
+        'data_browser' => ['export_alert_per_day' => 2],
+    ]));
+    $now = gmdate('Y-m-d H:i:s');
+    $admin = $db->insert('users', ['name' => 'Watch Admin', 'email' => 'watch-admin@wildye.test', 'password_hash' => \ManageHost\Core\Auth::hash('a long admin password 1'), 'role' => 'admin', 'created_at' => $now]);
+    $cust = $db->insert('users', ['name' => 'Jo Owner', 'company' => 'Watch Co', 'email' => 'jo@watch.test', 'password_hash' => 'x', 'role' => 'customer', 'portal_access' => 1, 'created_at' => $now]);
+    $quiet = $db->insert('users', ['name' => 'No Login', 'email' => 'nologin@watch.test', 'password_hash' => '!x', 'role' => 'customer', 'portal_access' => 0, 'created_at' => $now]);
+    $cookies = [];
+    \ManageHost\Security\SignIns::$setCookie = function (string $token) use (&$cookies): void {
+        $cookies[] = $token;
+    };
+    $mail = new FakeGhostParse();
+    try {
+        $db->query('DELETE FROM security_events WHERE kind IN (\'admin_sign_in\', \'account_change\', \'export_volume\', \'unusual_address\')');
+        $signIns = new \ManageHost\Security\SignIns($db);
+        $user = $db->first('SELECT * FROM users WHERE id = ?', [$admin]);
+        $iphone = ['HTTP_USER_AGENT' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1', 'HTTP_CF_IPCOUNTRY' => 'GB'];
+
+        // The first sign-in after the update only learns the browser: no email for the one they always use.
+        $r = $signIns->record($user, 'passkey', '81.2.69.5', $iphone, []);
+        assert_same(true, $r['first']);
+        assert_same(1, count($cookies), 'the browser gets its cookie');
+        assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM account_notices WHERE user_id = ?', [$admin]));
+        // Same browser again: nothing.
+        $r = $signIns->record($user, 'passkey', '81.2.69.9', $iphone, [\ManageHost\Security\SignIns::COOKIE => $cookies[0]]);
+        assert_same([false, false], [$r['new_device'], $r['new_country']]);
+        assert_same('81.2.69.9', $db->scalar('SELECT last_ip FROM user_devices WHERE user_id = ?', [$admin]));
+        // A new browser in the same country: an email, no security event.
+        $r = $signIns->record($user, 'password and authenticator code', '81.2.69.20', ['HTTP_USER_AGENT' => 'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0.0.0 Safari/537.36', 'HTTP_CF_IPCOUNTRY' => 'GB'], []);
+        assert_same([true, false], [$r['new_device'], $r['new_country']]);
+        $n = $db->first('SELECT * FROM account_notices WHERE user_id = ? ORDER BY id DESC', [$admin]);
+        assert_same('sign_in_device', $n['kind']);
+        assert_true(str_contains($n['body'], 'Chrome on Windows') && str_contains($n['body'], '81.2.69.20'));
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM security_events WHERE kind = 'admin_sign_in'"));
+        // Known browser, new country: an email, and for an administrator a security event.
+        $r = $signIns->record($user, 'passkey', '5.9.1.1', ['HTTP_CF_IPCOUNTRY' => 'DE'] + $iphone, [\ManageHost\Security\SignIns::COOKIE => $cookies[0]]);
+        assert_same([false, true], [$r['new_device'], $r['new_country']]);
+        assert_same('sign_in_country', $db->scalar('SELECT kind FROM account_notices WHERE user_id = ? ORDER BY id DESC LIMIT 1', [$admin]));
+        $ev = $db->first("SELECT * FROM security_events WHERE kind = 'admin_sign_in' ORDER BY id DESC");
+        assert_true($ev !== null && str_contains($ev['summary'], 'watch-admin@wildye.test') && $ev['severity'] === 'warning');
+        // Customers get the email but aren't a security event.
+        $custRow = $db->first('SELECT * FROM users WHERE id = ?', [$cust]);
+        $signIns->record($custRow, 'password', '81.2.69.5', $iphone, []);
+        $signIns->record($custRow, 'password', '9.9.9.9', ['HTTP_CF_IPCOUNTRY' => 'US'] + $iphone, []);
+        assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM security_events WHERE kind = 'admin_sign_in'"));
+        assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM account_notices WHERE user_id = ? AND kind = 'sign_in_country'", [$cust]));
+
+        // The worker sends each person's notices as one email, to them only.
+        $notices = new \ManageHost\Security\AccountNotices($db);
+        $db->query("UPDATE account_notices SET status = 'sent' WHERE user_id NOT IN (?, ?) AND status = 'queued'", [$admin, $cust]);
+        $sent = $notices->send(null, $mail->transport());
+        assert_same(3, $sent);
+        $byTo = [];
+        foreach ($mail->sent as $m) {
+            $byTo[$m['body']['to'][0]] = $m['body'];
+        }
+        assert_same(['watch-admin@wildye.test', 'jo@watch.test'], array_keys($byTo));
+        assert_same('2 notices about your WILDYE account', $byTo['watch-admin@wildye.test']['subject']);
+        assert_true(str_starts_with($byTo['jo@watch.test']['subject'], 'Sign-in from a new country'));
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM account_notices WHERE status = 'queued' AND user_id IN (?, ?)", [$admin, $cust]));
+        // GhostParse down: they wait (and are dropped after 3 days, not sent late).
+        $notices->queue($cust, 'password', 'Your password was changed', 'x');
+        $mail->fail = [503, '{"error":"unavailable","message":"try later"}'];
+        assert_same(0, $notices->send(null, $mail->transport()));
+        assert_same('queued', $db->scalar("SELECT status FROM account_notices WHERE user_id = ? AND kind = 'password'", [$cust]));
+        $mail->fail = null;
+        assert_same(0, $notices->send(time() + 4 * 86400, $mail->transport()));
+        assert_same('skipped', $db->scalar("SELECT status FROM account_notices WHERE user_id = ? AND kind = 'password'", [$cust]));
+        assert_same(null, $notices->holder($quiet), 'a customer without a login has nobody to email');
+        assert_same($cust, (int) $notices->holder($cust)['id']);
+
+        // Signed in as the admin from now on.
+        $_SESSION = [];
+        $_SERVER['REMOTE_ADDR'] = '81.2.69.20';
+        \ManageHost\Core\Auth::login($user, false);
+        \ManageHost\Core\Session::put('_sign_in_ip', '81.2.69.20');
+        \ManageHost\Security\BreachedPasswords::$fake = function (string $prefix): ?string {
+            $sha = strtoupper(sha1('Password12345!'));
+            return $prefix === substr($sha, 0, 5) ? substr($sha, 5) . ':120' : '';
+        };
+        $users = new \ManageHost\Controllers\UserController();
+        $post = fn (array $p) => new \ManageHost\Core\Request('POST', '/users', [], $p, ['REMOTE_ADDR' => '81.2.69.20']);
+
+        // Their Account page lists the browsers and the emails sent.
+        $page = (new \ManageHost\Controllers\AccountController())->show(new \ManageHost\Core\Request('GET', '/account'))->body;
+        assert_true(str_contains($page, 'Where you&#039;ve signed in') || str_contains($page, "Where you've signed in"));
+        assert_true(str_contains($page, 'Chrome on Windows') && str_contains($page, 'Safari on iPhone'));
+        assert_true(str_contains($page, '2 notices') || str_contains($page, 'Sign-in from a new country'), 'recent emails listed');
+
+        // A breached password is refused when set; a new administrator alerts the team.
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $users->store($post(['name' => 'New Admin', 'email' => 'new-admin@wildye.test', 'role' => 'admin', 'password' => 'Password12345!'])));
+        $users->store($post(['name' => 'New Admin', 'email' => 'new-admin@wildye.test', 'role' => 'admin', 'password' => 'a different long passphrase']));
+        $newAdmin = (int) $db->scalar("SELECT id FROM users WHERE email = 'new-admin@wildye.test'");
+        $ev = $db->first("SELECT * FROM security_events WHERE kind = 'account_change' ORDER BY id DESC");
+        assert_true($ev !== null && $ev['severity'] === 'critical' && str_contains($ev['summary'], 'New administrator new-admin@wildye.test added by watch-admin@wildye.test'));
+        // Resetting another admin's second factor and email: critical, and both addresses are told.
+        $req = $post(['name' => 'New Admin', 'email' => 'renamed-admin@wildye.test', 'role' => 'admin', 'is_active' => '1', 'reset_2fa' => '1']);
+        $req->params = ['id' => (string) $newAdmin];
+        $users->update($req);
+        assert_true((bool) $db->scalar("SELECT 1 FROM security_events WHERE kind = 'account_change' AND summary LIKE 'Two-factor authentication was removed from administrator renamed-admin@wildye.test%'"));
+        $told = $db->all("SELECT kind, email, body FROM account_notices WHERE user_id = ? ORDER BY id", [$newAdmin]);
+        assert_same(['account', 'account_old_email'], array_column($told, 'kind'));
+        assert_same('new-admin@wildye.test', $told[1]['email'], 'the old address hears too');
+        assert_true(str_contains($told[0]['body'], 'authenticator app and passkeys were removed') && str_contains($told[0]['body'], 'Watch Admin (WILDYE team)'));
+        // Making a customer an administrator is critical too.
+        $req = $post(['name' => 'No Login', 'email' => 'nologin@watch.test', 'role' => 'admin', 'is_active' => '1', 'password' => 'yet another long passphrase']);
+        $req->params = ['id' => (string) $quiet];
+        $users->update($req);
+        assert_true((bool) $db->scalar("SELECT 1 FROM security_events WHERE kind = 'account_change' AND summary = 'nologin@watch.test was made an administrator by watch-admin@wildye.test'"));
+
+        // At sign-in a breached password is flagged (weekly), and cleared once it's no longer found.
+        $row = $db->first('SELECT * FROM users WHERE id = ?', [$cust]);
+        \ManageHost\Security\BreachedPasswords::checkAtSignIn($db, $row, 'Password12345!');
+        assert_true($db->scalar('SELECT password_breached_at FROM users WHERE id = ?', [$cust]) !== null);
+        \ManageHost\Security\BreachedPasswords::checkAtSignIn($db, $db->first('SELECT * FROM users WHERE id = ?', [$cust]), 'something else entirely');
+        assert_true($db->scalar('SELECT password_breached_at FROM users WHERE id = ?', [$cust]) !== null, 'not checked again within the week');
+        $db->update('users', ['password_checked_at' => gmdate('Y-m-d H:i:s', time() - 8 * 86400)], 'id = ?', [$cust]);
+        \ManageHost\Security\BreachedPasswords::checkAtSignIn($db, $db->first('SELECT * FROM users WHERE id = ?', [$cust]), 'something else entirely');
+        assert_same(null, $db->scalar('SELECT password_breached_at FROM users WHERE id = ?', [$cust]));
+
+        // Exports: the customer is told about each one and each download; a person taking many is a security event.
+        $database = ['id' => 0, 'name' => 'watch_shop', 'user_id' => $cust];
+        $export = ['scope' => 'table', 'table_name' => 'orders', 'filename' => 'watch_shop-orders.csv'];
+        \ManageHost\Security\AccountWatch::exported($database, $export, false);
+        $n = $db->first("SELECT * FROM account_notices WHERE user_id = ? AND kind = 'export'", [$cust]);
+        assert_true($n !== null && str_contains($n['body'], 'the table orders') && str_contains($n['body'], 'Watch Admin (WILDYE team)'));
+        for ($i = 0; $i < 3; $i++) {
+            \ManageHost\Core\Auth::audit('database.export_download', 'watch_shop: watch_shop-orders.csv');
+            \ManageHost\Security\AccountWatch::exported($database, $export, true);
+        }
+        assert_same(3, (int) $db->scalar("SELECT COUNT(*) FROM account_notices WHERE user_id = ? AND kind = 'export_download'", [$cust]));
+        $ev = $db->first("SELECT * FROM security_events WHERE kind = 'export_volume' ORDER BY id DESC");
+        assert_true($ev !== null && str_contains($ev['summary'], 'watch-admin@wildye.test has downloaded 3 database exports in a day'));
+        assert_same(1, (int) $db->scalar("SELECT COUNT(*) FROM security_events WHERE kind = 'export_volume'"), 'once a day per person, not per download');
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM security_events WHERE kind = 'unusual_address'"), 'from the address they signed in from');
+        // The same session from an address this person never signed in from.
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.66';
+        \ManageHost\Security\AccountWatch::exported($database, $export, true);
+        $ev = $db->first("SELECT * FROM security_events WHERE kind = 'unusual_address'");
+        assert_true($ev !== null && str_contains($ev['summary'], 'from 203.0.113.66'));
+        // An admin's own database has no customer to tell.
+        $before = (int) $db->scalar('SELECT COUNT(*) FROM account_notices');
+        \ManageHost\Security\AccountWatch::exported(['id' => 0, 'name' => 'internal', 'user_id' => null], $export, false);
+        assert_same($before, (int) $db->scalar('SELECT COUNT(*) FROM account_notices'));
+    } finally {
+        \ManageHost\Security\SignIns::$setCookie = null;
+        \ManageHost\Security\BreachedPasswords::$fake = null;
+        $_SESSION = [];
+        $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+        \ManageHost\Core\Auth::forget();
+        $db->query("DELETE FROM security_events WHERE kind IN ('admin_sign_in', 'account_change', 'export_volume', 'unusual_address')");
+        $db->query("DELETE FROM users WHERE email IN ('watch-admin@wildye.test', 'jo@watch.test', 'nologin@watch.test', 'new-admin@wildye.test', 'renamed-admin@wildye.test')");
+        Config::set($saved);
+    }
+});
