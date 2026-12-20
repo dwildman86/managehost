@@ -812,6 +812,9 @@ final class Worker
                         if ((int) gmdate('i') === 41) {
                             $watch->drift();
                         }
+                        if ((int) gmdate('i') === 43 && ($n = (new \ManageHost\Security\SecurityManager($this->db, $this->cf()))->syncAppNeeds()) > 0) {
+                            fwrite(STDOUT, "cloudflare: {$n} zone(s) synced for their applications' webhooks\n");
+                        }
                     } catch (\Throwable $e) {
                         fwrite(STDERR, "cloudflare watch: {$e->getMessage()}\n");
                     }
