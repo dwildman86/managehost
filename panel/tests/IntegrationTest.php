@@ -5569,7 +5569,7 @@ test('integration: data defence: a locked copy at a second provider, bulk reads 
         // Two weeks of a quiet site: its busiest minute reads 50 rows.
         $now = time();
         for ($h = 1; $h <= 72; $h++) {
-            $db->query('INSERT INTO data_reads (site_id, server_id, hour, db_rows, db_rows_max_minute, http_ip_bytes_max) VALUES (?, 1, ?, 500, 50, 20000)', [$site['id'], gmdate('Y-m-d H:00:00', $now - $h * 3600)]);
+            $db->query('INSERT INTO data_reads (site_id, server_id, hour, db_rows, db_rows_max_minute, http_ip_bytes_max) VALUES (?, 1, ?, 500, 50, 20000) ON DUPLICATE KEY UPDATE db_rows = 500, db_rows_max_minute = 50, http_ip_bytes_max = 20000', [$site['id'], gmdate('Y-m-d H:00:00', $now - $h * 3600)]);
         }
         $watch = new \ManageHost\Security\DataWatch($db);
         $state = [];
