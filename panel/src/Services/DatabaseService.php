@@ -10,7 +10,7 @@ use ManageHost\Core\Validator;
 final class DatabaseService
 {
     /** Presets whose apps create and alter their own tables at run time. */
-    public const SELF_MIGRATING = [\ManageHost\Provisioning\AppPresets::WORDPRESS, \ManageHost\Provisioning\AppPresets::BEDROCK, \ManageHost\Provisioning\AppPresets::DESK];
+    public const SELF_MIGRATING = [\ManageHost\Provisioning\AppPresets::WORDPRESS, \ManageHost\Provisioning\AppPresets::BEDROCK, \ManageHost\Provisioning\AppPresets::DESK, \ManageHost\Provisioning\AppPresets::DESK_CLOUD];
 
     public function __construct(private readonly Database $db, private readonly JobQueue $jobs)
     {

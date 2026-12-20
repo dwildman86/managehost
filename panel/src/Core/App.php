@@ -152,6 +152,10 @@ final class App
         $r->post('/sites/{id}/wordpress/prepare', [Controllers\WordPressController::class, 'prepare']);
         $r->post('/sites/{id}/wordpress/action', [Controllers\WordPressController::class, 'action']);
         $r->post('/sites/{id}/wordpress/salts', [Controllers\WordPressController::class, 'salts'], $confirm);
+        $r->get('/sites/{id}/hostnames', [Controllers\HostnameController::class, 'show'], $admin);
+        $r->post('/sites/{id}/hostnames', [Controllers\HostnameController::class, 'add'], $admin);
+        $r->post('/sites/{id}/hostnames/{hostname}/check', [Controllers\HostnameController::class, 'check'], $admin);
+        $r->post('/sites/{id}/hostnames/{hostname}/remove', [Controllers\HostnameController::class, 'remove'], $adminConfirm);
         $r->get('/sites/{id}/waf', [Controllers\WafController::class, 'show']);
         $r->post('/sites/{id}/waf', [Controllers\WafController::class, 'settings'], $admin);
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);

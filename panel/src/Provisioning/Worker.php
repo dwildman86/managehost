@@ -819,6 +819,17 @@ final class Worker
                         fwrite(STDERR, "cloudflare watch: {$e->getMessage()}\n");
                     }
                 }
+                if ((int) gmdate('i') % 2 === 1 && $this->db->scalar('SELECT 1 FROM site_hostnames LIMIT 1')) {
+                    try {
+                        // Customers' own domains (Desk cloud): waiting ones until Cloudflare says they're live.
+                        $n = (new \ManageHost\Services\CustomHostnames($this->db, $this->cf(), $this->queue))->checkDue();
+                        if ($n > 0) {
+                            fwrite(STDOUT, "custom hostnames: {$n} checked\n");
+                        }
+                    } catch (\Throwable $e) {
+                        fwrite(STDERR, "custom hostnames: {$e->getMessage()}\n");
+                    }
+                }
                 if (\ManageHost\Security\DomainWatch::enabled()) {
                     try {
                         // Domain registrations (expiry, nameservers, registrar) daily, a few an hour;

@@ -107,12 +107,18 @@ final class SecurityManager
      * Requests an application receives from other servers, signed by the sender and checked by the app, which
      * Cloudflare's bot and visitor checks would refuse or challenge (a server can't solve a challenge). Per preset:
      * [description, Cloudflare expression]. GhostParse Desk: email deliveries, and phone calls from GhostParse's
-     * voice gateway.
+     * voice gateway; Desk cloud adds Stripe's billing events.
      */
     public const APP_WEBHOOKS = [
         \ManageHost\Provisioning\AppPresets::DESK => [
             'GhostParse email deliveries' => '(http.request.method eq "POST" and http.request.uri.path eq "/webhook.php")',
             'GhostParse phone calls' => '(http.request.method eq "POST" and http.request.uri.path eq "/call.php" and any(http.request.uri.args["a"][*] eq "phone"))',
+        ],
+        // Desk cloud: Desk's own, and Stripe's billing events (to billing.{domain}).
+        \ManageHost\Provisioning\AppPresets::DESK_CLOUD => [
+            'GhostParse email deliveries' => '(http.request.method eq "POST" and http.request.uri.path eq "/webhook.php")',
+            'GhostParse phone calls' => '(http.request.method eq "POST" and http.request.uri.path eq "/call.php" and any(http.request.uri.args["a"][*] eq "phone"))',
+            'Stripe billing events' => '(http.request.method eq "POST" and http.request.uri.path eq "/stripe-webhook.php")',
         ],
     ];
 
@@ -675,7 +681,7 @@ final class SecurityManager
     {
         $zoneId = (string) $zone['cf_zone_id'];
         $warnings = [];
-        foreach (['http_request_firewall_custom' => 'Custom rules', 'http_ratelimit' => 'Rate limiting'] as $phase => $what) {
+        foreach (['http_request_firewall_custom' => 'Custom rules', 'http_ratelimit' => 'Rate limiting', 'http_config_settings' => 'Configuration rules'] as $phase => $what) {
             try {
                 $existing = $this->cf->getPhaseRules($zoneId, $phase);
                 if ($existing === null) {

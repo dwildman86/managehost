@@ -18,6 +18,9 @@ if (!\ManageHost\Provisioning\AppPresets::isWordPress($site) && (!empty($site['d
     unset($tabs['wordpress']); // offered on sites that can become WordPress sites
 }
 if (\ManageHost\Core\Auth::isAdmin()) {
+    if (\ManageHost\Provisioning\AppPresets::of($site) === \ManageHost\Provisioning\AppPresets::DESK_CLOUD) {
+        $tabs['hostnames'] = ["{$base}/hostnames", 'globe', 'Domains'];
+    }
     $tabs['console'] = ["{$base}/console", 'terminal', 'Console'];
     $tabs['incident'] = ["{$base}/incident", 'lock', 'Incident'];
 }

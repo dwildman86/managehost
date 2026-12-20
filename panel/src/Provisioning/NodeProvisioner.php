@@ -697,6 +697,27 @@ final class NodeProvisioner
         $this->system->writeFile($path, trim($htpasswd) . "\n", 0640, 'root', 'www-data');
     }
 
+    /**
+     * Customers' own domains the site answers for (Desk cloud, Cloudflare for SaaS): only live ones, and
+     * only names nginx can take as they are.
+     * @param array<string, mixed> $site
+     * @return list<string>
+     */
+    public static function liveHostnames(\ManageHost\Core\Database $db, array $site): array
+    {
+        if (AppPresets::of($site) !== AppPresets::DESK_CLOUD) {
+            return [];
+        }
+        $names = [];
+        foreach ($db->all('SELECT hostname FROM site_hostnames WHERE site_id = ? AND active_at IS NOT NULL ORDER BY hostname', [$site['id']]) as $r) {
+            $h = strtolower((string) $r['hostname']);
+            if (preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/', $h) && strlen($h) <= 253) {
+                $names[] = $h;
+            }
+        }
+        return $names;
+    }
+
     /** Suspended, or frozen after a break-in: no code runs and nobody signs in as the site. @param array<string, mixed> $site */
     public static function closed(array $site): bool
     {
@@ -712,6 +733,8 @@ final class NodeProvisioner
         if ((int) $site['include_www']) {
             $names[] = 'www.' . $site['domain'];
         }
+        // Desk cloud: every organisation's address, and organisations' own domains once Cloudflare has them live.
+        $names = [...$names, ...AppPresets::wildcardNames($site), ...self::liveHostnames($this->db, $site)];
         $zone = $site['zone_id'] ? $this->db->first('SELECT aop_enabled FROM zones WHERE id = ?', [$site['zone_id']]) : null;
         $originPulls = $zone !== null && (int) $zone['aop_enabled'] === 1 && is_file(Paths::originPullCa());
         $htpasswd = Paths::htpasswd($site['domain']);
@@ -756,6 +779,7 @@ final class NodeProvisioner
             'wafTestPort' => WafLiveTest::port(),
             'probeLog' => $probeLog,
             'preset' => AppPresets::nginx($site),
+            'billing' => $suspended ? null : AppPresets::billingServer($site, $home),
             'phpAllow' => $suspended ? null : $this->phpAllow($site),
             'phpMapVar' => \ManageHost\Security\PhpLock::mapVar((int) $site['id']),
             'sourceMaps' => !empty($site['source_maps']),

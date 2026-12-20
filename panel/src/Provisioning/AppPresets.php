@@ -21,6 +21,17 @@ namespace ManageHost\Provisioning;
  *  - the WAF leaves GhostParse's signed deliveries alone, and checks Desk's API except the fields that carry
  *    free text (email, notes, documents) and the raw bytes of uploads.
  *
+ * GhostParse Desk cloud (docs/DESK-CLOUD.md): the same Desk repository, serving many organisations at
+ * {slug}.{site domain} and at their own domains (Cloudflare for SaaS custom hostnames). The private desk-cloud
+ * repository (the registry, billing, sign-up and console) is checked out in shared/desk-cloud/code, with its
+ * settings beside it. On top of Desk's own rules:
+ *  - the site answers for *.{domain} too (DNS, the origin certificate and nginx), and for its active custom
+ *    hostnames;
+ *  - billing.{domain} is desk-cloud's own web app (public/), never Desk;
+ *  - Desk runs in hosted mode (DESK_HOSTED), and the scheduler is `desk-cloud due` (every organisation's
+ *    due.php, the billing sweep and the nightly per-organisation backups);
+ *  - Stripe's signed webhook, like GhostParse's deliveries, passes Cloudflare's bot checks and the WAF.
+ *
  * WordPress (classic: core at the top of the site; Bedrock: a Composer project served from web/). See
  * docs/WORDPRESS.md. Settings come from the site's environment (shared/.env), never from a wp-config.php in
  * the web root; wp-admin can't install or edit code (DISALLOW_FILE_MODS): plugins, themes and core are
@@ -32,13 +43,21 @@ final class AppPresets
     public const DESK = 'ghostparse-desk';
     public const WORDPRESS = 'wordpress';
     public const BEDROCK = 'wordpress-bedrock';
-    public const LABELS = [self::DESK => 'GhostParse Desk', self::WORDPRESS => 'WordPress', self::BEDROCK => 'WordPress (Bedrock)'];
+    public const DESK_CLOUD = 'ghostparse-desk-cloud';
+    public const LABELS = [self::DESK => 'GhostParse Desk', self::DESK_CLOUD => 'GhostParse Desk cloud (many organisations)',
+        self::WORDPRESS => 'WordPress', self::BEDROCK => 'WordPress (Bedrock)'];
 
     /** Runs WP-Cron's due events every minute (DISABLE_WP_CRON is set: visitors never trigger it). */
     public const WP_CRON = 'wp cron event run --due-now --quiet';
 
     /** Where Desk's settings file lives, under the site's home. */
     public const DESK_CONFIG = 'shared/desk/config.php';
+
+    /** Desk cloud: desk-cloud's folder under the site's home (its code in code/, its settings beside it). */
+    public const CLOUD_DIR = 'shared/desk-cloud';
+
+    /** Desk cloud: the host desk-cloud's own web app (billing, sign-up, console) answers on. */
+    public const CLOUD_BILLING_HOST = 'billing';
 
     public static function valid(?string $preset): bool
     {
@@ -57,9 +76,49 @@ final class AppPresets
     {
         return match ($preset) {
             self::DESK => ['docroot' => '.', 'shared_paths' => ['storage'], 'scheduler' => 'php due.php'],
+            self::DESK_CLOUD => ['docroot' => '.', 'shared_paths' => [], 'scheduler' => 'php "$DESK_CLOUD_DIR/bin/desk-cloud" due'],
             self::WORDPRESS => ['docroot' => '.', 'shared_paths' => ['wp-content/uploads'], 'scheduler' => self::WP_CRON],
             self::BEDROCK => ['docroot' => 'web', 'shared_paths' => ['web/app/uploads'], 'scheduler' => self::WP_CRON],
         };
+    }
+
+    /** Desk, alone or as the many-organisation cloud. @param array<string, mixed> $site */
+    public static function isDesk(array $site): bool
+    {
+        return in_array(self::of($site), [self::DESK, self::DESK_CLOUD], true);
+    }
+
+    /**
+     * Names the site answers for besides its domain (and www.): Desk cloud's organisations live at *.{domain}.
+     * @param array<string, mixed> $site
+     * @return list<string>
+     */
+    public static function wildcardNames(array $site): array
+    {
+        return self::of($site) === self::DESK_CLOUD ? ['*.' . strtolower((string) $site['domain'])] : [];
+    }
+
+    /** Desk cloud: the hostname customers' own domains point at (Cloudflare for SaaS fallback origin). @param array<string, mixed> $site */
+    public static function saasFallback(array $site): ?string
+    {
+        return self::of($site) === self::DESK_CLOUD ? 'customers.' . strtolower((string) $site['domain']) : null;
+    }
+
+    /**
+     * Proxied DNS names the site has besides its domain and www.: Desk cloud's wildcard and fallback origin.
+     * @param array<string, mixed> $site
+     * @return list<string>
+     */
+    public static function extraDnsNames(array $site): array
+    {
+        $fallback = self::saasFallback($site);
+        return [...self::wildcardNames($site), ...($fallback !== null ? [$fallback] : [])];
+    }
+
+    /** Desk cloud: the billing host's name (null for other sites). @param array<string, mixed> $site */
+    public static function billingHost(array $site): ?string
+    {
+        return self::of($site) === self::DESK_CLOUD ? self::CLOUD_BILLING_HOST . '.' . strtolower((string) $site['domain']) : null;
     }
 
     /** @param array<string, mixed> $site */
@@ -95,7 +154,7 @@ final class AppPresets
                 'nocache_static' => [], 'nocache_php' => [], 'wordpress' => $wp];
         }
         return match (self::of($site)) {
-            self::DESK => [
+            self::DESK, self::DESK_CLOUD => [
                 'deny_dirs' => ['app', 'storage', 'tests', 'vendor', 'dist', 'node_modules'],
                 'deny_files' => ['config.php', 'config.php.tmp', 'setup-preset.php', 'install-cli.php', 'security-reset.php', 'composer.json', 'composer.lock',
                     'phpunit.xml', 'README.md', 'CHANGELOG.md', 'build.sh', 'package.json', 'package-lock.json'],
@@ -116,6 +175,12 @@ final class AppPresets
     {
         return match (self::of($site)) {
             self::DESK => ['WEBMAIL_CONFIG' => "{$home}/" . self::DESK_CONFIG, 'DESK_UPDATES' => 'git'],
+            self::DESK_CLOUD => [
+                'DESK_UPDATES' => 'git',
+                'DESK_CLOUD_DIR' => "{$home}/" . self::CLOUD_DIR . '/code',
+                'DESK_HOSTED' => "{$home}/" . self::CLOUD_DIR . '/code/resolver.php',
+                'DESK_CLOUD_CONFIG' => "{$home}/" . self::CLOUD_DIR . '/config.php',
+            ],
             default => [],
         };
     }
@@ -125,6 +190,7 @@ final class AppPresets
     {
         return match (self::of($site)) {
             self::DESK => [dirname(self::DESK_CONFIG)],
+            self::DESK_CLOUD => [self::CLOUD_DIR],
             default => [],
         };
     }
@@ -161,9 +227,25 @@ final class AppPresets
                 ['/sign.php?a=sign', 'attack-xss', 'ARGS:json.image', 'GhostParse Desk: a drawn signature is a PNG data URL'],
                 ['/share.php?a=unlock', 'attack-sqli,attack-xss,attack-rce,attack-injection-php', 'ARGS:password', 'GhostParse Desk: a shared link\'s password'],
             ],
+            self::DESK_CLOUD => [
+                ...self::wafExclusions(self::DESK),
+                ['/stripe-webhook.php', '920000-949999', '', 'Desk cloud: Stripe\'s billing events are signed by Stripe and checked by desk-cloud'],
+            ],
             self::WORDPRESS, self::BEDROCK => self::wordpressExclusions($preset === self::BEDROCK ? '/wp' : ''),
             default => [],
         };
+    }
+
+    /**
+     * Desk cloud: the server block nginx adds for billing.{domain}, desk-cloud's own web app. Every path is its
+     * public/index.php, except Stripe's webhook; nothing else in the folder is served or run.
+     * @param array<string, mixed> $site
+     * @return array{host: string, root: string}|null
+     */
+    public static function billingServer(array $site, string $home): ?array
+    {
+        $host = self::billingHost($site);
+        return $host === null ? null : ['host' => $host, 'root' => "{$home}/" . self::CLOUD_DIR . '/code/public'];
     }
 
     /**
@@ -200,7 +282,7 @@ final class AppPresets
     {
         return match ($preset) {
             // Switched every attack check off for the whole API (and still missed uploads and imports).
-            self::DESK => [['/api.php', '930000-944999']],
+            self::DESK, self::DESK_CLOUD => [['/api.php', '930000-944999']],
             default => [],
         };
     }

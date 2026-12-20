@@ -23,6 +23,7 @@
  * @var array{header: string, paths: list<string>, policy: string}|null $csp  checkout pages' policy, base64 (CheckoutMonitor::vhostCsp)
  * @var string $cspVar
  * @var string $cspLog  where browsers' violation reports are logged ('' when nginx can't take them)
+ * @var array{host: string, root: string}|null $billing  Desk cloud: billing.{domain}, desk-cloud's own web app
  */
 $preset ??= ['deny_dirs' => [], 'deny_files' => [], 'nocache_static' => [], 'nocache_php' => []];
 $lit = static fn (string $name): string => preg_match('/^[A-Za-z0-9._-]+$/', $name) ? $name : throw new \InvalidArgumentException('bad preset path');
@@ -47,6 +48,15 @@ $cspLog ??= '';
 $cspPolicy = $csp !== null ? (string) base64_decode($csp['policy'], true) : '';
 $cspOn = $csp !== null && preg_match('/^mh_csp_\d+$/', $cspVar) === 1 && preg_match(\ManageHost\Security\CheckoutMonitor::SAFE_POLICY, $cspPolicy) === 1
     && in_array($csp['header'], ['Content-Security-Policy', 'Content-Security-Policy-Report-Only'], true);
+$billing ??= null;
+if ($billing !== null && (!preg_match('/^[a-z0-9.-]+$/', $billing['host']) || !preg_match('#^/[A-Za-z0-9._/-]+$#', $billing['root']))) {
+    throw new \InvalidArgumentException('bad billing server');
+}
+foreach ($serverNames as $n) {
+    if (!preg_match('/^(?:\*\.)?[a-z0-9.-]+$/i', $n)) {
+        throw new \InvalidArgumentException('bad server name');
+    }
+}
 $names = implode(' ', $serverNames);
 ?>
 # Managed by ManageHost — changes will be overwritten.
@@ -253,6 +263,65 @@ server {
     }
 <?php endif; ?>
 }
+<?php if ($billing !== null): ?>
+
+# Desk cloud's own web app (billing, sign-up, operator console) at <?= $billing['host'] ?>: an exact name, so it
+# wins over *.<?= $domain ?>. Every path is its index.php, except Stripe's webhook; nothing else there is served.
+server {
+<?php if ($http2Directive): ?>
+    listen 443 ssl;
+<?php if ($ipv6): ?>
+    listen [::]:443 ssl;
+<?php endif; ?>
+    http2 on;
+<?php else: ?>
+    listen 443 ssl http2;
+<?php if ($ipv6): ?>
+    listen [::]:443 ssl http2;
+<?php endif; ?>
+<?php endif; ?>
+    server_name <?= $billing['host'] ?>;
+
+    ssl_certificate     <?= $certificate ?>;
+    ssl_certificate_key <?= $privateKey ?>;
+<?php if ($originPulls): ?>
+    ssl_client_certificate <?= $originPullCa ?>;
+    ssl_verify_client on;
+<?php endif; ?>
+
+    root <?= $billing['root'] ?>;
+    access_log <?= $logDir ?>/access.log managehost;
+<?php if ($probeLog !== ''): ?>
+    access_log <?= $probeLog ?> managehost_probe;
+<?php endif; ?>
+    error_log  <?= $logDir ?>/nginx-error.log warn;
+    client_max_body_size 1m;
+
+    include /etc/nginx/managehost/snippets/security-headers.conf;
+<?php if ($wafRules !== ''): ?>
+    modsecurity on;
+    modsecurity_rules_file <?= $wafRules ?>;
+<?php endif; ?>
+
+    location = /stripe-webhook.php {
+        limit_except POST { deny all; }
+        fastcgi_pass unix:<?= $socket ?>;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root/stripe-webhook.php;
+        fastcgi_param DOCUMENT_ROOT $realpath_root;
+        fastcgi_param HTTPS on;
+    }
+
+    location / {
+        fastcgi_pass unix:<?= $socket ?>;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root/index.php;
+        fastcgi_param SCRIPT_NAME /index.php;
+        fastcgi_param DOCUMENT_ROOT $realpath_root;
+        fastcgi_param HTTPS on;
+    }
+}
+<?php endif; ?>
 <?php if ($wafRules !== '' && $wafTestPort > 0): ?>
 
 # Live firewall tests (WafLiveTest): the panel sends a request here from this server, and this
