@@ -6758,6 +6758,7 @@ test('integration: servers report failed services and what is running out; domai
         // Domains: a zone and a site whose DNS is elsewhere.
         $cust = $db->insert('users', ['name' => 'Dom Owner', 'email' => 'dom@watch.test', 'password_hash' => 'x', 'role' => 'customer', 'portal_access' => 1, 'created_at' => gmdate('Y-m-d H:i:s')]);
         $zoneId = $db->insert('zones', ['user_id' => $cust, 'name' => 'domwatch.test', 'cf_zone_id' => 'cf-domwatch', 'status' => 'pending', 'name_servers' => json_encode(['bob.ns.cloudflare.com', 'uma.ns.cloudflare.com']), 'created_at' => gmdate('Y-m-d H:i:s')]);
+        $otherZone = $db->insert('zones', ['user_id' => $cust, 'name' => 'domwatch-other.test', 'cf_zone_id' => 'cf-domwatch-other', 'status' => 'active', 'name_servers' => json_encode([]), 'created_at' => gmdate('Y-m-d H:i:s')]);
         $rdap = [
             'domwatch.test' => ['expires' => gmdate('Y-m-d\TH:i:s\Z', $now + 20 * 86400), 'ns' => ['uma.ns.cloudflare.com', 'bob.ns.cloudflare.com'], 'registrar' => 'Good Registrar Ltd'],
         ];
@@ -6776,6 +6777,9 @@ test('integration: servers report failed services and what is running out; domai
             }
             if (str_starts_with($url, 'https://api.certspotter.com/')) {
                 parse_str((string) parse_url($url, PHP_URL_QUERY), $q);
+                if (($q['domain'] ?? '') !== 'domwatch.test') {
+                    return [200, '[]']; // other tests' zones: nothing issued
+                }
                 $after = $q['after'] ?? null;
                 return [200, json_encode(array_values(array_filter($ct, fn ($c) => $after === null || (int) $c['id'] > (int) $after)))];
             }
@@ -6828,17 +6832,15 @@ test('integration: servers report failed services and what is running out; domai
         assert_same('103', $db->scalar("SELECT ct_after FROM domain_watch WHERE domain = 'domwatch.test'"));
 
         // A deleted zone stops being watched.
-        $db->query('DELETE FROM zones WHERE id = ?', [$zoneId]);
+        $db->query('DELETE FROM zones WHERE id IN (?, ?)', [$zoneId, $otherZone]);
         $zoneId = null;
         $watch->sync();
         assert_same(false, (bool) $db->scalar("SELECT 1 FROM domain_watch WHERE domain = 'domwatch.test'"));
     } finally {
         \ManageHost\Security\DomainWatch::$fake = null;
         $db->query("DELETE FROM security_events WHERE kind IN ('domain_change', 'certificate_issued')");
-        $db->query("DELETE FROM domain_watch WHERE domain = 'domwatch.test'");
-        if ($zoneId !== null) {
-            $db->query('DELETE FROM zones WHERE id = ?', [$zoneId]);
-        }
+        $db->query("DELETE FROM domain_watch WHERE domain LIKE 'domwatch%'");
+        $db->query("DELETE FROM zones WHERE name LIKE 'domwatch%.test'");
         if ($cust !== null) {
             $db->query('DELETE FROM users WHERE id = ?', [$cust]);
         }
