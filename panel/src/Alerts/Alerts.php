@@ -61,6 +61,11 @@ final class Alerts
     {
         $now ??= time();
         $this->evaluate($now);
+        try {
+            (new Push($this->db))->send($now);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "push alerts: {$e->getMessage()}\n");
+        }
         return $this->notify($now);
     }
 
@@ -85,7 +90,7 @@ final class Alerts
                 // The same condition again: a fresh alert.
                 $this->db->update('alerts', [
                     'status' => 'open', 'opened_at' => $at, 'resolved_at' => null, 'last_notified_at' => null,
-                    'notify_count' => 0, 'resolve_notified' => 0, 'severity' => $a['severity'],
+                    'notify_count' => 0, 'resolve_notified' => 0, 'pushed_at' => null, 'push_resolved' => 0, 'severity' => $a['severity'],
                     'subject' => mb_substr($a['subject'], 0, 255), 'detail' => $a['detail'], 'url' => $a['url'],
                 ], 'id = ?', [$row['id']]);
             } elseif ($row['status'] === 'open') {
@@ -116,6 +121,17 @@ final class Alerts
             $add('worker.down', 'worker', 'critical', 'The control worker has stopped', 'No job has been processed for ' . self::ago($now - (int) filemtime($file)) . '. Nothing is provisioned, deployed or failed over until it runs: check `systemctl status managehost-worker` on the control server.', '/jobs');
         }
 
+        // Alerts that can't get out: each channel is told about the other.
+        try {
+            foreach (['email' => 'Alert emails are failing', 'push' => 'Push alerts are failing'] as $channel => $subject) {
+                if (($since = Deadman::failingSince($this->db, $channel)) !== null && strtotime("{$since[0]} UTC") <= $now - 900) {
+                    $add("alerts.{$channel}_failing", 'alerts', 'critical', $subject, "Every attempt since {$since[0]} UTC has failed. Last error: {$since[1]}", '/alerts');
+                }
+            }
+        } catch (\PDOException) {
+            // before the migration
+        }
+
         // Shared hosting short of room, with no new host on its way (Katapult off, or its limit reached).
         $hosting = new \ManageHost\Services\SharedHosting($this->db);
         $room = $hosting->room();
@@ -138,6 +154,42 @@ final class Alerts
                 $add('backup.offsite_late', 'backup', 'critical', count($late) . ' backup(s) not yet in the locked copy',
                     'Backups finished more than ' . \ManageHost\Backup\Offsite::LATE_HOURS . ' hours ago are missing from the second provider, so they could still be deleted along with the main bucket. '
                     . ($why !== [] ? 'Last error: ' . $why[0] : 'Check `mh backup offsite status` on the control server.'), '/backups');
+            }
+        }
+
+        // Backups and binary log shipping that should have run by now (a failed one has its own alert).
+        try {
+            $fresh = new \ManageHost\Backup\Freshness($this->db);
+            foreach ($fresh->late($now) as $serverId => $late) {
+                $what = $late['sites'] !== [] ? count($late['sites']) . ' site(s) on ' . $late['server'] . ' are behind on backups' : "{$late['server']} hasn't backed itself up";
+                $lines = $late['sites'];
+                if ($late['own'] !== null && $late['sites'] !== []) {
+                    $lines[] = "{$late['server']}: {$late['own']}";
+                } elseif ($late['own'] !== null) {
+                    $lines[] = ucfirst($late['own']) . '.';
+                }
+                $add("backup.late:{$serverId}", 'backup', 'critical', $what,
+                    implode("\n", array_slice($lines, 0, 15)) . (count($lines) > 15 ? "\n…and " . (count($lines) - 15) . ' more' : '')
+                    . "\nScheduled backups run hourly from managehost-backup.timer on each server: check `systemctl status managehost-backup.timer` and `journalctl -u managehost-backup` on {$late['server']}.", '/backups');
+            }
+            foreach ($fresh->binlogs($now) as $b) {
+                if ($b['stopped'] !== null) {
+                    $add("backup.binlog:{$b['id']}", 'backup', 'critical', "Point-in-time recovery has stopped on {$b['name']}",
+                        "No binary log round since {$b['stopped']}" . ($b['stopped'] !== 'never' ? ' UTC' : '') . ", so its databases can't be put back to a moment after that. Check `systemctl status managehost-binlog.timer` and `journalctl -u managehost-binlog` on it.", '/backups');
+                } else {
+                    $add("backup.binlog:{$b['id']}", 'backup', 'warning', "Point-in-time recovery has problems on {$b['name']}", (string) $b['errors'], '/backups');
+                }
+            }
+        } catch (\PDOException) {
+            // before the migration
+        }
+
+        // Zones whose Cloudflare settings or DNS no longer match what the panel set (CloudflareWatch, hourly).
+        if (\ManageHost\Security\CloudflareWatch::enabled()) {
+            foreach ((array) ((WatchState::get($this->db, 'cloudflare') ?? [])['drift'] ?? []) as $d) {
+                if (is_array($d) && isset($d['key'], $d['subject'])) {
+                    $add((string) $d['key'], 'cloudflare', $d['severity'] === 'critical' ? 'critical' : 'warning', (string) $d['subject'], (string) ($d['detail'] ?? ''), (string) ($d['url'] ?? '/dns'));
+                }
             }
         }
 
@@ -548,11 +600,11 @@ final class Alerts
             return 0;
         }
         $hour = gmdate('Y-m-d H:i:s', $now - 3600);
-        if ((int) $this->db->scalar("SELECT COUNT(*) FROM alert_deliveries WHERE status = 'sent' AND sent_at > ?", [$hour]) >= max(1, (int) Config::get('alerts.max_per_hour', 12))) {
+        if ((int) $this->db->scalar("SELECT COUNT(*) FROM alert_deliveries WHERE channel = 'email' AND status = 'sent' AND sent_at > ?", [$hour]) >= max(1, (int) Config::get('alerts.max_per_hour', 12))) {
             return 0; // held back: the next allowed email carries it
         }
-        $lastFail = $this->db->scalar("SELECT sent_at FROM alert_deliveries WHERE status = 'failed' ORDER BY id DESC LIMIT 1");
-        $lastSent = $this->db->scalar("SELECT sent_at FROM alert_deliveries WHERE status = 'sent' ORDER BY id DESC LIMIT 1");
+        $lastFail = $this->db->scalar("SELECT sent_at FROM alert_deliveries WHERE channel = 'email' AND status = 'failed' ORDER BY id DESC LIMIT 1");
+        $lastSent = $this->db->scalar("SELECT sent_at FROM alert_deliveries WHERE channel = 'email' AND status = 'sent' ORDER BY id DESC LIMIT 1");
         if ($lastFail !== null && ($lastSent === null || $lastFail > $lastSent) && strtotime($lastFail . ' UTC') > $now - 300) {
             return 0; // GhostParse refused or was unreachable a moment ago: try again shortly
         }

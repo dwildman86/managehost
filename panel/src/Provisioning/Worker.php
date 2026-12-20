@@ -336,7 +336,23 @@ final class Worker
                 }
                 break;
             case 'alerts.test':
-                $this->system->log('test alert sent to ' . (new \ManageHost\Alerts\Alerts($this->db))->sendTest());
+                $failed = [];
+                try {
+                    $this->system->log('test alert emailed to ' . (new \ManageHost\Alerts\Alerts($this->db))->sendTest());
+                } catch (\Throwable $e) {
+                    $failed[] = "email: {$e->getMessage()}";
+                }
+                if (\ManageHost\Alerts\Push::url() !== '') {
+                    try {
+                        (new \ManageHost\Alerts\Push($this->db))->test();
+                        $this->system->log('test alert pushed to ' . \ManageHost\Alerts\Push::where());
+                    } catch (\Throwable $e) {
+                        $failed[] = "push: {$e->getMessage()}";
+                    }
+                }
+                if ($failed !== []) {
+                    throw new ProvisioningException('The test alert failed: ' . implode('; ', $failed));
+                }
                 break;
             case 'cloud.provision':
                 $this->cloud()->step((int) $payload['server_id']);
@@ -784,6 +800,21 @@ final class Worker
                     }
                 } catch (\Throwable $e) {
                     fwrite(STDERR, "edge analytics: {$e->getMessage()}\n");
+                }
+                if (\ManageHost\Security\CloudflareWatch::enabled()) {
+                    try {
+                        // The Cloudflare account: changes made outside the panel (every 5 minutes),
+                        // and zones whose settings or DNS drifted from what the panel set (hourly).
+                        $watch = new \ManageHost\Security\CloudflareWatch($this->db, $this->cf());
+                        if ((int) gmdate('i') % 5 === 2 && ($n = $watch->audit()) > 0) {
+                            fwrite(STDOUT, "cloudflare watch: {$n} change(s) made outside the panel\n");
+                        }
+                        if ((int) gmdate('i') === 41) {
+                            $watch->drift();
+                        }
+                    } catch (\Throwable $e) {
+                        fwrite(STDERR, "cloudflare watch: {$e->getMessage()}\n");
+                    }
                 }
                 try {
                     // The same addresses seen across many sites and servers.

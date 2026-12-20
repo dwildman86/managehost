@@ -149,6 +149,10 @@ return [
         'lb_monitor_interval' => 60,
         'ratelimit_period' => 10,
         'ratelimit_timeout' => 10,
+        // Watch the account (docs/CLOUDFLARE.md): zones drifting from the panel's settings, records that
+        // bypass the proxy, and changes in the audit log not made by the panel.
+        'watch' => true,
+        'watch_ignore_ips' => [],      // addresses (or ranges) whose dashboard changes are expected, e.g. your office
     ],
     'server' => [
         'ssh_port' => 22,
@@ -296,6 +300,15 @@ return [
         'max_per_hour' => 12,                // never more alert emails than this an hour
         'disk_percent' => 90,                // disk use that raises an alert
         'replication_lag_seconds' => 300,    // standby lag that raises an alert
+        // Dead-man's switch (docs/ALERTS.md): pinged every minute by the control server while alerts can
+        // reach someone. Put the URL in secrets.php. Empty: off (the security checkup warns).
+        'deadman_url' => '',                 // e.g. https://hc-ping.com/<uuid>
+        'deadman_fail_url' => '',            // pinged with what's wrong; empty: <deadman_url>/fail for healthchecks.io and Better Stack
+        // A second channel for alerts besides email: an ntfy topic, a Slack incoming webhook, or any webhook.
+        'push_url' => '',
+        'push_format' => '',                 // ntfy | slack | json; empty: worked out from the URL
+        'push_token' => '',                  // sent as "Authorization: Bearer" (ntfy access tokens); in secrets.php
+        'push_severity' => 'critical',       // critical, or warning for both
     ],
     // Monthly reports for customers (docs/REPORTS.md).
     'reports' => [

@@ -150,6 +150,27 @@ Every 15 minutes the control server reads what Cloudflare's edge blocked or chal
 - **What's kept:** per-address counts for each rule and action (the busiest 1,000 a bucket) and a sample of up to 200 events a bucket, both for 90 days. Free-plan zones get the raw event list only, so the panel does the counting; at busy times Cloudflare samples the events, so the figures are estimates.
 - Settings are in the `edge` block of the configuration (`'enabled' => false` turns it off).
 
+### Watching the account
+
+Whoever controls the Cloudflare account is past the firewall, DNS and certificates, whatever the servers do. So the control server watches it too:
+
+- **Hourly, every zone with a site** is compared with what the panel set. It checks for:
+  - SSL weakened. *Off* or *Flexible* is critical; *Full* instead of *Full (strict)* is a warning.
+  - *Always Use HTTPS* switched off.
+  - TLS 1.0 or 1.1 allowed again.
+  - TLS 1.3 switched off.
+  - Authenticated Origin Pulls switched off. This is critical, because the servers then refuse Cloudflare and the sites stop loading.
+
+  Zones whose settings you chose to keep as they were (not managed) are only checked for TLS 1.3 and origin pulls. **Apply recommended settings** on the zone's page puts the settings back.
+- **Hourly, DNS records that bypass the proxy:** an A or AAAA record pointing at one of our servers with the proxy (orange cloud) off. That publishes the server's address and skips the edge firewall, so it is critical. Records pointing elsewhere, such as mail, are fine.
+- **Every five minutes, the account's audit log.** Changes and sign-ins that didn't come from the control server become **security events**, grouped by person and address. That means someone in the dashboard, or an API token used from somewhere else.
+  - **Critical:** new members, roles, API tokens, two-factor, SSL and certificates, firewall rules, Workers, Access, tunnels, load balancers, redirects, and deleted zones.
+  - **Warning:** other changes, and sign-ins.
+
+  The panel's own calls are recognised by the address Cloudflare sees them come from. Add your team's office or VPN addresses (or ranges) to `cloudflare.watch_ignore_ips` if their dashboard work shouldn't be reported. The first run starts from that moment, so older history isn't reported.
+
+The audit log needs **Account · Account Settings : Read**, which the token already has for verifying itself. If Cloudflare refuses, the security checkup says so, and drift is still checked. Set `cloudflare.watch` to `false` to turn all of this off.
+
 ### AI crawlers and automated scanners
 
 On by default on every zone, and switchable per zone on its Security card:

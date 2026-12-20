@@ -40,8 +40,41 @@ systemctl reload nginx php8.5-fpm && systemctl start managehost-worker
 ### Publishing a release (maintainers)
 
 1. Bump `panel/VERSION` (semantic versioning). Add a numbered file in `panel/migrations/` for schema changes, and defaults to `panel/config/defaults.php` for new settings. Never require edits to `config.php`.
-2. Merge to `main`, then tag: `git tag v0.3.0 && git push origin v0.3.0`.
+2. Merge to `main`, then tag: `git tag v0.3.0 && git push origin v0.3.0`. With signed releases (below), sign the tag instead: `git tag -s v0.3.0 -m v0.3.0`.
 3. Servers see it on their next daily check. Test the upgrade first with `sudo bash panel/tests/update-test.sh` in a throwaway VM.
+
+### Signed releases
+
+Servers install whatever the git repository serves, as root. If someone took over the GitHub account, or a token that can push, every server would run their code on its next update. Signed releases close that gap. Servers then only install a release tag signed with a key that never goes near GitHub.
+
+**Once, on the computer you release from:**
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/managehost-release -C "managehost releases"   # use a passphrase; keep a copy offline
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/managehost-release.pub
+```
+
+**On every server,** list the public key (several lines for several people):
+
+```bash
+echo "releases namespaces=\"git\" $(cat managehost-release.pub)" | sudo tee /etc/managehost/release-signers
+```
+
+**Each release:** merge as usual, then sign and push the tag from that computer:
+
+```bash
+git pull && git tag -s v0.57.0 -m v0.57.0 && git push origin v0.57.0
+```
+
+What changes once `/etc/managehost/release-signers` lists a key:
+- `mh self-update` (and `update.sh`) installs the **newest tag signed by a listed key**, not the tip of `main`. `--ref v0.57.0` must also name a signed tag. Unsigned tags, lightweight tags, tags signed by other keys and plain branches are refused.
+- The signature is checked **before any of the new code runs**, including the new `update.sh` itself. The update then installs the commit that was checked, not the tag name again.
+- `mh update-check` and the panel's "update available" notice only count signed releases.
+- A checkout with local changes is refused, because no signature covers them.
+- `--allow-unsigned` gets past the check in an emergency. It prints a warning, and the update is recorded as usual.
+
+Until the file exists, every update prints a reminder and the security checkup warns. Also turn on two-factor for everyone with access to the GitHub repository, and protect `main` so changes go through pull requests.
 
 ## Everyday commands
 

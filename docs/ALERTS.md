@@ -19,6 +19,11 @@ The control server checks the platform every minute and emails administrators wh
 | Jobs waiting more than 15 minutes | condition | warning |
 | A job failed (except log viewing and autoscaling checks) | event | warning |
 | A backup failed | event | critical |
+| Backups that should have run and didn't: no full backup of a site in 27 hours (8 with frequent backups), no database backup in 3 hours with frequent backups, or no backup of a server itself in 27 hours. One alert per server. | condition | critical |
+| Point-in-time recovery stopped: no round of binary log shipping on a database server for 20 minutes (or rounds with errors: warning) | condition | critical |
+| Alert emails, or push alerts, have failed for 15 minutes (each channel reports the other) | condition | critical |
+| A zone's Cloudflare settings no longer match what the panel set, or a DNS record points at one of our servers with the proxy off ([CLOUDFLARE.md](CLOUDFLARE.md#watching-the-account)) | condition | critical (milder changes: warning) |
+| Changes or sign-ins in the Cloudflare account that didn't come from the panel ([CLOUDFLARE.md](CLOUDFLARE.md#watching-the-account)) | event | critical for members, API tokens, SSL, firewall and Workers; else warning |
 | A database cluster failed over, fenced a primary, degraded or reported an error | event | critical (fenced: warning) |
 | A site's Redis failed over | event | warning |
 | A Katapult cloud server failed to set up | event | warning |
@@ -46,6 +51,36 @@ The control server checks the platform every minute and emails administrators wh
 - **Hourly limit:** at most `alerts.max_per_hour` (12) emails an hour; anything held back goes in the next one. Mind GhostParse's own limits: 1,000 emails a day per account on its plans, 120 API requests a minute.
 - **Failures:** a refused or failed send is recorded on the Alerts page and retried after five minutes, with nothing lost in between.
 - **If the worker stops,** the alerts can't run there, so the control server's heartbeat (a separate service) notices and sends the *worker stopped* alert itself.
+
+## If the alerts themselves stop
+
+Every alert comes from the control server. If it goes down, loses its network, or can't send email, nothing above reaches anyone. Two things cover that.
+
+### Dead-man's switch
+
+Once a minute the control server's heartbeat (its own service, separate from the worker) pings an outside check. If the pings stop, that service alerts you by whatever means you set up there: SMS, a phone call, an app notification, Slack. If something stops alerts working, it pings the check's failure URL with the reason. That covers the worker stopping, the control database not answering, and email or push failing for 15 minutes.
+
+1. Create a check at [healthchecks.io](https://healthchecks.io) (free), or Better Stack or Cronitor, with a period of **1 minute** and a grace time of **5 minutes**, and add the integrations that should reach you there.
+2. Put its ping URL in `/etc/managehost/secrets.php` on the control server:
+
+   ```php
+   'alerts' => ['deadman_url' => 'https://hc-ping.com/<uuid>'],
+   ```
+
+   For healthchecks.io and Better Stack, failures go to the same URL with `/fail`. For other services, set `alerts.deadman_fail_url`. Without one, a failure leaves the ping out, so the check goes late instead.
+3. Within a minute, the *Alerts* page shows the switch as **Healthy**. The security checkup warns while it isn't set up, and fails when it stops pinging.
+
+### Push alerts
+
+A second channel for critical alerts, independent of email. Set `alerts.push_url` in `config.php` (or `secrets.php`) to one of:
+
+| Where | URL | Format |
+|---|---|---|
+| A phone, through [ntfy](https://ntfy.sh) | `https://ntfy.sh/<a long random topic name>` (or your own ntfy server) | worked out from the URL; urgent priority for critical alerts |
+| Slack (also Mattermost) | an incoming webhook URL, `https://hooks.slack.com/services/…` | worked out from the URL |
+| Anything else | your webhook | JSON: `title`, `text`, `alerts`, `resolved` |
+
+Set `alerts.push_format` (`ntfy`, `slack` or `json`) if the URL doesn't make it obvious. Set `alerts.push_token` if the topic needs an access token; it is sent as `Authorization: Bearer`. Only critical alerts are pushed, and their resolutions follow. Set `alerts.push_severity` to `warning` to push warnings too. Each run sends at most one message, and the channel has the same hourly limit as email. **Send a test alert** on the *Alerts* page sends to both channels.
 
 ## Setting it up
 

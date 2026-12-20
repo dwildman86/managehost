@@ -49,6 +49,8 @@ Contain first and investigate second when any of these is true:
 | Files changed outside an update (AIDE), malware found (ClamAV) | The site, or the server if it's outside the sites folder |
 | *Decoy mail* or *Decoy seen*: a decoy customer's address is being used | The site whose database held the decoy: its table has been copied |
 | *Bulk database read* or *Bulk download* that the customer can't explain | The site |
+| *Cloudflare changed outside the panel* by someone you don't know: a new member or API token, SSL loosened, a Worker added | The Cloudflare account: change its password and two-factor, revoke tokens and members you don't recognise, then **Apply recommended settings** on each zone. Check every zone's DNS records and Workers for anything added. |
+| A release tag that **isn't signed** turns up where you expected a signed one, or an update refuses one | Nothing on the servers (they didn't install it). The git host: check who pushed it, revoke their access and tokens |
 | A customer or a third party tells you their data turned up somewhere | Every site that held it |
 
 Containment is cheap to undo and costs some downtime; an intruder left running costs much more. When unsure, contain.
