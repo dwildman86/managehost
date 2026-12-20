@@ -253,6 +253,24 @@ final class MysqlAdmin
         return (int) $first['db_healthy'] === 1 ? $first : $this->statusOnce();
     }
 
+    /**
+     * Connections in use against the limit, for the resource checks. null when MySQL doesn't answer.
+     * @return array<string, int>|null
+     */
+    public function connections(): ?array
+    {
+        try {
+            $out = ['max_connections' => (int) $this->value('SELECT @@GLOBAL.max_connections')];
+            foreach ($this->pdo()->query("SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected', 'Max_used_connections', 'Connection_errors_max_connections')")->fetchAll(PDO::FETCH_NUM) as [$k, $v]) {
+                $out[(string) $k] = (int) $v;
+            }
+            return $out;
+        } catch (\Throwable) {
+            $this->pdo = null;
+            return null;
+        }
+    }
+
     /** @return array<string, mixed> */
     private function statusOnce(): array
     {

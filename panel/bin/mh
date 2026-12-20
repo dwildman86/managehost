@@ -1031,8 +1031,15 @@ try {
                         $db->insert('audit_log', ['user_id' => null, 'action' => 'backup.key_export', 'details' => $keyId, 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
                         out(\ManageHost\Nodes\Sealer::fromVault((string) $sealed));
                         break;
+                    case 'confirm-offline':
+                        // Someone has checked that the platform backup key and vault.key are kept offline (and,
+                        // ideally, rehearsed a rebuild): the security checkup stops asking for a year.
+                        $note = trim(implode(' ', array_slice($args, 2)));
+                        $db->insert('audit_log', ['user_id' => null, 'action' => 'backup.keys_offline', 'details' => mb_substr($note !== '' ? $note : 'confirmed', 0, 1000), 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                        out('recorded: the keys are kept offline. The security checkup asks again in a year.');
+                        break;
                     default:
-                        fail('usage: mh backup keys list|sync|rotate <account id>|export <key id>');
+                        fail('usage: mh backup keys list|sync|rotate <account id>|export <key id>|confirm-offline [note]');
                 }
                 break;
             }

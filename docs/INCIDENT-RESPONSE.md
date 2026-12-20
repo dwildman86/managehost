@@ -48,6 +48,8 @@ Contain first and investigate second when any of these is true:
 | A critical **network** event (interception tools, mining, shell output leaving the server) | The server |
 | Files changed outside an update (AIDE), malware found (ClamAV) | The site, or the server if it's outside the sites folder |
 | *Decoy mail* or *Decoy seen*: a decoy customer's address is being used | The site whose database held the decoy: its table has been copied |
+| *Domain moved* (registrar or nameservers changed) the customer didn't ask for | The domain: the customer contacts both registrars at once; meanwhile, freeze the site if visitors are being sent somewhere else |
+| *Certificate issued elsewhere* for a name the customer doesn't use anywhere else | Check the zone's DNS for records pointing away from us, and the domain's registration; the customer asks the CA to revoke it |
 | *Admin account change* nobody on the team made (a new administrator, two-factor removed) | The account that made it: deactivate it under **Team**, and undo the change |
 | A customer says a *new sign-in* or *export* email wasn't them | Their account: reset its password and two-factor under **Customers → the customer**, and check the audit log for what was exported |
 | *Bulk database read* or *Bulk download* that the customer can't explain | The site |

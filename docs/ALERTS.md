@@ -41,6 +41,15 @@ The control server checks the platform every minute and emails administrators wh
 | `app_health.failed_per_hour` (10) jobs failed in the last hour | condition | warning |
 | New critical or high vulnerabilities in packages a site runs, one email per site ([PACKAGES.md](PACKAGES.md)) | event | critical if any is critical, else warning |
 | A server's disk, memory or CPU is on course to reach its level within `capacity.warn_days` (30) ([CAPACITY.md](CAPACITY.md)) | condition | warning (critical within 7 days) |
+| A service has failed on a server: any systemd unit in the failed state, ours or not ([OPERATIONS.md](OPERATIONS.md#failed-services-and-running-out)) | condition | critical for the platform's own services, MySQL, nginx, PHP, Redis and the security tools; other units warning |
+| A process killed for want of memory (out-of-memory kill), with which one | condition (an hour) | warning |
+| A filesystem over `resources.inode_percent` (85%) of its inodes | condition | warning (critical from 95%) |
+| Open files over `resources.files_percent` (80%) of the kernel's limit | condition | warning (critical from 95%) |
+| MySQL refused connections (all `max_connections` in use), or is over `resources.mysql_percent` (85%) of them | condition | critical / warning |
+| A domain's registration expires within `domains.expiry_days` (30), has expired, or is being deleted by its registry ([OPERATIONS.md](OPERATIONS.md#domains)) | condition | warning (critical within 7 days) |
+| A zone's domain no longer points at its Cloudflare nameservers | condition | critical |
+| A domain moved to another registrar, or its nameservers changed | event | critical |
+| A certificate issued for a customer's names by anyone but Cloudflare's edge (Certificate Transparency) | event | warning (critical from a CA Cloudflare doesn't use) |
 | A new administrator, someone made an administrator, or an administrator's two-factor removed (by themselves or another admin) ([OPERATIONS.md](OPERATIONS.md#telling-people-about-their-account)) | event | critical |
 | An administrator signed in from a country they haven't signed in from before | event | warning |
 | One person downloaded more than `data_browser.export_alert_per_day` (5) database exports in a day | event | warning (critical above 3 times that) |

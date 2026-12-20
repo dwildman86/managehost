@@ -22,6 +22,9 @@ final class Heartbeat
     private int $lastOk;
     private int $lastAlertCheck = 0;
     private int $lastDeadman = 0;
+    private int $lastResources = 0;
+    /** @var array<string, mixed>|null */
+    private ?array $resources = null;
     private bool $leaseFenced = false;
     /** @var array{role: string, auto: bool, after: int, is_primary: bool}|null */
     private ?array $role = null;
@@ -53,6 +56,18 @@ final class Heartbeat
                 $db['db_unhealthy_since'] = (int) $db['db_healthy'] === 1 ? null : ($current['db_unhealthy_since'] ?? gmdate('Y-m-d H:i:s', $now));
                 $db['db_checked_at'] = gmdate('Y-m-d H:i:s', $now);
                 $db['db_fenced'] = $this->leaseFenced ? 1 : 0;
+            }
+            if ($now - $this->lastResources >= 60) {
+                // Failed services, OOM kills, inodes, file handles, MySQL connections: once a minute.
+                $this->lastResources = $now;
+                try {
+                    // Separate, so a server updated before the control database has the column still beats.
+                    $this->resources ??= is_array($prev = json_decode((string) $this->db->scalar('SELECT resources FROM servers WHERE id = ?', [$this->serverId]), true)) ? $prev : null;
+                    $this->resources = Resources::collect($this->system, $this->mysql, $this->resources, $now);
+                    $this->db->update('servers', ['resources' => json_encode($this->resources, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)], 'id = ?', [$this->serverId]);
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "resources: {$e->getMessage()}\n");
+                }
             }
             $this->db->update('servers', $stats + $db + [
                 'waf_available' => Waf::available() ? 1 : 0,

@@ -193,6 +193,17 @@ final class Alerts
             }
         }
 
+        // Domains: registrations running out, being deleted, or not pointing at Cloudflare (DomainWatch, daily).
+        if (\ManageHost\Security\DomainWatch::enabled()) {
+            try {
+                foreach ((new \ManageHost\Security\DomainWatch($this->db))->problems($now) as $p) {
+                    $add($p['key'], 'domain', $p['severity'], $p['subject'], $p['detail'], '/dns');
+                }
+            } catch (\PDOException) {
+                // before the migration
+            }
+        }
+
         $percent = (int) Config::get('alerts.disk_percent', 90);
         $lag = (int) Config::get('alerts.replication_lag_seconds', 300);
         $servers = $this->db->all(
@@ -226,6 +237,12 @@ final class Alerts
             if (\ManageHost\Security\LogShipper::enabled() && ($sent = \ManageHost\Security\LogArchive::lastSeen($this->db, $id)) !== null && strtotime("{$sent} UTC") < $now - 900) {
                 // Heartbeats come every five minutes: the sentinel is stopped, or someone stopped it.
                 $add("server.logs:{$id}", 'security', 'critical', "{$name} has stopped sending its logs", "Nothing since {$sent} UTC. Its logs and its watch for shells, destructive commands and decoy credentials both run in managehost-sentinel: check `systemctl status managehost-sentinel` on it. If nobody stopped it, treat it as an incident.", '/security');
+            }
+            $res = json_decode((string) ($s['resources'] ?? ''), true);
+            if (is_array($res) && isset($res['at']) && strtotime($res['at'] . ' UTC') >= $now - 600) {
+                foreach (\ManageHost\Provisioning\Resources::problems($res, $name, $now) as [$what, $severity, $subject, $detail]) {
+                    $add("server.{$what}:{$id}", 'server', $severity, $subject, $detail, $url);
+                }
             }
             if ((float) $s['disk_total_gb'] > 0 && (float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100 >= $percent) {
                 $used = (int) round((float) $s['disk_used_gb'] / (float) $s['disk_total_gb'] * 100);
