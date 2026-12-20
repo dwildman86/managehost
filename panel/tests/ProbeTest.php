@@ -230,3 +230,110 @@ test('probe monitor: reasons read in plain English on the Firewall tab', functio
     assert_same("Attack tool's browser name: hexstrike", $d('ai_attack_agent_ua(hexstrike)'));
     assert_same('Something new (x=1)', $d('something_new(x=1)'));
 });
+
+/**
+ * Five minutes of someone working in GhostParse Desk: every action goes to api.php?a=…, the open document syncs
+ * every three seconds, the "is anything ringing" poll runs every 2.5 seconds, a meeting signals through
+ * meet.php, a file is uploaded in pieces, and the app answers some requests with its own 409, 422 and 429.
+ */
+function probe_desk_session(string $ip, float $t = 1_700_000_000.0): array
+{
+    $out = [];
+    $req = static function (float $ts, string $method, string $uri, int $status = 200, string $up = '200') use ($ip, &$out): void {
+        $out[] = ['ts' => $ts, 'site' => 'desk.test', 'ip' => $ip, 'method' => $method, 'uri' => $uri, 'status' => $status, 'bytes' => 400, 'ua' => 'Mozilla/5.0 (Macintosh) Safari/605.1.15', 'up' => $up];
+    };
+    for ($s = 0.0; $s < 300; $s += 2.5) {
+        $req($t + $s, 'GET', '/api.php?a=calls/ringing');
+    }
+    for ($s = 0.4; $s < 300; $s += 3.0) {
+        $req($t + $s, 'POST', '/api.php?a=files/edit/sync');
+    }
+    $room = 'k3J9xQ2mZp7Lw4Rt';
+    for ($s = 60.0; $s < 180; $s += 1.0) {
+        $req($t + $s + 0.2, 'POST', "/meet.php?r={$room}&a=poll");
+    }
+    foreach ([61.0, 61.04, 61.08, 62.5, 62.54, 90.0] as $s) {
+        $req($t + $s + 0.3, 'POST', "/meet.php?r={$room}&a=signal");
+    }
+    $req($t + 63, 'POST', "/meet.php?r={$room}&a=state");
+    $token = str_repeat('Zm9vYmFyYmF6', 6);
+    $req($t + 10, 'GET', '/api.php?a=files&view=mine');
+    $req($t + 11, 'POST', '/api.php?a=files/upload/start');
+    foreach ([0, 8388608, 16777216] as $i => $offset) {
+        $req($t + 12 + $i * 2, 'POST', "/api.php?a=files/upload/piece&u={$token}&offset={$offset}");
+    }
+    $req($t + 20, 'GET', '/api.php?a=mail/list&folder=INBOX&page=2');
+    $req($t + 21, 'GET', '/api.php?a=message&id=48213');
+    $req($t + 22, 'GET', '/api.php?a=message&id=48214&view=html');
+    $req($t + 30, 'POST', '/api.php?a=files/edit/open&id=55');
+    $req($t + 31, 'GET', '/api.php?a=book');
+    $req($t + 40, 'POST', '/api.php?a=calls/answer');
+    // The app's own refusals: "too soon" on an e-sign reminder, a name that's taken, forms not filled in.
+    $req($t + 100, 'POST', '/api.php?a=esign/remind', 429, '429');
+    for ($i = 0; $i < 18; $i++) {
+        $req($t + 101 + $i * 9, 'POST', $i % 2 ? '/api.php?a=files/rename' : '/api.php?a=team/note', $i % 2 ? 409 : 422, $i % 2 ? '409' : '422');
+    }
+    usort($out, static fn ($a, $b) => $a['ts'] <=> $b['ts']);
+    return $out;
+}
+
+test('probe monitor: a person working in Desk (editor autosave, calls, a meeting, uploads, the app\'s own refusals) raises nothing', function () {
+    $alerts = probe_run(probe_desk_session('81.2.69.90'), null, '', '--cooldown=0');
+    assert_same([], $alerts, json_encode($alerts));
+
+    // Editing and saving a document on its own: a steady sync every three seconds, opening, saving (an upload
+    // in pieces), the file list. Each is a different api.php action, so none is "the same endpoint mutated".
+    $t = 1_700_000_000.0;
+    $edit = [];
+    $add = static function (float $ts, string $method, string $uri) use (&$edit): void {
+        $edit[] = ['ts' => $ts, 'site' => 'desk.test', 'ip' => '81.2.69.93', 'method' => $method, 'uri' => $uri, 'status' => 200, 'bytes' => 300, 'ua' => 'Mozilla/5.0 Firefox/131.0', 'up' => '200'];
+    };
+    $add($t, 'GET', '/api.php?a=files&view=recent');
+    $add($t + 1, 'POST', '/api.php?a=files/edit/open&id=812');
+    for ($s = 2.0; $s < 240; $s += 3.0) {
+        $add($t + $s, 'POST', '/api.php?a=files/edit/sync');
+    }
+    foreach ([60.5, 150.5] as $save) {
+        $add($t + $save, 'POST', '/api.php?a=files/upload/start');
+        $add($t + $save + 0.3, 'POST', '/api.php?a=files/upload/piece&u=' . str_repeat('dGVzdA', 9) . '&offset=0');
+        $add($t + $save + 0.6, 'POST', '/api.php?a=files/upload/finish');
+        $add($t + $save + 0.9, 'GET', '/api.php?a=files&view=mine&folder=12');
+    }
+    usort($edit, static fn ($a, $b) => $a['ts'] <=> $b['ts']);
+    $alerts = probe_run($edit, null, '', '--cooldown=0');
+    assert_same([], $alerts, 'editing and saving: ' . json_encode($alerts));
+});
+
+test('probe monitor: each api.php?a= action is its own endpoint, but payloads mutated on one action still are', function () {
+    $t = 1_700_000_000.0;
+    $req = static fn (float $ts, string $uri, int $status) => ['ts' => $ts, 'site' => 'desk.test', 'ip' => '81.2.69.91', 'method' => 'GET', 'uri' => $uri, 'status' => $status, 'bytes' => 100, 'ua' => 'python-requests/2.31', 'up' => (string) $status];
+    $attack = [];
+    foreach (['1', "1'", '1%20or%201%3D1', '1%27%20union%20select%20password%20from%20users--', '-1', '1)%20and%20sleep(5)--', '0x41', '1%22', '1%20AND%201%3D2', '1;select%201', '%27%27', '1%2F*%2A%2F'] as $i => $id) {
+        $attack[] = $req($t + $i * 7.3 + ($i % 3), "/api.php?a=message&id={$id}", $i ? 422 : 200);
+    }
+    $alerts = probe_behaviour(probe_run($attack));
+    assert_true($alerts !== [], 'flagged');
+    assert_true(str_contains(implode(' ', $alerts[0]['reasons']), 'iterative_mutation'), json_encode($alerts));
+
+    // A route the value can't be (quotes, spaces): still the script's shapes, not a new endpoint each time.
+    $routes = [];
+    foreach (["x'", "x' or 1=1", 'x%22%3E%3Cscript%3E', "x'--", 'x%27%20union%20select%201', '../../etc/passwd', 'x;ls', "x' and sleep(5) and '1'='1",
+        str_repeat('%41', 50) . "'", "x'||'", "x' or 'a'='a' -- comment", 'x%00'] as $i => $a) {
+        $routes[] = $req($t + $i * 6.1 + ($i % 4), '/api.php?a=' . str_replace(' ', '%20', $a), 404);
+    }
+    assert_true(probe_behaviour(probe_run($routes)) !== [], 'payloads in the action itself are still mutation');
+});
+
+test('probe monitor: only the platform\'s own block (no upstream answer) starts the carried-on-after-a-block count', function () {
+    $t = 1_700_000_000.0;
+    $req = static fn (float $ts, string $uri, int $status, string $up) => ['ts' => $ts, 'site' => 'shop.test', 'ip' => '81.2.69.92', 'method' => 'POST', 'uri' => $uri, 'status' => $status, 'bytes' => 100, 'ua' => 'python-requests/2.31', 'up' => $up];
+    $persisted = static fn (array $reqs) => array_values(array_filter(probe_run($reqs), static fn ($a) => str_starts_with((string) $a['reasons'][0], 'persisted_after_block')));
+    $app = [$req($t, '/api/login', 429, '429')];
+    $waf = [$req($t, '/api/login?u=%27', 403, '')];
+    for ($i = 1; $i <= 16; $i++) {
+        $app[] = $req($t + $i * 12, "/api/item/{$i}", 422, '422');
+        $waf[] = $req($t + $i * 12, "/api/login?u=%27{$i}", 403, '-');
+    }
+    assert_same([], $persisted($app), 'the application\'s own 429');
+    assert_same(1, count($persisted($waf)), 'the WAF\'s 403');
+});

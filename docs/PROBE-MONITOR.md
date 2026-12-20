@@ -26,7 +26,16 @@ nginx (every site) ─▶ /var/log/managehost-probe/requests.jsonl   one JSON li
 | Probe → discovery | Mostly errors early in the window, then mostly hits | 2.0 |
 | User-agent rotation | 4+ different user agents from one address | 1.5 |
 | WAF matches | 2+ WAF rule matches, together with another signal | 2.0 |
-| Automated pacing | Very regular gaps between requests, 12+ a minute | 1.5 |
+| Automated pacing | Very regular gaps between requests, 12+ a minute, together with another signal | 1.5 |
+
+**Apps with one front script.** Many apps send every action through one file and name it in the query:
+GhostParse Desk's `api.php?a=files/edit/sync`, `index.php?route=…`, `?action=…`. The action parameter (`a`,
+`action`, `route`, `r`, `do`, `op`, `cmd`, `rest_route`) is part of the endpoint when its value looks like a route
+(letters, digits, `-`, `_`, `.` and `/`), so `api.php?a=files` and `api.php?a=calls/ringing` are two endpoints, not
+one endpoint mutated. A value with quotes, spaces or encodings is still a parameter shape, so payloads in the action
+itself, or mutated on one action (`a=message&id=1'`, `id=1 or 1=1`…), still count. Regular pacing only backs up
+other signs: an open editor saving every three seconds, or a mailbox asking every few seconds whether a call is
+ringing, is just as regular as a script.
 
 At **4.5** an alert is raised with the tier *throttle*; at **7** the tier is *ban*. An address gets at most one alert per site every two minutes.
 
@@ -52,7 +61,7 @@ What it ignores:
 - **Protected addresses:** private and reserved ranges, the firewall allowlist, this server's own addresses and Cloudflare's ranges. These are never scored, throttled or banned.
 - **Sites set to Off.**
 
-**Carrying on after a block.** Once an address has had a 403 or 429 on a site, it gets 15 more refused requests (any 4xx except 401) within five minutes before it's banned (`--persist-after`, `--persist-window`). People who hit a block stop or go back; tools keep going. Enforce mode only.
+**Carrying on after a block.** Once an address has had a 403 or 429 from the platform on a site (the WAF, the throttle: nginx answered without asking the application, `"up"` empty in the request log), it gets 15 more refused requests (any 4xx except 401) within five minutes before it's banned (`--persist-after`, `--persist-window`). People who hit a block stop or go back; tools keep going. The application's own 403s and 429s ("only its owner can do that", "a code was sent less than a minute ago") don't start it: signed-in people meet those in normal use. Enforce mode only.
 
 **Touches for correlation.** An address that gets three refused requests on different paths of a site within ten minutes (or one WAF block) is noted quietly (`--touch-paths`). Nothing happens to it on that site; the control server adds them up across every site and bans addresses and ranges seen on 20 or more ([OPERATIONS.md](OPERATIONS.md#firewall-and-fail2ban)).
 

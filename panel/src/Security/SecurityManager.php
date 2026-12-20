@@ -103,6 +103,19 @@ final class SecurityManager
     public const TOR_COUNTRY = 'T1';
     public const NETWORK_ACTIONS = ['off', 'challenge', 'block'];
 
+    /**
+     * Requests an application receives from other servers, signed by the sender and checked by the app, which
+     * Cloudflare's bot and visitor checks would refuse or challenge (a server can't solve a challenge). Per preset:
+     * [description, Cloudflare expression]. GhostParse Desk: email deliveries, and phone calls from GhostParse's
+     * voice gateway.
+     */
+    public const APP_WEBHOOKS = [
+        \ManageHost\Provisioning\AppPresets::DESK => [
+            'GhostParse email deliveries' => '(http.request.method eq "POST" and http.request.uri.path eq "/webhook.php")',
+            'GhostParse phone calls' => '(http.request.method eq "POST" and http.request.uri.path eq "/call.php" and any(http.request.uri.args["a"][*] eq "phone"))',
+        ],
+    ];
+
     public const LOGIN_PATHS = ['/wp-login.php', '/xmlrpc.php', '/administrator/index.php', '/user/login', '/admin/login', '/login'];
 
     private const DEFAULTS = [
@@ -306,6 +319,75 @@ final class SecurityManager
     }
 
     /**
+     * What the applications on a zone need from its settings, whatever was saved: Desk's webhooks get past the
+     * edge's bot and visitor checks, and Bot Fight Mode and AI Labyrinth are off, because neither can be
+     * skipped for one path (Cloudflare applies them to the whole zone) and both refuse or misroute GhostParse's
+     * deliveries ("link_maze_injected").
+     * @param array<string, mixed> $s
+     * @param list<string> $presets the app presets of the zone's sites
+     * @return array<string, mixed>
+     */
+    public static function forApps(array $s, array $presets): array
+    {
+        $webhooks = [];
+        foreach (array_unique($presets) as $preset) {
+            $webhooks += self::APP_WEBHOOKS[$preset] ?? [];
+        }
+        $s['webhooks'] = array_keys($webhooks);
+        if ($webhooks !== []) {
+            $s['bot_fight_mode'] = false;
+            $s['ai_labyrinth'] = false;
+        }
+        return $s;
+    }
+
+    /** @param list<string> $names @return string the expression matching those webhooks, '' for none */
+    private static function webhookExpression(array $names): string
+    {
+        $all = array_merge(...array_values(self::APP_WEBHOOKS));
+        $parts = array_values(array_filter(array_map(static fn ($n) => $all[$n] ?? null, $names)));
+        return $parts === [] ? '' : (count($parts) === 1 ? $parts[0] : '(' . implode(' or ', $parts) . ')');
+    }
+
+    /**
+     * The app presets of a zone's sites.
+     * @param array<string, mixed> $zone
+     * @return list<string>
+     */
+    public function presetsOn(array $zone): array
+    {
+        try {
+            return array_map('strval', array_column($this->db->all(
+                "SELECT DISTINCT app_preset FROM sites WHERE zone_id = ? AND app_preset IS NOT NULL AND app_preset <> '' AND status <> 'deleting'",
+                [$zone['id'] ?? 0],
+            ), 'app_preset'));
+        } catch (\PDOException) {
+            return []; // a database without sites (tests with a partial schema)
+        }
+    }
+
+    /**
+     * Zones whose applications need something their last sync didn't give them (a Desk site added, or zones
+     * synced before this existed): sync them again. Hourly, from the worker.
+     * @return int zones synced
+     */
+    public function syncAppNeeds(): int
+    {
+        $n = 0;
+        foreach ($this->db->all("SELECT * FROM zones WHERE cf_zone_id IS NOT NULL AND cf_zone_id <> '' AND security_synced_at IS NOT NULL ORDER BY id") as $zone) {
+            $stored = json_decode((string) ($zone['security'] ?? ''), true);
+            $stored = is_array($stored) ? $stored : [];
+            $want = self::forApps(self::settingsFor($zone), $this->presetsOn($zone))['webhooks'];
+            if (($stored['webhooks'] ?? []) == $want) {
+                continue;
+            }
+            $this->sync($zone);
+            $n++;
+        }
+        return $n;
+    }
+
+    /**
      * At most five rules (the Free plan's limit) whatever is switched on:
      * blocklist, probes (paths and payloads), bots (user agents), blocked
      * countries and networks, and one challenge rule. Each expression stays
@@ -413,6 +495,37 @@ final class SecurityManager
             $expr = '(' . implode(' or ', $challenge) . ')' . ($verifiedBotField ? ' and not cf.client.bot' : '');
             $rules[] = self::rule('challenge', 'Challenged countries, networks, Tor, VPNs and empty user agents', $expr, 'managed_challenge');
         }
+        return self::withWebhooks($rules, (array) ($s['webhooks'] ?? []));
+    }
+
+    /**
+     * Let an application's webhooks past everything after the blocklist (banned addresses stay banned). Where
+     * there's room under the Free plan's five rules, one skip rule straight after the blocklist: it skips our
+     * other rules, the security level ("I'm Under Attack" included) and the Browser Integrity Check. Where there
+     * isn't, each later rule leaves the webhooks out instead (the security level then still applies).
+     * @param list<array<string, mixed>> $rules
+     * @param list<string> $webhooks
+     * @return list<array<string, mixed>>
+     */
+    private static function withWebhooks(array $rules, array $webhooks): array
+    {
+        $expr = self::webhookExpression($webhooks);
+        if ($expr === '') {
+            return $rules;
+        }
+        $first = ($rules[0]['ref'] ?? '') === self::REF_PREFIX . 'blocklist' ? 1 : 0;
+        if (count($rules) < 5) {
+            $skip = self::rule('webhooks', 'Let ' . self::listing($webhooks) . ' through (signed by the sender, checked by the app)', $expr, 'skip');
+            $skip['action_parameters'] = ['ruleset' => 'current', 'products' => ['securityLevel', 'bic']];
+            $skip['logging'] = ['enabled' => true];
+            array_splice($rules, $first, 0, [$skip]);
+            return $rules;
+        }
+        foreach ($rules as $i => $rule) {
+            if ($i >= $first) {
+                $rules[$i]['expression'] = "({$rule['expression']}) and not {$expr}";
+            }
+        }
         return $rules;
     }
 
@@ -497,7 +610,7 @@ final class SecurityManager
      */
     public function sync(array $zone, ?array $settings = null): array
     {
-        $s = $settings ?? self::settingsFor($zone);
+        $s = self::forApps($settings ?? self::settingsFor($zone), $this->presetsOn($zone));
         $zoneId = (string) $zone['cf_zone_id'];
         $warnings = [];
         $attempt = static function (string $what, callable $fn) use (&$warnings): void {

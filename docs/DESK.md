@@ -120,7 +120,27 @@ tab before blocking.
 
 ## Cloudflare and webhooks
 
-Site zones get **Bot Fight Mode** with the website security profile. Bot Fight Mode can't be bypassed per path,
-so if GhostParse's deliveries to `/webhook.php` start failing with 403 (check the delivery log in GhostParse
-after go-live), untick **Bot Fight Mode** in the zone's security settings (DNS → the zone → Security) and save.
-The WAF exclusion above already covers ManageHost's own firewall.
+GhostParse sends Desk two kinds of request from its own servers: email deliveries (`POST /webhook.php`) and
+phone calls from its voice gateway (`POST /call.php?l=…&a=phone`). Both are signed with Desk's GhostParse webhook
+secret and checked by Desk. A server can't solve a challenge, and Cloudflare's bot features treat it as a bot, so
+on a zone with a Desk site the panel:
+
+- adds a **skip rule** straight after the platform blocklist for those two requests: they skip ManageHost's other
+  custom rules (probes, bots, countries and networks, VPN and Tor challenges), the security level ("I'm Under
+  Attack" included) and the Browser Integrity Check. Banned addresses are still blocked. Where the zone already has
+  five custom rules (the Free plan's limit), each rule after the blocklist leaves the two requests out instead;
+- turns **Bot Fight Mode** and **AI Labyrinth** off. Neither can be switched off for one path: Cloudflare applies
+  them to the whole zone, and both refuse GhostParse's deliveries (AI Labyrinth logs them as
+  `link_maze_injected`). The zone's DNS page says so, and saving the zone keeps them off.
+
+Zones are checked hourly (and whenever their security settings are saved), so a Desk site added to a zone, or a
+zone set up before this, gets these within the hour. ManageHost's own WAF already leaves `/webhook.php` alone (the
+exclusion above); `call.php?a=phone` is a small signed JSON body that passes the Core Rule Set as it is.
+
+### Desk and the probe monitor
+
+Desk sends everything through `api.php?a=<action>`, the open document syncs every few seconds and the calls
+poll asks every 2.5 seconds whether anything is ringing. The probe monitor treats each action as its own
+endpoint and doesn't count regular pacing on its own ([PROBE-MONITOR.md](PROBE-MONITOR.md)), and Desk's own 403s
+and 429s don't start its "carried on after a block" count. Before 0.59.1 saving a document could be throttled,
+and the editor's retries then turned the throttle into a ban.

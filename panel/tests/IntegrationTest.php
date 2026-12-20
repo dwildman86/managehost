@@ -4842,6 +4842,20 @@ test('integration: the GhostParse Desk preset serves the repository with its pri
     $deploys->configure($site, ['deploy_repo' => 'file:///srv/mh-test/desk.git', 'deploy_branch' => 'main', 'app_preset' => 'ghostparse-desk', 'shared_paths' => 'exports', 'keep_releases' => '3']);
     $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
     assert_same(['ghostparse-desk', '.', "storage\nexports", 'php due.php'], [$site['app_preset'], $site['docroot'], $site['shared_paths'], $site['scheduler_command']]);
+
+    // Its zone was set up before the preset: the hourly check lets GhostParse's emails and phone calls past
+    // Cloudflare's checks and turns Bot Fight Mode and AI Labyrinth off. Once only.
+    $zone = $db->first('SELECT * FROM zones WHERE id = ?', [$site['zone_id']]);
+    $cfZone = (string) $zone['cf_zone_id'];
+    assert_same(true, Itest::$cf->botFight[$cfZone] ?? null, 'the website defaults first');
+    $edge = new \ManageHost\Security\SecurityManager($db, Itest::$cf->client());
+    assert_true($edge->syncAppNeeds() >= 1);
+    $refs = array_column(Itest::$cf->rulesets[$cfZone]['http_request_firewall_custom'], 'ref');
+    assert_same(['managehost_blocklist', 'managehost_webhooks'], array_slice($refs, 0, 2), implode(',', $refs));
+    assert_same(false, Itest::$cf->botFight[$cfZone]);
+    assert_same('disabled', Itest::$cf->botManagement[$cfZone]['crawler_protection'] ?? null, json_encode(Itest::$cf->botManagement[$cfZone] ?? null));
+    assert_same(['GhostParse email deliveries', 'GhostParse phone calls'], json_decode((string) $db->scalar('SELECT security FROM zones WHERE id = ?', [$zone['id']]), true)['webhooks']);
+    assert_same(0, $edge->syncAppNeeds(), 'nothing left to do');
     $presetCount = count(\ManageHost\Provisioning\AppPresets::wafExclusions('ghostparse-desk'));
     assert_same($presetCount, (int) $db->scalar("SELECT COUNT(*) FROM waf_exclusions WHERE site_id = ? AND note LIKE 'GhostParse Desk:%'", [$id]));
     // A Desk from before 0.32 had the API's attack rules switched off as a whole: applying the preset again replaces it.

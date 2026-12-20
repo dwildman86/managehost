@@ -202,6 +202,8 @@ Each zone uses one of two profiles, chosen on its DNS page. For a new zone, the 
 
 API clients (servers, mobile apps, webhook senders) can't solve a challenge page, and every security level except *essentially off* challenges IPs with a poor reputation. The API profile therefore never challenges; it relies on blocking and rate limiting. Bot Fight Mode and Browser Integrity Check are zone-wide, so a zone that serves both a website and an API on the same hostname should use the API profile, or put the API on its own zone or hostname.
 
+**Apps that receive webhooks.** Some app presets receive signed requests from other servers on a website-profile zone. For those the panel adds a skip rule straight after the blocklist (the requests skip ManageHost's other custom rules, the security level and the Browser Integrity Check; banned addresses are still blocked) and keeps Bot Fight Mode and AI Labyrinth off, because neither can be switched off for one path. Today that's GhostParse Desk: `POST /webhook.php` (email) and `POST /call.php?a=phone` (phone calls), see [DESK.md](DESK.md#cloudflare-and-webhooks). On a Free-plan zone that already uses all five custom rules, the later rules leave the requests out instead of a skip rule. Zones are checked hourly.
+
 ## Why Origin CA and not Let's Encrypt?
 
 With every hostname proxied, Cloudflare terminates TLS for visitors using its edge certificates. The origin only needs a certificate Cloudflare trusts, and Origin CA certificates are:

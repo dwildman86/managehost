@@ -235,3 +235,34 @@ test('security: DigitalOcean is blocked on every zone by default', function () {
     $defaults = require MH_ROOT . '/config/defaults.php';
     assert_same([14061], $defaults['cloudflare']['block_networks']);
 });
+
+test('security: a zone running Desk lets GhostParse\'s emails and phone calls past the edge checks, with Bot Fight Mode and AI Labyrinth off', function () {
+    $desk = \ManageHost\Provisioning\AppPresets::DESK;
+    $s = SecurityManager::forApps(SecurityManager::defaults(), [$desk, '']);
+    assert_same(['GhostParse email deliveries', 'GhostParse phone calls'], $s['webhooks']);
+    assert_same([false, false], [$s['bot_fight_mode'], $s['ai_labyrinth']]);
+    $plain = SecurityManager::forApps(SecurityManager::defaults(), ['wordpress']);
+    assert_same([[], true, true], [$plain['webhooks'], $plain['bot_fight_mode'], $plain['ai_labyrinth']], 'other apps keep the defaults');
+    assert_same(array_column(SecurityManager::customRules(SecurityManager::defaults()), 'ref'), array_column(SecurityManager::customRules($plain), 'ref'));
+
+    // Room under five rules: a skip rule straight after the blocklist (bans still apply to the webhooks).
+    $rules = SecurityManager::customRules($s);
+    assert_same(['managehost_blocklist', 'managehost_webhooks', 'managehost_probes', 'managehost_bots', 'managehost_challenge'], array_column($rules, 'ref'));
+    $skip = $rules[1];
+    assert_same('skip', $skip['action']);
+    assert_same(['ruleset' => 'current', 'products' => ['securityLevel', 'bic']], $skip['action_parameters']);
+    assert_true(str_contains($skip['expression'], 'http.request.uri.path eq "/webhook.php"'), $skip['expression']);
+    assert_true(str_contains($skip['expression'], 'http.request.uri.path eq "/call.php" and any(http.request.uri.args["a"][*] eq "phone")'), $skip['expression']);
+    assert_true(str_contains($skip['expression'], 'http.request.method eq "POST"'));
+    assert_true(strlen($skip['expression']) < 4096);
+
+    // No room (every option on): each rule after the blocklist leaves the webhooks out instead.
+    $all = SecurityManager::forApps(SecurityManager::normalize(['block_probes' => '1', 'block_ai_bots' => '1', 'block_countries' => 'kp', 'challenge_countries' => 'ru']), [$desk]);
+    $rules = SecurityManager::customRules($all);
+    assert_same(['managehost_blocklist', 'managehost_probes', 'managehost_bots', 'managehost_geo_block', 'managehost_challenge'], array_column($rules, 'ref'), 'still five');
+    assert_same('(ip.src in $managehost_blocklist)', $rules[0]['expression'], 'the blocklist still covers them');
+    foreach (array_slice($rules, 1) as $r) {
+        assert_true(str_ends_with($r['expression'], ' and not (' . implode(' or ', SecurityManager::APP_WEBHOOKS[$desk]) . ')'), "{$r['ref']}: {$r['expression']}");
+        assert_true(strlen($r['expression']) < 4096, $r['ref']);
+    }
+});

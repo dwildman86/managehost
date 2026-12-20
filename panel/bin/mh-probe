@@ -74,6 +74,11 @@ def parse_allowlist(raw) -> list:
     return nets
 
 
+# Query parameters that name an action (a route), not data.
+ROUTE_PARAMS = ("a", "action", "route", "r", "do", "op", "cmd", "rest_route")
+ROUTE_VALUE_RE = re.compile(r"^/?[a-z][a-z0-9_-]*(?:[./][a-z0-9_-]+){0,5}/?$", re.IGNORECASE)
+
+
 def canonicalize_uri(raw_uri: str) -> tuple:
     decoded = urllib.parse.unquote_plus(raw_uri)
     parsed = urllib.parse.urlsplit(decoded)
@@ -87,9 +92,20 @@ def canonicalize_uri(raw_uri: str) -> tuple:
     )
 
     q_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    # Apps with one front script (api.php?a=files/edit/sync, index.php?route=...) name the action in
+    # a parameter: each action is its own endpoint, not a mutation of the script's payload. Only a
+    # value that looks like a route counts; anything else (quotes, spaces, encodings) stays a shape.
+    route = ""
+    for k, v in q_pairs:
+        if k.lower() in ROUTE_PARAMS and ROUTE_VALUE_RE.match(v):
+            route = f"{k.lower()}={v.lower()}"
+            break
+    endpoint = f"{skel_path}?{route}" if route else skel_path
     param_shapes = []
     for k, v in sorted(q_pairs, key=lambda item: item[0].lower()):
         k_clean = k.lower()
+        if route and route == f"{k_clean}={v.lower()}":
+            continue
         if not v:
             shape = "empty"
         elif v.isdigit():
@@ -100,8 +116,8 @@ def canonicalize_uri(raw_uri: str) -> tuple:
             shape = f"str:{min(len(v) // 8, 5)}"
         param_shapes.append(f"{k_clean}={shape}")
 
-    sig = f"{skel_path}?{'&'.join(param_shapes)}"
-    return skel_path, sig
+    sig = f"{endpoint}?{'&'.join(param_shapes)}"
+    return skel_path, sig, endpoint
 
 
 def to_int(value, default: int = 0) -> int:
@@ -123,6 +139,10 @@ class RequestEvent:
     body_bytes: int
     ua: str
     waf_rules: list = field(default_factory=list)
+    endpoint: str = ""
+    # Whether the site's application answered (nginx's $upstream_status), or the platform itself did
+    # (the WAF, the probe throttle, a ban). None: an older log line without the field.
+    upstream: object = None
 
 
 class SiteProbeScorer:
@@ -171,7 +191,7 @@ class SiteProbeScorer:
         # Detect iterative payload mutations on the same endpoint
         variants_per_path = collections.defaultdict(set)
         for e in events:
-            variants_per_path[e.skel_path].add(e.signature)
+            variants_per_path[e.endpoint or e.skel_path].add(e.signature)
         max_variants = max((len(v) for v in variants_per_path.values()), default=1)
 
         # Detect enumeration shifts: early 404/403 probes followed by 200 hits
@@ -224,7 +244,8 @@ class SiteProbeScorer:
             score += 2.0
             reasons.append(f"waf_rule_hits(count={waf_hits})")
 
-        if steady_cadence and rpm >= 12:
+        # A steady rhythm only backs up other signs: an open editor or mailbox polls just as steadily.
+        if steady_cadence and rpm >= 12 and score > 0:
             score += 1.5
             reasons.append(f"automated_pacing({rpm:.1f}_rpm)")
 
@@ -463,7 +484,9 @@ class PersistenceTracker:
             self.blocked.pop(ev.ip, None)
             self.after.pop(ev.ip, None)
         if first is None:
-            if ev.status in BLOCK_STATUSES:
+            # Our block (the WAF, the throttle), not the application's own 403 or 429 ("too many
+            # codes sent", "only its owner can do that"), which a signed-in person meets in normal use.
+            if ev.status in BLOCK_STATUSES and not ev.upstream:
                 self.blocked[ev.ip] = (ev.ts, ev.site)
             return None
         if not (400 <= ev.status < 500) or ev.status == 401:
@@ -740,7 +763,9 @@ def main() -> int:
         if (200 <= status < 400) and urllib.parse.urlsplit(uri).path.lower().endswith(STATIC_SUFFIXES):
             continue
 
-        skel_path, sig = canonicalize_uri(uri)
+        skel_path, sig, endpoint = canonicalize_uri(uri)
+        up = rec.get("up")
+        upstream = None if up is None else str(up).strip() not in ("", "-")
         try:
             ts = float(rec.get("ts", now))
         except (TypeError, ValueError):
@@ -756,6 +781,8 @@ def main() -> int:
             body_bytes=to_int(rec.get("bytes")),
             ua=str(rec.get("ua", ""))[:255],
             waf_rules=waf.rules_for(ip),
+            endpoint=endpoint,
+            upstream=upstream,
         )
 
         alerts = []
