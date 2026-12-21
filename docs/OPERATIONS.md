@@ -454,7 +454,8 @@ A customer can have several people who sign in. Add them under **People who can 
 
 Each server's heartbeat also reads, once a minute:
 
-- **Failed services:** every systemd unit in the failed state, whatever it is (the panel's own services, the sentinel, the database agent, nginx, PHP-FPM, MySQL, Redis, fail2ban, Suricata, and anything installed later). Fix it, then `systemctl reset-failed <unit>`. Units you expect to fail can be listed in `resources.ignore_units` (patterns such as `cloud-init*.service`).
+- **Failed services:** every systemd unit in the failed state, whatever it is (the panel's own services, the sentinel, the database agent, nginx, PHP-FPM, MySQL, Redis, fail2ban, Suricata, and anything installed later). The alert includes the unit's last error lines from its log, so it says why. Fix it, then `systemctl reset-failed <unit>`. Units you expect to fail can be listed in `resources.ignore_units` (patterns such as `cloud-init*.service`).
+  `audit-rules.service` (loading the audit rules) fails if a package update moves a program named in ManageHost's rules for destructive programs. Those rules are now written afresh from the programs present before every load, and an update clears the old failure once the rules load.
 - **Out-of-memory kills:** the kernel's counter, and which process it killed (from the kernel log).
 - **Inodes:** the fullest filesystem. Millions of small files (sessions, cache, mail queues) stop new files being written while the disk still shows free space.
 - **Open files:** handles in use against the kernel's limit.

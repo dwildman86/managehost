@@ -170,6 +170,8 @@ managed_paths() {
         /etc/systemd/system/managehost-host-scan.timer \
         /etc/audit/rules.d/managehost.rules \
         /etc/audit/rules.d/managehost-destructive.rules \
+        /etc/systemd/system/audit-rules.service.d/managehost.conf \
+        /usr/local/lib/managehost/audit-destructive-rules.sh \
         /etc/systemd/system/managehost-sentinel.service \
         /etc/managehost/aide.conf \
         /etc/logrotate.d/managehost
@@ -316,22 +318,19 @@ configure_ids() {
     suricata -T -c /etc/managehost/suricata.yaml > /dev/null 2>&1 || warn "Suricata rejected /etc/managehost/suricata.yaml: the network IDS won't start (suricata -T -c /etc/managehost/suricata.yaml)"
 }
 
-# Destructive programs, whoever runs them (mh-sentinel judges the arguments). Paths differ
-# between releases and a rule for a missing file stops the rest loading, so only those present.
+# Destructive programs, whoever runs them (mh-sentinel judges the arguments). Paths differ between releases
+# and package updates, and a rule for a missing file stops the rest loading (audit-rules.service fails), so the
+# rules are written from the files present, by a script audit-rules.service also runs before every load.
 write_destructive_audit_rules() {
-    local out=$1 tmp p real seen=" "
-    tmp=$(mktemp)
-    printf '%s\n' '## ManageHost: destructive programs (managed by ManageHost; edits are overwritten).' > "$tmp"
-    for p in mkfs mkfs.ext4 mkfs.xfs mkfs.btrfs mke2fs wipefs shred dd iptables ip6tables nft kill; do
-        real=$(command -v "$p" 2> /dev/null) || continue
-        [[ "$real" == /* ]] || continue
-        real=$(readlink -f "$real") || continue
-        [[ "$seen" == *" ${real} "* ]] && continue
-        seen+="${real} "
-        printf -- '-a always,exit -F arch=b64 -S execve -F exe=%s -k mh-destructive\n' "$real" >> "$tmp"
-    done
-    install -m 0640 "$tmp" "$out"
-    rm -f "$tmp"
+    local out=$1
+    install -d -m 0755 /usr/local/lib/managehost
+    install -m 0755 "${TEMPLATES}/security/audit-destructive-rules.sh" /usr/local/lib/managehost/audit-destructive-rules.sh
+    /usr/local/lib/managehost/audit-destructive-rules.sh "$out"
+    install -d -m 0755 /etc/systemd/system/audit-rules.service.d
+    printf '%s\n' '# ManageHost: the destructive-program rules name files that package updates move; write them afresh first.' \
+        '[Service]' "ExecStartPre=-/usr/local/lib/managehost/audit-destructive-rules.sh ${out}" \
+        > /etc/systemd/system/audit-rules.service.d/managehost.conf
+    svc daemon-reload > /dev/null 2>&1 || true
 }
 
 # Start them (called from reload_services). Each may be unavailable (containers): never fatal.
@@ -346,6 +345,9 @@ start_security_tools() {
         if ! out=$(augenrules --load 2>&1) && ! { sleep 3; out=$(augenrules --load 2>&1); }; then
             warn "the audit rules could not be loaded now (augenrules --load):"
             printf '%s\n' "${out}" | grep -v '^\s*$' | tail -n 6 | sed 's/^/      /'
+        elif systemctl is-failed --quiet audit-rules.service 2> /dev/null; then
+            # Loaded now: an earlier failure (a rule for a program a package update moved) is over.
+            svc reset-failed audit-rules.service > /dev/null 2>&1 || true
         fi
     fi
     if systemctl list-unit-files clamav-freshclam.service > /dev/null 2>&1; then
