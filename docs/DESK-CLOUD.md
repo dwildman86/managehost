@@ -113,7 +113,7 @@ someone approves or rejects it on the operator console's **Sign-ups** page.
 
 Each organisation's plan limits its sending (an hour, a day, people per email) and its signed-in requests a minute,
 so one can't slow the others down or harm the reputation they share (desk-cloud's README, Limits; `desk-cloud
-org:limits` or the console changes one organisation's). Desk 1.47.0 or newer enforces them.
+org:limits` or the console changes one organisation's). Desk 1.48.0 or newer enforces them.
 
 ManageHost installs PHP's **APCu** on every server (the addresses' answers are shared by every PHP worker, and the
 request limit is exact across them) and raises **MySQL's table caches** (`table_open_cache` 16000,
