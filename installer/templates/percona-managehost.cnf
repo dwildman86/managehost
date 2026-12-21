@@ -10,6 +10,10 @@ collation-server               = utf8mb4_0900_ai_ci
 default-time-zone              = '+00:00'
 
 max_connections                = 300
+# Room for many databases' tables (Desk cloud: one database per organisation).
+table_open_cache               = 16000
+table_definition_cache         = 8000
+thread_cache_size              = 64
 innodb_buffer_pool_size        = {{BUFFER_POOL}}
 innodb_redo_log_capacity       = 1G
 innodb_flush_log_at_trx_commit = 1

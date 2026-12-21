@@ -106,3 +106,20 @@ desk-cloud emails `mail.notify` when something needs looking at, once and then d
 it's fixed: Desk's scheduled work not running (the site's scheduler) or failing for an organisation, a backup
 failing, missing for more than 36 hours or not checking out, an organisation stuck setting up or restoring.
 `desk-cloud health` on the Console lists the same.
+A sign-up held for review (its name looks like someone else's brand, a bank or a sign-in page) is on it too, until
+someone approves or rejects it on the operator console's **Sign-ups** page.
+
+## Limits and load
+
+Each organisation's plan limits its sending (an hour, a day, people per email) and its signed-in requests a minute,
+so one can't slow the others down or harm the reputation they share (desk-cloud's README, Limits; `desk-cloud
+org:limits` or the console changes one organisation's). Desk 1.47.0 or newer enforces them.
+
+ManageHost installs PHP's **APCu** on every server (the addresses' answers are shared by every PHP worker, and the
+request limit is exact across them) and raises **MySQL's table caches** (`table_open_cache` 16000,
+`table_definition_cache` 8000, `thread_cache_size` 64): every organisation has its own database of ~60 tables, and
+MySQL's defaults run out at a few dozen organisations; this is done on every database server. Updates raise them on
+existing servers (never lowering a larger value). Measured on 4 CPUs with 40 organisations (desk-cloud's
+`docs/LOAD-TEST.md`): about 2,400 Desk pages and 450–500 signed-in requests a second, signed-in requests twice as
+fast with the larger caches, and pages half as fast again with APCu. For more organisations, raise the caches (about
+60 table definitions per organisation) and add servers to the site before the database.
