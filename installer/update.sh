@@ -247,6 +247,7 @@ ensure_secrets "${PHP_BIN}"
 apply_system_config
 ok "system configuration re-applied and validated"
 repair_percona_tuning
+ensure_mysql_table_cache
 configure_binlog
 configure_connect_errors
 fail_point after-config

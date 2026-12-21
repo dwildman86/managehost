@@ -40,6 +40,23 @@ render() { # render <template> <dest> KEY=VALUE...
 # bind-address, so the buffer pool, slow log and utf8mb4 defaults never applied.
 # Write the tuned file where it's still that bare stub (a file someone has tuned
 # is left alone); if MySQL won't start with it, put the old file back.
+# Many databases on one server (Desk cloud: one per organisation, ~60 tables each)
+# need room to keep their tables open; MySQL's defaults (2000 definitions) run out
+# at a few dozen and every query then reopens them (half the throughput in the
+# Desk cloud load test). Raised at run time and kept (SET PERSIST), never lowered.
+ensure_mysql_table_cache() {
+    command -v mysql > /dev/null 2>&1 && mysql -e "SELECT 1" > /dev/null 2>&1 || return 0
+    local var want have
+    for var in table_open_cache:16000 table_definition_cache:8000 thread_cache_size:64; do
+        want="${var#*:}"; var="${var%%:*}"
+        have="$(mysql -Nse "SELECT @@GLOBAL.${var}" 2>/dev/null || echo 0)"
+        if (( ${have:-0} < want )); then
+            mysql -e "SET PERSIST ${var} = ${want}" > /dev/null 2>&1 && echo "  MySQL ${var} ${have} → ${want}"
+        fi
+    done
+    return 0
+}
+
 repair_percona_tuning() {
     local cnf=/etc/mysql/mysql.conf.d/zz-managehost.cnf
     [[ -f "${cnf}" ]] || return 0
@@ -177,10 +194,12 @@ ensure_packages() {
 # they can lag behind a brand-new PHP release, so a missing one is a note, not a failure.
 # opentelemetry (with protobuf, which makes exporting faster) lets an app's
 # OpenTelemetry SDK trace frameworks, PDO and HTTP clients with no code (docs/TRACING.md).
+# apcu: a per-server shared cache; Desk cloud keeps which organisation an address is,
+# and each organisation's requests a minute, there (docs/DESK-CLOUD.md, load test).
 ensure_php_optional() { # ensure_php_optional <version>...
     local v opt
     for v in "$@"; do
-        for opt in redis imagick opentelemetry protobuf; do
+        for opt in redis imagick opentelemetry protobuf apcu; do
             dpkg -s "php${v}-${opt}" > /dev/null 2>&1 && continue
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "php${v}-${opt}" > /dev/null 2>&1 || echo "  note: php${v}-${opt} not available yet, skipped"
         done
