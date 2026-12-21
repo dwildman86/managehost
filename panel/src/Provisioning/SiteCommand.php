@@ -127,7 +127,9 @@ final class SiteCommand
             'composer' => [$php, '/usr/local/bin/composer', ...$args],
             'artisan' => [$php, 'artisan', ...$args],
             'wp' => [$php, self::WP_CLI, ...$args],
-            default => throw new ProvisioningException("Only php, composer, artisan and wp commands can be run (not '{$program}')"),
+            // Desk cloud: run as desk-cloud's own account (run() checks the site is one), never as the site.
+            'desk-cloud' => ['desk-cloud', ...$args],
+            default => throw new ProvisioningException("Only php, composer, artisan, wp and desk-cloud commands can be run (not '{$program}')"),
         };
     }
 
@@ -181,12 +183,24 @@ final class SiteCommand
             throw new ProvisioningException("The site user {$user} doesn't exist on this server");
         }
         $argv = self::resolve($line, $version);
-        if (!is_executable($argv[0])) {
-            throw new ProvisioningException("PHP {$version} isn't installed on this server");
-        }
-        $cwd = self::directory($site, $dir);
         $timeout = $timeout > 0 ? self::clampTimeout($timeout) : self::defaultTimeout();
-        $command = $this->command($site, $argv, $cwd, $timeout);
+        if ($argv[0] === 'desk-cloud') {
+            if (AppPresets::cloudUser($site) === null) {
+                throw new ProvisioningException('desk-cloud commands run on Desk cloud sites only');
+            }
+            if (!is_file(DeskCloudNode::dir($site) . '/code/bin/desk-cloud')) {
+                throw new ProvisioningException("desk-cloud's code isn't on this server yet: add its repository on the site's Desk cloud tab");
+            }
+            $user = (string) AppPresets::cloudUser($site);
+            $cwd = DeskCloudNode::dir($site);
+            $command = DeskCloudNode::command($site, array_slice($argv, 1), $timeout);
+        } else {
+            if (!is_executable($argv[0])) {
+                throw new ProvisioningException("PHP {$version} isn't installed on this server");
+            }
+            $cwd = self::directory($site, $dir);
+            $command = $this->command($site, $argv, $cwd, $timeout);
+        }
         $header = '$ ' . $line . "\n" . sprintf('# as %s, PHP %s, in %s (time limit %ds)', $user, $version, $cwd, $timeout) . "\n\n";
         $started = microtime(true);
         [$code, $output] = $this->stream($command, $header);

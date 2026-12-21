@@ -17,11 +17,13 @@ the WAF's narrow exclusions):
 | | |
 | --- | --- |
 | Addresses | The site answers for `*.{domain}`: one proxied wildcard DNS record, one Origin CA certificate covering `{domain}` and `*.{domain}`, and nginx's `server_name`. Switching an existing site to the preset re-issues its certificate and updates its DNS |
-| Billing site | `billing.{domain}` is desk-cloud's own web app (`shared/desk-cloud/code/public`): every path is its `index.php`, except Stripe's webhook. Nothing else in that folder is served |
+| Billing site | `billing.{domain}` is desk-cloud's own web app (`~/desk-cloud/code/public`), in desk-cloud's own PHP pool: every path is its `index.php`, except Stripe's webhook. Nothing else in that folder is served |
 | Own domains | `customers.{domain}` (a proxied record) is the zone's Cloudflare for SaaS fallback origin; organisations' domains are added on the site's **Domains** tab (below) |
-| desk-cloud | `~/shared/desk-cloud/`, the site's own and outside every release: the checkout in `code/`, `config.php`, `admin.php`, `platform.key` and the organisations' files (`orgs/`) |
-| PHP | `DESK_HOSTED=~/shared/desk-cloud/code/resolver.php`, `DESK_CLOUD_CONFIG=~/shared/desk-cloud/config.php`, `DESK_CLOUD_DIR`, `DESK_UPDATES=git`. No `WEBMAIL_CONFIG`: each organisation's settings come from the registry |
-| Scheduler | `php "$DESK_CLOUD_DIR/bin/desk-cloud" due` every minute: every organisation's `due.php`, the hourly billing sweep, and the nightly per-organisation backups |
+| Two accounts | The site's (`mh_siteN`) runs Desk; desk-cloud's (`mh_dcN`) runs the billing site, the platform's scheduler and `desk-cloud` console commands. Only desk-cloud's can read `admin.php` ([below](#two-accounts)) |
+| desk-cloud | `~/desk-cloud/`, root's, outside every release: the code in `code/`, `config.php`, `admin.php`, `platform.key` (all put there from the site's **Desk cloud** tab) and the organisations' files (`orgs/`) |
+| PHP | `DESK_HOSTED=~/desk-cloud/code/resolver.php`, `DESK_CLOUD_CONFIG=~/desk-cloud/config.php`, `DESK_CLOUD_DIR`, `DESK_UPDATES=git`. No `WEBMAIL_CONFIG`: each organisation's settings come from the registry |
+| Scheduler | Every minute, two lines: `desk-cloud due --orgs` as the site (every organisation's `due.php`), and `desk-cloud due --platform` as desk-cloud (the hourly billing sweep, the nightly per-organisation backups and their checks, alerts to `mail.notify`), logged to `~/logs/desk-cloud.log` |
+| Code lock | Switched on, and kept on: desk-cloud's account runs Desk's code when it sets organisations up |
 | Edge and WAF | Stripe's signed webhook (`POST /stripe-webhook.php`) gets past Cloudflare's bot checks and the WAF, like GhostParse's deliveries |
 
 ## Setting it up
@@ -29,21 +31,39 @@ the WAF's narrow exclusions):
 1. Create the site (`desk.example.com`) and a database for the registry, linked to the site. Each organisation
    gets a database of its own, made by desk-cloud with a MySQL account that may create databases and users
    (ask an administrator for one on the site's database server, `CREATE`, `CREATE USER`, `GRANT OPTION`).
+   Give the registry a second, read-only user too (`GRANT SELECT`): Desk reads the registry with it.
 2. Deployments: the `webmail` repository, **Application → GhostParse Desk cloud**, and deploy.
-3. The site's **Console** (administrators), as the site user:
-   ```
-   git clone git@github.com:<you>/desk-cloud.git ~/shared/desk-cloud/code
-   ```
-   (a deploy key of its own for desk-cloud, added at GitHub). Update it later with `git -C ~/shared/desk-cloud/code pull`.
-4. Settings in `~/shared/desk-cloud/`, from desk-cloud's `config/*.example.php`: `base_domain` is the site's domain,
-   `webmail_dir` is `~/current`, `storage_root` is `~/shared/desk-cloud/orgs`, `key_file` is
-   `~/shared/desk-cloud/platform.key` (from `desk-cloud key:new`), `billing.url` is `https://billing.{domain}/`.
-   **Keep a copy of `platform.key` apart from the backups**: without it no organisation's secrets or backups open.
-5. `php ~/shared/desk-cloud/code/bin/desk-cloud migrate`, then `billing:sync` once Stripe is set.
-6. Stripe's webhook: `https://billing.{domain}/stripe-webhook.php`.
+3. The site's **Desk cloud** tab (administrators):
+   - **Code**: desk-cloud's repository and branch, then add the deploy key shown there at the repository
+     (read-only) and **Update code**. ManageHost fetches it onto every server serving the site, swaps it in whole
+     and runs `desk-cloud migrate`. **Update code** again whenever desk-cloud changes.
+   - **Settings**: `config.php` starts filled in with the paths ManageHost chose (`base_domain`, `key_file`,
+     `storage_root`, `webmail_dir`, `billing.url`); add the registry's read-only user. Paste `admin.php` from
+     desk-cloud's `config/admin.example.php` with the read-write registry user, the MySQL account above, GhostParse's
+     reseller key, Stripe, email and backups. The platform key is made the first time you save.
+4. The site's **Console**: `desk-cloud migrate` (if the code came before the settings), then `desk-cloud billing:sync`
+   once Stripe is set, and `desk-cloud console:link --as=you` for the operator console.
+5. Stripe's webhook: `https://billing.{domain}/stripe-webhook.php`.
 
-Everything runs as the site user, so `admin.php` (Stripe, GhostParse's reseller key, the MySQL account) is
-readable by the PHP that serves Desk. Keep the site to Desk cloud alone, with the code lock and the WAF on.
+## Two accounts
+
+Desk is the large part: it renders email from anyone, takes uploads and runs for every organisation's users. If
+anything ever got into it, it mustn't find the keys that run the platform. So:
+
+| | Site's account (`mh_siteN`) | desk-cloud's account (`mh_dcN`) |
+| --- | --- | --- |
+| Runs | Desk's PHP, every organisation's `due.php` | the billing site (its own PHP pool), `due --platform`, console commands starting `desk-cloud` |
+| `config.php`, `platform.key`, `code/` | reads | reads |
+| `admin.php` (Stripe, GhostParse's reseller key, the MySQL account that creates databases, backup storage) | **can't read** | reads |
+| `orgs/` (organisations' files) | reads and writes | reads and writes (backups, restores) |
+| Can change desk-cloud's code or settings | no | no (root's; changed only from the panel) |
+
+`~/desk-cloud` sits directly in the site's home, which belongs to root, so the site's account can't move it aside
+and put a folder of its own in its place. Desk's releases are read-only to the site (the code lock), so the
+Desk code desk-cloud's account loads when it sets an organisation up can't have been changed by Desk either.
+
+The panel keeps `admin.php` and the platform key sealed to its vault, like secret environment variables: it can
+replace them but never shows them again. Each server gets them sealed to its own key.
 
 ## Organisations' own domains
 
@@ -71,7 +91,18 @@ hostnames are included), and the API token's **SSL and Certificates: Edit** and 
 
 ## Backups
 
-ManageHost's own site backups keep the registry database and `~/shared/desk-cloud` (settings, key, files) as for
-any site. desk-cloud adds a backup per organisation, nightly, encrypted with that organisation's own key, to the
-S3-compatible bucket set in `admin.php` (`backup.s3`): one organisation can be put back as it was without touching
-any other (`desk-cloud backup:restore`). Give it a bucket of its own, not ManageHost's backup bucket.
+desk-cloud backs each organisation up nightly, encrypted with that organisation's own key, to the S3-compatible
+bucket set in `admin.php` (`backup.s3`): one organisation can be put back as it was without touching any other
+(`desk-cloud backup:restore`). Each night it also checks a few organisations' newest backups (fetched, checksum
+compared, opened and listed) without restoring anything. Give it a bucket of its own, not ManageHost's backup bucket.
+
+ManageHost's own site backups cover the registry database (as for any site's database). `~/desk-cloud` isn't in
+them: its code comes from its repository, its settings and platform key are kept (sealed) by the panel, and the
+organisations' files are in desk-cloud's own backups.
+
+## Alerts
+
+desk-cloud emails `mail.notify` when something needs looking at, once and then daily while it lasts, and again when
+it's fixed: Desk's scheduled work not running (the site's scheduler) or failing for an organisation, a backup
+failing, missing for more than 36 hours or not checking out, an organisation stuck setting up or restoring.
+`desk-cloud health` on the Console lists the same.

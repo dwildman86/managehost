@@ -28,7 +28,7 @@ use PDO;
 final class NodeAccess
 {
     /** Columns of sites a node must never read. */
-    private const SITE_HIDDEN = ['webhook_secret', 'deploy_key_sealed'];
+    private const SITE_HIDDEN = ['webhook_secret', 'deploy_key_sealed', 'desk_cloud_key_sealed', 'desk_cloud_admin_sealed', 'desk_cloud_platform_key_sealed', 'desk_cloud_config'];
 
     public function __construct(private readonly PDO $admin, private readonly string $mainSchema)
     {

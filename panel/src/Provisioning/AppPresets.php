@@ -53,8 +53,15 @@ final class AppPresets
     /** Where Desk's settings file lives, under the site's home. */
     public const DESK_CONFIG = 'shared/desk/config.php';
 
-    /** Desk cloud: desk-cloud's folder under the site's home (its code in code/, its settings beside it). */
-    public const CLOUD_DIR = 'shared/desk-cloud';
+    /**
+     * Desk cloud: desk-cloud's folder in the site's home (its code in code/, its settings beside it). Directly in
+     * the home, which belongs to root, not in shared/, which belongs to the site: the site's own account can read it
+     * but never move it aside and put something of its own in its place (DeskCloudNode).
+     */
+    public const CLOUD_DIR = 'desk-cloud';
+
+    /** Desk cloud: what desk-cloud's own account runs every minute (billing, backups, alerts), besides the site's scheduler. */
+    public const CLOUD_PLATFORM_SCHEDULER = 'due --platform';
 
     /** Desk cloud: the host desk-cloud's own web app (billing, sign-up, console) answers on. */
     public const CLOUD_BILLING_HOST = 'billing';
@@ -76,7 +83,7 @@ final class AppPresets
     {
         return match ($preset) {
             self::DESK => ['docroot' => '.', 'shared_paths' => ['storage'], 'scheduler' => 'php due.php'],
-            self::DESK_CLOUD => ['docroot' => '.', 'shared_paths' => [], 'scheduler' => 'php "$DESK_CLOUD_DIR/bin/desk-cloud" due'],
+            self::DESK_CLOUD => ['docroot' => '.', 'shared_paths' => [], 'scheduler' => 'php "$DESK_CLOUD_DIR/bin/desk-cloud" due --orgs'],
             self::WORDPRESS => ['docroot' => '.', 'shared_paths' => ['wp-content/uploads'], 'scheduler' => self::WP_CRON],
             self::BEDROCK => ['docroot' => 'web', 'shared_paths' => ['web/app/uploads'], 'scheduler' => self::WP_CRON],
         };
@@ -113,6 +120,20 @@ final class AppPresets
     {
         $fallback = self::saasFallback($site);
         return [...self::wildcardNames($site), ...($fallback !== null ? [$fallback] : [])];
+    }
+
+    /**
+     * Desk cloud: the second account its platform side runs as (the billing site, its scheduler, console commands
+     * starting `desk-cloud`): mh_dcN beside the site's mh_siteN. Only it can read admin.php (Stripe, GhostParse's
+     * reseller key, the MySQL account that creates databases), so the PHP that serves Desk never holds them.
+     * @param array<string, mixed> $site
+     */
+    public static function cloudUser(array $site): ?string
+    {
+        if (self::of($site) !== self::DESK_CLOUD || !preg_match('/^mh_site(\d{1,9})$/', (string) ($site['system_user'] ?? ''), $m)) {
+            return null;
+        }
+        return 'mh_dc' . $m[1];
     }
 
     /** Desk cloud: the billing host's name (null for other sites). @param array<string, mixed> $site */
@@ -185,14 +206,29 @@ final class AppPresets
         };
     }
 
-    /** Private folders created in the site's home (as the site user). @param array<string, mixed> $site @return list<string> */
+    /**
+     * Private folders created in the site's home (as the site user). Desk cloud's is made by root instead
+     * (DeskCloudNode), with its own account as the owner. @param array<string, mixed> $site @return list<string>
+     */
     public static function privateDirs(array $site): array
     {
         return match (self::of($site)) {
             self::DESK => [dirname(self::DESK_CONFIG)],
-            self::DESK_CLOUD => [self::CLOUD_DIR],
             default => [],
         };
+    }
+
+    /**
+     * Desk cloud: the environment of desk-cloud's own account (its PHP pool, its scheduler line, console commands).
+     * @param array<string, mixed> $site
+     * @return array<string, string>
+     */
+    public static function cloudEnv(array $site, string $home): array
+    {
+        return self::of($site) !== self::DESK_CLOUD ? [] : [
+            'DESK_CLOUD_DIR' => "{$home}/" . self::CLOUD_DIR . '/code',
+            'DESK_CLOUD_CONFIG' => "{$home}/" . self::CLOUD_DIR . '/config.php',
+        ];
     }
 
     /** Every kind of attack the Core Rule Set looks for in text. */
@@ -238,14 +274,17 @@ final class AppPresets
 
     /**
      * Desk cloud: the server block nginx adds for billing.{domain}, desk-cloud's own web app. Every path is its
-     * public/index.php, except Stripe's webhook; nothing else in the folder is served or run.
+     * public/index.php, except Stripe's webhook; nothing else in the folder is served or run. It runs in
+     * desk-cloud's own PHP pool (socket), as desk-cloud's own account.
      * @param array<string, mixed> $site
-     * @return array{host: string, root: string}|null
+     * @return array{host: string, root: string, socket: string}|null
      */
     public static function billingServer(array $site, string $home): ?array
     {
         $host = self::billingHost($site);
-        return $host === null ? null : ['host' => $host, 'root' => "{$home}/" . self::CLOUD_DIR . '/code/public'];
+        $user = self::cloudUser($site);
+        return $host === null || $user === null ? null
+            : ['host' => $host, 'root' => "{$home}/" . self::CLOUD_DIR . '/code/public', 'socket' => Paths::fpmSocket($user)];
     }
 
     /**

@@ -156,6 +156,10 @@ final class App
         $r->post('/sites/{id}/hostnames', [Controllers\HostnameController::class, 'add'], $admin);
         $r->post('/sites/{id}/hostnames/{hostname}/check', [Controllers\HostnameController::class, 'check'], $admin);
         $r->post('/sites/{id}/hostnames/{hostname}/remove', [Controllers\HostnameController::class, 'remove'], $adminConfirm);
+        $r->get('/sites/{id}/desk-cloud', [Controllers\DeskCloudController::class, 'show'], $admin);
+        $r->post('/sites/{id}/desk-cloud/code', [Controllers\DeskCloudController::class, 'code'], $adminConfirm);
+        $r->post('/sites/{id}/desk-cloud/update', [Controllers\DeskCloudController::class, 'update'], $admin);
+        $r->post('/sites/{id}/desk-cloud/settings', [Controllers\DeskCloudController::class, 'settings'], $adminConfirm);
         $r->get('/sites/{id}/waf', [Controllers\WafController::class, 'show']);
         $r->post('/sites/{id}/waf', [Controllers\WafController::class, 'settings'], $admin);
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);

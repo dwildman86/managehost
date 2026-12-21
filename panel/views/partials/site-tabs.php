@@ -19,6 +19,7 @@ if (!\ManageHost\Provisioning\AppPresets::isWordPress($site) && (!empty($site['d
 }
 if (\ManageHost\Core\Auth::isAdmin()) {
     if (\ManageHost\Provisioning\AppPresets::of($site) === \ManageHost\Provisioning\AppPresets::DESK_CLOUD) {
+        $tabs['desk-cloud'] = ["{$base}/desk-cloud", 'layers', 'Desk cloud'];
         $tabs['hostnames'] = ["{$base}/hostnames", 'globe', 'Domains'];
     }
     $tabs['console'] = ["{$base}/console", 'terminal', 'Console'];

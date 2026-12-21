@@ -65,6 +65,7 @@ final class NodeProvisioner
         $user = $site['system_user'];
 
         (new AppServices($this->db, $this->system))->remove($site);
+        (new DeskCloudNode($this->system))->remove($site); // its account and pool (its files go with the home)
         $this->system->removeFile(Paths::nginxSite($domain));
         $this->system->removeFile(Paths::htpasswd($domain));
         $this->system->removeFile(Waf::siteFile($domain));
@@ -269,6 +270,9 @@ final class NodeProvisioner
             (new AppServices($this->db, $this->system))->stopAll($siteId);
             // Whatever was running as the site (a web shell, a reverse shell, a miner) stops now.
             $this->system->run(['pkill', '-KILL', '-u', (string) $site['system_user']], false);
+            if (($cloud = AppPresets::cloudUser($site)) !== null && $this->system->userExists($cloud)) {
+                $this->system->run(['pkill', '-KILL', '-u', $cloud], false);
+            }
         }
         $this->system->log($frozen ? "site {$site['domain']} frozen: no code runs as it and nobody can sign in as it" : "site {$site['domain']} unfrozen");
     }
@@ -289,6 +293,19 @@ final class NodeProvisioner
         $pool = Paths::fpmPool($version, (string) $site['system_user']);
         if (Validator::phpVersion($version) !== null && is_file($pool) && (string) file_get_contents($pool) !== $this->poolConfig($site, $version)) {
             $this->writePool($site, $version);
+        } else {
+            $this->syncCloud($site);
+        }
+    }
+
+    /** Desk cloud's own account, pool and folder (or, once the preset is gone, no account). @param array<string, mixed> $site */
+    private function syncCloud(array $site): void
+    {
+        $cloud = new DeskCloudNode($this->system);
+        if (AppPresets::cloudUser($site) !== null) {
+            $cloud->ensure($site);
+        } elseif (preg_match('/^mh_site(\d{1,9})$/', (string) $site['system_user'], $m) && $this->system->userExists('mh_dc' . $m[1])) {
+            $cloud->remove($site);
         }
     }
 
@@ -668,6 +685,7 @@ final class NodeProvisioner
             throw new ProvisioningException("PHP-FPM {$version} rejected the pool config: " . trim($out));
         }
         $this->system->reloadService("php{$version}-fpm");
+        $this->syncCloud($site);
     }
 
     /** Document root: the active git release once there is one, otherwise public/. @param array<string, mixed> $site */

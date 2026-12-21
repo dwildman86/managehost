@@ -23,7 +23,7 @@
  * @var array{header: string, paths: list<string>, policy: string}|null $csp  checkout pages' policy, base64 (CheckoutMonitor::vhostCsp)
  * @var string $cspVar
  * @var string $cspLog  where browsers' violation reports are logged ('' when nginx can't take them)
- * @var array{host: string, root: string}|null $billing  Desk cloud: billing.{domain}, desk-cloud's own web app
+ * @var array{host: string, root: string, socket: string}|null $billing  Desk cloud: billing.{domain}, desk-cloud's own web app, in its own PHP pool
  */
 $preset ??= ['deny_dirs' => [], 'deny_files' => [], 'nocache_static' => [], 'nocache_php' => []];
 $lit = static fn (string $name): string => preg_match('/^[A-Za-z0-9._-]+$/', $name) ? $name : throw new \InvalidArgumentException('bad preset path');
@@ -49,7 +49,8 @@ $cspPolicy = $csp !== null ? (string) base64_decode($csp['policy'], true) : '';
 $cspOn = $csp !== null && preg_match('/^mh_csp_\d+$/', $cspVar) === 1 && preg_match(\ManageHost\Security\CheckoutMonitor::SAFE_POLICY, $cspPolicy) === 1
     && in_array($csp['header'], ['Content-Security-Policy', 'Content-Security-Policy-Report-Only'], true);
 $billing ??= null;
-if ($billing !== null && (!preg_match('/^[a-z0-9.-]+$/', $billing['host']) || !preg_match('#^/[A-Za-z0-9._/-]+$#', $billing['root']))) {
+if ($billing !== null && (!preg_match('/^[a-z0-9.-]+$/', $billing['host']) || !preg_match('#^/[A-Za-z0-9._/-]+$#', $billing['root'])
+    || !preg_match('#^/run/php/[A-Za-z0-9._-]+\.sock$#', (string) ($billing['socket'] ?? '')))) {
     throw new \InvalidArgumentException('bad billing server');
 }
 foreach ($serverNames as $n) {
@@ -305,7 +306,7 @@ server {
 
     location = /stripe-webhook.php {
         limit_except POST { deny all; }
-        fastcgi_pass unix:<?= $socket ?>;
+        fastcgi_pass unix:<?= $billing['socket'] ?>;
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME $realpath_root/stripe-webhook.php;
         fastcgi_param DOCUMENT_ROOT $realpath_root;
@@ -313,7 +314,7 @@ server {
     }
 
     location / {
-        fastcgi_pass unix:<?= $socket ?>;
+        fastcgi_pass unix:<?= $billing['socket'] ?>;
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME $realpath_root/index.php;
         fastcgi_param SCRIPT_NAME /index.php;

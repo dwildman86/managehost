@@ -119,6 +119,13 @@ final class DeployService
         if ($presetChanged && $preset !== '') {
             $this->applyPreset($site, $preset);
         }
+        if ($presetChanged && $preset === AppPresets::DESK_CLOUD && empty($site['code_lock'])) {
+            // desk-cloud's account runs Desk's code (setting organisations up): Desk mustn't be able to change it.
+            $this->db->update('sites', ['code_lock' => 1], 'id = ?', [$site['id']]);
+            if ($site['current_release']) {
+                (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.code_lock', [], null);
+            }
+        }
         $wildcard = static fn (?string $p): bool => $p === AppPresets::DESK_CLOUD;
         if ($presetChanged && $wildcard($preset ?: null) !== $wildcard($site['app_preset'] ?? null)) {
             // Desk cloud answers for *.{domain}: a certificate and DNS records that cover it (or no longer do).

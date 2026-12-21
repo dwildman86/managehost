@@ -212,6 +212,9 @@ final class Worker
             case 'site.env_sync':
                 (new Environments($this->db, $this->queue, $this->system))->sync($site, $actor);
                 break;
+            case 'site.desk_cloud_publish':
+                (new \ManageHost\Services\DeskCloudService($this->db, $this->queue))->publish($site, (string) ($payload['what'] ?? ''), $actor, $this->system);
+                break;
             case 'site.placement_add':
                 (new Clusters($this->db, $this->queue, $this->system, $this->cf()))->addPlacement($site, (int) $payload['server_id'], $actor);
                 break;
@@ -293,6 +296,24 @@ final class Worker
                 break;
             case 'site.write_env':
                 (new Environments($this->db, $this->queue, $this->system))->write($site, (string) $payload['env']);
+                break;
+            case 'site.desk_cloud':
+                $siteRow = $this->db->first('SELECT * FROM sites WHERE id = ?', [$site]) ?? throw new ProvisioningException('Site not found');
+                $cloud = new DeskCloudNode($this->system);
+                if (($payload['what'] ?? '') === 'code') {
+                    $key = (string) ($payload['key'] ?? '') !== '' ? Sealer::fromNode((string) $payload['key']) : null;
+                    try {
+                        $sha = $cloud->updateCode($siteRow, (string) $payload['repo'], (string) $payload['branch'], $key);
+                    } finally {
+                        if ($key !== null) {
+                            sodium_memzero($key);
+                        }
+                    }
+                    $this->system->log("desk-cloud is at {$sha}");
+                } else {
+                    $files = json_decode(Sealer::fromNode((string) $payload['files']), true, 4, JSON_THROW_ON_ERROR);
+                    $cloud->writeSettings($siteRow, ['config' => (string) ($files['config'] ?? ''), 'admin' => (string) ($files['admin'] ?? ''), 'key' => (string) ($files['key'] ?? '')]);
+                }
                 break;
             case 'release.build':
                 $this->releases()->build((int) $payload['deployment_id'], $site, (string) $payload['release_id'], (string) $payload['commit'], (string) ($payload['deploy_key'] ?? ''), (bool) ($payload['run_release_commands'] ?? false));
