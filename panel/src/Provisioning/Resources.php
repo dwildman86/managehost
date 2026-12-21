@@ -42,6 +42,13 @@ final class Resources
         };
         $out = ['at' => gmdate('Y-m-d H:i:s', $now)];
         $out['failed'] = self::failedUnits($run(['systemctl', 'list-units', '--state=failed', '--no-legend', '--plain', '--no-pager']));
+        // Why, in the unit's own words: its last few log lines (the first three units).
+        foreach (array_slice($out['failed'], 0, 3) as $unit) {
+            $why = self::why($run(['journalctl', '-u', $unit, '-n', '20', '--no-pager', '-o', 'cat']));
+            if ($why !== '') {
+                $out['failed_why'][$unit] = $why;
+            }
+        }
 
         $vm = self::vmstat((string) @file_get_contents('/proc/vmstat'));
         $boot = preg_match('/^btime (\d+)/m', (string) @file_get_contents('/proc/stat'), $b) ? (int) $b[1] : 0;
@@ -53,6 +60,16 @@ final class Resources
             $out['mysql'] = self::mysql($mysql->connections(), $previous['mysql'] ?? null);
         }
         return $out;
+    }
+
+    /** The lines worth reading from a unit's log: its errors, else its last lines; at most 4, each cut to 200 characters. */
+    public static function why(string $log): string
+    {
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $log) ?: []), static fn ($l) => $l !== ''
+            && !preg_match('/^(Starting|Started|Stopping|Stopped|Finished) |: (Deactivated successfully|Consumed .* CPU time)|Main process exited|Failed with result|Failed to start/i', $l)));
+        $errors = array_values(array_filter($lines, static fn ($l) => (bool) preg_match('/error|fail|denied|no such|not found|invalid|unknown|cannot|can\'t|refus/i', $l)));
+        $pick = array_slice($errors !== [] ? $errors : $lines, -4);
+        return implode("\n", array_map(static fn ($l) => mb_substr($l, 0, 200), $pick));
     }
 
     /** @return list<string> failed units, minus resources.ignore_units */
@@ -190,7 +207,9 @@ final class Resources
             $ours = array_values(array_filter($failed, static fn ($u) => (bool) preg_match('/^(managehost|mysql|nginx|php.*-fpm|redis|supervisor|fail2ban|suricata|auditd|chrony|ssh|clamav)/', (string) $u)));
             $out[] = ['failed', $ours !== [] ? 'critical' : 'warning',
                 count($failed) === 1 ? "{$failed[0]} has failed on {$name}" : count($failed) . " services have failed on {$name}",
-                'Failed: ' . implode(', ', array_slice($failed, 0, 12)) . (count($failed) > 12 ? ', …' : '') . ". See why with `systemctl status <unit>` and `journalctl -u <unit> -n 50` on {$name}; once it's running, `systemctl reset-failed <unit>` clears it. Units you expect to fail can go in resources.ignore_units."];
+                'Failed: ' . implode(', ', array_slice($failed, 0, 12)) . (count($failed) > 12 ? ', …' : '') . '.'
+                . implode('', array_map(static fn ($u, $w) => "\n{$u} said:\n{$w}", array_keys((array) ($r['failed_why'] ?? [])), (array) ($r['failed_why'] ?? [])))
+                . "\nMore with `systemctl status <unit>` and `journalctl -u <unit> -n 50` on {$name}; once it's running, `systemctl reset-failed <unit>` clears it. Units you expect to fail can go in resources.ignore_units."];
         }
         $warnInodes = (int) Config::get('resources.inode_percent', 85);
         if (isset($r['inodes']['pct']) && (int) $r['inodes']['pct'] >= $warnInodes) {

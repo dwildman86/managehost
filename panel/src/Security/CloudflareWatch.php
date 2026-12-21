@@ -20,9 +20,11 @@ use ManageHost\Services\Placements;
  *    pulls), and no DNS record points at one of our servers unproxied, which
  *    publishes its address and bypasses the edge;
  *  - the account's audit log, every five minutes: changes and sign-ins that
- *    didn't come from the control server (someone in the dashboard, or a
- *    token used from elsewhere). New members and API tokens, SSL, firewall,
- *    Workers and deleted zones are critical; the rest are warnings.
+ *    didn't come from the control server or one of our servers (an IPv6
+ *    address counts by its /64), someone in the dashboard, or a token used
+ *    from elsewhere. New members and API tokens, SSL, firewall, Workers and
+ *    deleted zones are critical; the rest are warnings. Someone who only
+ *    blocked or unblocked addresses (fail2ban elsewhere) is one warning a day.
  *
  * The audit log needs "Account · Account Settings : Read" on the API token
  * (docs/CLOUDFLARE.md). Without it, drift is still checked.
@@ -30,6 +32,13 @@ use ManageHost\Services\Placements;
 final class CloudflareWatch
 {
     /** Changes to these are critical: account access, or ways to bypass or rewrite the sites. */
+    /**
+     * Blocking and unblocking addresses (zone IP Access Rules, IP list items): what fail2ban and blocklist
+     * integrations do all day, on other servers too (GhostParse's fail2ban, for one). Reported once a day per
+     * person and address, as a warning, when that's all they did.
+     */
+    private const BLOCKING = '/firewall.?access.?rule|access_rule|ip_access|list.?items?\b|rules_lists?_items?/i';
+
     private const CRITICAL = '/member|token|api.?key|role|user|tfa|two.?factor|password|ssl|certificate|firewall|ruleset|waf|worker|access|tunnel|load.?balanc|page.?rule|transform|redirect/i';
 
     public function __construct(private readonly Database $db, private readonly Client $cf)
@@ -124,13 +133,13 @@ final class CloudflareWatch
      * The address Cloudflare's API sees the control server calling from: the
      * trace page on the API's own host, so the same route and address family.
      */
-    public static function egressIp(): ?string
+    public static function egressIp(int $resolve = CURL_IPRESOLVE_WHATEVER): ?string
     {
         if (self::$trace !== null) {
-            return (self::$trace)();
+            return $resolve === CURL_IPRESOLVE_WHATEVER ? (self::$trace)() : null;
         }
         $ch = curl_init('https://api.cloudflare.com/cdn-cgi/trace');
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS]);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_IPRESOLVE => $resolve]);
         $out = curl_exec($ch);
         curl_close($ch);
         return is_string($out) && preg_match('/^ip=([0-9A-Fa-f:.]+)$/m', $out, $m) && filter_var($m[1], FILTER_VALIDATE_IP) ? $m[1] : null;
@@ -146,8 +155,11 @@ final class CloudflareWatch
         $now ??= time();
         $state = WatchState::get($this->db, 'cloudflare') ?? [];
         $egress = array_filter((array) ($state['egress'] ?? []), static fn ($at) => is_int($at) && $at > $now - 30 * 86400);
-        if (($ip = self::egressIp()) !== null) {
-            $egress[$ip] = $now;
+        // Its calls may leave over IPv4 or IPv6, so both (where it has them).
+        foreach (self::$trace !== null ? [CURL_IPRESOLVE_WHATEVER] : [CURL_IPRESOLVE_V4, CURL_IPRESOLVE_V6] as $resolve) {
+            if (($ip = self::egressIp($resolve)) !== null) {
+                $egress[$ip] = $now;
+            }
         }
         WatchState::set($this->db, 'cloudflare', ['egress' => $egress] + $state, $now);
         $out = [];
@@ -239,7 +251,8 @@ final class CloudflareWatch
             }
             $who = (string) ($actor['email'] ?? $actor['id'] ?? 'someone');
             $k = $who . '|' . $ip;
-            $groups[$k] ??= ['who' => $who, 'ip' => $ip, 'critical' => false, 'lines' => [], 'first' => $id, 'logins' => 0, 'changes' => 0];
+            $groups[$k] ??= ['who' => $who, 'ip' => $ip, 'critical' => false, 'lines' => [], 'first' => $id, 'logins' => 0, 'changes' => 0, 'blocking' => true];
+            $groups[$k]['blocking'] = $groups[$k]['blocking'] && strcasecmp($type, 'login') !== 0 && preg_match(self::BLOCKING, $what) === 1;
             $groups[$k]['critical'] = $groups[$k]['critical'] || $critical;
             strcasecmp($type, 'login') === 0 ? $groups[$k]['logins']++ : $groups[$k]['changes']++;
             $ok = ($action['result'] ?? true) ? '' : ' (failed)';
@@ -256,10 +269,21 @@ final class CloudflareWatch
             if ($g['logins'] > 0) {
                 $parts[] = $g['logins'] . ' sign-in' . ($g['logins'] === 1 ? '' : 's');
             }
-            $summary = 'Cloudflare: ' . implode(' and ', $parts) . " by {$g['who']}" . ($g['ip'] !== '' ? " from {$g['ip']}" : '') . ', not through the panel';
-            $detail = implode("\n", array_slice($g['lines'], 0, 20)) . (count($g['lines']) > 20 ? "\n…and " . (count($g['lines']) - 20) . ' more' : '')
-                . "\nIf this was you or your team, nothing to do. If not, someone has access to the Cloudflare account: change its password and two-factor, revoke API tokens you don't recognise, and check its members.";
-            if ($events->record($server, null, 'cloudflare_change', $g['critical'] ? 'critical' : 'warning', $summary, $detail, 'cf-audit:' . $g['first'], $g['ip'] !== '' ? $g['ip'] : null, $now, mb_substr($g['who'], 0, 64))) {
+            $from = $g['ip'] !== '' ? " from {$g['ip']}" : '';
+            $lines = implode("\n", array_slice($g['lines'], 0, 20)) . (count($g['lines']) > 20 ? "\n…and " . (count($g['lines']) - 20) . ' more' : '');
+            if ($g['blocking']) {
+                // Only addresses blocked or unblocked: one warning a day for this person and address.
+                $summary = "Cloudflare: addresses blocked or unblocked by {$g['who']}{$from}, not through the panel";
+                $detail = $lines . "\nOnly IP blocks were added or removed, as fail2ban or a blocklist on another server does (GhostParse's fail2ban, for one). You'll hear about this address once a day at most. If it's one of yours, add it (or its range) to cloudflare.watch_ignore_ips to stop these; if not, someone has a Cloudflare token: revoke the ones you don't recognise.";
+                $severity = 'warning';
+                $key = 'cf-audit-blocks:' . substr(sha1(strtolower($g['who']) . '|' . self::network($g['ip'])), 0, 16) . ':' . gmdate('Y-m-d', $now);
+            } else {
+                $summary = 'Cloudflare: ' . implode(' and ', $parts) . " by {$g['who']}{$from}, not through the panel";
+                $detail = $lines . "\nIf this was you or your team, nothing to do. If not, someone has access to the Cloudflare account: change its password and two-factor, revoke API tokens you don't recognise, and check its members.";
+                $severity = $g['critical'] ? 'critical' : 'warning';
+                $key = 'cf-audit:' . $g['first'];
+            }
+            if ($events->record($server, null, 'cloudflare_change', $severity, $summary, $detail, $key, $g['ip'] !== '' ? $g['ip'] : null, $now, mb_substr($g['who'], 0, 64))) {
                 $recorded++;
             }
         }
@@ -278,11 +302,24 @@ final class CloudflareWatch
         if (isset($ours[$ip])) {
             return true;
         }
+        $net = self::network($ip);
         foreach (array_keys($ours) as $entry) {
-            if (str_contains($entry, '/') && DataWatch::inCidr($ip, $entry)) {
+            if (str_contains($entry, '/') ? DataWatch::inCidr($ip, $entry) : ($net !== $ip && self::network($entry) === $net)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * An IPv6 address's /64 (one server's, whichever of its addresses it calls from: they change), an IPv4 address
+     * as it is.
+     */
+    public static function network(string $ip): string
+    {
+        if (!str_contains($ip, ':') || ($bin = @inet_pton($ip)) === false || strlen($bin) !== 16) {
+            return $ip;
+        }
+        return (string) inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8)) . '/64';
     }
 }

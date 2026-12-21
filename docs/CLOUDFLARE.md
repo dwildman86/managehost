@@ -167,8 +167,9 @@ Whoever controls the Cloudflare account is past the firewall, DNS and certificat
 - **Every five minutes, the account's audit log.** Changes and sign-ins that didn't come from the control server become **security events**, grouped by person and address. That means someone in the dashboard, or an API token used from somewhere else.
   - **Critical:** new members, roles, API tokens, two-factor, SSL and certificates, firewall rules, Workers, Access, tunnels, load balancers, redirects, and deleted zones.
   - **Warning:** other changes, and sign-ins.
+  - **Once a day, as a warning:** someone who only blocked or unblocked addresses (IP Access Rules, IP list items), as fail2ban or a blocklist on another server does with the account's token (GhostParse's fail2ban does). One warning per person and address a day, however many blocks; anything else from that address is reported as usual.
 
-  The panel's own calls are recognised by the address Cloudflare sees them come from. Add your team's office or VPN addresses (or ranges) to `cloudflare.watch_ignore_ips` if their dashboard work shouldn't be reported. The first run starts from that moment, so older history isn't reported.
+  The panel's own calls are recognised by the address Cloudflare sees them come from (it checks both its IPv4 and IPv6 address), and our servers' by theirs. An IPv6 address counts by its /64, as a server's outgoing address within it can change. Add your team's office or VPN addresses, and other servers of yours that use the token (GhostParse's), or their ranges, to `cloudflare.watch_ignore_ips` if their work shouldn't be reported. The first run starts from that moment, so older history isn't reported.
 
 The audit log needs **Account · Account Settings : Read**, which the token already has for verifying itself. If Cloudflare refuses, the security checkup says so, and drift is still checked. Set `cloudflare.watch` to `false` to turn all of this off.
 

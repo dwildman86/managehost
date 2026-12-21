@@ -4134,7 +4134,7 @@ test('integration: the Cloudflare watch reports settings that drifted, records t
     Config::set(Config::merge($control, ['cloudflare' => ['api_token' => 'test-token', 'account_id' => 'acct', 'watch' => true, 'watch_ignore_ips' => ['198.51.100.0/24']]]));
     $cf = Itest::$cf;
     \ManageHost\Security\CloudflareWatch::$trace = static fn (): string => '203.0.113.50';
-    $savedServer = $db->first('SELECT public_ipv4 FROM servers WHERE id = 1');
+    $savedServer = $db->first('SELECT public_ipv4, public_ipv6 FROM servers WHERE id = 1');
     try {
         $db->query("DELETE FROM platform_watch WHERE name = 'cloudflare'");
         $db->update('servers', ['public_ipv4' => '192.0.2.10'], 'id = 1');
@@ -4215,6 +4215,30 @@ test('integration: the Cloudflare watch reports settings that drifted, records t
         assert_same(1, $watch->audit($t + 900));
         assert_same('critical', $db->scalar('SELECT severity FROM security_events ORDER BY id DESC LIMIT 1'), 'a Worker can rewrite every page');
 
+        // fail2ban on another server (GhostParse's) lifting and adding IP blocks with the account's token: one warning a day,
+        // however many batches; anything more from that address is reported as usual.
+        $ban = static fn (string $id, int $at, string $type) => ['id' => $id, 'when' => $iso($at), 'action' => ['type' => $type, 'result' => true], 'actor' => ['email' => 'derek@wildye.test', 'ip' => '2a03:2800:500::52f', 'type' => 'user'], 'resource' => ['type' => 'firewallaccessrules', 'id' => $id]];
+        $cf->auditLog[] = $ban('b1', $t + 1000, 'firewallaccessrulesapi_delete');
+        $cf->auditLog[] = $ban('b2', $t + 1010, 'firewallaccessrulesapi_create');
+        assert_same(1, $watch->audit($t + 1100));
+        $e = $db->first('SELECT * FROM security_events ORDER BY id DESC LIMIT 1');
+        assert_same('warning', $e['severity']);
+        assert_same('Cloudflare: addresses blocked or unblocked by derek@wildye.test from 2a03:2800:500::52f, not through the panel', $e['summary']);
+        assert_true(str_contains($e['detail'], 'watch_ignore_ips'), $e['detail']);
+        $cf->auditLog[] = $ban('b3', $t + 1200, 'firewallaccessrulesapi_delete');
+        $cf->auditLog[] = array_replace($ban('b4', $t + 1210, 'firewallaccessrulesapi_delete'), ['actor' => ['email' => 'derek@wildye.test', 'ip' => '2a03:2800:500::9', 'type' => 'user']]);
+        assert_same(0, $watch->audit($t + 1300), 'the same day, the same /64: already said');
+        $cf->auditLog[] = array_replace($ban('b5', $t + 1400, 'create'), ['resource' => ['type' => 'api_token', 'id' => 't9']]);
+        assert_same(1, $watch->audit($t + 1500));
+        assert_same('critical', $db->scalar('SELECT severity FROM security_events ORDER BY id DESC LIMIT 1'), 'a new token from there is not routine');
+        // A server of ours calls from another address in its /64: ours.
+        $db->update('servers', ['public_ipv6' => '2001:db8:77::1'], 'id = 1');
+        $cf->auditLog[] = array_replace($ban('b6', $t + 1600, 'update'), ['actor' => ['email' => 'derek@wildye.test', 'ip' => '2001:db8:77::abcd', 'type' => 'user'], 'resource' => ['type' => 'zone.dns_record', 'id' => 'r9']]);
+        assert_same(0, $watch->audit($t + 1700));
+        $db->update('servers', ['public_ipv6' => $savedServer['public_ipv6']], 'id = 1');
+        assert_same('2001:db8:77::/64', \ManageHost\Security\CloudflareWatch::network('2001:db8:77::abcd'));
+        assert_same('203.0.113.9', \ManageHost\Security\CloudflareWatch::network('203.0.113.9'));
+
         // A token without the permission: said so, nothing raised.
         $cf->auditStatus = 403;
         assert_same(0, $watch->audit($t + 1200));
@@ -4223,7 +4247,7 @@ test('integration: the Cloudflare watch reports settings that drifted, records t
     } finally {
         \ManageHost\Security\CloudflareWatch::$trace = null;
         $cf->auditLog = [];
-        $db->update('servers', ['public_ipv4' => $savedServer['public_ipv4']], 'id = 1');
+        $db->update('servers', ['public_ipv4' => $savedServer['public_ipv4'], 'public_ipv6' => $savedServer['public_ipv6']], 'id = 1');
         $db->query("DELETE FROM platform_watch WHERE name = 'cloudflare'");
         Config::set($control);
     }

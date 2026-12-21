@@ -39,6 +39,16 @@ test('resources: an out-of-memory kill is noticed from the kernel counter and na
     assert_same(['oom_kill' => 4, 'pgfault' => 12], Resources::vmstat("oom_kill 4\npgfault 12\n"));
 });
 
+test('resources: a failed unit\'s alert says why, in its own words', function () {
+    $log = "Starting audit-rules.service - Load Audit Rules...\nNo rules\nError sending add rule data request (No such file or directory)\nThere was an error in line 31 of /etc/audit/audit.rules\naudit-rules.service: Main process exited, code=exited, status=1/FAILURE\naudit-rules.service: Failed with result 'exit-code'.\nFailed to start audit-rules.service - Load Audit Rules.";
+    assert_same("Error sending add rule data request (No such file or directory)\nThere was an error in line 31 of /etc/audit/audit.rules", Resources::why($log));
+    assert_same("one\ntwo", Resources::why("Started x.service.\none\ntwo\n"), 'no errors: the last lines');
+    assert_same('', Resources::why(''));
+    [$row] = array_values(array_filter(Resources::problems(['failed' => ['audit-rules.service'], 'failed_why' => ['audit-rules.service' => Resources::why($log)]], 'control', 1_800_000_000), static fn ($p) => $p[0] === 'failed'));
+    assert_true(str_contains($row[3], "audit-rules.service said:\nError sending add rule data request") && str_contains($row[3], 'reset-failed'), $row[3]);
+    assert_same('warning', $row[1], 'not one of ours');
+});
+
 test('resources: what each reading raises, and how bad', function () {
     $now = 1_800_000_000;
     $p = Resources::problems([
