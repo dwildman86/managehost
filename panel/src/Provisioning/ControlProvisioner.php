@@ -71,6 +71,7 @@ final class ControlProvisioner
         $site = $this->load($siteId);
         $this->certs->revokeId($site['cf_cert_id']);
         $this->deleteDnsRecords($site);
+        $this->deleteCustomHostnames($site);
         (new LoadBalancer($this->db, $this->cf, $this->system))->remove($site);
         $this->db->query("UPDATE site_placements SET status = 'removing' WHERE site_id = ?", [$siteId]);
         $children = [];
@@ -242,6 +243,12 @@ final class ControlProvisioner
             $this->clearForeign($site, $zone, 'www.' . $site['domain'], ['A' => [], 'AAAA' => [], 'CNAME' => [$site['domain']]]);
             $ids[] = $this->cf->upsertDnsRecord($zone['cf_zone_id'], ['type' => 'CNAME', 'name' => 'www.' . $site['domain'], 'content' => $site['domain'], 'proxied' => true, 'ttl' => 1, 'comment' => $comment]);
         }
+        foreach (AppPresets::extraDnsNames($site) as $wild) {
+            // Desk cloud: every organisation's address ({slug}.{domain}), and customers.{domain}, where
+            // organisations' own domains point (Cloudflare for SaaS needs a record of its own there).
+            $this->clearForeign($site, $zone, $wild, ['A' => [], 'AAAA' => [], 'CNAME' => [$site['domain']]]);
+            $ids[] = $this->cf->upsertDnsRecord($zone['cf_zone_id'], ['type' => 'CNAME', 'name' => $wild, 'content' => $site['domain'], 'proxied' => true, 'ttl' => 1, 'comment' => $comment]);
+        }
         $this->db->update('sites', ['dns_record_ids' => json_encode(array_values(array_unique($ids)))], 'id = ?', [$siteId]);
         $this->system->log('DNS points at ' . count($placements) . ' node(s), proxied through Cloudflare');
     }
@@ -291,6 +298,8 @@ final class ControlProvisioner
         if ((int) $site['include_www']) {
             $hostnames[] = 'www.' . $site['domain'];
         }
+        // Desk cloud: one certificate covers every organisation's address (custom domains are Cloudflare's).
+        $hostnames = [...$hostnames, ...AppPresets::wildcardNames($site)];
         $m = $this->certs->issueMaterial($hostnames);
         $this->db->update('sites', [
             'cf_cert_id' => $m['id'],
@@ -318,6 +327,22 @@ final class ControlProvisioner
         $this->jobs->fanOut($children, $then, $actor);
     }
 
+    /** Desk cloud: organisations' own domains stop reaching the platform (Cloudflare for SaaS). @param array<string, mixed> $site */
+    private function deleteCustomHostnames(array $site): void
+    {
+        $zone = $this->zoneFor($site);
+        foreach ($this->db->all('SELECT id, hostname, cf_id FROM site_hostnames WHERE site_id = ?', [$site['id']]) as $h) {
+            try {
+                if ($zone !== null && $h['cf_id']) {
+                    $this->cf->deleteCustomHostname((string) $zone['cf_zone_id'], (string) $h['cf_id']);
+                }
+                $this->db->query('DELETE FROM site_hostnames WHERE id = ?', [$h['id']]);
+            } catch (\Throwable $e) {
+                $this->system->log("could not remove custom hostname {$h['hostname']} (continuing): {$e->getMessage()}");
+            }
+        }
+    }
+
     private function deleteDnsRecords(array $site): void
     {
         $zone = $this->zoneFor($site);
@@ -326,7 +351,7 @@ final class ControlProvisioner
         }
         $ids = array_map('strval', json_decode((string) $site['dns_record_ids'], true) ?: []);
         // Also records ManageHost made for this site whose IDs weren't kept (older versions, retries).
-        foreach ([$site['domain'], 'www.' . $site['domain']] as $name) {
+        foreach ([$site['domain'], 'www.' . $site['domain'], ...AppPresets::extraDnsNames($site)] as $name) {
             try {
                 foreach ($this->cf->listDnsRecords($zone['cf_zone_id'], ['name' => $name]) as $r) {
                     if (str_starts_with((string) ($r['comment'] ?? ''), 'Managed by ManageHost') && in_array($r['type'], ['A', 'AAAA', 'CNAME'], true)) {
@@ -442,7 +467,7 @@ final class ControlProvisioner
     private function zoneChoice(array $site, array $cfZone): bool
     {
         $choice = (string) ($site['zone_settings'] ?? 'ask');
-        $mine = [strtolower((string) $site['domain']), 'www.' . strtolower((string) $site['domain'])];
+        $mine = [strtolower((string) $site['domain']), 'www.' . strtolower((string) $site['domain']), ...AppPresets::extraDnsNames($site)];
         $others = [];
         foreach ($this->cf->listDnsRecords((string) $cfZone['id']) as $r) {
             $name = strtolower((string) $r['name']);

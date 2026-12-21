@@ -16,9 +16,10 @@ Go to *My Profile → API Tokens → Create Token → Custom token*. An account-
 | Zone | Zone | Edit | Create zones for new customer domains |
 | Zone | Zone Settings | Edit | Set SSL *Full (strict)*, Always Use HTTPS, minimum TLS 1.2 |
 | Zone | DNS | Edit | Manage site and customer DNS records |
-| Zone | SSL and Certificates | Edit | Issue and revoke Origin CA certificates; Authenticated Origin Pulls |
+| Zone | SSL and Certificates | Edit | Issue and revoke Origin CA certificates; Authenticated Origin Pulls; custom hostnames (Cloudflare for SaaS) for GhostParse Desk cloud sites |
 | Zone | Cache Purge | Purge | The panel's *Purge cache* button |
 | Zone | Zone WAF | Edit | Custom security rules and the login rate-limiting rule |
+| Zone | Config Rules | Edit | Optional: GhostParse Desk cloud sites, so customers' own domains reach the origin ([DESK-CLOUD.md](DESK-CLOUD.md)) |
 | Zone | Bot Management | Edit | Bot Fight Mode (optional; skipped with a warning if missing) |
 | Zone | Analytics | Read | Edge security analytics (optional; the panel says so on the zone and security pages if missing) |
 | Account | Account Filter Lists | Edit | The platform-wide IP blocklist that fail2ban and admins add to |

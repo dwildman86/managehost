@@ -153,6 +153,8 @@ function job_label(string $type): string
         'site.app_services' => 'Apply workers, scheduler and Redis',
         'site.env_sync' => 'Publish environment variables',
         'site.write_env' => 'Write .env',
+        'site.desk_cloud_publish' => 'Send desk-cloud\'s code or settings',
+        'site.desk_cloud' => 'Put desk-cloud\'s code or settings in place',
         'site.placement_add' => 'Add server to site',
         'site.placement_remove' => 'Remove server from site',
         'server.patch' => 'Install updates',

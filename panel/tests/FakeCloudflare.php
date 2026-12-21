@@ -50,6 +50,10 @@ final class FakeCloudflare
     public array $auditLog = [];
     /** Answer the audit log with this HTTP status (403: the token lacks the permission). */
     public ?int $auditStatus = null;
+    /** Cloudflare for SaaS: custom hostnames by zone => id, and each zone's fallback origin. @var array<string, array<string, array<string, mixed>>> */
+    public array $customHostnames = [];
+    /** @var array<string, string> */
+    public array $fallbackOrigins = [];
     private mixed $caKey = null;
     private mixed $caCert = null;
 
@@ -58,6 +62,19 @@ final class FakeCloudflare
         $id = bin2hex(random_bytes(16));
         $this->zones[$id] = ['id' => $id, 'name' => $name, 'status' => $status, 'name_servers' => ['ada.ns.cloudflare.com', 'bob.ns.cloudflare.com']];
         return $id;
+    }
+
+    /** The customer added their records: Cloudflare has the name live. */
+    public function activateHostname(string $hostname): void
+    {
+        foreach ($this->customHostnames as $zone => $list) {
+            foreach ($list as $id => $h) {
+                if ($h['hostname'] === $hostname) {
+                    $this->customHostnames[$zone][$id]['status'] = 'active';
+                    $this->customHostnames[$zone][$id]['ssl'] = ['status' => 'active', 'method' => 'txt', 'validation_records' => []];
+                }
+            }
+        }
     }
 
     public function client(): \ManageHost\Cloudflare\Client
@@ -212,6 +229,39 @@ final class FakeCloudflare
             }
             $this->botManagement[$m[1]] = array_merge($this->botManagement[$m[1]] ?? [], array_diff_key($body, ['fight_mode' => 1]));
             return $ok($body);
+        }
+        if (preg_match('#^/zones/(\w+)/custom_hostnames/fallback_origin$#', $path, $m)) {
+            if ($method === 'PUT') {
+                $this->fallbackOrigins[$m[1]] = (string) $body['origin'];
+            }
+            return isset($this->fallbackOrigins[$m[1]]) ? $ok(['origin' => $this->fallbackOrigins[$m[1]], 'status' => 'active']) : $err(404, 1551, 'no fallback origin');
+        }
+        if (preg_match('#^/zones/(\w+)/custom_hostnames(?:/(\w+))?$#', $path, $m)) {
+            $zone = $m[1];
+            $id = $m[2] ?? null;
+            if ($method === 'POST') {
+                foreach ($this->customHostnames[$zone] ?? [] as $h) {
+                    if ($h['hostname'] === $body['hostname']) {
+                        return $err(409, 1406, 'Duplicate custom hostname found.');
+                    }
+                }
+                $id = bin2hex(random_bytes(16));
+                $this->customHostnames[$zone][$id] = ['id' => $id, 'hostname' => $body['hostname'], 'status' => 'pending',
+                    'ownership_verification' => ['type' => 'txt', 'name' => "_cf-custom-hostname.{$body['hostname']}", 'value' => 'own-' . substr($id, 0, 8)],
+                    'ssl' => ['status' => 'pending_validation', 'method' => $body['ssl']['method'], 'validation_records' => [['txt_name' => "_acme-challenge.{$body['hostname']}", 'txt_value' => 'dcv-' . substr($id, 0, 8)]]]];
+                return $ok($this->customHostnames[$zone][$id]);
+            }
+            if ($id === null) {
+                return $ok(array_values(array_filter($this->customHostnames[$zone] ?? [], static fn ($h) => !isset($query['hostname']) || $h['hostname'] === $query['hostname'])));
+            }
+            if (!isset($this->customHostnames[$zone][$id])) {
+                return $err(404, 1436, 'custom hostname not found');
+            }
+            if ($method === 'DELETE') {
+                unset($this->customHostnames[$zone][$id]);
+                return $ok(['id' => $id]);
+            }
+            return $ok($this->customHostnames[$zone][$id]);
         }
         if (preg_match('#^/zones/(\w+)/rulesets/phases/(\w+)/entrypoint$#', $path, $m)) {
             [, $zone, $phase] = $m;

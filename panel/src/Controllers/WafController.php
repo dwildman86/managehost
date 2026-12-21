@@ -81,6 +81,9 @@ final class WafController extends Controller
             return $this->redirect("/sites/{$site['id']}/waf#code-lock", 'The code lock is for sites deployed from git.', 'error');
         }
         $on = $request->string('code_lock') === '1';
+        if (!$on && \ManageHost\Provisioning\AppPresets::cloudUser($site) !== null) {
+            return $this->redirect("/sites/{$site['id']}/waf#code-lock", 'GhostParse Desk cloud keeps the code lock on: desk-cloud\'s account runs Desk\'s code when it sets organisations up, so Desk mustn\'t be able to change it.', 'error');
+        }
         $this->db()->update('sites', ['code_lock' => $on ? 1 : 0], 'id = ?', [$site['id']]);
         (new \ManageHost\Services\Placements($this->db()))->fanOut($this->jobs(), (int) $site['id'], 'site.code_lock', [], Auth::id());
         Auth::audit('site.code_lock', "{$site['domain']} " . ($on ? 'on' : 'off'));

@@ -65,6 +65,7 @@ final class NodeProvisioner
         $user = $site['system_user'];
 
         (new AppServices($this->db, $this->system))->remove($site);
+        (new DeskCloudNode($this->system))->remove($site); // its account and pool (its files go with the home)
         $this->system->removeFile(Paths::nginxSite($domain));
         $this->system->removeFile(Paths::htpasswd($domain));
         $this->system->removeFile(Waf::siteFile($domain));
@@ -269,6 +270,9 @@ final class NodeProvisioner
             (new AppServices($this->db, $this->system))->stopAll($siteId);
             // Whatever was running as the site (a web shell, a reverse shell, a miner) stops now.
             $this->system->run(['pkill', '-KILL', '-u', (string) $site['system_user']], false);
+            if (($cloud = AppPresets::cloudUser($site)) !== null && $this->system->userExists($cloud)) {
+                $this->system->run(['pkill', '-KILL', '-u', $cloud], false);
+            }
         }
         $this->system->log($frozen ? "site {$site['domain']} frozen: no code runs as it and nobody can sign in as it" : "site {$site['domain']} unfrozen");
     }
@@ -289,6 +293,19 @@ final class NodeProvisioner
         $pool = Paths::fpmPool($version, (string) $site['system_user']);
         if (Validator::phpVersion($version) !== null && is_file($pool) && (string) file_get_contents($pool) !== $this->poolConfig($site, $version)) {
             $this->writePool($site, $version);
+        } else {
+            $this->syncCloud($site);
+        }
+    }
+
+    /** Desk cloud's own account, pool and folder (or, once the preset is gone, no account). @param array<string, mixed> $site */
+    private function syncCloud(array $site): void
+    {
+        $cloud = new DeskCloudNode($this->system);
+        if (AppPresets::cloudUser($site) !== null) {
+            $cloud->ensure($site);
+        } elseif (preg_match('/^mh_site(\d{1,9})$/', (string) $site['system_user'], $m) && $this->system->userExists('mh_dc' . $m[1])) {
+            $cloud->remove($site);
         }
     }
 
@@ -668,6 +685,7 @@ final class NodeProvisioner
             throw new ProvisioningException("PHP-FPM {$version} rejected the pool config: " . trim($out));
         }
         $this->system->reloadService("php{$version}-fpm");
+        $this->syncCloud($site);
     }
 
     /** Document root: the active git release once there is one, otherwise public/. @param array<string, mixed> $site */
@@ -697,6 +715,27 @@ final class NodeProvisioner
         $this->system->writeFile($path, trim($htpasswd) . "\n", 0640, 'root', 'www-data');
     }
 
+    /**
+     * Customers' own domains the site answers for (Desk cloud, Cloudflare for SaaS): only live ones, and
+     * only names nginx can take as they are.
+     * @param array<string, mixed> $site
+     * @return list<string>
+     */
+    public static function liveHostnames(\ManageHost\Core\Database $db, array $site): array
+    {
+        if (AppPresets::of($site) !== AppPresets::DESK_CLOUD) {
+            return [];
+        }
+        $names = [];
+        foreach ($db->all('SELECT hostname FROM site_hostnames WHERE site_id = ? AND active_at IS NOT NULL ORDER BY hostname', [$site['id']]) as $r) {
+            $h = strtolower((string) $r['hostname']);
+            if (preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/', $h) && strlen($h) <= 253) {
+                $names[] = $h;
+            }
+        }
+        return $names;
+    }
+
     /** Suspended, or frozen after a break-in: no code runs and nobody signs in as the site. @param array<string, mixed> $site */
     public static function closed(array $site): bool
     {
@@ -712,6 +751,8 @@ final class NodeProvisioner
         if ((int) $site['include_www']) {
             $names[] = 'www.' . $site['domain'];
         }
+        // Desk cloud: every organisation's address, and organisations' own domains once Cloudflare has them live.
+        $names = [...$names, ...AppPresets::wildcardNames($site), ...self::liveHostnames($this->db, $site)];
         $zone = $site['zone_id'] ? $this->db->first('SELECT aop_enabled FROM zones WHERE id = ?', [$site['zone_id']]) : null;
         $originPulls = $zone !== null && (int) $zone['aop_enabled'] === 1 && is_file(Paths::originPullCa());
         $htpasswd = Paths::htpasswd($site['domain']);
@@ -756,6 +797,7 @@ final class NodeProvisioner
             'wafTestPort' => WafLiveTest::port(),
             'probeLog' => $probeLog,
             'preset' => AppPresets::nginx($site),
+            'billing' => $suspended ? null : AppPresets::billingServer($site, $home),
             'phpAllow' => $suspended ? null : $this->phpAllow($site),
             'phpMapVar' => \ManageHost\Security\PhpLock::mapVar((int) $site['id']),
             'sourceMaps' => !empty($site['source_maps']),

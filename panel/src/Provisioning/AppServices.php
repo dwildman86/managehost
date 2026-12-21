@@ -269,7 +269,27 @@ final class AppServices
         }
         $line = "* * * * * {$user} PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin HOME={$home}/tmp{$presetEnv} /bin/bash -c "
             . str_replace('%', '\%', escapeshellarg($script)) . " >> {$home}/logs/scheduler.log 2>&1; echo \"$(date +\\%s) $?\" > {$home}/logs/scheduler.state\n";
-        $this->system->writeFile($path, "# Managed by ManageHost for {$site['domain']}\nSHELL=/bin/sh\n{$line}", 0600, 'root', 'root');
+        $this->system->writeFile($path, "# Managed by ManageHost for {$site['domain']}\nSHELL=/bin/sh\n{$line}" . self::cloudCronLine($site, $home, $phpDir), 0600, 'root', 'root');
+    }
+
+    /**
+     * Desk cloud: the platform's own minute (billing, backups, alerts) as desk-cloud's account, beside the site's
+     * line (every organisation's Desk work, as the site). @param array<string, mixed> $site
+     */
+    public static function cloudCronLine(array $site, string $home, string $phpDir): string
+    {
+        $user = AppPresets::cloudUser($site);
+        if ($user === null) {
+            return '';
+        }
+        $dir = "{$home}/" . AppPresets::CLOUD_DIR;
+        $env = '';
+        foreach (AppPresets::cloudEnv($site, $home) as $k => $v) {
+            $env .= " {$k}={$v}";
+        }
+        $script = 'cd ' . escapeshellarg($dir) . ' && exec php code/bin/desk-cloud ' . AppPresets::CLOUD_PLATFORM_SCHEDULER;
+        return "* * * * * {$user} PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin HOME={$dir}/.home TMPDIR={$dir}/.home/tmp{$env} /bin/bash -c "
+            . str_replace('%', '\%', escapeshellarg($script)) . " >> {$home}/logs/desk-cloud.log 2>&1\n";
     }
 
     /** Rewrite a site's cron line where the scheduler runs (after an update changes its format). */

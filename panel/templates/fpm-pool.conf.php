@@ -8,9 +8,25 @@
  * @var int $maxChildren
  * @var array<string, string> $env
  * @var bool $production  errors never shown to visitors (they give away paths, queries and code)
+ * @var string|null $tmp          temporary files and sessions (default <home>/tmp)
+ * @var string|null $openBasedir  the folders PHP may open, ':'-separated (default <home>/)
+ * @var string|null $logs         its error and slow logs' folder (default <home>/logs), and the logs' name prefix
+ * @var string|null $logPrefix
  */
 $env ??= [];
 $production ??= true;
+$tmp ??= "{$home}/tmp";
+$openBasedir ??= "{$home}/";
+$logs ??= "{$home}/logs";
+$logPrefix ??= 'php';
+foreach ([$tmp, $logs, ...explode(':', $openBasedir)] as $path) {
+    if (!preg_match('#^/[A-Za-z0-9._/-]*$#', $path) || str_contains($path, '..')) {
+        throw new \InvalidArgumentException('bad pool path');
+    }
+}
+if (!preg_match('/^[a-z-]{1,20}$/', $logPrefix)) {
+    throw new \InvalidArgumentException('bad pool log name');
+}
 ?>
 ; Managed by ManageHost — changes will be overwritten.
 ; Site: <?= $domain ?>
@@ -38,13 +54,16 @@ pm.max_requests = 1000
 ; still changes to each script's own folder per request.
 chdir = <?= $home ?>/
 catch_workers_output = yes
-slowlog = <?= $home ?>/logs/php-slow.log
+slowlog = <?= $logs ?>/<?= $logPrefix ?>-slow.log
 request_slowlog_timeout = 10s
 request_terminate_timeout = 300s
 
-env[TMPDIR] = <?= $home ?>/tmp
-env[TMP] = <?= $home ?>/tmp
-env[TEMP] = <?= $home ?>/tmp
+env[TMPDIR] = <?= $tmp ?>
+
+env[TMP] = <?= $tmp ?>
+
+env[TEMP] = <?= $tmp ?>
+
 <?php foreach ($env as $name => $value): ?>
 <?php if (preg_match('/^[A-Z][A-Z0-9_]{0,63}$/', $name) && preg_match('#^[A-Za-z0-9/._:@+=-]{0,500}$#', $value)): ?>
 env[<?= $name ?>] = "<?= $value ?>"
@@ -52,11 +71,13 @@ env[<?= $name ?>] = "<?= $value ?>"
 <?php endforeach; ?>
 
 ; Isolation: each site can only see its own files.
-php_admin_value[open_basedir] = <?= $home ?>/:/usr/share/php/:/dev/urandom
-php_admin_value[upload_tmp_dir] = <?= $home ?>/tmp
-php_admin_value[session.save_path] = <?= $home ?>/tmp/sessions
-php_admin_value[sys_temp_dir] = <?= $home ?>/tmp
-php_admin_value[error_log] = <?= $home ?>/logs/php-error.log
+php_admin_value[open_basedir] = <?= $openBasedir ?>:/usr/share/php/:/dev/urandom
+php_admin_value[upload_tmp_dir] = <?= $tmp ?>
+
+php_admin_value[session.save_path] = <?= $tmp ?>/sessions
+php_admin_value[sys_temp_dir] = <?= $tmp ?>
+
+php_admin_value[error_log] = <?= $logs ?>/<?= $logPrefix ?>-error.log
 php_admin_flag[log_errors] = on
 ; No shell from site code. putenv is gone too: with it, LD_PRELOAD plus mail() (which starts
 ; sendmail) runs any library a site can write, the usual way round this list. Laravel and

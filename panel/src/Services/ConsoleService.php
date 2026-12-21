@@ -32,9 +32,12 @@ final class ConsoleService
             throw new ValidationException(['command' => $why]);
         }
         try {
-            SiteCommand::resolve($command, (string) $site['php_version']);
+            $argv = SiteCommand::resolve($command, (string) $site['php_version']);
         } catch (ProvisioningException $e) {
             throw new ValidationException(['command' => $e->getMessage()]);
+        }
+        if ($argv[0] === 'desk-cloud' && \ManageHost\Provisioning\AppPresets::cloudUser($site) === null) {
+            throw new ValidationException(['command' => 'desk-cloud commands run on GhostParse Desk cloud sites only.']);
         }
         $dir = trim(str_replace('\\', '/', $dir), '/');
         if ($dir !== '' && (!preg_match('#^[\w.@+-]+(/[\w.@+-]+)*$#', $dir) || preg_match('#(^|/)\.\.?(/|$)#', $dir))) {

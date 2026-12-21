@@ -401,6 +401,10 @@ return [
         'ct_ignore' => [],            // names whose certificates come from elsewhere on purpose, e.g. 'mail.example.com', '*.shop.example.com'
     ],
     // What runs out before CPU, memory or disk do, read by each server's heartbeat once a minute.
+    // Organisations' own domains on GhostParse Desk cloud sites (Cloudflare for SaaS custom hostnames).
+    'custom_hostnames' => [
+        'max_per_site' => 1000,
+    ],
     'resources' => [
         'ignore_units' => [],         // failed systemd units to ignore, e.g. 'cloud-init*.service'
         'inode_percent' => 85,        // inodes used on any filesystem (critical from 95)

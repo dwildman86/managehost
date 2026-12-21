@@ -39,7 +39,7 @@ Only pushes to the configured branch deploy, and the pushed commit must exist on
 ### Application presets
 
 The **Application** choice on the Deployments tab applies settings for an application ManageHost knows. The presets are
-[GhostParse Desk](DESK.md), [WordPress and WordPress (Bedrock)](WORDPRESS.md): web root, private paths, shared paths, scheduler,
+[GhostParse Desk](DESK.md), [GhostParse Desk cloud](DESK-CLOUD.md) (many organisations), [WordPress and WordPress (Bedrock)](WORDPRESS.md): web root, private paths, shared paths, scheduler,
 PHP environment and WAF exclusions in one go.
 
 ## Database users and table changes

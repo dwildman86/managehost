@@ -28,7 +28,7 @@ use PDO;
 final class NodeAccess
 {
     /** Columns of sites a node must never read. */
-    private const SITE_HIDDEN = ['webhook_secret', 'deploy_key_sealed'];
+    private const SITE_HIDDEN = ['webhook_secret', 'deploy_key_sealed', 'desk_cloud_key_sealed', 'desk_cloud_admin_sealed', 'desk_cloud_platform_key_sealed', 'desk_cloud_config'];
 
     public function __construct(private readonly PDO $admin, private readonly string $mainSchema)
     {
@@ -67,6 +67,8 @@ final class NodeAccess
             'sites' => ["SELECT {$siteCols} FROM {$m}.`sites` WHERE id IN ({$placed})", 'SELECT, UPDATE (status, status_message, php_version, current_release)'],
             'site_placements' => ["SELECT * FROM {$m}.`site_placements` WHERE server_id = {$n}", 'SELECT, UPDATE (status, status_message, release_id), DELETE'],
             'zones' => ["SELECT id, name, cf_zone_id, aop_enabled FROM {$m}.`zones` WHERE id IN (SELECT zone_id FROM {$m}.`sites` WHERE id IN ({$placed}))", 'SELECT'],
+            // Customers' own domains on its sites (Desk cloud): nginx answers for the active ones.
+            'site_hostnames' => ["SELECT id, site_id, hostname, status, ssl_status, active_at FROM {$m}.`site_hostnames` WHERE site_id IN ({$placed})", 'SELECT'],
             'ssh_keys' => ["SELECT * FROM {$m}.`ssh_keys` WHERE site_id IN ({$placed})", 'SELECT'],
             'databases' => ["SELECT * FROM {$m}.`databases` WHERE server_id = {$n}", 'SELECT, UPDATE (status, schema_open_until, size_mb, size_at), DELETE'],
             // Its own backups. Never storage_key or verified_at (the control server names and checks each

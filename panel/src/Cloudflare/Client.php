@@ -309,6 +309,71 @@ final class Client
         $this->request('PUT', "/zones/{$zoneId}/rulesets/phases/{$phase}/entrypoint", ['rules' => $rules]);
     }
 
+    // ---------------------------------------------------------------- Cloudflare for SaaS (custom hostnames)
+
+    /** Where custom hostnames' traffic goes unless told otherwise: a proxied name in the zone. */
+    public function setFallbackOrigin(string $zoneId, string $origin): array
+    {
+        return (array) $this->request('PUT', "/zones/{$zoneId}/custom_hostnames/fallback_origin", ['origin' => $origin]);
+    }
+
+    /** @return array<string, mixed>|null null when none is set */
+    public function fallbackOrigin(string $zoneId): ?array
+    {
+        try {
+            return $this->request('GET', "/zones/{$zoneId}/custom_hostnames/fallback_origin");
+        } catch (CloudflareException $e) {
+            if ($e->httpStatus === 404) {
+                return null;
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * A customer's own name on the zone. Ownership and the certificate are both proved with TXT records
+     * the customer adds (they also add a CNAME to the fallback origin, which can come later).
+     * @return array<string, mixed>
+     */
+    public function createCustomHostname(string $zoneId, string $hostname): array
+    {
+        return $this->request('POST', "/zones/{$zoneId}/custom_hostnames", [
+            'hostname' => $hostname,
+            'ssl' => ['method' => 'txt', 'type' => 'dv', 'settings' => ['min_tls_version' => '1.2']],
+        ]);
+    }
+
+    /** @return array<string, mixed>|null null when Cloudflare no longer has it */
+    public function customHostname(string $zoneId, string $id): ?array
+    {
+        try {
+            return $this->request('GET', "/zones/{$zoneId}/custom_hostnames/{$id}");
+        } catch (CloudflareException $e) {
+            if ($e->httpStatus === 404) {
+                return null;
+            }
+            throw $e;
+        }
+    }
+
+    /** @return array<string, mixed>|null the first custom hostname with this name */
+    public function findCustomHostname(string $zoneId, string $hostname): ?array
+    {
+        $found = $this->request('GET', "/zones/{$zoneId}/custom_hostnames", null, ['hostname' => $hostname]);
+        return is_array($found) && isset($found[0]) ? $found[0] : null;
+    }
+
+    public function deleteCustomHostname(string $zoneId, string $id): void
+    {
+        try {
+            $this->request('DELETE', "/zones/{$zoneId}/custom_hostnames/{$id}");
+        } catch (CloudflareException $e) {
+            if ($e->httpStatus !== 404) {
+                throw $e;
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- account IP lists
 
     /** @return array<string, mixed> */
