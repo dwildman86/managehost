@@ -681,7 +681,7 @@ from      Amira Rahman</pre>
         <details><summary>Does it work on phones?</summary><div><p>Yes. Desk installs from the browser as an app on iPhone, iPad, Android, Windows, Mac and Chrome OS, with new-mail notifications. On Chrome and Edge you can reply straight from the notification.</p></div></details>
         <details><summary>Can we keep using Outlook or Apple Mail?</summary><div><p>Desk is a web app rather than an IMAP server, so it's designed to be used directly. Calendars can be subscribed to from Apple Calendar, Google Calendar or Outlook, and invitations from them land in Desk.</p></div></details>
         <details><summary>Can several people share a mailbox?</summary><div><p>Yes. A shared mailbox such as support@ can belong to several people, with shared labels, rules and templates, and the customer panel shows who's handling each conversation.</p></div></details>
-        <details><summary>Who handles the email itself?</summary><div><p>Our own mail service sends and receives the email for your domain. It checks incoming mail for spam and authenticity, can pick out fields such as order numbers, and delivers each message to Desk as a signed event. Your applications can use it directly too: the <a href="email-api.html">email API</a> is included with your hosting.</p></div></details>
+        <details><summary>Who handles the email itself?</summary><div><p>Our own mail service sends and receives the email for your domain. It checks incoming mail for spam and authenticity and delivers each message to Desk as a signed event. The sites and applications we host send through it too: <a href="email-api.html">sending</a> is included with your hosting.</p></div></details>
         <details><summary>Can we take phone calls in Desk?</summary><div><p>Yes, on Desk Business. Connect your phone provider's SIP trunk and calls to your numbers ring in Desk; your people can call out showing your number. We charge 1p a minute for the calls we carry. See <a href="phone.html">calls and meetings</a>.</p></div></details>
         <details><summary>Do we need Desk to host with you?</summary><div><p>No. Desk is optional. If you host with us and keep your email elsewhere, we carry your email records across untouched. If you'd like Desk, we'll set it up and move your mail as part of your onboarding.</p></div></details>
         <details><summary>How is it priced?</summary><div><p>Desk Essentials is £4 a person a month: email, calendar, contacts, tickets, files and data requests, with 10 GB a person. Desk Business is £8 a person a month and adds meetings, calls, e-signatures and Stripe payments, with 50 GB a person. Extra storage is £2 a month per 100 GB. On Business, calls over your own SIP trunk and numbers are 1p a minute, and meetings of more than 6 people are 12p a person-hour (up to 6 are free). Prices are plus VAT, billed with your hosting or on their own.</p></div></details>
@@ -695,7 +695,7 @@ from      Amira Rahman</pre>
 # Email, Desk, calls and meetings: on the pricing page and the email pages (tools/email-pages.py). These match the
 # panel's billing catalogue (panel/src/Billing/Catalogue.php) and GhostParse's limits (src/billing/plans.ts there).
 EMAIL_PRICES = {
-    "fair_use": "250,000", "ai": "10,000", "log_days": "90",
+    "fair_use": "250,000", "log_days": "90",
     "desk_essentials": "£4", "desk_business": "£8", "desk_storage": "£2", "desk_gb_essentials": "10 GB", "desk_gb_business": "50 GB",
     "call_minute": "1p", "meeting_hour": "12p", "call_cap": "2,000", "call_cap_pounds": "£20", "call_cap_max": "50,000",
     "meeting_cap": "£50", "calls_per_hour": "60",
@@ -780,12 +780,12 @@ page("pricing.html",
 
   <section class="band" id="email" aria-labelledby="emailp-title">
     <div class="wrap">
-      <div class="section-head center"><p class="label">Email, calls and meetings</p><h2 id="emailp-title" class="reveal">Email that comes <span class="hl">with your hosting</span>.</h2><p class="reveal">Sending and receiving through our <a href="email-api.html">email API</a> is included with every plan. Business email in <a href="email.html">Desk</a> is per person, and <a href="phone.html">calls and large meetings</a> by the minute.</p></div>
+      <div class="section-head center"><p class="label">Email, calls and meetings</p><h2 id="emailp-title" class="reveal">Email that comes <span class="hl">with your hosting</span>.</h2><p class="reveal"><a href="email-api.html">Sending from your sites and apps</a> is included with every plan. Business email in <a href="email.html">Desk</a> is per person, and <a href="phone.html">calls and large meetings</a> by the minute.</p></div>
       <div class="table-wrap reveal">
         <table class="table">
           <thead><tr><th></th><th>Price</th><th>What's included</th></tr></thead>
           <tbody>
-            <tr><td><strong>Email API</strong><br><span class="small">Transactional sending and inbound parsing</span></td><td>Included with every hosting plan</td><td>Up to """ + EMAIL_PRICES["fair_use"] + """ emails a month, AI extraction for """ + EMAIL_PRICES["ai"] + """, unlimited domains, a """ + EMAIL_PRICES["log_days"] + """-day delivery log, DMARC reports and suppressions</td></tr>
+            <tr><td><strong>Sending for your sites and apps</strong><br><span class="small">Transactional email, WordPress included</span></td><td>Included with every hosting plan</td><td>Up to """ + EMAIL_PRICES["fair_use"] + """ emails a month, unlimited domains, a """ + EMAIL_PRICES["log_days"] + """-day delivery log, DMARC reports and suppressions</td></tr>
             <tr><td><strong>Desk Essentials</strong></td><td>""" + EMAIL_PRICES["desk_essentials"] + """ a person / month + VAT</td><td>Email, calendar, contacts, tickets, files and data requests, with """ + EMAIL_PRICES["desk_gb_essentials"] + """ a person</td></tr>
             <tr><td><strong>Desk Business</strong></td><td>""" + EMAIL_PRICES["desk_business"] + """ a person / month + VAT</td><td>Everything in Essentials, plus meetings, calls, e-signatures and Stripe payments, with """ + EMAIL_PRICES["desk_gb_business"] + """ a person</td></tr>
             <tr><td>Extra Desk storage</td><td>""" + EMAIL_PRICES["desk_storage"] + """ / month + VAT</td><td>Per 100 GB</td></tr>
@@ -852,7 +852,7 @@ page("pricing.html",
       <div class="extras">
         <div><strong>Moving in</strong>£500 to £2,500 + VAT one-off, depending on what we need to untangle first.</div>
         <div><strong>Extra engineering</strong>£95 an hour + VAT, in blocks or as needed.</div>
-        <div><strong>Email</strong>The email API is included. Desk from £4 a person a month; calls 1p a minute. <a href="#email">Email prices</a>.</div>
+        <div><strong>Email</strong>Sending from your sites is included. Desk from £4 a person a month; calls 1p a minute. <a href="#email">Email prices</a>.</div>
         <div><strong>Terms</strong>Essential and Production are monthly, with 30 days&#39; notice. Critical has a 12-month minimum term. A discount if you pay annually. Bacs Direct Debit or card. See our <a href="terms.html">Terms of Service</a>.</div>
       </div>
     </div>
@@ -1047,7 +1047,7 @@ solution(
      ("Planted files never run", "Only the PHP files your site had at the last panel change can run. A web shell dropped by a vulnerable plugin gets a 404, and PHP never runs from uploads."),
      ("Checked against WordPress.org daily", "Every core file and every plugin from WordPress.org is compared with its published checksum each day. Anything changed raises an alert, and one click puts back a clean copy."),
      ("A firewall tuned for WordPress", "ModSecurity with the OWASP rules and WordPress's own exclusions, tested against the block editor, WooCommerce products, orders and checkout, so editing works and attacks don't."),
-     ("Email without SMTP", "Password resets, order receipts and contact forms go out through our email API, from your own domain, with replies going back to the person who filled in the form.")],
+     ("Email without SMTP", "Password resets, order receipts and contact forms go out through our email service, from your own domain, with replies going back to the person who filled in the form.")],
     [("Can we move our existing WordPress site to you?", "Yes. We copy the files and database across, take its settings out of the web root, give it fresh keys and a new database password, update its address throughout the database, and check every file against WordPress.org before it goes live. Shops are moved at a quiet time."),
      ("Do you support WooCommerce?", "Yes. The firewall is tuned for product editing, orders and both checkouts, Stripe and PayPal are allowed out, and on WordPress Shop the database is backed up every two hours as well as nightly."),
      ("Why can't we install plugins from wp-admin?", "Because that's how most WordPress sites get broken into. You still choose your plugins: install them from the panel, by name or from a premium plugin's zip file, and they're live within a minute."),

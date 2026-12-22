@@ -1,6 +1,10 @@
 <?php
 /** @var string $here @var array $ctx (customer, admin, label, customers) */
 $tabs = ['/email' => 'Domains', '/email/keys' => 'API keys', '/email/receiving' => 'Receiving', '/email/phone' => 'Phone', '/email/deliveries' => 'Delivery log', '/email/suppressions' => 'Suppressed', '/email/dmarc' => 'DMARC'];
+// An account-wide webhook is only for accounts that already have one (Desk sets one on each address itself).
+if ($here !== '/email/receiving' && !\ManageHost\Controllers\EmailController::showReceiving($ctx['account'] ?? null)) {
+    unset($tabs['/email/receiving']);
+}
 ?>
 <?php if ($ctx['admin']): ?>
   <form method="get" action="<?= e($here) ?>" class="toolbar">

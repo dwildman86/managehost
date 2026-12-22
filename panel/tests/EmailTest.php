@@ -117,3 +117,22 @@ test('email: ops pages are for admins, and writes that destroy need a fresh sign
         assert_true(isset($routes[$k]) && empty($routes[$k]['admin']), "{$k} is for customers too");
     }
 });
+
+test('email: the Receiving tab only shows for accounts that already use an account-wide webhook', function () {
+    assert_true(!\ManageHost\Controllers\EmailController::receivingInUse([]), 'Desk-only accounts: no account-wide webhook');
+    assert_true(!\ManageHost\Controllers\EmailController::receivingInUse(['webhook_url' => '  ', 'backup_webhook_url' => null]));
+    assert_true(\ManageHost\Controllers\EmailController::receivingInUse(['webhook_url' => 'https://app.example/inbound']));
+    assert_true(\ManageHost\Controllers\EmailController::receivingInUse(['backup_webhook_url' => 'https://app.example/backup']));
+
+    \ManageHost\Core\Session::put('email_receiving:acct_desk', ['on' => false, 'at' => time()]);
+    \ManageHost\Core\Session::put('email_receiving:acct_hook', ['on' => true, 'at' => time()]);
+    $nav = fn (string $account, string $here = '/email') => \ManageHost\Core\View::capture('email/_nav', ['here' => $here,
+        'ctx' => ['admin' => false, 'account' => $account, 'customer' => null, 'customers' => [], 'label' => '']]);
+    assert_true(!str_contains($nav('acct_desk'), '/email/receiving'), 'hidden when not used');
+    assert_true(!str_contains($nav('acct_unknown'), '/email/receiving'), 'hidden until known');
+    assert_true(str_contains($nav('acct_hook'), '/email/receiving'), 'shown when used');
+    assert_true(str_contains($nav('acct_desk', '/email/receiving'), '/email/receiving'), 'shown on its own page');
+    assert_true(str_contains($nav('acct_desk'), '/email/dmarc') && str_contains($nav('acct_desk'), '/email/keys'));
+    \ManageHost\Core\Session::forget('email_receiving:acct_desk');
+    \ManageHost\Core\Session::forget('email_receiving:acct_hook');
+});

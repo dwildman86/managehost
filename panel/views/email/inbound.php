@@ -14,7 +14,7 @@ $checks = [
 <?= field_error($errors, 'email') ?>
 <section class="card">
   <header class="card-head"><h3><?= icon('mail') ?> Receiving</h3></header>
-  <p class="small muted">Mail to an address that receives is posted, parsed, to this webhook. An address with a webhook of its own uses that instead.</p>
+  <p class="small muted">An account-wide webhook, for accounts that already use one. Desk doesn't need it: Desk sets a webhook on each of its addresses itself, and an address with a webhook of its own always uses that.</p>
   <form method="post" action="/email/receiving" class="stack">
     <?= csrf_field() ?>
     <div class="grid-2 tight">

@@ -259,7 +259,43 @@ class EmailController extends Controller
         if ($ctx['account'] === null) {
             throw new HttpException(404, 'Email isn\'t set up for this account yet.');
         }
+        $this->noteReceiving($ctx);
         return $ctx;
+    }
+
+    /**
+     * The Receiving tab (an account-wide webhook) only shows for accounts that already have one: Desk sets a webhook on
+     * each address itself, and parsing isn't offered any more. Looked up at most every five minutes per account, and
+     * remembered in the session for email/_nav.
+     *
+     * @param array<string, mixed> $ctx
+     */
+    private function noteReceiving(array $ctx): void
+    {
+        $key = 'email_receiving:' . $ctx['account'];
+        $seen = Session::get($key);
+        if (is_array($seen) && ($seen['at'] ?? 0) > time() - 300) {
+            return;
+        }
+        try {
+            $settings = $this->call($ctx, 'GET', 'settings');
+        } catch (\Throwable) {
+            return;
+        }
+        Session::put($key, ['on' => self::receivingInUse($settings), 'at' => time()]);
+    }
+
+    /** Whether an account uses an account-wide webhook (or its backup). @param array<string, mixed> $settings */
+    public static function receivingInUse(array $settings): bool
+    {
+        return trim((string) ($settings['webhook_url'] ?? '')) !== '' || trim((string) ($settings['backup_webhook_url'] ?? '')) !== '';
+    }
+
+    /** For email/_nav: whether to show the Receiving tab. */
+    public static function showReceiving(?string $account): bool
+    {
+        $seen = $account !== null ? Session::get('email_receiving:' . $account) : null;
+        return is_array($seen) && !empty($seen['on']);
     }
 
     /** @param array<string, mixed> $ctx @return array<string, mixed> */
