@@ -133,6 +133,7 @@ The key never reaches the panel's web process (`secrets.php` is root only), so t
 | `alerts.disk_percent` | `90` | Disk alert threshold |
 | `alerts.replication_lag_seconds` | `300` | Standby lag threshold |
 | `mail.ghostparse.api_key` | — | In `secrets.php` |
+| `mail.ghostparse.panel_secret` | — | In `secrets.php`; turns on [Email and Email ops](EMAIL.md) |
 
 ## Commands
 

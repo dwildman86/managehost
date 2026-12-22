@@ -683,11 +683,11 @@ from      Amira Rahman</pre>
         <details><summary>Can several people share a mailbox?</summary><div><p>Yes. A shared mailbox such as support@ can belong to several people, with shared labels, rules and templates, and the customer panel shows who's handling each conversation.</p></div></details>
         <details><summary>What is GhostParse?</summary><div><p>GhostParse sends and receives the email for your domain. It checks incoming mail for spam and authenticity, can pick out fields such as order numbers, and delivers each message to Desk as a signed event.</p></div></details>
         <details><summary>Do we need Desk to host with you?</summary><div><p>No. Desk is optional. If you host with us and keep your email elsewhere, we carry your email records across untouched. If you'd like Desk, we'll set it up and move your mail as part of your onboarding.</p></div></details>
-        <details><summary>How is it priced?</summary><div><p>Business email is quoted with your hosting, or on its own. Tell us how many people and mailboxes you need and we'll come back with a price.</p></div></details>
+        <details><summary>How is it priced?</summary><div><p>Desk Essentials is £4 a person a month: email, calendar, contacts, tickets, files and data requests, with 10 GB a person. Desk Business is £8 a person a month and adds meetings, calls, e-signatures and Stripe payments, with 50 GB a person. Extra storage is £2 a month per 100 GB. On Business, calls over your own SIP trunk and numbers are 1p a minute, and meetings of more than 6 people are 12p a person-hour (up to 6 are free). Prices are plus VAT, billed with your hosting or on their own.</p></div></details>
       </div>
     </div>
   </section>
-""" + cta('Ready for email that’s <span class="hl">actually private</span>?', "Tell us how many people and mailboxes you need, and where your email lives today. We'll move it for you.", "Get a quote for email", "contact.html?type=email"),
+""" + cta('Ready for email that’s <span class="hl">actually private</span>?', "From £4 a person a month. Tell us how many people need it and where your email lives today, and we'll set it up and move it for you.", "Get Desk for your team", "contact.html?type=email"),
      current="email.html", crumb="Email", service="Encrypted business email (GhostParse Desk)", priority="0.9")
 
 
@@ -822,7 +822,7 @@ page("pricing.html",
       <div class="extras">
         <div><strong>Moving in</strong>£500 to £2,500 + VAT one-off, depending on what we need to untangle first.</div>
         <div><strong>Extra engineering</strong>£95 an hour + VAT, in blocks or as needed.</div>
-        <div><strong>Business email</strong>GhostParse Desk, quoted with your hosting or on its own.</div>
+        <div><strong>Business email</strong>GhostParse Desk from £4 a person a month (Business £8, with meetings and calls). Calls on your own SIP trunk 1p a minute; meetings of more than 6, 12p a person-hour. <a href="email.html">About Desk</a>.</div>
         <div><strong>Terms</strong>Essential and Production are monthly, with 30 days&#39; notice. Critical has a 12-month minimum term. A discount if you pay annually. Bacs Direct Debit or card. See our <a href="terms.html">Terms of Service</a>.</div>
       </div>
     </div>
@@ -1131,9 +1131,13 @@ exec((ROOT / "tools/legal.py").read_text())
 exec((ROOT / "tools/docs.py").read_text())
 
 # ---------------------------------------------------------------- sitemap, robots, manifest
+# GhostParse's pages (ghostparse/, written by tools/ghostparse.py from what the GhostParse server renders).
+gp_manifest = ROOT / "tools/ghostparse-manifest.json"
+GHOSTPARSE = [("ghostparse/" if p["path"] == "index.html" else f"ghostparse/{p['path']}", "0.8" if p["path"] == "index.html" else "0.6")
+              for p in (json.loads(gp_manifest.read_text())["pages"] if gp_manifest.exists() else [])]
 (ROOT / "sitemap.xml").write_text(
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-    + "".join(f"  <url><loc>{SITE}/{path}</loc><priority>{prio}</priority></url>\n" for path, prio in SITEMAP)
+    + "".join(f"  <url><loc>{SITE}/{path}</loc><priority>{prio}</priority></url>\n" for path, prio in SITEMAP + GHOSTPARSE)
     + "</urlset>\n")
 (ROOT / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /contact.php\nDisallow: /tools/\n\nSitemap: {SITE}/sitemap.xml\n")
 (ROOT / "site.webmanifest").write_text(json.dumps({

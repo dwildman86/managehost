@@ -8,6 +8,8 @@ $nav = [
     ['/dns', 'DNS & Cloudflare', 'cloud'],
     ['/jobs', 'Activity', 'activity'],
     ['/reports', 'Reports', 'chart'],
+    ...(\ManageHost\Email\EmailAccounts::visible() ? [['/email', 'Email', 'inbox']] : []),
+    ...(\ManageHost\Desk\HostedDesk::enabled() ? [['/desk', 'Desk', 'mail']] : []),
     ...((($user['role'] ?? '') === 'customer' && \ManageHost\Billing\Billing::enabled()) ? [['/billing', 'Billing', 'list']] : []),
 ];
 $adminNav = [
@@ -20,6 +22,7 @@ $adminNav = [
     ['/security', 'Security checkup', 'shield'],
     ['/security/edge', 'Edge security', 'activity'],
     ['/firewall', 'Firewall', 'lock'],
+    ...(\ManageHost\Email\GhostParseClient::configured() ? [['/admin/email', 'Email ops', 'inbox']] : []),
     ['/settings', 'Settings', 'settings'],
     ['/audit', 'Audit log', 'list'],
 ];

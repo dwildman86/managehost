@@ -59,6 +59,7 @@ final class BillingController extends Controller
             'monthly' => Catalogue::monthly($q),
             'extras' => $billing->extras((int) $user['id']),
             'minutes' => $billing->monthMinutes((int) $user['id']),
+            'calls' => \ManageHost\Billing\CallsUsage::applies($this->db(), (int) $user['id']) ? \ManageHost\Billing\CallsUsage::month($this->db(), (int) $user['id']) : null,
             'invoices' => $invoices,
             'invoice_error' => $error,
             'checkout_done' => $request->string('checkout') === 'done',

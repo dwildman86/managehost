@@ -18,10 +18,31 @@ The prices and rules come from the pricing decision ("Customer pricing and billi
 | Load balancing | £25 per site | Set by an admin |
 | Network file storage | £20 per 100 GB | Set by an admin |
 | Burst server-hours | £0.15 an hour beyond the allowance | Measured: 200 hours a month included on Critical, 100 on Production |
+| Desk Essentials / Business | £4 / £8 a person a month | Each hosted Desk that's set up and not cancelled (docs/DESK-CLOUD.md, Selling Desk from the panel) |
+| Desk extra storage | £2 per 100 GB | Chosen with each Desk |
+| Calls | 1p a connected minute, in or out | Measured by GhostParse on the customer's own SIP trunk and numbers (Email, or a Desk Business organisation) |
+| Meetings of more than 6 people | 12p a person-hour (0.2p a person-minute) | Measured by GhostParse's media server; up to 6 people are peer to peer and free |
 
 **The site add-ons follow the sites' settings.** Whoever switches them on (the customer on their Billing page, or an admin on the site), the subscription is updated straight away, prorated. A deleted site stops being billed.
 
 **Burst hours** are minutes each server that autoscaling *added* spends taking traffic. A site's own servers and warm standbys don't count. They are counted every minute on the control server, kept per site per day, and sent to a Stripe meter once a day. Stripe applies the plan's free hours and prices the rest. A site's maximum servers setting is the spend cap: billing never refuses a burst server mid-spike.
+
+**Email isn't charged by the message.** Customers pay for it through their plan and hosted Desk (seats and storage);
+GhostParse lifts its own email allowance for accounts ManageHost bills, and keeps its sending limits and abuse checks.
+
+**Calls and meetings** are measured by GhostParse per account and day: the customer's own GhostParse account (Email),
+and each of their hosted Desk organisations' (desk-cloud gives the panel each one's GhostParse account). Customers bring
+their own SIP trunk and numbers; we don't supply numbers or charge for trunks. Meetings of up to 6 people go peer to peer
+and cost nothing; beyond that they go through GhostParse's media server and every person-minute is billed, from the
+first. Hourly, the control worker copies the last five days from GhostParse (`GET /ops/api/usage`) into `voice_usage`;
+once a day is two days old (calls that end after midnight are in by then) it goes to the two Stripe meters, once, with
+an identifier per account and day, and isn't changed again. GhostParse's own caps still apply: 2,000 call minutes a
+month unless raised, 4 hours a call, 60 calls out an hour, and its large-meeting spending cap.
+
+Both prices go on a customer's subscription once they have email or hosted Desk with us (and stay, so usage waiting to
+be invoiced is never dropped). GhostParse only reports accounts handed to ManageHost for billing: **Email ops → the
+account → Billing → Bill from ManageHost** (once for desk-cloud's account, which covers every hosted Desk organisation,
+and once for each customer's own account). The hourly job logs any account GhostParse says isn't handed over.
 
 **Minimum terms:** Critical runs for 12 months from the start of its subscription. The other plans are monthly. Customers can't cancel in the portal: cancellations go through us. An admin cancels at the end of a period, and before the end of a minimum term only with an explicit override.
 
@@ -34,6 +55,8 @@ With billing on, customers with panel access get a **Billing** page:
 - their plan, the next invoice date, the minimum term, and what they pay each month (itemised, with VAT);
 - **add-ons for each site**: warm standby, frequent backups and extended retention can be switched on or off. Each switch shows the new monthly price and the prorated amount for the rest of the period *before* the customer confirms (from Stripe's invoice preview). Autoscaling is shown as "ask us", because it needs servers and thresholds planned with the customer;
 - burst server-hours this month, against the allowance, with the cost so far;
+- with email or hosted Desk, call minutes and large-meeting person-hours this month (each Desk organisation and their own
+  email separately), with the cost so far;
 - invoices, with links to pay, view or download each one;
 - **Set up payment** (Stripe Checkout) before the subscription exists, and **Payment details & invoices** (the Stripe Customer Portal) afterwards.
 
@@ -74,7 +97,7 @@ Stripe retries failed payments and emails the customer. In the panel:
 | --- | --- |
 | Straight away | A red banner on every page for the customer, and an email through GhostParse (if alerts are configured) |
 | 7 days | An alert to administrators ("<customer> has an unpaid invoice") until it's paid |
-| 14 days | **Warm standbys and frequent backups are paused**, and the subscription is credited for them |
+| 14 days | **Warm standbys and frequent backups are paused**, and the subscription is credited for them. Hosted Desk becomes read-only (nothing is lost) |
 | Paid | Paused add-ons switch back on by themselves, and are charged again from that day |
 
 **Never paused:** the WAF, edge rules and other security features, daily backups, backups already taken (extended retention is kept), and autoscaling, because the site's availability depends on it. **Suspending a site is always an admin's decision.** An admin can also resume paused add-ons by hand from the customer's page.
@@ -149,14 +172,14 @@ If the other side doesn't answer, the change is kept and sent again every minute
 ```bash
 mh billing status              # catalogue IDs and each customer's plan, status and problems
 mh billing sync <id|all>       # bring subscriptions in line with the panel now
-mh billing report-usage        # send finished days' burst minutes to Stripe now
-mh billing sync-catalogue      # (re)create prices, meter, VAT rate and portal settings
+mh billing report-usage        # send finished days' burst minutes, calls and meetings to Stripe now
+mh billing sync-catalogue      # (re)create prices, meters, VAT rate and portal settings
 mh billing card-list           # cards blocked for fraud (here and by GhostParse), and changes waiting to be sent
 mh billing card-block <fingerprint> <reason>
 mh billing card-unblock <fingerprint>
 ```
 
-The control worker reports usage, applies the 14-day pause, retries failed syncs and checks every subscription once a day, at 13 minutes past each hour.
+The control worker reports usage (burst hours, and calls and meetings from GhostParse), applies the 14-day pause, retries failed syncs and checks every subscription once a day, at 13 minutes past each hour.
 
 ### Settings
 

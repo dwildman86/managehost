@@ -50,6 +50,7 @@ final class UserController extends Controller
             'zones' => $this->db()->all('SELECT * FROM zones WHERE user_id = ? ORDER BY name', [$id]),
             'activity' => $this->db()->all("SELECT j.*, s.domain FROM jobs j JOIN sites s ON s.id = j.site_id WHERE s.user_id = ? AND j.type <> 'site.log_tail' ORDER BY j.id DESC LIMIT 10", [$id]),
             'billing' => $this->billingSummary($customer),
+            'desks' => \ManageHost\Desk\HostedDesk::enabled() ? $this->db()->all('SELECT * FROM desk_orgs WHERE user_id = ? ORDER BY state = \'closed\', id DESC', [$id]) : null,
             'members' => $this->db()->all("SELECT u.*, u.totp_secret IS NOT NULL AS has_totp, (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) AS passkey_count FROM users u WHERE u.account_id = ? AND u.role = 'member' ORDER BY u.name", [$id]),
         ]);
     }

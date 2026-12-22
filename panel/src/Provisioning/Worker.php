@@ -1013,6 +1013,12 @@ final class Worker
                 fwrite(STDERR, "billing: {$e->getMessage()}\n");
             }
             try {
+                // Hosted Desk: states (payments behind, paid, cancelled) that haven't reached desk-cloud yet.
+                \ManageHost\Desk\HostedDesk::maintain($this->db);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "hosted desk: {$e->getMessage()}\n");
+            }
+            try {
                 // Cards blocked here, waiting to reach GhostParse (sent straight away when it answers).
                 \ManageHost\Billing\CardBlocklist::fromConfig($this->db)->sync();
             } catch (\Throwable $e) {

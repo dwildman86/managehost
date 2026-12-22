@@ -33,6 +33,19 @@ final class Catalogue
         'network_storage' => ['name' => 'Network file storage', 'amount' => 2000, 'unit' => '100 GB', 'site' => false],
     ];
 
+    /**
+     * Hosted Desk (docs/DESK-CLOUD.md, Selling Desk from the panel): per person a month, on the customer's
+     * subscription. desk-cloud gives each organisation the plan's features and storage (gb_per_seat each, plus 100 GB
+     * for each storage block).
+     */
+    public const DESK_PLANS = [
+        'essentials' => ['name' => 'Desk Essentials', 'amount' => 400, 'gb_per_seat' => 10,
+            'blurb' => 'Email, calendar, contacts, tickets, files and data requests'],
+        'business' => ['name' => 'Desk Business', 'amount' => 800, 'gb_per_seat' => 50,
+            'blurb' => 'Everything in Essentials, with meetings, calls, e-signatures and Stripe payments. Calls (on your own SIP trunk) and meetings of more than 6 are billed by the minute'],
+    ];
+    public const DESK_STORAGE = ['name' => 'Desk extra storage', 'amount' => 200, 'gb' => 100];
+
     /** Burst server-hours included each month (in minutes), by plan. */
     public const BURST_INCLUDED_MINUTES = ['critical' => 12000, 'production' => 6000, 'essential' => 0];
 
@@ -40,6 +53,19 @@ final class Catalogue
     public const BURST_PENCE_PER_MINUTE = '0.25';
 
     public const METER_EVENT = 'managehost_burst_minutes';
+
+    /**
+     * Calls on the customer's own SIP trunks (and numbers), 1p a connected minute, in or out; and web meetings of more
+     * than 6 people, which go through GhostParse's media server, 12p a person-hour (0.2p a person-minute; up to 6 are
+     * peer to peer and free). Both from the first minute, billed in arrears, measured by GhostParse. Email itself isn't
+     * charged by the message.
+     */
+    public const CALLS_PENCE_PER_MINUTE = '1';
+    public const MEETING_PENCE_PER_PERSON_MINUTE = '0.2';
+    public const CALLS_METER_EVENT = 'managehost_call_minutes';
+    public const MEETINGS_METER_EVENT = 'managehost_meeting_minutes';
+    public const CALLS_KEY = 'mh_calls';
+    public const MEETINGS_KEY = 'mh_meetings';
 
     public static function planAmount(string $plan): int
     {
@@ -51,9 +77,46 @@ final class Catalogue
         return (int) Config::get("billing.prices.{$addon}", self::ADDONS[$addon]['amount'] ?? 0);
     }
 
+    public static function deskAmount(string $plan): int
+    {
+        return (int) Config::get("billing.prices.desk_{$plan}", self::DESK_PLANS[$plan]['amount'] ?? self::DESK_STORAGE['amount']);
+    }
+
+    public static function deskKey(string $plan): string
+    {
+        return "mh_desk_{$plan}";
+    }
+
+    /** Before VAT, a month, for one Desk organisation. */
+    public static function deskMonthly(string $plan, int $seats, int $storageUnits): int
+    {
+        return self::deskAmount($plan) * max(0, $seats) + self::deskAmount('storage') * max(0, $storageUnits);
+    }
+
     public static function burstPencePerMinute(): string
     {
         return (string) Config::get('billing.prices.burst_per_minute', self::BURST_PENCE_PER_MINUTE);
+    }
+
+    public static function callsPencePerMinute(): string
+    {
+        return (string) Config::get('billing.prices.calls_per_minute', self::CALLS_PENCE_PER_MINUTE);
+    }
+
+    public static function meetingPencePerMinute(): string
+    {
+        return (string) Config::get('billing.prices.meeting_per_person_minute', self::MEETING_PENCE_PER_PERSON_MINUTE);
+    }
+
+    /** Calls and large meetings so far, in pence (ex-VAT). */
+    public static function callsCost(int $minutes): float
+    {
+        return max(0, $minutes) * (float) self::callsPencePerMinute();
+    }
+
+    public static function meetingsCost(int $personMinutes): float
+    {
+        return max(0, $personMinutes) * (float) self::meetingPencePerMinute();
     }
 
     /** Lookup keys: the stable names of our prices in Stripe. */
@@ -83,6 +146,10 @@ final class Catalogue
         foreach (self::ADDONS as $addon => $a) {
             $out[self::addonKey($addon)] = ['name' => $a['name'], 'amount' => self::addonAmount($addon)];
         }
+        foreach (self::DESK_PLANS as $plan => $d) {
+            $out[self::deskKey($plan)] = ['name' => "{$d['name']} (a person)", 'amount' => self::deskAmount($plan)];
+        }
+        $out[self::deskKey('storage')] = ['name' => self::DESK_STORAGE['name'] . ' (' . self::DESK_STORAGE['gb'] . ' GB)', 'amount' => self::deskAmount('storage')];
         return $out;
     }
 
@@ -94,9 +161,10 @@ final class Catalogue
      *
      * @param list<array<string, mixed>> $sites
      * @param array<string, int> $extras addon => quantity
+     * @param array<string, int> $desk hosted Desk, by lookup key (HostedDesk::quantities)
      * @return array<string, int>
      */
-    public static function quantities(string $plan, array $sites, array $extras): array
+    public static function quantities(string $plan, array $sites, array $extras, array $desk = []): array
     {
         $count = ['autoscaling' => 0, 'warm_standby' => 0, 'frequent_backups' => 0, 'extended_retention' => 0];
         foreach ($sites as $s) {
@@ -120,6 +188,11 @@ final class Catalogue
         foreach ($extras as $addon => $n) {
             if (isset(self::ADDONS[$addon]) && !self::ADDONS[$addon]['site'] && $n > 0) {
                 $q[self::addonKey($addon)] = (int) $n;
+            }
+        }
+        foreach ($desk as $key => $n) {
+            if (str_starts_with($key, 'mh_desk_') && $n > 0) {
+                $q[$key] = (int) $n;
             }
         }
         return $q;

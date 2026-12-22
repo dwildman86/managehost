@@ -67,6 +67,20 @@
 </section>
 
 <?= \ManageHost\Core\View::capture('customers/billing-card', ['customer' => $customer, 'billing' => $billing]) ?>
+<?php if (isset($desks)): ?>
+<section class="card" id="desk">
+  <header class="card-head"><h3><?= icon('mail') ?> Desk</h3><a class="btn btn-sm" href="/desk?customer=<?= (int) $customer['id'] ?>#new"><?= icon('plus', 14) ?> Add a Desk</a></header>
+  <?php if (!$desks): ?>
+    <p class="muted small">No hosted Desk.</p>
+  <?php else: ?>
+    <ul class="list"><?php foreach ($desks as $d): ?>
+      <li class="list-row"><a class="link grow" href="/desk/<?= e($d['slug']) ?>"><?= e($d['name']) ?></a>
+        <span class="small muted"><?= e(\ManageHost\Billing\Catalogue::DESK_PLANS[$d['plan']]['name'] ?? $d['plan']) ?> · <?= (int) $d['seats'] ?> people</span>
+        <?= status_badge($d['status'] !== 'ready' ? ($d['status'] === 'failed' ? 'failed' : 'provisioning') : (['active' => 'active', 'closed' => 'off'][$d['state']] ?? 'suspended'), $d['status'] !== 'ready' ? ucfirst((string) $d['status']) : ucfirst(str_replace('_', ' ', (string) $d['state']))) ?></li>
+    <?php endforeach; ?></ul>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
 
 <section class="card flush">
   <header class="card-head pad"><h3><?= icon('globe') ?> Sites</h3></header>
