@@ -41,6 +41,14 @@ test('email: requests to GhostParse are signed the way GhostParse checks them', 
     assert_true(!in_array('X-ManageHost-Account', array_map(fn ($l) => explode(':', $l)[0], $seen[1][2]), true), 'ops calls act as nobody');
     assert_same('', $seen[2][3], 'GETs have no body');
     assert_true(!in_array('Content-Type: application/json', $seen[2][2], true));
+
+    // An empty query isn't sent (a proxy may drop the bare "?", and the signature would no longer match).
+    $client->ops('GET', 'accounts?');
+    $sig = array_values(array_filter($seen[3][2], fn ($l) => str_starts_with($l, 'X-ManageHost-')));
+    $hh = [];
+    foreach ($sig as $line) { [$k, $v] = explode(': ', $line, 2); $hh[$k] = $v; }
+    assert_same('https://gp.example/ops/api/accounts', $seen[3][1]);
+    assert_same(GhostParseClient::sign(GP_SECRET, (int) $hh['X-ManageHost-Timestamp'], $hh['X-ManageHost-Nonce'], 'GET', '/ops/api/accounts', ''), $hh['X-ManageHost-Signature']);
 });
 
 test('email: GhostParse refusals come back with its reason and status', function () {

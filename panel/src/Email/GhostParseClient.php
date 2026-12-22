@@ -72,6 +72,9 @@ final class GhostParseClient
     private function call(string $method, string $path, ?array $body, ?string $accountId): array
     {
         $method = strtoupper($method);
+        // No empty query ("accounts?"): a proxy on the way (Cloudflare, nginx) may drop the bare "?", and then the path
+        // GhostParse checks the signature against isn't the one signed.
+        $path = rtrim($path, '?&');
         // GhostParse reads a JSON object for every write, even an empty one.
         $raw = $method === 'GET' ? '' : ($body ? json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : '{}');
         $ts = time();
