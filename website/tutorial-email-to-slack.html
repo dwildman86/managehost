@@ -65,13 +65,13 @@
     <nav class="docs-nav" aria-label="Tutorials"><a class="docs-home" href="tutorials.html">All tutorials</a><p class="docs-group">Tutorials</p><ul><li><a href="tutorial-save-email-data-to-database.html">Databases &amp; encryption</a></li><li><a href="tutorial-test-webhooks-locally.html">Local development</a></li><li><a href="tutorial-email-to-slack.html" aria-current="page">Slack</a></li><li><a href="tutorial-pydantic-email-parsing.html">Structured data</a></li><li><a href="tutorial-parse-inbound-email-without-aws-lambda.html">Without AWS Lambda</a></li><li><a href="tutorial-migrate-from-sendgrid-inbound-parse.html">Migrate from SendGrid</a></li><li><a href="tutorial-migrate-from-postmark-inbound.html">Migrate from Postmark</a></li></ul><p class="docs-group">Reference</p><ul><li><a href="email-api.html">The email API</a></li><li><a href="https://ghostparse.com/docs">API reference</a></li></ul></nav>
     <article class="prose doc tutorial">
 <!--video-->
-    <p>You need a GhostParse account with a domain that receives email, and permission to add apps to your Slack workspace.</p>
+    <p>You need email switched on for your WILDYE account, with a domain that receives email, and permission to add apps to your Slack workspace.</p>
 
     <section id="webhook">
       <h2>1. Create an incoming webhook in Slack</h2>
       <p>An incoming webhook is a URL that posts into one Slack channel. You make it once:</p>
       <ol>
-        <li>Go to <a href="https://api.slack.com/apps" rel="noopener">api.slack.com/apps</a> and choose <strong>Create New App → From scratch</strong>. Call it GhostParse and pick your workspace.</li>
+        <li>Go to <a href="https://api.slack.com/apps" rel="noopener">api.slack.com/apps</a> and choose <strong>Create New App → From scratch</strong>. Call it WILDYE Email and pick your workspace.</li>
         <li>Under <strong>Features</strong>, open <strong>Incoming Webhooks</strong> and switch it <strong>On</strong>.</li>
         <li>Choose <strong>Add New Webhook to Workspace</strong>, pick <strong>#sales</strong> and choose <strong>Allow</strong>.</li>
         <li>Copy the webhook URL. It looks like <code>https://hooks.slack.com/services/T…/B…/…</code>.</li>
@@ -81,7 +81,7 @@
 
     <section id="destination">
       <h2>2. Add it as a destination</h2>
-      <p>In the GhostParse dashboard, open <strong>Integrations</strong> and fill in <strong>Add a destination</strong>:</p>
+      <p>In the email dashboard, open <strong>Integrations</strong> and fill in <strong>Add a destination</strong>:</p>
       <ul>
         <li><strong>Send to:</strong> Slack. <strong>Name:</strong> <code>#sales</code>, so you can tell your channels apart.</li>
         <li><strong>Incoming webhook URL:</strong> the URL from step 1. It's stored encrypted and never shown again.</li>
@@ -208,7 +208,7 @@ Message: We're moving support off a shared Gmail inbox and need a helpdesk for 4
       <div>
         <h4>Email</h4>
         <ul>
-          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html">Desk</a></li>
           <li><a href="email.html#moving">Move from Gmail or 365</a></li>
           <li><a href="phone.html">Calls and meetings</a></li>
           <li><a href="email-api.html">Email API for developers</a></li>

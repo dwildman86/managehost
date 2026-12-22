@@ -1,12 +1,12 @@
 <p>SendGrid's Inbound Parse posts each email to your URL as a <code>multipart/form-data</code> form: text fields plus one
-    file per attachment. GhostParse posts JSON (or multipart, if you prefer) with a signature on every request, a DMARC
+    file per attachment. WILDYE posts JSON (or multipart, if you prefer) with a signature on every request, a DMARC
     verdict, the reply without its quote chain, and a conversation id. Here's how to move without rewriting your handler
-    on day one. Comparing first? See <a href="sendgrid-inbound-parse-alternative.html">GhostParse vs SendGrid Inbound Parse</a>.</p>
+    on day one. Comparing first? See <a href="sendgrid-inbound-parse-alternative.html">WILDYE vs SendGrid Inbound Parse</a>.</p>
 
     <section id="map">
       <h2>1. What maps to what</h2>
       <div class="table-wrap"><table class="stack-sm">
-        <tr><th>SendGrid Inbound Parse field</th><th>GhostParse (<code>event.data</code>)</th></tr>
+        <tr><th>SendGrid Inbound Parse field</th><th>WILDYE (<code>event.data</code>)</th></tr>
         <tr><td><code>from</code>, <code>to</code>, <code>cc</code> (strings)</td><td><code>from</code>, <code>to[]</code>, <code>cc[]</code>, as <code>{ address, name }</code> objects</td></tr>
         <tr><td><code>subject</code>, <code>text</code>, <code>html</code></td><td><code>subject</code>, <code>text</code>, <code>html</code>, always UTF-8 (no <code>charsets</code> to apply)</td></tr>
         <tr><td><code>headers</code> (one string)</td><td><code>headers</code>: an object keyed by lower-case name</td></tr>
@@ -22,7 +22,7 @@
     </section>
 
     <section id="setup">
-      <h2>2. Set up GhostParse next to SendGrid</h2>
+      <h2>2. Set up WILDYE next to SendGrid</h2>
       <ol>
         <li>Ask us to switch on email for your WILDYE account (it's included with hosting) and add the domain or subdomain you receive on (many Inbound Parse
           setups use one like <code>parse.yourapp.com</code>: add exactly that). Add its records, but leave the MX until step 5.</li>
@@ -34,10 +34,10 @@
 
     <section id="adapter">
       <h2>3. Keep your handler: the Inbound Parse-shaped adapter</h2>
-      <p>This turns GhostParse's event into the fields SendGrid posts, including <code>envelope</code> and
+      <p>This turns WILDYE's event into the fields SendGrid posts, including <code>envelope</code> and
       <code>attachment-info</code> as the JSON strings your code parses today, and each attachment as a file:</p>
 <p class="code-label">Node.js</p>
-<pre class="term">// GhostParse's email.received data as the fields of SendGrid's Inbound Parse POST (its "parsed" format), so a
+<pre class="term">// WILDYE's email.received data as the fields of SendGrid's Inbound Parse POST (its "parsed" format), so a
 // handler written for SendGrid keeps working while you migrate. Pass it `event.data` from a verified webhook.
 // Attachments come back as { attachment1: { filename, type, content }, … } in place of the uploaded files.
 const who = (a) =&gt; (a.name ? `${a.name} &lt;${a.address}&gt;` : a.address);
@@ -61,7 +61,7 @@ export function toSendGrid(data) {
     dkim: `{${(auth.dkim ?? []).filter((d) =&gt; d.domain).map((d) =&gt; `@${d.domain} : ${d.result}`).join(", ")}}`,
     spam_score: data.spam ? String(data.spam.score) : "",
     spam_report: "",
-    charsets: JSON.stringify({ to: "UTF-8", from: "UTF-8", subject: "UTF-8", text: "UTF-8", html: "UTF-8" }), // GhostParse sends text as UTF-8
+    charsets: JSON.stringify({ to: "UTF-8", from: "UTF-8", subject: "UTF-8", text: "UTF-8", html: "UTF-8" }), // WILDYE sends text as UTF-8
     attachments: String(data.attachments.length),
     "attachment-info": JSON.stringify(Object.fromEntries(data.attachments.map((a, i) =&gt; [`attachment${i + 1}`,
       { filename: a.filename ?? "attachment", name: a.filename ?? "attachment", type: a.content_type, ...(a.content_id ? { "content-id": a.content_id } : {}) }]))),
@@ -69,7 +69,7 @@ export function toSendGrid(data) {
   };
 }</pre>
 <p class="code-label">Python</p>
-<pre class="term">"""GhostParse's email.received data as the fields of SendGrid's Inbound Parse POST (its "parsed" format), so a
+<pre class="term">"""WILDYE's email.received data as the fields of SendGrid's Inbound Parse POST (its "parsed" format), so a
 handler written for SendGrid keeps working while you migrate. Pass it event["data"] from a verified webhook.
 Attachments come back as {"attachment1": {"filename", "type", "content"}, ...} in place of the uploaded files."""
 import base64
@@ -109,7 +109,7 @@ def to_sendgrid(data: dict) -&gt; dict:
         "dkim": "{" + ", ".join(f'@{d["domain"]} : {d["result"]}' for d in auth.get("dkim") or [] if d.get("domain")) + "}",
         "spam_score": str(data["spam"]["score"]) if data.get("spam") else "",
         "spam_report": "",
-        # GhostParse sends text as UTF-8
+        # WILDYE sends text as UTF-8
         "charsets": _json({k: "UTF-8" for k in ("to", "from", "subject", "text", "html")}),
         "attachments": str(len(attachments)),
         "attachment-info": _json({k: {"filename": a.get("filename") or "attachment", "name": a.get("filename") or "attachment",
@@ -166,11 +166,11 @@ def ghostparse():
     <section id="test">
       <h2>4. Test it before you switch</h2>
       <p>Send your handler a realistic, signed webhook before any mail moves. Save a few real emails as <code>.eml</code> files
-      (most mail apps: <em>Download message</em> or <em>Save as</em>) and run them through GhostParse's parser into your endpoint:</p>
+      (most mail apps: <em>Download message</em> or <em>Save as</em>) and run them through WILDYE's parser into your endpoint:</p>
       <pre class="term">export EMAIL_PARSER_API_KEY=ek_live_…
 npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/ghostparse --eml ./order-question.eml --to support@yourapp.com</pre>
       <p>Nothing is delivered or counted. The sandbox leaves attachment contents out (names, types and sizes only), so test
-      attachments with a real email in the next step. To see exactly what GhostParse sends, use the GhostParse dashboard's
+      attachments with a real email in the next step. To see exactly what we send, use the email dashboard's
       <a href="https://ghostparse.com/developers#webhooks">webhook inspector</a>: create a URL, set it as the webhook of a test address, and email it.</p>
     </section>
 
@@ -206,6 +206,6 @@ npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/ghostparse 
       <h2>Next</h2>
       <div class="grid-2">
         <a class="card doc-card" href="tutorial-migrate-from-postmark-inbound.html"><h3>Coming from Postmark?</h3><p>The same move from an inbound stream.</p><span class="link-more">Read →</span></a>
-        <a class="card doc-card" href="sendgrid-inbound-parse-alternative.html"><h3>GhostParse vs SendGrid Inbound Parse</h3><p>Features and pricing, side by side.</p><span class="link-more">Read →</span></a>
+        <a class="card doc-card" href="sendgrid-inbound-parse-alternative.html"><h3>WILDYE vs SendGrid Inbound Parse</h3><p>Features and pricing, side by side.</p><span class="link-more">Read →</span></a>
       </div>
     </section>

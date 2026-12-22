@@ -101,7 +101,7 @@ foreach (glob($dir . '/*') ?: [] as $old) {
     }
 }
 
-$labels = ['product' => 'Product or SaaS', 'api' => 'API or app backend', 'wordpress' => 'WordPress or WooCommerce', 'agency' => 'Client builds (agency)', 'email' => 'Business email (GhostParse Desk)', 'other' => 'Something else', 'not given' => 'Not given'];
+$labels = ['product' => 'Product or SaaS', 'api' => 'API or app backend', 'wordpress' => 'WordPress or WooCommerce', 'agency' => 'Client builds (agency)', 'email' => 'Business email (Desk)', 'other' => 'Something else', 'not given' => 'Not given'];
 $body = "New enquiry from wildye website\n\n"
     . "Name:     {$name}\n"
     . "From:     {$email}\n"

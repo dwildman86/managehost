@@ -1,12 +1,12 @@
-<p>Postmark's inbound streams post each email to your webhook as JSON. GhostParse does the same, with a signature on
+<p>Postmark's inbound streams post each email to your webhook as JSON. WILDYE does the same, with a signature on
     every request, so the move is mostly a DNS change. This guide keeps your existing handler working unchanged with a
     small adapter, then shows what to switch to when you have time.</p>
 
     <section id="map">
       <h2>1. What maps to what</h2>
-      <p>GhostParse sends <code>email.received</code> events: the email is in <code>event.data</code>.</p>
+      <p>WILDYE sends <code>email.received</code> events: the email is in <code>event.data</code>.</p>
       <div class="table-wrap"><table class="stack-sm">
-        <tr><th>Postmark</th><th>GhostParse (<code>event.data</code>)</th></tr>
+        <tr><th>Postmark</th><th>WILDYE (<code>event.data</code>)</th></tr>
         <tr><td><code>From</code>, <code>FromName</code>, <code>FromFull</code></td><td><code>from.address</code>, <code>from.name</code></td></tr>
         <tr><td><code>ToFull[]</code>, <code>CcFull[]</code></td><td><code>to[]</code>, <code>cc[]</code>, each <code>{ address, name }</code></td></tr>
         <tr><td><code>OriginalRecipient</code></td><td><code>recipients[0].address</code> (and <code>envelope.rcpt_to</code>)</td></tr>
@@ -25,7 +25,7 @@
     </section>
 
     <section id="setup">
-      <h2>2. Set up GhostParse next to Postmark</h2>
+      <h2>2. Set up WILDYE next to Postmark</h2>
       <ol>
         <li>Ask us to switch on email for your WILDYE account (it's included with hosting), add your domain under <strong>Email → Domains</strong> and add its records
           (or connect Cloudflare and we add them). Leave the MX record until step 5.</li>
@@ -38,10 +38,10 @@
 
     <section id="adapter">
       <h2>3. Keep your handler: the Postmark-shaped adapter</h2>
-      <p>This turns GhostParse's event into Postmark's JSON, field for field, so code that reads <code>FromFull.Email</code> or
+      <p>This turns WILDYE's event into Postmark's JSON, field for field, so code that reads <code>FromFull.Email</code> or
       <code>StrippedTextReply</code> keeps working:</p>
 <p class="code-label">Node.js</p>
-<pre class="term">// GhostParse's email.received data in the shape of Postmark's inbound webhook JSON, so a handler written for
+<pre class="term">// WILDYE's email.received data in the shape of Postmark's inbound webhook JSON, so a handler written for
 // Postmark keeps working while you migrate. Pass it `event.data` from a verified webhook.
 const who = (a) =&gt; (a ? (a.name ? `"${a.name}" &lt;${a.address}&gt;` : a.address) : "");
 const full = (list = []) =&gt; list.map((a) =&gt; ({ Email: a.address, Name: a.name ?? "", MailboxHash: "" }));
@@ -59,7 +59,7 @@ export function toPostmark(data) {
     Bcc: "",
     BccFull: [],
     OriginalRecipient: recipient?.address ?? data.envelope?.rcpt_to?.[0] ?? "",
-    // Postmark's "+hash" part of the address: GhostParse calls it the tag.
+    // Postmark's "+hash" part of the address: WILDYE calls it the tag.
     MailboxHash: recipient?.tag ?? "",
     ReplyTo: (data.reply_to ?? []).map((a) =&gt; a.address).join(", "),
     Subject: data.subject ?? "",
@@ -81,7 +81,7 @@ export function toPostmark(data) {
   };
 }</pre>
 <p class="code-label">Python</p>
-<pre class="term">"""GhostParse's email.received data in the shape of Postmark's inbound webhook JSON, so a handler written for
+<pre class="term">"""WILDYE's email.received data in the shape of Postmark's inbound webhook JSON, so a handler written for
 Postmark keeps working while you migrate. Pass it event["data"] from a verified webhook."""
 from datetime import datetime
 from email.utils import format_datetime
@@ -110,7 +110,7 @@ def to_postmark(data: dict) -&gt; dict:
         "Bcc": "",
         "BccFull": [],
         "OriginalRecipient": recipient["address"] if recipient else ((data.get("envelope") or {}).get("rcpt_to") or [""])[0],
-        # Postmark's "+hash" part of the address: GhostParse calls it the tag.
+        # Postmark's "+hash" part of the address: WILDYE calls it the tag.
         "MailboxHash": (recipient or {}).get("tag") or "",
         "ReplyTo": ", ".join(a["address"] for a in data.get("reply_to") or []),
         "Subject": data.get("subject") or "",
@@ -142,7 +142,7 @@ import { toPostmark } from "./postmark.mjs";
 import { handleInbound } from "./your-postmark-handler.js"; // the code you already have
 
 const app = express();
-// GhostParse signs every webhook: verify it with the raw body, then hand your old handler the Postmark shape.
+// WILDYE signs every webhook: verify it with the raw body, then hand your old handler the Postmark shape.
 app.post("/webhooks/ghostparse", express.raw({ type: "application/json", limit: "40mb" }), async (req, res) =&gt; {
   let event;
   try {
@@ -164,7 +164,7 @@ app = Flask(__name__)
 
 @app.post("/webhooks/ghostparse")
 def ghostparse():
-    # GhostParse signs every webhook: verify it with the raw body, then hand your old handler the Postmark shape.
+    # WILDYE signs every webhook: verify it with the raw body, then hand your old handler the Postmark shape.
     try:
         event = verify_webhook(request.get_data(), request.headers, os.environ["GHOSTPARSE_WEBHOOK_SECRET"])
     except WebhookVerificationError:
@@ -179,11 +179,11 @@ def ghostparse():
     <section id="test">
       <h2>4. Test it before you switch</h2>
       <p>Send your handler a realistic, signed webhook before any mail moves. Save a few real emails as <code>.eml</code> files
-      (most mail apps: <em>Download message</em> or <em>Save as</em>) and run them through GhostParse's parser into your endpoint:</p>
+      (most mail apps: <em>Download message</em> or <em>Save as</em>) and run them through WILDYE's parser into your endpoint:</p>
       <pre class="term">export EMAIL_PARSER_API_KEY=ek_live_…
 npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/ghostparse --eml ./order-question.eml --to support@yourapp.com</pre>
       <p>Nothing is delivered or counted. The sandbox leaves attachment contents out (names, types and sizes only), so test
-      attachments with a real email in the next step. To see exactly what GhostParse sends, use the GhostParse dashboard's
+      attachments with a real email in the next step. To see exactly what we send, use the email dashboard's
       <a href="https://ghostparse.com/developers#webhooks">webhook inspector</a>: create a URL, set it as the webhook of a test address, and email it.</p>
     </section>
 
@@ -200,7 +200,7 @@ npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/ghostparse 
         <li><strong>A week later</strong>, raise the TTL again and turn off the old provider.</li>
       </ol>
       <p>If you forward mail to your server's <code>…@inbound.postmarkapp.com</code> address instead, change the forwarding rule
-      to an address on your GhostParse domain.</p>
+      to an address on your domain.</p>
       <p>One behaviour to know: if your endpoint is down, we retry quickly (3 attempts), try your backup URL if you
       set one, then ask the sending mail server to try again later; mail servers keep retrying for hours to days, so an
       outage doesn't lose email. A <code>4xx</code> answer (other than 408 and 429) is final: the email is bounced back to the sender.
@@ -220,6 +220,6 @@ npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/ghostparse 
       <h2>Next</h2>
       <div class="grid-2">
         <a class="card doc-card" href="tutorial-migrate-from-sendgrid-inbound-parse.html"><h3>Coming from SendGrid?</h3><p>The same move from Inbound Parse.</p><span class="link-more">Read →</span></a>
-        <a class="card doc-card" href="postmark-inbound-alternative.html"><h3>GhostParse vs Postmark inbound</h3><p>Features and pricing, side by side.</p><span class="link-more">Read →</span></a>
+        <a class="card doc-card" href="postmark-inbound-alternative.html"><h3>WILDYE vs Postmark inbound</h3><p>Features and pricing, side by side.</p><span class="link-more">Read →</span></a>
       </div>
     </section>

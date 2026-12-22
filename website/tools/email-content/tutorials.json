@@ -8,20 +8,20 @@
     "description": "Tutorial: post incoming emails, such as website enquiries, to a Slack channel through an incoming webhook, with a parser picking out the name, company and budget, and rules for what goes where. No code."
   },
   "migrate-from-postmark-inbound": {
-    "title": "Migrating from Postmark Inbound Streams to GhostParse",
-    "h1": "Migrating from Postmark Inbound Streams to GhostParse",
+    "title": "Migrating from Postmark Inbound Streams to WILDYE",
+    "h1": "Migrating from Postmark Inbound Streams to WILDYE",
     "eyebrow": "Migration · Node.js · Python · 20 minutes",
-    "lede": "Move your Postmark inbound stream to GhostParse in an afternoon: map the fields, keep your existing webhook handler with a tested adapter, check every request's signature, and switch the MX record without losing an email.",
+    "lede": "Move your Postmark inbound stream to WILDYE in an afternoon: map the fields, keep your existing webhook handler with a tested adapter, check every request's signature, and switch the MX record without losing an email.",
     "crumb": "Migrate from Postmark",
-    "description": "Move Postmark inbound email processing to GhostParse: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch."
+    "description": "Move Postmark inbound email processing to WILDYE: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch."
   },
   "migrate-from-sendgrid-inbound-parse": {
-    "title": "SendGrid Inbound Parse webhook alternative: migrate to GhostParse",
-    "h1": "SendGrid Inbound Parse webhook alternative: migrate to GhostParse",
+    "title": "SendGrid Inbound Parse webhook alternative: migrate to WILDYE",
+    "h1": "SendGrid Inbound Parse webhook alternative: migrate to WILDYE",
     "eyebrow": "Migration · Node.js · Python · 20 minutes",
     "lede": "Swap SendGrid's Inbound Parse webhook for signed JSON with DMARC checked, replies cleaned and conversations threaded, without rewriting your handler on day one: a tested adapter gives it the same fields and files it reads today.",
     "crumb": "Migrate from SendGrid",
-    "description": "Replace SendGrid's Inbound Parse webhook with GhostParse: map the multipart form fields to signed JSON, keep your handler with a tested adapter (Node.js and Python), and switch the MX record without downtime."
+    "description": "Replace SendGrid's Inbound Parse webhook with WILDYE: map the multipart form fields to signed JSON, keep your handler with a tested adapter (Node.js and Python), and switch the MX record without downtime."
   },
   "parse-inbound-email-without-aws-lambda": {
     "title": "How to parse inbound MIME email without AWS Lambda",
@@ -51,7 +51,7 @@
     "title": "Test your email webhook handler on localhost",
     "h1": "Test your email webhook handler on localhost",
     "eyebrow": "Tutorial · any language · 10 minutes",
-    "lede": "Your webhook handler runs on your laptop, but email arrives on the internet. The GhostParse CLI closes that gap two ways: it simulates signed webhooks offline, and it streams real email to localhost as it arrives. You don't need a tunnel or a deploy.",
+    "lede": "Your webhook handler runs on your laptop, but email arrives on the internet. The email CLI closes that gap two ways: it simulates signed webhooks offline, and it streams real email to localhost as it arrives. You don't need a tunnel or a deploy.",
     "crumb": "Local development",
     "description": "Tutorial: simulate signed inbound email webhooks offline, run your own .eml files through your parser, and stream real email to localhost with the CLI."
   }

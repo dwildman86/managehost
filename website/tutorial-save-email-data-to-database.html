@@ -67,7 +67,7 @@
 <!--video-->
     <ol class="flow" aria-label="How it works">
       <li><strong>Email arrives</strong><span>at invoices@yourcompany.com</span></li>
-      <li><strong>GhostParse parses it</strong><span>a parser pulls out the fields</span></li>
+      <li><strong>WILDYE parses it</strong><span>a parser pulls out the fields</span></li>
       <li><strong>Signed webhook</strong><span>JSON to your app</span></li>
       <li><strong>Your app encrypts</strong><span>AES-256-GCM, per field</span></li>
       <li><strong>Database row</strong><span>searchable, never readable</span></li>
@@ -84,7 +84,7 @@
 
     <section id="parser">
       <h2>1. Create a parser for the invoices</h2>
-      <p>A parser turns the email's text into named, typed fields, so your code never has to. In the GhostParse dashboard, open <strong>Parsers → New parser</strong>, call it <em>Supplier invoices</em>, choose <strong>Rules</strong> and add three fields:</p>
+      <p>A parser turns the email's text into named, typed fields, so your code never has to. In the email dashboard, open <strong>Parsers → New parser</strong>, call it <em>Supplier invoices</em>, choose <strong>Rules</strong> and add three fields:</p>
       <div class="table-wrap"><table class="table">
         <thead><tr><th scope="col">Field</th><th scope="col">Type</th><th scope="col">Rule</th></tr></thead>
         <tbody>
@@ -282,14 +282,14 @@ def blind_index(value: str) -&gt; str:
 
     <section id="webhook">
       <h2>4. Receive the webhook and save the invoice</h2>
-      <p>The server checks every webhook's signature with the GhostParse SDK before it trusts a single field, then saves the row.</p>
+      <p>The server checks every webhook's signature with our SDK before it trusts a single field, then saves the row.</p>
       <p class="code-label">Node.js</p>
 <pre class="term">npm install @wildye/email-parser</pre>
 <p class="code-label">Python</p>
 <pre class="term">pip install wildye-email-parser cryptography</pre>
 
       <p class="code-label">Node.js</p>
-<pre class="term">// Receives GhostParse webhooks, checks they're genuine, and saves each invoice with its sensitive fields encrypted.
+<pre class="term">// Receives WILDYE webhooks, checks they're genuine, and saves each invoice with its sensitive fields encrypted.
 //   GHOSTPARSE_WEBHOOK_SECRET=whsec_… DATA_KEY=… node server.mjs
 import { createServer } from "node:http";
 import { verifyWebhook, WebhookVerificationError } from "@wildye/email-parser";
@@ -339,12 +339,12 @@ createServer((req, res) =&gt; {
         return res.writeHead(401).end("bad signature");
       }
       console.error(err);
-      res.writeHead(500).end(); // GhostParse retries: nothing is lost
+      res.writeHead(500).end(); // WILDYE retries: nothing is lost
     }
   });
 }).listen(Number(process.env.PORT ?? 3000), () =&gt; console.log(`Listening on http://localhost:${process.env.PORT ?? 3000}/webhooks/email`));</pre>
 <p class="code-label">Python</p>
-<pre class="term">"""Receives GhostParse webhooks, checks they're genuine, and saves each invoice with its sensitive fields encrypted.
+<pre class="term">"""Receives WILDYE webhooks, checks they're genuine, and saves each invoice with its sensitive fields encrypted.
     GHOSTPARSE_WEBHOOK_SECRET=whsec_… DATA_KEY=… python server.py"""
 import os
 from datetime import datetime, timezone
@@ -414,7 +414,7 @@ if __name__ == "__main__":
 
       <ul>
         <li><strong>Verify the raw body</strong>, exactly as received. Parsing the JSON and serialising it again would change the bytes and fail the check.</li>
-        <li><strong>401 for a bad signature</strong>: anyone can find your URL, but only GhostParse has the signing secret.</li>
+        <li><strong>401 for a bad signature</strong>: anyone can find your URL, but only WILDYE has the signing secret.</li>
         <li><strong><code>INSERT OR IGNORE</code> on the webhook id</strong>: if your app answers slowly and we retry, the second delivery changes nothing.</li>
         <li><strong>500 on an error</strong>: we retry with backoff, so a database hiccup doesn't lose an invoice.</li>
       </ul>
@@ -538,7 +538,7 @@ for r in rows:
         <details><summary>Why not just turn on disk encryption for the database?</summary><p>Do that too. But disk encryption only protects a stolen disk: anyone who can run a query, read a backup or see a log of the data sees everything. Field-level encryption keeps the sensitive columns unreadable to all of them, and only the code holding the key can read them.</p></details>
         <details><summary>Can I search encrypted fields?</summary><p>For exact matches, yes: store a blind index (a keyed hash) beside the ciphertext, as this tutorial does for the supplier's email. Partial-text search over encrypted data isn't possible this way; keep fields you need to search that way unencrypted, or search them after decrypting.</p></details>
         <details><summary>What happens if I lose the key?</summary><p>The encrypted columns can't be recovered, by you or anyone else. That's the point, so back the key up somewhere other than the database.</p></details>
-        <details><summary>Does GhostParse keep a copy of the email?</summary><p>No. Email is parsed in memory and delivered to your webhook; we keep a short log of metadata such as the time and the result, never the message. Once it's in your database, yours is the only copy.</p></details>
+        <details><summary>Does WILDYE keep a copy of the email?</summary><p>No. Email is parsed in memory and delivered to your webhook; we keep a short log of metadata such as the time and the result, never the message. Once it's in your database, yours is the only copy.</p></details>
         <details><summary>Can I do this without writing a server?</summary><p>If you don't need encryption, yes: send the parsed fields straight to Google Sheets or an automation tool with a <a href="email-api.html#routing">routing rule</a>. For encrypted storage you need code that holds the key, like this server.</p></details>
       </div>
     </section>
@@ -588,7 +588,7 @@ for r in rows:
       <div>
         <h4>Email</h4>
         <ul>
-          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html">Desk</a></li>
           <li><a href="email.html#moving">Move from Gmail or 365</a></li>
           <li><a href="phone.html">Calls and meetings</a></li>
           <li><a href="email-api.html">Email API for developers</a></li>

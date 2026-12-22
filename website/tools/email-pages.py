@@ -12,14 +12,14 @@ EP = EMAIL_PRICES
 # ---------------------------------------------------------------- the email API
 page("email-api.html",
      "Email API for developers: send and receive · WILDYE",
-     "GhostParse, included with WILDYE hosting: transactional sending from your own domain, inbound email parsed into signed JSON webhooks, sender checks, routing and field extraction. Nothing stored.",
+     "Our email API, included with WILDYE hosting: transactional sending from your own domain, inbound email parsed into signed JSON webhooks, sender checks, routing and field extraction. Nothing stored.",
      f"""
   <section class="page-head">
     <div class="wrap split">
       <div>
-        <p class="label">Email API by GhostParse</p>
+        <p class="label">Email API</p>
         <h1 class="reveal">Email in. <em>Clean JSON</em> out. And mail that arrives.</h1>
-        <p class="lede reveal reveal-d1">GhostParse is the email service behind our platform, and it's included with your hosting. Send receipts, resets and replies from your own domain with one API call. Receive email on your domain, checked and parsed, as a signed webhook to your application. We read it, pass it on, and keep none of it.</p>
+        <p class="lede reveal reveal-d1">Our email service runs behind the whole platform, and it's included with your hosting. Send receipts, resets and replies from your own domain with one API call. Receive email on your domain, checked and parsed, as a signed webhook to your application. We read it, pass it on, and keep none of it.</p>
         <div class="actions reveal reveal-d2"><a class="btn btn-solid btn-glow" href="contact.html?type=email">Switch it on <span class="arrow" aria-hidden="true">→</span></a><a class="btn btn-ghost" href="{API_REF}">API reference</a></div>
       </div>
       <div class="visual reveal reveal-d2">
@@ -165,18 +165,18 @@ app.post("/hooks/email", express.raw({{ type: "*/*" }}), (req, res) => {{
         <details><summary>Can we use it without hosting with you?</summary><div><p>The email API comes with our hosting rather than being sold on its own. If you'd like to talk about it for an application hosted elsewhere, <a href="contact.html?type=email">get in touch</a>.</p></div></details>
         <details><summary>Can we send newsletters or marketing email?</summary><div><p>No. It's for transactional and one-to-one email: receipts, resets, notifications and replies. Keeping marketing off it is how we keep its reputation, and your deliverability, clean. See the <a href="acceptable-use.html">Acceptable Use Policy</a>.</p></div></details>
         <details><summary>Do you store our email?</summary><div><p>No. Incoming email is parsed in memory and delivered to you; email you send is passed on for delivery and not kept. The delivery log keeps metadata for {EP["log_days"]} days. If you use Desk, Desk stores your mailboxes, encrypted, on our servers.</p></div></details>
-        <details><summary>Where is it run?</summary><div><p>On servers in the UK, by the same team as our hosting: GhostParse is part of the same group as {COMPANY["name"]}. AI extraction, if you turn it on, uses Anthropic's Claude; see the <a href="dpa.html">DPA</a>.</p></div></details>
+        <details><summary>Where is it run?</summary><div><p>On our own servers in the UK, by the same team as our hosting. AI extraction, if you turn it on, uses Anthropic's Claude; see the <a href="dpa.html">DPA</a>.</p></div></details>
         <details><summary>Can we keep our existing email provider?</summary><div><p>Yes. Receiving and sending are separate: receive on a subdomain such as <code>inbound.yourapp.com</code> and keep your mailboxes where they are, or send through us and receive elsewhere.</p></div></details>
       </div>
     </div>
   </section>
 """ + cta('Email that <span class="hl">just works</span>, with your hosting.', "Tell us the domains and what your application sends and receives. We'll switch it on, publish the records and check them with you.", "Switch on email", "contact.html?type=email"),
-     current="email.html", crumb="Email API", parents=(("Email", "email.html"),), service="Transactional and inbound email API (GhostParse)", priority="0.8")
+     current="email.html", crumb="Email API", parents=(("Email", "email.html"),), service="Transactional and inbound email API", priority="0.8")
 
 # ---------------------------------------------------------------- phone and meetings
 page("phone.html",
      "Calls and meetings in Desk · Bring your own SIP trunk · WILDYE",
-     f"Calls in and out of GhostParse Desk on your own SIP trunk and numbers at {EP['call_minute']} a minute, a website call button, and video meetings: up to 6 people free, larger ones {EP['meeting_hour']} a person-hour.",
+     f"Calls in and out of Desk on your own SIP trunk and numbers at {EP['call_minute']} a minute, a website call button, and video meetings: up to 6 people free, larger ones {EP['meeting_hour']} a person-hour.",
      f"""
   <section class="page-head">
     <div class="wrap">
@@ -245,7 +245,7 @@ page("phone.html",
     </div>
   </section>
 """ + cta('Ring your team <span class="hl">in Desk</span>.', "Tell us your SIP provider and how many people take calls, and we'll set the trunk up with you.", "Get Desk Business", "contact.html?type=email"),
-     current="email.html", crumb="Calls and meetings", parents=(("Email", "email.html"),), service="Business calls and video meetings in GhostParse Desk", priority="0.7")
+     current="email.html", crumb="Calls and meetings", parents=(("Email", "email.html"),), service="Business calls and video meetings in Desk", priority="0.7")
 
 # ---------------------------------------------------------------- tutorials
 TUTORIALS = json.loads((CONTENT / "tutorials.json").read_text())
@@ -291,7 +291,7 @@ tut_cards = "".join(f'<a class="card doc-card" href="tutorial-{s}.html" data-spo
                     f'<h3>{TUTORIALS[s]["title"]}</h3><p>{TUTORIALS[s]["description"]}</p></a>' for s in TUT_ORDER)
 page("tutorials.html",
      "Email API tutorials: inbound email, webhooks and parsing · WILDYE",
-     "Step-by-step tutorials for the GhostParse email API: save parsed email to a database, test webhooks on localhost, email to Slack, Pydantic parsing and moving from SendGrid or Postmark.",
+     "Step-by-step tutorials for our email API: save parsed email to a database, test webhooks on localhost, email to Slack, Pydantic parsing and moving from SendGrid or Postmark.",
      f"""
   <section class="page-head">
     <div class="wrap">
@@ -310,15 +310,15 @@ page("tutorials.html",
 COMPARISONS = json.loads((CONTENT / "comparisons.json").read_text())
 ALT = {
     "sendgrid-inbound-parse-alternative": ("SendGrid Inbound Parse", "SendGrid",
-        "Inbound Parse posts each email to your URL as a multipart form. GhostParse sends clean, typed JSON, signed by default, with the reply already separated from the quoted history and the sender's authentication checked for you.",
+        "Inbound Parse posts each email to your URL as a multipart form. WILDYE sends clean, typed JSON, signed by default, with the reply already separated from the quoted history and the sender's authentication checked for you.",
         "A SendGrid Inbound Parse alternative, included with WILDYE hosting: JSON instead of multipart form posts, signed webhooks, reply text without the quoted history, sender checks and nothing stored.",
         "mx.sendgrid.net"),
     "postmark-inbound-alternative": ("Postmark Inbound", "Postmark",
-        "Postmark is a great sending service, and its inbound processing is solid. GhostParse is built around the email that comes in: it signs every webhook, pulls out the fields you need, and doesn't store a single message. And it comes with your hosting.",
+        "Postmark is a great sending service, and its inbound processing is solid. Our email API is built around the email that comes in: it signs every webhook, pulls out the fields you need, and doesn't store a single message. And it comes with your hosting.",
         "A Postmark Inbound alternative, included with WILDYE hosting: signed JSON webhooks, reply text without the quoted history, sender verification, field extraction and nothing stored.",
         "inbound.postmarkapp.com"),
     "mailgun-routes-alternative": ("Mailgun Routes", "Mailgun",
-        "Mailgun Routes match incoming email and forward it to your URL. GhostParse does that too, along with everything around it: parsing, sender checks, field extraction, routing rules and destinations.",
+        "Mailgun Routes match incoming email and forward it to your URL. Our email API does that too, along with everything around it: parsing, sender checks, field extraction, routing rules and destinations.",
         "A Mailgun Routes alternative, included with WILDYE hosting: routing rules, signed JSON webhooks, sender checks, field extraction and reply text, with nothing stored.",
         "mxa.mailgun.org"),
 }

@@ -73,7 +73,7 @@
     <section id="compare">
       <h2>1. Before and after</h2>
       <div class="table-wrap"><table class="stack-sm">
-        <tr><th></th><th>SES + S3 + Lambda</th><th>GhostParse</th></tr>
+        <tr><th></th><th>SES + S3 + Lambda</th><th>WILDYE</th></tr>
         <tr><td>Receiving</td><td>SES receipt rules, in the regions that support receiving</td><td>MX record to <code>mx.ghostparse.com</code>, and the addresses you list</td></tr>
         <tr><td>Parsing</td><td>Your function and its MIME library</td><td>Done for you: text, HTML, <code>reply_text</code>, attachments, headers, all UTF-8</td></tr>
         <tr><td>Getting it to your app</td><td>Your code, its retries and a dead-letter queue</td><td>A signed webhook, retried, with a backup URL and the sender asked to try again if you're down</td></tr>
@@ -100,7 +100,7 @@ export const handler = async (event) =&gt; {
   await handleEmail(parsed); // your code: parsed.from, parsed.subject, parsed.text, parsed.attachments …
 };</pre>
       <p>The same thing as a webhook endpoint (on the server you already have, or any serverless function with an HTTPS URL):</p>
-      <pre class="term">// No SES rule, bucket trigger or function: GhostParse receives and parses the email and POSTs it here.
+      <pre class="term">// No SES rule, bucket trigger or function: WILDYE receives and parses the email and POSTs it here.
 import express from "express";
 import { verifyWebhook } from "@wildye/email-parser";
 import { toParsedMail } from "./mailparser-shape.mjs";
@@ -117,10 +117,10 @@ app.post("/webhooks/email", express.raw({ type: "application/json", limit: "40mb
   res.sendStatus(200);
 });</pre>
       <p>The adapter gives you the object <code>simpleParser()</code> returned, so <code>handleEmail</code> doesn't change. Our test
-      suite runs the same raw email through mailparser and through GhostParse and checks the fields match:</p>
-      <pre class="code" data-file="examples/mime-without-lambda/mailparser-shape.mjs">// GhostParse's email.received data in the shape mailparser's simpleParser() returns, for Lambda code that used
+      suite runs the same raw email through mailparser and through WILDYE and checks the fields match:</p>
+      <pre class="code" data-file="examples/mime-without-lambda/mailparser-shape.mjs">// WILDYE's email.received data in the shape mailparser's simpleParser() returns, for Lambda code that used
 // it: `const parsed = toParsedMail(event.data)` instead of `const parsed = await simpleParser(rawFromS3)`.
-// Covers the fields most handlers read; GhostParse's own extras (reply_text, thread_id, authentication,
+// Covers the fields most handlers read; WILDYE's own extras (reply_text, thread_id, authentication,
 // extracted) are on event.data.
 const list = (addresses = []) =&gt; addresses.length
   ? { value: addresses.map((a) =&gt; ({ address: a.address, name: a.name ?? "" })), text: addresses.map((a) =&gt; (a.name ? `"${a.name}" &lt;${a.address}&gt;` : a.address)).join(", ") }
@@ -172,12 +172,12 @@ export function toParsedMail(data) {
 
     <section id="test">
       <h2>4. Test with emails you already have</h2>
-      <p>Your bucket is full of real test cases. Download a few and run them through GhostParse's parser into your endpoint:</p>
+      <p>Your bucket is full of real test cases. Download a few and run them through WILDYE's parser into your endpoint:</p>
       <pre class="term">aws s3 cp s3://yourapp-inbound/incoming/0123abcd… ./email.eml
 export EMAIL_PARSER_API_KEY=ek_live_…
 npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/email --eml ./email.eml --print</pre>
       <p>Nothing is delivered or counted (the sandbox shows attachment names and sizes, not their contents), and
-      <code>--print</code> shows the JSON. To see real deliveries, point a test address at the GhostParse dashboard's
+      <code>--print</code> shows the JSON. To see real deliveries, point a test address at the email dashboard's
       <a href="https://ghostparse.com/developers#webhooks">webhook inspector</a>.</p>
     </section>
 
@@ -245,7 +245,7 @@ npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/email --eml
       <div>
         <h4>Email</h4>
         <ul>
-          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html">Desk</a></li>
           <li><a href="email.html#moving">Move from Gmail or 365</a></li>
           <li><a href="phone.html">Calls and meetings</a></li>
           <li><a href="email-api.html">Email API for developers</a></li>

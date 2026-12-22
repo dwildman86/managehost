@@ -3,24 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Migrating from Postmark Inbound Streams to GhostParse · WILDYE tutorials</title>
-<meta name="description" content="Move Postmark inbound email processing to GhostParse: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch.">
+<title>Migrating from Postmark Inbound Streams to WILDYE · WILDYE tutorials</title>
+<meta name="description" content="Move Postmark inbound email processing to WILDYE: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch.">
 <link rel="canonical" href="https://wildye.com/tutorial-migrate-from-postmark-inbound.html">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="WILDYE">
 <meta property="og:locale" content="en_GB">
 <meta property="og:url" content="https://wildye.com/tutorial-migrate-from-postmark-inbound.html">
-<meta property="og:title" content="Migrating from Postmark Inbound Streams to GhostParse · WILDYE tutorials">
-<meta property="og:description" content="Move Postmark inbound email processing to GhostParse: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch.">
+<meta property="og:title" content="Migrating from Postmark Inbound Streams to WILDYE · WILDYE tutorials">
+<meta property="og:description" content="Move Postmark inbound email processing to WILDYE: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch.">
 <meta property="og:image" content="https://wildye.com/assets/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Migrating from Postmark Inbound Streams to GhostParse · WILDYE tutorials">
-<meta name="twitter:description" content="Move Postmark inbound email processing to GhostParse: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch.">
+<meta name="twitter:title" content="Migrating from Postmark Inbound Streams to WILDYE · WILDYE tutorials">
+<meta name="twitter:description" content="Move Postmark inbound email processing to WILDYE: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch.">
 <meta name="twitter:image" content="https://wildye.com/assets/og-image.png">
-<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/tutorial-migrate-from-postmark-inbound.html", "url": "https://wildye.com/tutorial-migrate-from-postmark-inbound.html", "name": "Migrating from Postmark Inbound Streams to GhostParse · WILDYE tutorials", "description": "Move Postmark inbound email processing to GhostParse: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Email", "item": "https://wildye.com/email.html"}, {"@type": "ListItem", "position": 3, "name": "Tutorials", "item": "https://wildye.com/tutorials.html"}, {"@type": "ListItem", "position": 4, "name": "Migrate from Postmark", "item": "https://wildye.com/tutorial-migrate-from-postmark-inbound.html"}]}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/tutorial-migrate-from-postmark-inbound.html", "url": "https://wildye.com/tutorial-migrate-from-postmark-inbound.html", "name": "Migrating from Postmark Inbound Streams to WILDYE · WILDYE tutorials", "description": "Move Postmark inbound email processing to WILDYE: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Email", "item": "https://wildye.com/email.html"}, {"@type": "ListItem", "position": 3, "name": "Tutorials", "item": "https://wildye.com/tutorials.html"}, {"@type": "ListItem", "position": 4, "name": "Migrate from Postmark", "item": "https://wildye.com/tutorial-migrate-from-postmark-inbound.html"}]}]}</script>
 <meta name="theme-color" content="#07100d">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.ico" sizes="48x48">
@@ -56,23 +56,23 @@
     <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="index.html">Home</a></li><li><a href="email.html">Email</a></li><li><a href="tutorials.html">Tutorials</a></li><li aria-current="page">Migrate from Postmark</li></ol></nav></div>
     <div class="wrap">
       <p class="label">Migration · Node.js · Python · 20 minutes</p>
-      <h1>Migrating from Postmark Inbound Streams to GhostParse</h1>
-      <p class="lede">Move your Postmark inbound stream to GhostParse in an afternoon: map the fields, keep your existing webhook handler with a tested adapter, check every request's signature, and switch the MX record without losing an email.</p>
+      <h1>Migrating from Postmark Inbound Streams to WILDYE</h1>
+      <p class="lede">Move your Postmark inbound stream to WILDYE in an afternoon: map the fields, keep your existing webhook handler with a tested adapter, check every request's signature, and switch the MX record without losing an email.</p>
     </div>
   </section>
 
   <div class="wrap docs">
     <nav class="docs-nav" aria-label="Tutorials"><a class="docs-home" href="tutorials.html">All tutorials</a><p class="docs-group">Tutorials</p><ul><li><a href="tutorial-save-email-data-to-database.html">Databases &amp; encryption</a></li><li><a href="tutorial-test-webhooks-locally.html">Local development</a></li><li><a href="tutorial-email-to-slack.html">Slack</a></li><li><a href="tutorial-pydantic-email-parsing.html">Structured data</a></li><li><a href="tutorial-parse-inbound-email-without-aws-lambda.html">Without AWS Lambda</a></li><li><a href="tutorial-migrate-from-sendgrid-inbound-parse.html">Migrate from SendGrid</a></li><li><a href="tutorial-migrate-from-postmark-inbound.html" aria-current="page">Migrate from Postmark</a></li></ul><p class="docs-group">Reference</p><ul><li><a href="email-api.html">The email API</a></li><li><a href="https://ghostparse.com/docs">API reference</a></li></ul></nav>
     <article class="prose doc tutorial">
-<p>Postmark's inbound streams post each email to your webhook as JSON. GhostParse does the same, with a signature on
+<p>Postmark's inbound streams post each email to your webhook as JSON. WILDYE does the same, with a signature on
     every request, so the move is mostly a DNS change. This guide keeps your existing handler working unchanged with a
     small adapter, then shows what to switch to when you have time.</p>
 
     <section id="map">
       <h2>1. What maps to what</h2>
-      <p>GhostParse sends <code>email.received</code> events: the email is in <code>event.data</code>.</p>
+      <p>WILDYE sends <code>email.received</code> events: the email is in <code>event.data</code>.</p>
       <div class="table-wrap"><table class="stack-sm">
-        <tr><th>Postmark</th><th>GhostParse (<code>event.data</code>)</th></tr>
+        <tr><th>Postmark</th><th>WILDYE (<code>event.data</code>)</th></tr>
         <tr><td><code>From</code>, <code>FromName</code>, <code>FromFull</code></td><td><code>from.address</code>, <code>from.name</code></td></tr>
         <tr><td><code>ToFull[]</code>, <code>CcFull[]</code></td><td><code>to[]</code>, <code>cc[]</code>, each <code>{ address, name }</code></td></tr>
         <tr><td><code>OriginalRecipient</code></td><td><code>recipients[0].address</code> (and <code>envelope.rcpt_to</code>)</td></tr>
@@ -91,7 +91,7 @@
     </section>
 
     <section id="setup">
-      <h2>2. Set up GhostParse next to Postmark</h2>
+      <h2>2. Set up WILDYE next to Postmark</h2>
       <ol>
         <li>Ask us to switch on email for your WILDYE account (it's included with hosting), add your domain under <strong>Email → Domains</strong> and add its records
           (or connect Cloudflare and we add them). Leave the MX record until step 5.</li>
@@ -104,10 +104,10 @@
 
     <section id="adapter">
       <h2>3. Keep your handler: the Postmark-shaped adapter</h2>
-      <p>This turns GhostParse's event into Postmark's JSON, field for field, so code that reads <code>FromFull.Email</code> or
+      <p>This turns WILDYE's event into Postmark's JSON, field for field, so code that reads <code>FromFull.Email</code> or
       <code>StrippedTextReply</code> keeps working:</p>
 <p class="code-label">Node.js</p>
-<pre class="term">// GhostParse's email.received data in the shape of Postmark's inbound webhook JSON, so a handler written for
+<pre class="term">// WILDYE's email.received data in the shape of Postmark's inbound webhook JSON, so a handler written for
 // Postmark keeps working while you migrate. Pass it `event.data` from a verified webhook.
 const who = (a) =&gt; (a ? (a.name ? `"${a.name}" &lt;${a.address}&gt;` : a.address) : "");
 const full = (list = []) =&gt; list.map((a) =&gt; ({ Email: a.address, Name: a.name ?? "", MailboxHash: "" }));
@@ -125,7 +125,7 @@ export function toPostmark(data) {
     Bcc: "",
     BccFull: [],
     OriginalRecipient: recipient?.address ?? data.envelope?.rcpt_to?.[0] ?? "",
-    // Postmark's "+hash" part of the address: GhostParse calls it the tag.
+    // Postmark's "+hash" part of the address: WILDYE calls it the tag.
     MailboxHash: recipient?.tag ?? "",
     ReplyTo: (data.reply_to ?? []).map((a) =&gt; a.address).join(", "),
     Subject: data.subject ?? "",
@@ -147,7 +147,7 @@ export function toPostmark(data) {
   };
 }</pre>
 <p class="code-label">Python</p>
-<pre class="term">"""GhostParse's email.received data in the shape of Postmark's inbound webhook JSON, so a handler written for
+<pre class="term">"""WILDYE's email.received data in the shape of Postmark's inbound webhook JSON, so a handler written for
 Postmark keeps working while you migrate. Pass it event["data"] from a verified webhook."""
 from datetime import datetime
 from email.utils import format_datetime
@@ -176,7 +176,7 @@ def to_postmark(data: dict) -&gt; dict:
         "Bcc": "",
         "BccFull": [],
         "OriginalRecipient": recipient["address"] if recipient else ((data.get("envelope") or {}).get("rcpt_to") or [""])[0],
-        # Postmark's "+hash" part of the address: GhostParse calls it the tag.
+        # Postmark's "+hash" part of the address: WILDYE calls it the tag.
         "MailboxHash": (recipient or {}).get("tag") or "",
         "ReplyTo": ", ".join(a["address"] for a in data.get("reply_to") or []),
         "Subject": data.get("subject") or "",
@@ -208,7 +208,7 @@ import { toPostmark } from "./postmark.mjs";
 import { handleInbound } from "./your-postmark-handler.js"; // the code you already have
 
 const app = express();
-// GhostParse signs every webhook: verify it with the raw body, then hand your old handler the Postmark shape.
+// WILDYE signs every webhook: verify it with the raw body, then hand your old handler the Postmark shape.
 app.post("/webhooks/ghostparse", express.raw({ type: "application/json", limit: "40mb" }), async (req, res) =&gt; {
   let event;
   try {
@@ -230,7 +230,7 @@ app = Flask(__name__)
 
 @app.post("/webhooks/ghostparse")
 def ghostparse():
-    # GhostParse signs every webhook: verify it with the raw body, then hand your old handler the Postmark shape.
+    # WILDYE signs every webhook: verify it with the raw body, then hand your old handler the Postmark shape.
     try:
         event = verify_webhook(request.get_data(), request.headers, os.environ["GHOSTPARSE_WEBHOOK_SECRET"])
     except WebhookVerificationError:
@@ -245,11 +245,11 @@ def ghostparse():
     <section id="test">
       <h2>4. Test it before you switch</h2>
       <p>Send your handler a realistic, signed webhook before any mail moves. Save a few real emails as <code>.eml</code> files
-      (most mail apps: <em>Download message</em> or <em>Save as</em>) and run them through GhostParse's parser into your endpoint:</p>
+      (most mail apps: <em>Download message</em> or <em>Save as</em>) and run them through WILDYE's parser into your endpoint:</p>
       <pre class="term">export EMAIL_PARSER_API_KEY=ek_live_…
 npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/ghostparse --eml ./order-question.eml --to support@yourapp.com</pre>
       <p>Nothing is delivered or counted. The sandbox leaves attachment contents out (names, types and sizes only), so test
-      attachments with a real email in the next step. To see exactly what GhostParse sends, use the GhostParse dashboard's
+      attachments with a real email in the next step. To see exactly what we send, use the email dashboard's
       <a href="https://ghostparse.com/developers#webhooks">webhook inspector</a>: create a URL, set it as the webhook of a test address, and email it.</p>
     </section>
 
@@ -266,7 +266,7 @@ npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/ghostparse 
         <li><strong>A week later</strong>, raise the TTL again and turn off the old provider.</li>
       </ol>
       <p>If you forward mail to your server's <code>…@inbound.postmarkapp.com</code> address instead, change the forwarding rule
-      to an address on your GhostParse domain.</p>
+      to an address on your domain.</p>
       <p>One behaviour to know: if your endpoint is down, we retry quickly (3 attempts), try your backup URL if you
       set one, then ask the sending mail server to try again later; mail servers keep retrying for hours to days, so an
       outage doesn't lose email. A <code>4xx</code> answer (other than 408 and 429) is final: the email is bounced back to the sender.
@@ -286,7 +286,7 @@ npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/ghostparse 
       <h2>Next</h2>
       <div class="grid-2">
         <a class="card doc-card" href="tutorial-migrate-from-sendgrid-inbound-parse.html"><h3>Coming from SendGrid?</h3><p>The same move from Inbound Parse.</p><span class="link-more">Read →</span></a>
-        <a class="card doc-card" href="postmark-inbound-alternative.html"><h3>GhostParse vs Postmark inbound</h3><p>Features and pricing, side by side.</p><span class="link-more">Read →</span></a>
+        <a class="card doc-card" href="postmark-inbound-alternative.html"><h3>WILDYE vs Postmark inbound</h3><p>Features and pricing, side by side.</p><span class="link-more">Read →</span></a>
       </div>
     </section>
 
@@ -326,7 +326,7 @@ npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/ghostparse 
       <div>
         <h4>Email</h4>
         <ul>
-          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html">Desk</a></li>
           <li><a href="email.html#moving">Move from Gmail or 365</a></li>
           <li><a href="phone.html">Calls and meetings</a></li>
           <li><a href="email-api.html">Email API for developers</a></li>

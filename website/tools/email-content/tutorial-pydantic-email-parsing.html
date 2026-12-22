@@ -65,7 +65,7 @@ import { Invoice } from "./invoice.js";
 const client = new EmailParser({ apiKey: process.env.EMAIL_PARSER_API_KEY! });
 const parser = await client.parsers.create({ name: "Invoice", mode: "schema", schema: z.toJSONSchema(Invoice) });</pre>
 
-      <p>Prefer clicking? Paste the JSON Schema on the GhostParse dashboard's <strong>Parsers → New parser → Your JSON Schema</strong>.</p>
+      <p>Prefer clicking? Paste the JSON Schema on the email dashboard's <strong>Parsers → New parser → Your JSON Schema</strong>.</p>
     </section>
 
     <section id="try">

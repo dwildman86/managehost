@@ -131,7 +131,7 @@ import { Invoice } from "./invoice.js";
 const client = new EmailParser({ apiKey: process.env.EMAIL_PARSER_API_KEY! });
 const parser = await client.parsers.create({ name: "Invoice", mode: "schema", schema: z.toJSONSchema(Invoice) });</pre>
 
-      <p>Prefer clicking? Paste the JSON Schema on the GhostParse dashboard's <strong>Parsers → New parser → Your JSON Schema</strong>.</p>
+      <p>Prefer clicking? Paste the JSON Schema on the email dashboard's <strong>Parsers → New parser → Your JSON Schema</strong>.</p>
     </section>
 
     <section id="try">
@@ -266,7 +266,7 @@ app.post("/webhooks/email", express.raw({ type: "*/*" }), (req, res) => {
       <div>
         <h4>Email</h4>
         <ul>
-          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html">Desk</a></li>
           <li><a href="email.html#moving">Move from Gmail or 365</a></li>
           <li><a href="phone.html">Calls and meetings</a></li>
           <li><a href="email-api.html">Email API for developers</a></li>
