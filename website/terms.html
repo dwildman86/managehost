@@ -63,9 +63,9 @@
 
   <div class="wrap">
     <div class="prose" style="padding: clamp(40px, 6vw, 72px) 0;">
-      <p class="small">Effective 5 December 2026. WILDYE LIMITED, registered in England and Wales, company number 14019828.</p>
+      <p class="small">Effective 22 December 2026. WILDYE LIMITED, registered in England and Wales, company number 14019828.</p>
       <h2 id="contents">Contents</h2>
-      <ol><li><a href="#about">1. About these terms</a></li><li><a href="#definitions">2. Words we use</a></li><li><a href="#services">3. What we provide</a></li><li><a href="#email">4. Business email (GhostParse Desk)</a></li><li><a href="#your-obligations">5. What we need from you</a></li><li><a href="#charges">6. Charges and payment</a></li><li><a href="#term">7. Term, renewal and ending the Agreement</a></li><li><a href="#data">8. Your data, backups and leaving</a></li><li><a href="#suspension">9. Suspension</a></li><li><a href="#ip">10. Intellectual property</a></li><li><a href="#confidentiality">11. Confidentiality</a></li><li><a href="#liability">12. Liability</a></li><li><a href="#force-majeure">13. Events outside our control</a></li><li><a href="#subcontractors">14. Suppliers and subcontractors</a></li><li><a href="#general">15. General</a></li></ol>
+      <ol><li><a href="#about">1. About these terms</a></li><li><a href="#definitions">2. Words we use</a></li><li><a href="#services">3. What we provide</a></li><li><a href="#email">4. Email, calls and meetings</a></li><li><a href="#your-obligations">5. What we need from you</a></li><li><a href="#charges">6. Charges and payment</a></li><li><a href="#term">7. Term, renewal and ending the Agreement</a></li><li><a href="#data">8. Your data, backups and leaving</a></li><li><a href="#suspension">9. Suspension</a></li><li><a href="#ip">10. Intellectual property</a></li><li><a href="#confidentiality">11. Confidentiality</a></li><li><a href="#liability">12. Liability</a></li><li><a href="#force-majeure">13. Events outside our control</a></li><li><a href="#subcontractors">14. Suppliers and subcontractors</a></li><li><a href="#general">15. General</a></li></ol>
 
       <h2 id="about">1. About these terms</h2>
 <p>1.1 These terms apply to every service provided by <strong>WILDYE LIMITED</strong> (company number 14019828, registered office 82a James Carter Road, Mildenhall, Bury St. Edmunds, Suffolk, IP28 7DE, United Kingdom), trading as WILDYE (<strong>we</strong>, <strong>us</strong>), to the business named in an Order (<strong>you</strong>).</p>
@@ -75,7 +75,7 @@
 
       <h2 id="definitions">2. Words we use</h2>
 <ul>
-<li><strong>Services</strong>: what your Order describes, which may include managed hosting, GhostParse Desk business email, migrations (moving in), engineering time and add-ons.</li>
+<li><strong>Services</strong>: what your Order describes, which may include managed hosting, the GhostParse email API, GhostParse Desk business email, calls and meetings in Desk, migrations (moving in), engineering time and add-ons.</li>
 <li><strong>Platform</strong>: our servers, network, control panel and the software we run on them.</li>
 <li><strong>Customer Data</strong>: the code, databases, files, email, messages and other content you or your users put on the Platform.</li>
 <li><strong>Users</strong>: anyone you give access to the Services or the control panel, and anyone who uses your applications or mailboxes.</li>
@@ -89,11 +89,15 @@
 <p>3.4 We may change how the Platform is built (for example, the servers, software versions or providers we use) as long as the change doesn't materially reduce the Services. Where a change needs anything from you, such as moving off a PHP version that has reached end of life, we'll give you reasonable notice, normally at least 60 days.</p>
 <p>3.5 <strong>Migrations.</strong> If your Order includes moving in, we'll follow the plan agreed with you. You're responsible for giving us access to your existing services and for checking your application on our Platform before the switch.</p>
 
-      <h2 id="email">4. Business email (GhostParse Desk)</h2>
-<p>4.1 Business email is optional and only provided where your Order includes it. Hosting with us doesn't require you to use our email; where you keep another provider, we'll carry your email DNS records across as part of a migration.</p>
+      <h2 id="email">4. Email, calls and meetings</h2>
+<p>4.1 Business email (GhostParse Desk) is optional and only provided where your Order includes it. Hosting with us doesn't require you to use our email; where you keep another provider, we'll carry your email DNS records across as part of a migration.</p>
 <p>4.2 You're responsible for how your Users use mailboxes, for keeping sign-in methods (passkeys, authenticators) safe, and for complying with the law on sending email, including the Privacy and Electronic Communications Regulations. Bulk or unsolicited email is not allowed (see the Acceptable Use Policy).</p>
 <p>4.3 We may hold or refuse to deliver outgoing email that we reasonably believe is spam, malicious or likely to harm the reputation of our sending infrastructure, and will tell you when we do.</p>
 <p>4.4 Desk encrypts mail, contacts and files in its database with a key held in its settings. If you hold that key yourself and lose it, stored messages can't be recovered by anyone, including us.</p>
+<p>4.5 <strong>The email API.</strong> Sending and receiving email through the GhostParse API is included with hosting plans, for transactional and one-to-one email only (such as receipts, password resets, notifications and replies), up to 250,000 emails a month for each account unless your Order says otherwise. If you regularly need more, we'll agree a charge with you before applying it. Email you receive through the API is delivered to the destinations you set and isn't stored by us; you're responsible for storing, securing and keeping what is delivered to you, for keeping your webhook endpoint available, and for checking our webhook signatures. New accounts may send a limited number of emails a day for their first month, and we may pause an account's sending automatically if too many of its emails bounce, draw complaints or are refused by our checks. Receiving carries on while sending is paused, and we'll tell you why.</p>
+<p>4.6 <strong>Calls on your own SIP trunk.</strong> If you connect a SIP trunk to Desk, your SIP provider supplies your phone numbers and carries your calls under your own agreement with them; we are not your telephone provider. You're responsible for everything your provider charges you, including for every call made from Desk through your trunk (whoever in your organisation makes it, and whether or not you authorised it); for keeping your provider account and SIP password secure; for who in your organisation may make calls; for showing only caller ID numbers that are yours; and for complying with the law on calls, including the Privacy and Electronic Communications Regulations, Ofcom's rules on nuisance and silent calls and caller ID, and the law on recording calls. We charge per minute for calls we pass to and from Desk, at the price in your Order or on our <a href="pricing.html#email">pricing page</a>, whether or not a call reached who you meant it to. Calls stop when your monthly minutes limit is reached, and you can change that limit. We may block numbers or destinations commonly used for fraud (such as premium-rate and satellite numbers), limit how many calls are made, and turn off a trunk or calls out without notice if we suspect fraud, misuse or a risk to our service or others.</p>
+<p>4.7 <strong>Emergency calls.</strong> We pass calls to emergency numbers (such as 999 and 112) to your provider and never charge for them, but whether they connect, and the location they give, depends on your provider and your internet connection, and they won't work if our service or your connection is down. Desk is not a replacement for a phone line: keep another way to call the emergency services.</p>
+<p>4.8 <strong>Meetings.</strong> Meetings of up to 6 people in Desk are included. Larger meetings are charged per person-minute at the price in your Order or on our pricing page, up to a monthly spending limit you can change.</p>
 
       <h2 id="your-obligations">5. What we need from you</h2>
 <p>5.1 You'll:</p>
@@ -108,7 +112,7 @@
 
       <h2 id="charges">6. Charges and payment</h2>
 <p>6.1 Charges are set out in your Order and, for add-ons switched on in the control panel, in the price shown before you confirm. <strong>All prices exclude VAT</strong>, which is added at the prevailing rate.</p>
-<p>6.2 Plans and add-ons are invoiced monthly or annually in advance. Usage-based charges (such as burst server-hours) and engineering time are invoiced in arrears. Add-ons switched on or off part-way through a period are charged or credited pro rata.</p>
+<p>6.2 Plans and add-ons are invoiced monthly or annually in advance. Usage-based charges (such as burst server-hours, call minutes and large meetings) and engineering time are invoiced in arrears. Add-ons switched on or off part-way through a period are charged or credited pro rata.</p>
 <p>6.3 Invoices are payable when issued, by Bacs Direct Debit or card through our payment provider, Stripe, unless your Order says otherwise.</p>
 <p>6.4 If a payment fails we'll tell you, and keep your sites running while you put it right. If an invoice is still unpaid 14 days after its due date, we may pause paid add-ons (such as warm standbys and frequent backups) until it's paid. If it's still unpaid 30 days after its due date, we may suspend the Services after giving you at least 7 days' written notice. We don't switch off security features or delete backups because of late payment.</p>
 <p>6.5 We may charge interest and compensation on late payments under the Late Payment of Commercial Debts (Interest) Act 1998.</p>
@@ -144,14 +148,15 @@
 <p>12.2 Subject to clause 12.1, neither of us is liable to the other for: loss of profits, revenue, business, goodwill or anticipated savings; or any indirect or consequential loss; in each case however it arises.</p>
 <p>12.3 Subject to clause 12.1, each party's total liability arising from or in connection with the Agreement in any 12-month period is limited to the total charges paid and payable by you in that 12-month period. This limit doesn't apply to your obligation to pay our charges.</p>
 <p>12.4 We aren't liable for loss or corruption of Customer Data except to the extent it's caused by our breach of the Agreement. In that case our responsibility is to restore the most recent available backup, and clause 12.3 applies to anything further.</p>
-<p>12.5 Except as set out in the Agreement, all warranties and conditions implied by law are excluded to the fullest extent permitted.</p>
-<p>12.6 You'll indemnify us against claims by third parties arising from Customer Data, or from your or your Users' breach of the Acceptable Use Policy.</p>
+<p>12.5 We aren't liable for any failure to connect a call, including an emergency call, caused by your SIP provider, your internet connection or equipment, or anything outside our reasonable control, nor for charges your SIP provider makes for calls made through your trunk.</p>
+<p>12.6 Except as set out in the Agreement, all warranties and conditions implied by law are excluded to the fullest extent permitted.</p>
+<p>12.7 You'll indemnify us against claims by third parties arising from Customer Data, or from your or your Users' breach of the Acceptable Use Policy.</p>
 
       <h2 id="force-majeure">13. Events outside our control</h2>
 <p>Neither of us is responsible for delay or failure caused by events beyond reasonable control, including failures of the wider internet, power or third-party networks we don't control, large-scale attacks that our providers can't absorb, fire, flood, war, government action or pandemic. The affected party will tell the other and do what it reasonably can to limit the effect. This doesn't excuse paying charges for Services actually provided.</p>
 
       <h2 id="subcontractors">14. Suppliers and subcontractors</h2>
-<p>We use carefully chosen suppliers to provide parts of the Services, such as data centres, Cloudflare and Stripe, listed in the <a href="dpa.html#sub-processors">Data Processing Agreement</a>. We remain responsible for the Services they help us provide.</p>
+<p>We use carefully chosen suppliers to provide parts of the Services, such as data centres, Cloudflare, Stripe and, for AI extraction you turn on, Anthropic, listed in the <a href="dpa.html#sub-processors">Data Processing Agreement</a>. We remain responsible for the Services they help us provide.</p>
 
       <h2 id="general">15. General</h2>
 <p>15.1 <strong>Changes to these terms.</strong> We may update these terms, the Acceptable Use Policy or the Support and service levels, and will give you at least 30 days' notice by email of any change that materially affects you. If a change materially disadvantages you, you may end the affected Services without charge before it takes effect. Changes needed for legal or security reasons may take effect sooner.</p>
@@ -199,8 +204,9 @@
         <ul>
           <li><a href="email.html">GhostParse Desk</a></li>
           <li><a href="email.html#moving">Move from Gmail or 365</a></li>
-          <li><a href="email.html#security">Email security</a></li>
-          <li><a href="ghostparse/">GhostParse email API</a></li>
+          <li><a href="phone.html">Calls and meetings</a></li>
+          <li><a href="email-api.html">Email API for developers</a></li>
+          <li><a href="tutorials.html">Email API tutorials</a></li>
         </ul>
       </div>
       <div>

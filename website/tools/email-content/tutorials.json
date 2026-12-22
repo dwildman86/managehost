@@ -1,0 +1,58 @@
+{
+  "email-to-slack": {
+    "title": "Send emails to a Slack channel, with the details picked out",
+    "h1": "Send emails to a Slack channel, with the details picked out",
+    "eyebrow": "Tutorial · no code · 10 minutes",
+    "lede": "Some email, such as website enquiries, invoices and alerts, is meant for a team rather than one person's inbox. This tutorial posts every enquiry sent to <code>enquiries@</code> to <strong>#sales</strong> within seconds, with the person's name, company, phone and budget laid out as fields, so whoever is free can pick it up.",
+    "crumb": "Slack",
+    "description": "Tutorial: post incoming emails, such as website enquiries, to a Slack channel through an incoming webhook, with a parser picking out the name, company and budget, and rules for what goes where. No code."
+  },
+  "migrate-from-postmark-inbound": {
+    "title": "Migrating from Postmark Inbound Streams to GhostParse",
+    "h1": "Migrating from Postmark Inbound Streams to GhostParse",
+    "eyebrow": "Migration · Node.js · Python · 20 minutes",
+    "lede": "Move your Postmark inbound stream to GhostParse in an afternoon: map the fields, keep your existing webhook handler with a tested adapter, check every request's signature, and switch the MX record without losing an email.",
+    "crumb": "Migrate from Postmark",
+    "description": "Move Postmark inbound email processing to GhostParse: field-by-field mapping, a tested adapter that keeps your Postmark webhook handler working (Node.js and Python), signature verification and a zero-downtime MX switch."
+  },
+  "migrate-from-sendgrid-inbound-parse": {
+    "title": "SendGrid Inbound Parse webhook alternative: migrate to GhostParse",
+    "h1": "SendGrid Inbound Parse webhook alternative: migrate to GhostParse",
+    "eyebrow": "Migration · Node.js · Python · 20 minutes",
+    "lede": "Swap SendGrid's Inbound Parse webhook for signed JSON with DMARC checked, replies cleaned and conversations threaded, without rewriting your handler on day one: a tested adapter gives it the same fields and files it reads today.",
+    "crumb": "Migrate from SendGrid",
+    "description": "Replace SendGrid's Inbound Parse webhook with GhostParse: map the multipart form fields to signed JSON, keep your handler with a tested adapter (Node.js and Python), and switch the MX record without downtime."
+  },
+  "parse-inbound-email-without-aws-lambda": {
+    "title": "How to parse inbound MIME email without AWS Lambda",
+    "h1": "How to parse inbound MIME email without AWS Lambda",
+    "eyebrow": "Migration · Node.js · Python · 15 minutes",
+    "lede": "SES, a receipt rule, an S3 bucket, a Lambda function and a MIME library, just to read an email. Here's how to replace the chain with an MX record and one webhook that arrives already parsed, keeping your handler and, if you like, your bucket.",
+    "crumb": "Without AWS Lambda",
+    "description": "Replace the SES, S3 and Lambda chain for inbound email with one MX record and a signed JSON webhook: before-and-after code, a tested mailparser-compatible adapter, and how to keep your S3 bucket for attachments."
+  },
+  "pydantic-email-parsing": {
+    "title": "Turn emails into typed Pydantic objects",
+    "h1": "Turn emails into typed Pydantic objects",
+    "eyebrow": "Tutorial · Python or TypeScript · 15 minutes",
+    "lede": "You already have a model for the data you want. Give it to a parser and every email arrives at your webhook as that model, nested lists included, checked against your schema before it's delivered. You don't need regular expressions or a prompt to maintain, and you never have to guess whether a field is there.",
+    "crumb": "Structured data",
+    "description": "Tutorial: give a parser your Pydantic model (or Zod schema) and every email arrives as that object, checked against your schema before it reaches your webhook. Python and TypeScript."
+  },
+  "save-email-data-to-database": {
+    "title": "Extract data from email and save it to a database, encrypted",
+    "h1": "Extract data from email and save it to a database, encrypted",
+    "eyebrow": "Tutorial · Node.js or Python · 20 minutes",
+    "lede": "Supplier invoices arrive by email. By the end of this tutorial, each one becomes a row in your database: the invoice number, amount and due date ready for reports, and the supplier's details and the email itself encrypted, so a leaked backup or a curious query shows nothing personal.",
+    "crumb": "Databases & encryption",
+    "description": "Tutorial: parse supplier invoice emails into fields, verify the signed webhook, and save each invoice to SQLite with AES-256-GCM field-level encryption and a blind index. Node.js and Python."
+  },
+  "test-webhooks-locally": {
+    "title": "Test your email webhook handler on localhost",
+    "h1": "Test your email webhook handler on localhost",
+    "eyebrow": "Tutorial · any language · 10 minutes",
+    "lede": "Your webhook handler runs on your laptop, but email arrives on the internet. The GhostParse CLI closes that gap two ways: it simulates signed webhooks offline, and it streams real email to localhost as it arrives. You don't need a tunnel or a deploy.",
+    "crumb": "Local development",
+    "description": "Tutorial: simulate signed inbound email webhooks offline, run your own .eml files through your parser, and stream real email to localhost with the CLI."
+  }
+}

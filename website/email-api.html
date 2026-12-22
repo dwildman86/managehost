@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en-GB" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Email API for developers: send and receive · WILDYE</title>
+<meta name="description" content="GhostParse, included with WILDYE hosting: transactional sending from your own domain, inbound email parsed into signed JSON webhooks, sender checks, routing and field extraction. Nothing stored.">
+<link rel="canonical" href="https://wildye.com/email-api.html">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="WILDYE">
+<meta property="og:locale" content="en_GB">
+<meta property="og:url" content="https://wildye.com/email-api.html">
+<meta property="og:title" content="Email API for developers: send and receive · WILDYE">
+<meta property="og:description" content="GhostParse, included with WILDYE hosting: transactional sending from your own domain, inbound email parsed into signed JSON webhooks, sender checks, routing and field extraction. Nothing stored.">
+<meta property="og:image" content="https://wildye.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Email API for developers: send and receive · WILDYE">
+<meta name="twitter:description" content="GhostParse, included with WILDYE hosting: transactional sending from your own domain, inbound email parsed into signed JSON webhooks, sender checks, routing and field extraction. Nothing stored.">
+<meta name="twitter:image" content="https://wildye.com/assets/og-image.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/email-api.html", "url": "https://wildye.com/email-api.html", "name": "Email API for developers: send and receive · WILDYE", "description": "GhostParse, included with WILDYE hosting: transactional sending from your own domain, inbound email parsed into signed JSON webhooks, sender checks, routing and field extraction. Nothing stored.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Email", "item": "https://wildye.com/email.html"}, {"@type": "ListItem", "position": 3, "name": "Email API", "item": "https://wildye.com/email-api.html"}]}, {"@type": "Service", "name": "Transactional and inbound email API (GhostParse)", "provider": {"@id": "https://wildye.com/#org"}, "areaServed": "GB", "description": "GhostParse, included with WILDYE hosting: transactional sending from your own domain, inbound email parsed into signed JSON webhooks, sender checks, routing and field extraction. Nothing stored.", "url": "https://wildye.com/email-api.html"}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What does it cost?", "acceptedAnswer": {"@type": "Answer", "text": "It's included with every WILDYE hosting plan, up to 250,000 emails a month across sending and receiving, with AI extraction for 10,000 of them. If you need more than that, tell us and we'll agree a price before anything changes. Business email (Desk), calls and large meetings are priced separately: see pricing."}}, {"@type": "Question", "name": "Can we use it without hosting with you?", "acceptedAnswer": {"@type": "Answer", "text": "The email API comes with our hosting rather than being sold on its own. If you'd like to talk about it for an application hosted elsewhere, get in touch."}}, {"@type": "Question", "name": "Can we send newsletters or marketing email?", "acceptedAnswer": {"@type": "Answer", "text": "No. It's for transactional and one-to-one email: receipts, resets, notifications and replies. Keeping marketing off it is how we keep its reputation, and your deliverability, clean. See the Acceptable Use Policy."}}, {"@type": "Question", "name": "Do you store our email?", "acceptedAnswer": {"@type": "Answer", "text": "No. Incoming email is parsed in memory and delivered to you; email you send is passed on for delivery and not kept. The delivery log keeps metadata for 90 days. If you use Desk, Desk stores your mailboxes, encrypted, on our servers."}}, {"@type": "Question", "name": "Where is it run?", "acceptedAnswer": {"@type": "Answer", "text": "On servers in the UK, by the same team as our hosting: GhostParse is part of the same group as WILDYE LIMITED. AI extraction, if you turn it on, uses Anthropic's Claude; see the DPA."}}, {"@type": "Question", "name": "Can we keep our existing email provider?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Receiving and sending are separate: receive on a subdomain such as inbound.yourapp.com and keep your mailboxes where they are, or send through us and receive elsewhere."}}]}]}</script>
+<meta name="theme-color" content="#07100d">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/favicon.ico" sizes="48x48">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preload" href="assets/fonts/space-grotesk-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="logo" href="index.html" aria-label="WILDYE home"><img src="assets/brand/wildye-lockup-reversed.svg" alt="WILDYE" width="132" height="36"></a>
+    <button class="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="platform.html">Platform</a>
+      <a href="security.html">Security</a>
+      <a href="email.html" aria-current="page">Email</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="moving.html">Moving to us</a>
+      <a href="docs.html">Guides</a>
+      <a class="btn btn-small btn-solid" href="contact.html">Get a quote</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="page-head">
+    <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="index.html">Home</a></li><li><a href="email.html">Email</a></li><li aria-current="page">Email API</li></ol></nav></div>
+    <div class="wrap split">
+      <div>
+        <p class="label">Email API by GhostParse</p>
+        <h1 class="reveal">Email in. <em>Clean JSON</em> out. And mail that arrives.</h1>
+        <p class="lede reveal reveal-d1">GhostParse is the email service behind our platform, and it's included with your hosting. Send receipts, resets and replies from your own domain with one API call. Receive email on your domain, checked and parsed, as a signed webhook to your application. We read it, pass it on, and keep none of it.</p>
+        <div class="actions reveal reveal-d2"><a class="btn btn-solid btn-glow" href="contact.html?type=email">Switch it on <span class="arrow" aria-hidden="true">→</span></a><a class="btn btn-ghost" href="https://ghostparse.com/docs">API reference</a></div>
+      </div>
+      <div class="visual reveal reveal-d2">
+<pre class="term solo"><span class="t"># support@yourapp.com → mx.ghostparse.com → your app</span>
+POST https://yourapp.com/hooks/email
+webhook-signature: v1,<span class="ok">K3x9…</span>
+{
+  "type": "email.received",
+  "data": {
+    "from": { "address": "jane@example.com" },
+    "subject": "Re: Your order #1042 has shipped",
+    "reply_text": "Hi, the tracking link says…",
+    "thread_id": "thr_9f2c41d07ab3e5c8",
+    "authentication": { "verdict": "<span class="ok">pass</span>" },
+    "extracted": { "order_number": "1042", "total": 42.50 }
+  }
+}
+<span class="t">200 · 38 ms · stored: nothing</span></pre>
+        <p class="caption">An inbound email as your application receives it. Example data.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <div class="kpis reveal">
+        <div><strong>Included</strong><span>With every hosting plan, up to 250,000 emails a month</span></div>
+        <div><strong>0 bytes</strong><span>Of your email content stored after delivery</span></div>
+        <div><strong>SPF · DKIM · DMARC</strong><span>Checked on every email you receive, signed on every one you send</span></div>
+        <div><strong>90 days</strong><span>Delivery log of metadata, never subjects or bodies</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="receiving" aria-labelledby="recv-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">01</span>Receiving</p>
+        <h2 id="recv-title" class="reveal">Four checks on every email <span class="hl">before it reaches you</span>.</h2>
+        <p class="reveal">Point your domain's MX at <code>mx.ghostparse.com</code> (or just a subdomain, such as <code>inbound.yourapp.com</code>), list the addresses you want, and say where each one's mail goes.</p>
+      </div>
+      <ol class="steps">
+        <li class="reveal"><span class="when">Allow-listed</span><h3>Only for addresses you listed</h3><p>Anything else is refused before the message is even sent to us. Patterns such as <code>ticket-*</code> work too.</p></li>
+        <li class="reveal"><span class="when">In memory</span><h3>Checked and parsed, never written to disk</h3><p>SPF, DKIM and DMARC, spam and virus checks and field extraction all happen in memory, with one authentication verdict you can trust.</p></li>
+        <li class="reveal"><span class="when">Signed</span><h3>Delivered over HTTPS, with a signature</h3><p>Standard Webhooks signing, so your application can prove each webhook came from us, unchanged. Endpoint down? We try your backup URL, then ask the sender to retry, so nothing bounces.</p></li>
+        <li class="reveal"><span class="when">Forgotten</span><h3>The content is gone</h3><p>Only delivery metadata stays, for your log: the message ID, sender's domain, outcome and size. Never a subject, body, attachment or the sender's address.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="band tint" id="features" aria-labelledby="feat-title">
+    <div class="wrap">
+      <div class="section-head center">
+        <p class="label"><span class="no">02</span>Everything after “From:”</p>
+        <h2 id="feat-title" class="reveal">The boring parts of email, <span class="hl">done properly</span>.</h2>
+      </div>
+      <div class="bento">
+        <article class="card span-2 reveal" data-spotlight><p class="label">Parsers · rules or AI</p><h3>Tell it which fields you want.</h3><p>Order numbers, totals, tracking codes: every email arrives with them already pulled out in <code>data.extracted</code>. Write rules, let AI read the message, start from ready-made parsers for Royal Mail, DPD, Evri, Etsy, eBay, Amazon, PayPal and more, or bring your own Pydantic model or JSON Schema and get every email back in that shape. AI extraction covers 10,000 emails a month.</p><div class="chips"><span class="on">order_number → "1042"</span><span class="on">total → 42.50</span><span>tracking → "TRK-88213"</span></div></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">Replies</p><h3>Just the reply.</h3><p><code>reply_text</code> is what the person wrote, with the quoted chain and signature cut away.</p></article>
+        <article class="card reveal" data-spotlight id="routing"><p class="label">Routing rules</p><h3>Each email goes where it's needed.</h3><p>Rules by sender, subject, address or spam score send email to your webhook, Slack, Microsoft Teams, Google Sheets or an automation tool, or drop it.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">Conversations</p><h3>One <code>thread_id</code> per conversation.</h3><p>From References, In-Reply-To and even Outlook's Thread-Index, so replies match tickets without guessing.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><p class="label">Attachments</p><h3>Straight to your storage.</h3><p>Large files go to your own Amazon S3, Cloudflare R2, Backblaze B2 or Google Cloud bucket, with a download link in the webhook instead of megabytes of base64.</p></article>
+        <article class="card reveal" data-spotlight><p class="label">Webhook inspector</p><h3>See every webhook land.</h3><p>A temporary URL that shows each request live, with headers, body and whether the signature matches. Make it answer 500 to watch the retries.</p></article>
+        <article class="card span-2 reveal reveal-d1" data-spotlight><p class="label">On localhost</p><h3>Test with real email on your own machine.</h3><p>The CLI streams every email to your laptop, signature and all, so your handler runs unchanged. <code>simulate</code> fires signed test webhooks offline, and checks your endpoint refuses forgeries. <a href="tutorial-test-webhooks-locally.html">How →</a></p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="sending" aria-labelledby="send-title">
+    <div class="wrap split">
+      <div class="section-head">
+        <p class="label"><span class="no">03</span>Sending</p>
+        <h2 id="send-title" class="reveal">Send from <span class="hl">your own domain</span>.</h2>
+        <p class="reveal">Receipts, password resets, sign-in links and support replies with one API call, DKIM-signed with your domain's key. We publish the records for domains on our Cloudflare, and check them live for the rest.</p>
+        <ul class="ticks reveal">
+          <li><b>Bounces and complaints</b> as webhooks, with addresses that bounce added to your suppression list, which you can see and clear in the control panel</li>
+          <li><b>DMARC reports</b> read for you, so you can see who is sending as your domain</li>
+          <li><b>WordPress</b> sites on our platform send through it with nothing to set up</li>
+          <li><b>Transactional only</b> by design: no newsletters or marketing campaigns</li>
+        </ul>
+      </div>
+      <div class="reveal reveal-d1">
+<pre class="term solo">curl https://ghostparse.com/v1/emails \
+  -H "Authorization: Bearer $EMAIL_PARSER_API_KEY" \
+  -d '{"from": "orders@yourapp.com",
+       "to": "jane@example.com",
+       "subject": "Your order #1042 has shipped",
+       "text": "Tracking: TRK-88213"}'
+<span class="ok">200</span> {"id": "…", "accepted": ["jane@example.com"],
+      "suppressed": [], "thread_id": "thr_…"}</pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="band tint" id="developers" aria-labelledby="dev-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">04</span>For developers</p>
+        <h2 id="dev-title" class="reveal">Ten lines to <span class="hl">production</span>.</h2>
+        <p class="reveal">Verify the signature, read the JSON, done. SDKs for Node.js, Python, PHP, Ruby and Go, and Standard Webhooks signing means the library you already trust works too. API keys and the webhook's signing secret are in your control panel, under <strong>Email</strong>.</p>
+      </div>
+      <div class="grid-2">
+        <div class="reveal"><p class="code-label">PHP</p>
+<pre class="term solo">use Wildye\EmailParser\Webhook;
+
+$event = Webhook::fromGlobals(getenv('WEBHOOK_SECRET'));
+if ($event->isEmailReceived()) {
+    $email = $event->email();
+    Tickets::reply($email->field('order_number'), $email->replyText);
+}
+http_response_code(200);</pre></div>
+        <div class="reveal reveal-d1"><p class="code-label">Node.js</p>
+<pre class="term solo">import { verifyWebhook } from "@wildye/email-parser";
+
+app.post("/hooks/email", express.raw({ type: "*/*" }), (req, res) => {
+  const event = verifyWebhook(req.body, req.headers, process.env.WEBHOOK_SECRET);
+  if (event.type === "email.received") {
+    tickets.reply(event.data.thread_id, event.data.reply_text);
+  }
+  res.sendStatus(200);
+});</pre></div>
+      </div>
+      <div class="more reveal"><a class="btn btn-ghost" href="tutorials.html">Tutorials</a><a class="btn btn-ghost" href="https://ghostparse.com/docs">API reference</a><a class="btn btn-ghost" href="https://ghostparse.com/developers">SDKs and CLI</a></div>
+    </div>
+  </section>
+
+  <section class="band" id="compare" aria-labelledby="cmpa-title">
+    <div class="wrap">
+      <div class="section-head center"><p class="label"><span class="no">05</span>Moving from another service</p><h2 id="cmpa-title" class="reveal">Coming from <span class="hl">somewhere else</span>?</h2></div>
+      <div class="grid-3">
+        <a class="card reveal" data-spotlight href="sendgrid-inbound-parse-alternative.html"><h3>SendGrid Inbound Parse</h3><p>JSON instead of multipart form posts, with the reply separated and the sender checked.</p></a>
+        <a class="card reveal reveal-d1" data-spotlight href="postmark-inbound-alternative.html"><h3>Postmark Inbound</h3><p>Signed webhooks, nothing stored, and field extraction built in.</p></a>
+        <a class="card reveal reveal-d2" data-spotlight href="mailgun-routes-alternative.html"><h3>Mailgun Routes</h3><p>Routing, parsing and checks around every email, not only forwarding.</p></a>
+      </div>
+    </div>
+  </section>
+
+  <section class="band tint" aria-labelledby="apifaq-title">
+    <div class="wrap narrow">
+      <div class="section-head center"><p class="label">Questions</p><h2 id="apifaq-title" class="reveal">Email API <span class="hl">questions</span>.</h2></div>
+      <div class="faq">
+        <details><summary>What does it cost?</summary><div><p>It's included with every WILDYE hosting plan, up to 250,000 emails a month across sending and receiving, with AI extraction for 10,000 of them. If you need more than that, tell us and we'll agree a price before anything changes. Business email (Desk), calls and large meetings are priced separately: see <a href="pricing.html#email">pricing</a>.</p></div></details>
+        <details><summary>Can we use it without hosting with you?</summary><div><p>The email API comes with our hosting rather than being sold on its own. If you'd like to talk about it for an application hosted elsewhere, <a href="contact.html?type=email">get in touch</a>.</p></div></details>
+        <details><summary>Can we send newsletters or marketing email?</summary><div><p>No. It's for transactional and one-to-one email: receipts, resets, notifications and replies. Keeping marketing off it is how we keep its reputation, and your deliverability, clean. See the <a href="acceptable-use.html">Acceptable Use Policy</a>.</p></div></details>
+        <details><summary>Do you store our email?</summary><div><p>No. Incoming email is parsed in memory and delivered to you; email you send is passed on for delivery and not kept. The delivery log keeps metadata for 90 days. If you use Desk, Desk stores your mailboxes, encrypted, on our servers.</p></div></details>
+        <details><summary>Where is it run?</summary><div><p>On servers in the UK, by the same team as our hosting: GhostParse is part of the same group as WILDYE LIMITED. AI extraction, if you turn it on, uses Anthropic's Claude; see the <a href="dpa.html">DPA</a>.</p></div></details>
+        <details><summary>Can we keep our existing email provider?</summary><div><p>Yes. Receiving and sending are separate: receive on a subdomain such as <code>inbound.yourapp.com</code> and keep your mailboxes where they are, or send through us and receive elsewhere.</p></div></details>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta" aria-labelledby="cta-title">
+    <div class="wrap">
+      <div class="cta-box" data-spotlight>
+        <h2 id="cta-title" class="reveal">Email that <span class="hl">just works</span>, with your hosting.</h2>
+        <p class="reveal">Tell us the domains and what your application sends and receives. We'll switch it on, publish the records and check them with you.</p>
+        <div class="actions reveal"><a class="btn btn-solid btn-glow" href="contact.html?type=email">Switch on email <span class="arrow" aria-hidden="true">→</span></a></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <a class="logo" href="index.html"><img src="assets/brand/wildye-horizontal-reversed.svg" alt="WILDYE · Hosting · Email" width="200" height="55" loading="lazy"></a>
+        <p class="tagline">Managed hosting for bespoke PHP applications and APIs, and encrypted business email. Post-quantum, self-scaling and kept current.</p>
+      </div>
+      <div>
+        <h4>Hosting</h4>
+        <ul>
+          <li><a href="platform.html">The platform</a></li>
+          <li><a href="security.html">Security &amp; post-quantum</a></li>
+          <li><a href="index.html#scaling">Autoscaling</a></li>
+          <li><a href="pricing.html">Pricing</a></li>
+          <li><a href="moving.html">Moving to WILDYE</a></li>
+          <li><a href="docs.html">How-to guides</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Solutions</h4>
+        <ul>
+          <li><a href="laravel-hosting.html">Laravel hosting</a></li>
+          <li><a href="wordpress-hosting.html">WordPress hosting</a></li>
+          <li><a href="symfony-hosting.html">Symfony hosting</a></li>
+          <li><a href="api-hosting.html">API hosting</a></li>
+          <li><a href="agencies.html">For agencies</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Email</h4>
+        <ul>
+          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html#moving">Move from Gmail or 365</a></li>
+          <li><a href="phone.html">Calls and meetings</a></li>
+          <li><a href="email-api.html">Email API for developers</a></li>
+          <li><a href="tutorials.html">Email API tutorials</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Company</h4>
+        <ul>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="index.html#questions">Questions</a></li>
+          <li><a href="legal.html">Legal</a></li>
+          <li><a href="terms.html">Terms of Service</a></li>
+          <li><a href="privacy.html">Privacy</a></li>
+          <li><a href="cookies.html">Cookies</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="bottom">
+      <!-- Company details are written by tools/build-pages.py from COMPANY (UK law requires them). -->
+      <!-- company --><span>© <span data-year>2026</span> WILDYE LIMITED. Registered in England and Wales, company number 14019828. Registered office: 82a James Carter Road, Mildenhall, Bury St. Edmunds, Suffolk, IP28 7DE, United Kingdom. VAT GB408856666. ICO ZB695239. All prices exclude VAT.</span><!-- /company -->
+      <span>No tracking cookies.</span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

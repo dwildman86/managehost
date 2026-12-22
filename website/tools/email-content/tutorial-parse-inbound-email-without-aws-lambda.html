@@ -1,0 +1,144 @@
+<p>The common way to receive email on AWS is a chain: SES accepts the message, a receipt rule saves the raw MIME to S3,
+    and a Lambda function downloads it, parses it with a MIME library and calls your app. It works, but you own every link:
+    the receipt rule set, the bucket policy, IAM roles, the function's runtime and dependencies, retries and a dead-letter
+    queue, and the MIME edge cases (character sets, encodings, nested multiparts, inline images). This guide replaces the
+    whole chain with an MX record and one webhook, while keeping your bucket if you want it.</p>
+
+    <section id="compare">
+      <h2>1. Before and after</h2>
+      <div class="table-wrap"><table class="stack-sm">
+        <tr><th></th><th>SES + S3 + Lambda</th><th>GhostParse</th></tr>
+        <tr><td>Receiving</td><td>SES receipt rules, in the regions that support receiving</td><td>MX record to <code>mx.ghostparse.com</code>, and the addresses you list</td></tr>
+        <tr><td>Parsing</td><td>Your function and its MIME library</td><td>Done for you: text, HTML, <code>reply_text</code>, attachments, headers, all UTF-8</td></tr>
+        <tr><td>Getting it to your app</td><td>Your code, its retries and a dead-letter queue</td><td>A signed webhook, retried, with a backup URL and the sender asked to try again if you're down</td></tr>
+        <tr><td>Sender checks</td><td>SES verdicts in the event</td><td>SPF, DKIM and DMARC in <code>authentication</code>, with one verdict</td></tr>
+        <tr><td>Conversations</td><td>Your code reads In-Reply-To and References</td><td><code>thread_id</code> for each conversation</td></tr>
+        <tr><td>Attachments</td><td>In the raw email in S3</td><td>In the JSON, as files, or uploaded to <em>your</em> S3 bucket with links</td></tr>
+        <tr><td>Pulling out fields</td><td>More code</td><td>A <a href='/parsers'>parser</a> puts them in <code>extracted</code></td></tr>
+      </table></div>
+    </section>
+
+    <section id="code">
+      <h2>2. The code: before and after</h2>
+      <p>A typical function, with mailparser:</p>
+      <pre class="term">// The usual AWS setup: an SES receipt rule saves the raw email to S3 and invokes this function.
+import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
+import { simpleParser } from "mailparser";
+
+const s3 = new S3Client({});
+
+export const handler = async (event) =&gt; {
+  const { messageId } = event.Records[0].ses.mail;
+  const object = await s3.send(new GetObjectCommand({ Bucket: "yourapp-inbound", Key: `incoming/${messageId}` }));
+  const parsed = await simpleParser(Buffer.from(await object.Body.transformToByteArray()));
+  await handleEmail(parsed); // your code: parsed.from, parsed.subject, parsed.text, parsed.attachments …
+};</pre>
+      <p>The same thing as a webhook endpoint (on the server you already have, or any serverless function with an HTTPS URL):</p>
+      <pre class="term">// No SES rule, bucket trigger or function: GhostParse receives and parses the email and POSTs it here.
+import express from "express";
+import { verifyWebhook } from "@wildye/email-parser";
+import { toParsedMail } from "./mailparser-shape.mjs";
+
+const app = express();
+app.post("/webhooks/email", express.raw({ type: "application/json", limit: "40mb" }), async (req, res) =&gt; {
+  let event;
+  try {
+    event = verifyWebhook(req.body, req.headers, process.env.GHOSTPARSE_WEBHOOK_SECRET);
+  } catch {
+    return res.sendStatus(400);
+  }
+  if (event.type === "email.received") await handleEmail(toParsedMail(event.data)); // the same object as before
+  res.sendStatus(200);
+});</pre>
+      <p>The adapter gives you the object <code>simpleParser()</code> returned, so <code>handleEmail</code> doesn't change. Our test
+      suite runs the same raw email through mailparser and through GhostParse and checks the fields match:</p>
+      <pre class="code" data-file="examples/mime-without-lambda/mailparser-shape.mjs">// GhostParse's email.received data in the shape mailparser's simpleParser() returns, for Lambda code that used
+// it: `const parsed = toParsedMail(event.data)` instead of `const parsed = await simpleParser(rawFromS3)`.
+// Covers the fields most handlers read; GhostParse's own extras (reply_text, thread_id, authentication,
+// extracted) are on event.data.
+const list = (addresses = []) =&gt; addresses.length
+  ? { value: addresses.map((a) =&gt; ({ address: a.address, name: a.name ?? "" })), text: addresses.map((a) =&gt; (a.name ? `"${a.name}" &lt;${a.address}&gt;` : a.address)).join(", ") }
+  : undefined;
+
+export function toParsedMail(data) {
+  return {
+    messageId: data.message_id ?? undefined,
+    inReplyTo: data.in_reply_to ?? undefined,
+    references: data.references?.length ? data.references : undefined,
+    date: new Date(data.date ?? data.received_at),
+    subject: data.subject ?? undefined,
+    from: list(data.from ? [data.from] : []),
+    to: list(data.to),
+    cc: list(data.cc),
+    replyTo: list(data.reply_to),
+    text: data.text ?? undefined,
+    html: data.html ?? false, // mailparser uses false when there's no HTML part
+    headers: new Map(Object.entries(data.headers ?? {})),
+    attachments: data.attachments.map((a) =&gt; ({
+      type: "attachment",
+      filename: a.filename ?? undefined,
+      contentType: a.content_type,
+      contentDisposition: a.disposition ?? "attachment",
+      cid: a.content_id?.replace(/^&lt;|&gt;$/g, "") || undefined,
+      related: a.disposition === "inline",
+      size: a.size,
+      content: Buffer.from(a.content ?? "", "base64"),
+    })),
+  };
+}</pre>
+      <p>On Python with the <code>email</code> package, the same values are already plain fields: <code>msg["From"]</code> is
+      <code>data["from"]</code>, <code>msg.get_body(("plain",))</code> is <code>data["text"]</code>, <code>("html",)</code> is
+      <code>data["html"]</code>, and each <code>part.get_payload(decode=True)</code> attachment is
+      <code>base64.b64decode(a["content"])</code>, with <code>a["filename"]</code> and <code>a["content_type"]</code>. Start from the
+      <a href="https://ghostparse.com/developers#webhooks">ready-to-run Python endpoint</a>.</p>
+    </section>
+
+    <section id="bucket">
+      <h2>3. Keep your S3 bucket (optional)</h2>
+      <ul>
+        <li><strong>Attachments:</strong> on the <strong>Inbound webhook</strong> page, choose <em>Upload to your own bucket</em> and give
+          it the bucket and an access key that can only write to it. Each attachment is uploaded and the webhook carries its key and
+          a download link. <a href="https://ghostparse.com/docs#attachment-storage">How it works</a>.</li>
+        <li><strong>The raw email:</strong> turn on <strong>Include the original message</strong> and the full <code>.eml</code> comes
+          too (as <code>data.raw</code>), with attachment storage it's uploaded to the bucket as <code>message.eml</code>, for archiving.</li>
+      </ul>
+    </section>
+
+    <section id="test">
+      <h2>4. Test with emails you already have</h2>
+      <p>Your bucket is full of real test cases. Download a few and run them through GhostParse's parser into your endpoint:</p>
+      <pre class="term">aws s3 cp s3://yourapp-inbound/incoming/0123abcd… ./email.eml
+export EMAIL_PARSER_API_KEY=ek_live_…
+npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/email --eml ./email.eml --print</pre>
+      <p>Nothing is delivered or counted (the sandbox shows attachment names and sizes, not their contents), and
+      <code>--print</code> shows the JSON. To see real deliveries, point a test address at the GhostParse dashboard's
+      <a href="https://ghostparse.com/developers#webhooks">webhook inspector</a>.</p>
+    </section>
+
+    <section id="switch">
+      <h2>5. Switch the MX record</h2>
+      <p>Your domain's MX points at SES (<code>inbound-smtp.&lt;region&gt;.amazonaws.com</code>). Ask us to switch on email for your WILDYE account (it's included with hosting),
+      add the domain and its addresses (or <code>*</code> for every address), set your webhook URL, then:</p>
+      <ol>
+        <li><strong>The day before</strong>, lower the TTL of your MX records to 300 seconds, so the switch takes minutes, not hours.</li>
+        <li><strong>Send a real email</strong> to a test address on the domain (with an attachment) and check it in the
+          <strong>Email → Delivery log</strong> in your control panel and in your app.</li>
+        <li><strong>Switch the MX record</strong> to <code>mx.ghostparse.com</code> (priority 10) and remove the old one.
+          Mail already queued for the old provider still arrives there, so keep its webhook running for a day or two.</li>
+        <li><strong>Watch the delivery log</strong> for an hour: every email, where it went, and why if it didn't.</li>
+        <li><strong>A week later</strong>, raise the TTL again and turn off the old provider.</li>
+      </ol>
+      <p>Once mail has stopped arriving at SES, disable the receipt rule set, then remove the function, its trigger and the role.</p>
+      <p>One behaviour to know: if your endpoint is down, we retry quickly (3 attempts), try your backup URL if you
+      set one, then ask the sending mail server to try again later; mail servers keep retrying for hours to days, so an
+      outage doesn't lose email. A <code>4xx</code> answer (other than 408 and 429) is final: the email is bounced back to the sender.
+      So answer <code>400</code> only for a bad signature, and <code>5xx</code> when you want it sent again. <a href="https://ghostparse.com/docs#webhook-delivery">Delivery &amp; retries</a>.</p>
+    </section>
+
+    <section id="next">
+      <h2>Next</h2>
+      <div class="grid-2">
+        <a class="card doc-card" href="tutorial-save-email-data-to-database.html"><h3>Save email data to a database, encrypted</h3><p>Parse invoices and store them with field-level encryption.</p><span class="link-more">Read →</span></a>
+        <a class="card doc-card" href="tutorial-test-webhooks-locally.html"><h3>Test webhooks on localhost</h3><p>Simulated and real email on your laptop.</p><span class="link-more">Read →</span></a>
+      </div>
+    </section>

@@ -1,0 +1,58 @@
+<section id="simulate">
+      <h2>1. Simulate a webhook, with no account</h2>
+      <p>Start your app, then point the sandbox at it. It posts a realistic <code>email.received</code> event, signed exactly as real ones are:</p>
+      <pre class="term">npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/email</pre>
+      <pre class="term">! No signing secret given, so this test one is used: whsec_5mY0B…
+  Give your app the same secret (or pass --secret with your real one) so it accepts these webhooks.
+10:42:07 200 jane@sample.invalid → support@yourcompany.example "Re: Your order #1042 has shipped" 14 ms</pre>
+      <p>Pass <code>--secret whsec_…</code> with the secret your app uses (from <strong>Email → Receiving</strong> in your control panel). Every simulated event has <code>data.sandbox: true</code>, so your code can tell a test from real mail.</p>
+    </section>
+
+    <section id="events">
+      <h2>2. Every event, and the awkward cases</h2>
+      <pre class="term">email-parser simulate http://localhost:3000/webhooks/email --event bounced      # an email you sent bounced
+email-parser simulate http://localhost:3000/webhooks/email --event complained   # marked as spam
+email-parser simulate http://localhost:3000/webhooks/email --repeat 3           # the same webhook-id three times
+email-parser simulate http://localhost:3000/webhooks/email --bad-signature      # a forgery: must be refused</pre>
+      <ul>
+        <li><strong><code>--repeat</code></strong> sends the same webhook id each time, the way a retry would: your handler should store it once.</li>
+        <li><strong><code>--bad-signature</code></strong> passes only if your endpoint answers 4xx. If it says your endpoint accepted it, you aren't verifying signatures.</li>
+      </ul>
+    </section>
+
+    <section id="eml">
+      <h2>3. Your own emails, through your own parser</h2>
+      <p>Save any email as an <code>.eml</code> file (in most mail apps: <em>Save as</em> or <em>Download message</em>). With an API key, the sandbox parses it with the same parser real mail goes through, and with <code>--parser</code>, adds what your rules parser extracts:</p>
+      <pre class="term">export EMAIL_PARSER_API_KEY=ek_live_…
+email-parser simulate http://localhost:3000/webhooks/email --eml ./invoice.eml --to invoices@yourcompany.com
+email-parser simulate http://localhost:3000/webhooks/email --eml ./invoice.eml --parser prs_…</pre>
+      <p>Nothing is delivered, stored or counted against your plan. Add <code>--print</code> to see the event's JSON.</p>
+    </section>
+
+    <section id="listen">
+      <h2>4. Real email, streamed to localhost</h2>
+      <p>When you're ready for the real thing, <code>listen</code> forwards every email your account receives to your local URL, unchanged and still signed:</p>
+      <pre class="term">email-parser listen --forward http://localhost:3000/webhooks/email</pre>
+      <p>Now send an email to one of your addresses and watch it arrive. Or send our realistic sample through the whole pipeline with <code>email-parser sample</code>.</p>
+    </section>
+
+    <section id="verify">
+      <h2>5. Check your handler verifies signatures</h2>
+      <p>The one thing every handler must do. With our SDKs it's one line:</p>
+      <p class="code-label">Node.js</p>
+<pre class="term">import { verifyWebhook } from "@wildye/email-parser";
+const event = verifyWebhook(rawBody, req.headers, process.env.GHOSTPARSE_WEBHOOK_SECRET); // throws if forged</pre>
+<p class="code-label">Python</p>
+<pre class="term">from email_parser import verify_webhook
+event = verify_webhook(raw_body, request.headers, os.environ["GHOSTPARSE_WEBHOOK_SECRET"])  # raises if forged</pre>
+
+      <p>Then <code>email-parser simulate … --bad-signature</code> should print <em>Your endpoint rejected the bad signature</em>. More languages in the <a href="https://ghostparse.com/docs#verify-signatures">docs</a>.</p>
+    </section>
+
+    <section id="next">
+      <h2>Next</h2>
+      <div class="grid-2">
+        <a class="card doc-card" href="tutorial-save-email-data-to-database.html"><h3>Save email data to a database, encrypted</h3><p>Parse supplier invoices and store them with field-level encryption.</p><span class="link-more">Read →</span></a>
+        <a class="card doc-card" href="https://ghostparse.com/docs#cli"><h3>CLI reference</h3><p>Every command and option.</p><span class="link-more">Docs →</span></a>
+      </div>
+    </section>

@@ -1,0 +1,26 @@
+{
+  "_about": "GhostParse's old pages (ghostparse/<path>) and the WILDYE page that replaced each. build-pages.py writes a redirect page for each; tools/ghostparse.py doesn't import them. Pages not listed (the API reference: docs, developers, parsers) still come from GhostParse.",
+  "moved": {
+    "index.html": "email-api.html",
+    "platform.html": "email-api.html#receiving",
+    "integrations.html": "email-api.html#routing",
+    "compare.html": "email-api.html#compare",
+    "postmark-inbound-alternative.html": "postmark-inbound-alternative.html",
+    "mailgun-routes-alternative.html": "mailgun-routes-alternative.html",
+    "sendgrid-inbound-parse-alternative.html": "sendgrid-inbound-parse-alternative.html",
+    "tutorials.html": "tutorials.html",
+    "pricing.html": "pricing.html#email",
+    "trust.html": "security.html",
+    "terms.html": "terms.html",
+    "privacy.html": "privacy.html",
+    "cookies.html": "cookies.html",
+    "dpa.html": "dpa.html",
+    "tutorials/save-email-data-to-database.html": "tutorial-save-email-data-to-database.html",
+    "tutorials/test-webhooks-locally.html": "tutorial-test-webhooks-locally.html",
+    "tutorials/pydantic-email-parsing.html": "tutorial-pydantic-email-parsing.html",
+    "tutorials/email-to-slack.html": "tutorial-email-to-slack.html",
+    "tutorials/migrate-from-postmark-inbound.html": "tutorial-migrate-from-postmark-inbound.html",
+    "tutorials/migrate-from-sendgrid-inbound-parse.html": "tutorial-migrate-from-sendgrid-inbound-parse.html",
+    "tutorials/parse-inbound-email-without-aws-lambda.html": "tutorial-parse-inbound-email-without-aws-lambda.html"
+  }
+}
