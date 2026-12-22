@@ -4,10 +4,13 @@ GhostParse sends and receives email for WILDYE's customers. Its dashboard and op
 
 - **Email** (in the menu): a customer's own GhostParse account. Domains with their DNS records and **Check DNS now**,
   addresses (who may send and receive), receiving on or off per domain, API keys (shown once), where received mail
-  goes (webhook, backup webhook, spam and virus handling), the delivery log, and DMARC reports. Admins see the same
-  pages for any customer by choosing them at the top.
-- **Email ops** (admins): platform health, sign-ups, accounts (link to a customer, suspend, pause sending, delete),
-  clearing out unused accounts, errors, deliverability, status page incidents, protection and the operator log.
+  goes (webhook, backup webhook, spam and virus handling, a test post and replacing the signing secret), **Phone**,
+  the delivery log, suppressed addresses (bounced or marked as spam, with **Remove**) and DMARC reports. Admins see
+  the same pages for any customer by choosing them at the top.
+- **Email ops** (admins): platform health, sign-ups, accounts (link to a customer, billing, parent account and
+  sub-accounts, the account's people with **Unlock**, **Reset two-step** and **Resend verification**, its SIP trunks
+  with an operator off switch, suspend, pause sending, delete), clearing out unused accounts, errors, deliverability,
+  status page incidents, protection and the operator log.
 
 GhostParse keeps the API (`/v1`), inbound mail (MX), DNS records, MTA-STS and its status page. The panel calls
 GhostParse's own dashboard and console APIs, so nothing is copied and there's one source of truth.
@@ -91,7 +94,19 @@ the panel uses to send alerts (`mail.ghostparse.api_key`). To stop more spam acc
   records each ops change in its own activity log.
 - Deleting an account, the clean-up and removing a domain ask the person to confirm it's them first.
 
+## Phone
+
+**Email → Phone** is where a customer brings their own SIP trunk and numbers from any provider: add a trunk (the
+provider's SIP server, username and password; TLS when GhostParse's voice server offers it), **Check** that it
+registers, add the numbers that ring in Desk, and turn calls out on (the first time, they confirm their provider bills
+them for calls). It also sets the monthly call-minute limit (2,000 by default; at the limit calls stop until next
+month) and the monthly cap on meetings of more than 6 people (at the cap, meetings go back to 6 people), and shows
+the latest calls. Minutes and large meetings are billed by the minute on the customer's ManageHost subscription (see
+Billing above). An admin can turn any trunk off from the account's page in Email ops (abuse, a provider complaining),
+and back on.
+
 ## Not here yet
 
-GhostParse's parsers and inspector, routing rules and destinations, SIP trunks, team members and support pages are
-still only in its old dashboard. Leave `DASHBOARD_URL` unset while anyone still needs them.
+GhostParse's parsers and inspector, routing rules and destinations, team members, storage settings and support
+pages are still only in its old dashboard. Nobody here uses them today (clients don't get logins of their own), so
+`DASHBOARD_URL` can be set once the people using the old dashboard have moved over; leave it unset until then.

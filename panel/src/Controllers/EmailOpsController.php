@@ -57,6 +57,8 @@ final class EmailOpsController extends Controller
             'account' => $account,
             'linked' => $this->db()->first('SELECT id, name, company FROM users WHERE ghostparse_account_id = ?', [$id]),
             'customers' => $this->db()->all("SELECT id, name, company, ghostparse_account_id FROM users WHERE role = 'customer' ORDER BY COALESCE(NULLIF(company, ''), name)"),
+            'subs' => (int) ($account['sub_accounts'] ?? 0) > 0 ? $this->optional(fn () => $this->ops('GET', 'accounts?' . http_build_query(['parent' => $id]))['accounts'] ?? []) : null,
+            'phone' => $this->optional(fn () => $this->ops('GET', "accounts/{$id}/phone")),
             // Where it could move to: the resellers, except itself.
             'parents' => empty($account['sub_account_of']) && (int) ($account['sub_accounts'] ?? 0) === 0 && empty($account['reseller'])
                 ? array_values(array_filter($this->guard(fn () => $this->ops('GET', 'accounts?filter=resellers'))['accounts'] ?? [],
@@ -79,6 +81,45 @@ final class EmailOpsController extends Controller
             ? 'It\'s on its own again. Its email, DNS and API keys are as they were.'
             : 'Moved. Its email, DNS and API keys are as they were; it now runs on its parent\'s plan.');
         return $this->redirect("/admin/email/accounts/{$id}", $msg);
+    }
+
+    /** Help one of the account's people sign in: unlock after failed attempts, reset two-step, resend the verification email. */
+    public function person(Request $request): Response
+    {
+        $id = $this->id($request);
+        $userId = (string) $request->param('user');
+        $action = (string) $request->param('action');
+        $done = ['unlock' => 'Unlocked: they can sign in again.', 'reset-2fa' => 'Two-step sign-in reset: they set it up again next time they sign in.', 'resend-verification' => 'Verification email sent again.'];
+        if (!preg_match('/^[\w-]{1,64}$/', $userId) || !isset($done[$action])) {
+            throw new HttpException(404, 'Not found.');
+        }
+        $this->guard(fn () => $this->ops('POST', "accounts/{$id}/users/{$userId}/{$action}", []), 'users');
+        Auth::audit('email_ops.user_' . str_replace('-', '_', $action), "{$id}/{$userId}");
+        return $this->redirect("/admin/email/accounts/{$id}#people", $done[$action]);
+    }
+
+    /** The operator turns a customer's SIP trunk off (abuse, a provider complaining) or back on. */
+    public function trunk(Request $request): Response
+    {
+        $id = $this->id($request);
+        $trunk = (string) $request->param('trunk');
+        if (!preg_match('/^[\w-]{1,64}$/', $trunk)) {
+            throw new HttpException(404, 'Not found.');
+        }
+        $on = $request->string('enabled') === '1';
+        $this->guard(fn () => $this->ops('POST', "sip-trunks/{$trunk}/enabled", ['enabled' => $on]), 'phone');
+        Auth::audit($on ? 'email_ops.trunk_on' : 'email_ops.trunk_off', "{$id}/{$trunk}");
+        return $this->redirect("/admin/email/accounts/{$id}#phone", $on ? 'Trunk on.' : 'Trunk off: no calls in or out on it until it\'s turned on.');
+    }
+
+    /** A read that may fail without taking the page down with it. */
+    private function optional(callable $fn): mixed
+    {
+        try {
+            return $fn();
+        } catch (HttpException) {
+            return null;
+        }
     }
 
     /** Reseller features: an account that looks after other accounts (sub-accounts). */

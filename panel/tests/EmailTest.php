@@ -102,10 +102,10 @@ test('email: ops pages are for admins, and writes that destroy need a fresh sign
     foreach ($ops as $k => $opts) {
         assert_true(!empty($opts['admin']), "{$k} is admin only");
     }
-    foreach (['POST /admin/email/accounts/{id}/delete', 'POST /admin/email/cleanup', 'POST /admin/email/accounts/{id}/billing', 'POST /admin/email/accounts/{id}/parent', 'POST /admin/email/accounts/{id}/reseller', 'POST /email/domains/{id}/delete'] as $k) {
+    foreach (['POST /admin/email/accounts/{id}/delete', 'POST /admin/email/cleanup', 'POST /admin/email/accounts/{id}/billing', 'POST /admin/email/accounts/{id}/parent', 'POST /admin/email/accounts/{id}/reseller', 'POST /admin/email/accounts/{id}/users/{user}/{action}', 'POST /admin/email/accounts/{id}/trunks/{trunk}', 'POST /email/domains/{id}/delete', 'POST /email/phone/trunks/{id}/delete', 'POST /email/receiving/secret'] as $k) {
         assert_true(!empty($routes[$k]['confirm']), "{$k} asks the person to confirm it's them");
     }
-    foreach (['GET /email', 'POST /email/domains', 'POST /email/keys', 'GET /email/deliveries'] as $k) {
+    foreach (['GET /email', 'POST /email/domains', 'POST /email/keys', 'GET /email/deliveries', 'GET /email/phone', 'POST /email/phone/trunks', 'POST /email/phone/minutes', 'GET /email/suppressions', 'POST /email/receiving/test'] as $k) {
         assert_true(isset($routes[$k]) && empty($routes[$k]['admin']), "{$k} is for customers too");
     }
 });

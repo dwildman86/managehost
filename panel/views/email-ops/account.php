@@ -1,5 +1,5 @@
 <?php
-/** @var array $account @var ?array $linked @var list<array> $customers @var list<array> $parents @var array $old @var array $errors */
+/** @var array $account @var ?array $linked @var list<array> $customers @var list<array> $parents @var ?list<array> $subs @var ?array $phone @var array $old @var array $errors */
 $a = $account;
 $week = $a['last_7_days'] ?? [];
 $received = array_sum(array_map('intval', (array) ($week['received'] ?? [])));
@@ -56,14 +56,20 @@ $owner = $a['owner_details'] ?? [];
     </table></div>
     <?php endif; ?>
   </section>
-  <section class="card flush">
+  <section class="card flush" id="people">
     <header class="card-head pad"><h3><?= icon('user') ?> People</h3></header>
+    <?= field_error($errors, 'users') ?>
     <?php if (empty($a['users'])): ?><div class="empty small"><p>None.</p></div><?php else: ?>
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>Email</th><th>Role</th><th>Last sign-in</th></tr></thead>
-      <tbody><?php foreach ($a['users'] as $u): ?>
-        <tr><td class="small"><?= e((string) $u['email']) ?><?= empty($u['email_verified_at']) ? ' ' . status_badge('off', 'Unverified') : '' ?></td><td><?= e((string) $u['role']) ?></td>
-          <td class="small muted"><?= !empty($u['last_login_at']) ? e(date('j M Y', strtotime((string) $u['last_login_at']))) : 'Never' ?></td></tr>
+      <thead><tr><th>Email</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead>
+      <tbody><?php foreach ($a['users'] as $u): $act = "/admin/email/accounts/" . e($a['id']) . "/users/" . e((string) $u['id']); ?>
+        <tr><td class="small"><?= e((string) $u['email']) ?><?= empty($u['email_verified_at']) ? ' ' . status_badge('off', 'Unverified') : '' ?><?= !empty($u['locked']) ? ' ' . status_badge('failed', 'Locked') : '' ?><?= !empty($u['two_factor']) ? ' ' . status_badge('active', 'Two-step') : '' ?></td><td><?= e((string) $u['role']) ?></td>
+          <td class="small muted"><?= !empty($u['last_login_at']) ? e(date('j M Y', strtotime((string) $u['last_login_at']))) : 'Never' ?></td>
+          <td><div class="toolbar" style="margin:0;flex-wrap:wrap">
+            <?php if (!empty($u['locked'])): ?><form method="post" action="<?= $act ?>/unlock"><?= csrf_field() ?><button class="btn btn-sm">Unlock</button></form><?php endif; ?>
+            <?php if (!empty($u['two_factor'])): ?><form method="post" action="<?= $act ?>/reset-2fa" data-confirm="Reset <?= e((string) $u['email']) ?>'s two-step sign-in? Only do this once you're sure it's them."><?= csrf_field() ?><button class="btn btn-sm">Reset two-step</button></form><?php endif; ?>
+            <?php if (empty($u['email_verified_at'])): ?><form method="post" action="<?= $act ?>/resend-verification"><?= csrf_field() ?><button class="btn btn-sm">Resend verification</button></form><?php endif; ?>
+          </div></td></tr>
       <?php endforeach; ?></tbody>
     </table></div>
     <?php endif; ?>
@@ -117,6 +123,44 @@ $owner = $a['owner_details'] ?? [];
     <?php endif; ?>
   </div>
 </section>
+
+<?php if ($subs !== null): ?>
+<section class="card flush" id="sub-accounts">
+  <header class="card-head pad"><h3><?= icon('layers') ?> Sub-accounts</h3><span class="muted small"><?= count($subs) ?></span></header>
+  <?php if ($subs === []): ?><div class="empty small"><p>None.</p></div><?php else: ?>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Account</th><th>Domains</th><th>This period</th><th>Last sign-in</th><th></th></tr></thead>
+    <tbody><?php foreach ($subs as $s): ?>
+      <tr><td><a class="link" href="/admin/email/accounts/<?= e((string) $s['id']) ?>"><?= e((string) $s['name']) ?></a><?= !empty($s['suspended']) ? ' ' . status_badge('failed', 'Suspended') : '' ?></td>
+        <td><?= (int) ($s['domains'] ?? 0) ?></td><td><?= number_format((int) ($s['emails_this_period'] ?? 0)) ?> emails</td>
+        <td class="small muted"><?= !empty($s['last_login']) ? e(date('j M Y', strtotime((string) $s['last_login']))) : 'Never' ?></td>
+        <td><?= !empty($s['webhook_failing_since']) ? status_badge('failed', 'Webhook failing') : '' ?></td></tr>
+    <?php endforeach; ?></tbody>
+  </table></div>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
+
+<?php $trunks = $phone['trunks'] ?? []; $mins = $phone['minutes'] ?? null; ?>
+<?php if ($phone !== null && ($trunks !== [] || (int) ($mins['used'] ?? 0) > 0)): ?>
+<section class="card flush" id="phone">
+  <header class="card-head pad"><h3><?= icon('activity') ?> Phone</h3><?php if ($mins): ?><span class="muted small"><?= number_format((int) $mins['used']) ?> of <?= number_format((int) $mins['cap']) ?> minutes this month</span><?php endif; ?></header>
+  <?= field_error($errors, 'phone') ?>
+  <?php if ($trunks !== []): ?>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Trunk</th><th>Status</th><th>Numbers</th><th>Calls out</th><th></th></tr></thead>
+    <tbody><?php foreach ($trunks as $t): ?>
+      <tr><td><?= e((string) $t['label']) ?> <small class="muted mono"><?= e((string) $t['host']) ?></small></td>
+        <td><?= status_badge(['registered' => 'active', 'off' => 'off', 'pending' => 'pending'][(string) $t['status']] ?? 'failed', ucfirst((string) $t['status'])) ?></td>
+        <td class="small mono"><?= e(implode(', ', array_map(fn ($n) => (string) ($n['display'] ?? $n['number']), $t['numbers'] ?? []))) ?: '—' ?></td>
+        <td><?= !empty($t['outbound']) ? (!empty($t['outbound_international']) ? 'On, international' : 'On') : 'Off' ?></td>
+        <td><form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/trunks/<?= e((string) $t['id']) ?>" <?= !empty($t['enabled']) ? 'data-confirm="Turn off ' . e((string) $t['label']) . '? No calls in or out on it until it\'s turned back on."' : '' ?>><?= csrf_field() ?><input type="hidden" name="enabled" value="<?= !empty($t['enabled']) ? '0' : '1' ?>"><button class="btn btn-sm<?= !empty($t['enabled']) ? ' btn-danger' : '' ?>"><?= !empty($t['enabled']) ? 'Turn off' : 'Turn on' ?></button></form></td></tr>
+    <?php endforeach; ?></tbody>
+  </table></div>
+  <?php endif; ?>
+  <?php if (!empty($linked)): ?><p class="small pad-x"><a class="link" href="/email/phone?customer=<?= (int) $linked['id'] ?>">Manage their phone →</a></p><?php endif; ?>
+</section>
+<?php endif; ?>
 
 <div class="grid-2">
   <section class="card">

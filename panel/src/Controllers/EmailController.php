@@ -17,7 +17,7 @@ use ManageHost\Email\GhostParseException;
  * Domains with their DNS records and addresses, API keys, where received mail goes, the delivery log and DMARC
  * reports. Admins manage a customer's by choosing them (?customer=ID, kept for the session).
  */
-final class EmailController extends Controller
+class EmailController extends Controller
 {
     public function index(Request $request): Response
     {
@@ -229,7 +229,7 @@ final class EmailController extends Controller
      * for the session).
      * @return array{customer: array<string, mixed>|null, account: string|null, admin: bool, label: string, customers: list<array<string, mixed>>, configured: bool}
      */
-    private function context(Request $request): array
+    protected function context(Request $request): array
     {
         $admin = Auth::isAdmin();
         if ($admin) {
@@ -253,7 +253,7 @@ final class EmailController extends Controller
     }
 
     /** @return array<string, mixed> the context, when there's an account to work on (else 404) */
-    private function required(Request $request): array
+    protected function required(Request $request): array
     {
         $ctx = $this->context($request);
         if ($ctx['account'] === null) {
@@ -273,7 +273,7 @@ final class EmailController extends Controller
      * @param array<string, mixed>|null $body
      * @return array<string, mixed>
      */
-    private function call(array $ctx, string $method, string $path, ?array $body = null): array
+    protected function call(array $ctx, string $method, string $path, ?array $body = null): array
     {
         $user = Auth::user() ?? [];
         $who = trim((string) ($user['name'] ?? '')) . ' (' . (Auth::isAdmin() ? 'WILDYE admin' : 'customer #' . Auth::accountId()) . ')';
@@ -281,7 +281,7 @@ final class EmailController extends Controller
     }
 
     /** GhostParse's own reasons as a form error on $field; no answer, or an unexpected one, as a page error. */
-    private function guard(callable $fn, string $field = 'email'): mixed
+    protected function guard(callable $fn, string $field = 'email'): mixed
     {
         try {
             return $fn();
@@ -296,13 +296,13 @@ final class EmailController extends Controller
         }
     }
 
-    private function unreachable(GhostParseException $e): string
+    protected function unreachable(GhostParseException $e): string
     {
         error_log('[managehost] email: GhostParse ' . $e->status() . ': ' . $e->getMessage());
         return $e->status() === 403 ? $e->getMessage() : 'Email didn\'t answer just now. Nothing has changed; please try again in a minute.';
     }
 
-    private function id(Request $request, string $param = 'id'): string
+    protected function id(Request $request, string $param = 'id'): string
     {
         $id = (string) $request->param($param);
         if (!preg_match('/^[\w-]{1,64}$/', $id)) {

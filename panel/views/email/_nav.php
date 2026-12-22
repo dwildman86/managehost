@@ -1,6 +1,6 @@
 <?php
 /** @var string $here @var array $ctx (customer, admin, label, customers) */
-$tabs = ['/email' => 'Domains', '/email/keys' => 'API keys', '/email/receiving' => 'Receiving', '/email/deliveries' => 'Delivery log', '/email/dmarc' => 'DMARC'];
+$tabs = ['/email' => 'Domains', '/email/keys' => 'API keys', '/email/receiving' => 'Receiving', '/email/phone' => 'Phone', '/email/deliveries' => 'Delivery log', '/email/suppressions' => 'Suppressed', '/email/dmarc' => 'DMARC'];
 ?>
 <?php if ($ctx['admin']): ?>
   <form method="get" action="<?= e($here) ?>" class="toolbar">
