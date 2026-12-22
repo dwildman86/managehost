@@ -1,0 +1,101 @@
+<?php
+/** @var array $account @var ?array $linked @var list<array> $customers @var array $old @var array $errors */
+$a = $account;
+$week = $a['last_7_days'] ?? [];
+$received = array_sum(array_map('intval', (array) ($week['received'] ?? [])));
+$owner = $a['owner_details'] ?? [];
+?>
+<?= \ManageHost\Core\View::capture('email-ops/_nav', ['here' => '/admin/email/accounts']) ?>
+<p class="small"><a class="link" href="/admin/email/accounts">← Accounts</a></p>
+<?= field_error($errors, 'ops') ?>
+<?php if (!empty($a['suspended_at'])): ?><div class="alert alert-error"><strong>Suspended</strong> <?= e(date('j M Y', strtotime((string) $a['suspended_at']))) ?>: it can't send, receive or sign in.</div><?php endif; ?>
+<?php if (!empty($a['sending_paused_at'])): ?><div class="alert alert-warning"><strong>Sending paused</strong><?= !empty($a['sending_paused_reason']) ? ': ' . e((string) $a['sending_paused_reason']) : '' ?>. Receiving carries on.</div><?php endif; ?>
+
+<div class="grid-2">
+  <section class="card">
+    <header class="card-head"><h3><?= icon('inbox') ?> <?= e($a['name']) ?></h3></header>
+    <dl class="kv">
+      <dt>Account</dt><dd class="mono small"><?= e($a['id']) ?></dd>
+      <dt>Made</dt><dd><?= e(date('j M Y', strtotime((string) $a['created_at']))) ?></dd>
+      <dt>Owner</dt><dd><?= e((string) ($owner['owner_name'] ?? '')) ?><?= !empty($owner['company']) ? ', ' . e((string) $owner['company']) : '' ?></dd>
+      <dt>Plan</dt><dd><?= e(ucfirst((string) ($a['billing']['plan'] ?? 'free'))) ?><?= !empty($a['billing']['status']) ? ' <small class="muted">(' . e((string) $a['billing']['status']) . ')</small>' : '' ?></dd>
+      <?php if (!empty($a['sub_account_of'])): ?><dt>Sub-account of</dt><dd><a class="link" href="/admin/email/accounts/<?= e(is_array($a['sub_account_of']) ? (string) $a['sub_account_of']['id'] : (string) $a['sub_account_of']) ?>"><?= e(is_array($a['sub_account_of']) ? (string) ($a['sub_account_of']['name'] ?? $a['sub_account_of']['id']) : (string) $a['sub_account_of']) ?></a></dd><?php endif; ?>
+      <?php if ((int) ($a['sub_accounts'] ?? 0) > 0): ?><dt>Sub-accounts</dt><dd><?= (int) $a['sub_accounts'] ?> <small class="muted">(desk-cloud's are its hosted Desk organisations)</small></dd><?php endif; ?>
+      <dt>API keys</dt><dd><?= (int) ($a['api_keys']['active'] ?? 0) ?> active<?= !empty($a['api_keys']['last_used']) ? ', last used ' . e(date('j M Y H:i', strtotime((string) $a['api_keys']['last_used']))) : '' ?></dd>
+      <dt>Last 7 days</dt><dd><?= number_format($received) ?> received, <?= number_format((int) ($week['sent'] ?? 0)) ?> sent, <?= (int) ($week['bounces'] ?? 0) ?> bounces, <?= (int) ($week['complaints'] ?? 0) ?> complaints</dd>
+      <dt>Webhook</dt><dd class="small" style="word-break:break-all"><?= e((string) ($a['webhook_url'] ?? '—')) ?><?= !empty($a['webhook_failing_since']) ? ' ' . status_badge('failed', 'Failing') : '' ?></dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <header class="card-head"><h3><?= icon('users') ?> ManageHost customer</h3></header>
+    <p class="small muted">The customer whose Email pages manage this account. Leave it unlinked for accounts nobody here manages.</p>
+    <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/link" class="stack">
+      <?= csrf_field() ?>
+      <select name="customer_id">
+        <option value="0">Not linked</option>
+        <?php foreach ($customers as $c): $taken = $c['ghostparse_account_id'] !== null && $c['ghostparse_account_id'] !== $a['id']; ?>
+          <option value="<?= (int) $c['id'] ?>" <?= (int) ($linked['id'] ?? 0) === (int) $c['id'] ? 'selected' : '' ?> <?= $taken ? 'disabled' : '' ?>><?= e($c['company'] ?: $c['name']) ?><?= $taken ? ' (has another account)' : '' ?></option>
+        <?php endforeach; ?>
+      </select><?= field_error($errors, 'customer_id') ?>
+      <div><button class="btn btn-sm btn-primary">Save</button><?php if ($linked): ?> <a class="btn btn-sm" href="/email?customer=<?= (int) $linked['id'] ?>">Manage their email</a><?php endif; ?></div>
+    </form>
+  </section>
+</div>
+
+<div class="grid-2">
+  <section class="card flush">
+    <header class="card-head pad"><h3><?= icon('globe') ?> Domains</h3></header>
+    <?php if (empty($a['domains'])): ?><div class="empty small"><p>None.</p></div><?php else: ?>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Domain</th><th>SPF</th><th>DKIM</th><th>DMARC</th><th>MX</th></tr></thead>
+      <tbody><?php foreach ($a['domains'] as $d): ?>
+        <tr><td><?= e($d['name']) ?></td>
+          <?php foreach (['spf', 'dkim', 'dmarc', 'mx'] as $k): ?><td><?= !empty($d[$k . '_verified_at']) ? status_badge('active', '✓') : status_badge('off', '—') ?></td><?php endforeach; ?></tr>
+      <?php endforeach; ?></tbody>
+    </table></div>
+    <?php endif; ?>
+  </section>
+  <section class="card flush">
+    <header class="card-head pad"><h3><?= icon('user') ?> People</h3></header>
+    <?php if (empty($a['users'])): ?><div class="empty small"><p>None.</p></div><?php else: ?>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Email</th><th>Role</th><th>Last sign-in</th></tr></thead>
+      <tbody><?php foreach ($a['users'] as $u): ?>
+        <tr><td class="small"><?= e((string) $u['email']) ?><?= empty($u['email_verified_at']) ? ' ' . status_badge('off', 'Unverified') : '' ?></td><td><?= e((string) $u['role']) ?></td>
+          <td class="small muted"><?= !empty($u['last_login_at']) ? e(date('j M Y', strtotime((string) $u['last_login_at']))) : 'Never' ?></td></tr>
+      <?php endforeach; ?></tbody>
+    </table></div>
+    <?php endif; ?>
+  </section>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <header class="card-head"><h3><?= icon('pause') ?> Sending and access</h3></header>
+    <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/sending" class="stack">
+      <?= csrf_field() ?><input type="hidden" name="paused" value="<?= !empty($a['sending_paused_at']) ? '0' : '1' ?>">
+      <?php if (empty($a['sending_paused_at'])): ?><label class="field"><span>Why pause sending</span><input name="reason" maxlength="300"></label><?php endif; ?>
+      <div><button class="btn btn-sm"><?= !empty($a['sending_paused_at']) ? 'Resume sending' : 'Pause sending' ?></button></div>
+    </form>
+    <hr>
+    <?php if (empty($a['suspended_at'])): ?>
+      <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/suspend" class="stack" data-confirm="Suspend <?= e($a['name']) ?>? It stops sending, receiving and signing in.">
+        <?= csrf_field() ?>
+        <label class="field"><span>Why suspend</span><input name="reason" maxlength="300" required><?= field_error($errors, 'reason') ?></label>
+        <div><button class="btn btn-sm btn-danger">Suspend</button></div>
+      </form>
+    <?php else: ?>
+      <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/unsuspend"><?= csrf_field() ?><button class="btn btn-sm">Unsuspend</button></form>
+    <?php endif; ?>
+  </section>
+  <section class="card">
+    <header class="card-head"><h3><?= icon('trash') ?> Delete this account</h3></header>
+    <p class="small muted">Everything goes: its people, domains, addresses, API keys and logs; anything using its keys stops working. Nobody is emailed. An account with sub-accounts can't be deleted until they are.</p>
+    <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/delete" class="stack">
+      <?= csrf_field() ?>
+      <label class="field"><span>Type <strong><?= e($a['name']) ?></strong> to confirm</span><input name="confirm" autocomplete="off" required><?= field_error($errors, 'confirm') ?></label>
+      <div><button class="btn btn-danger">Delete account</button></div>
+    </form>
+  </section>
+</div>

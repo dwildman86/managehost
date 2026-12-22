@@ -307,6 +307,8 @@ return [
         'ghostparse' => [
             'api_url' => 'https://ghostparse.com',
             'api_key' => '',                 // secrets.php: a GhostParse API key with the `send` permission
+            // secrets.php: GhostParse's MANAGEHOST_SECRET (32+ characters), for the Email pages and Email ops (docs/EMAIL.md)
+            'panel_secret' => '',
         ],
     ],
     'alerts' => [
