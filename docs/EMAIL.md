@@ -25,13 +25,16 @@ GhostParse's own dashboard and console APIs, so nothing is copied and there's on
    MANAGEHOST_ALLOWED_IPS=<this panel's public address>   # optional but recommended
    ```
 
-3. In the panel's `/etc/managehost/secrets.php`:
+3. In the panel's `/etc/managehost/config.php` (not `secrets.php`: that file is root only, and the panel's web
+   pages are what sign these requests, so they must be able to read it):
 
    ```php
    'mail' => ['ghostparse' => ['api_url' => 'https://api.ghostparse.com', 'panel_secret' => '<the secret>']],
    ```
 
-   `api_url` is probably set already for [alerts](ALERTS.md). **Email ops** appears in the admin menu once both are set.
+   If `config.php` already has a `'mail' =>` entry, add these inside it rather than a second one (a second replaces
+   the first). The two files are merged, so alerts' `api_key` stays in `secrets.php`. `api_url` is probably set
+   already for [alerts](ALERTS.md). **Email ops** appears in the admin menu once both are set.
 4. Link the accounts that belong to customers: **Email ops → Accounts**, open the account, choose the customer under
    **ManageHost customer**. A customer sees **Email** in their menu once their account is linked. A customer has one
    GhostParse account, and an account belongs to one customer.

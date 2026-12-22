@@ -333,7 +333,8 @@ final class EmailOpsController extends Controller
                 throw $e;
             }
             error_log('[managehost] email ops: GhostParse ' . $e->status() . ': ' . $e->getMessage());
-            throw new HttpException($e->status() === 404 ? 404 : 502, $e->status() === 404 ? 'Not found.' : 'GhostParse didn\'t answer: ' . $e->getMessage());
+            // 503, not 502: Cloudflare covers a 502 with its own page, hiding the reason.
+            throw new HttpException($e->status() === 404 ? 404 : 503, $e->status() === 404 ? 'Not found.' : 'GhostParse didn\'t answer: ' . $e->getMessage());
         }
     }
 
