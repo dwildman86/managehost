@@ -4387,6 +4387,11 @@ test('integration: billing through Stripe: catalogue, checkout, add-ons prorated
         $burst = array_values(array_filter($fake->prices, fn ($p) => $p['lookup_key'] === 'mh_burst_critical'))[0];
         assert_same(['12000', '0'], [$burst['tiers'][0]['up_to'], $burst['tiers'][0]['unit_amount']], '200 free hours on Critical');
         assert_same('0.25', $burst['tiers'][1]['unit_amount_decimal']);
+        // Calls and large meetings: a meter each, priced from the first minute.
+        $rate = fn (string $key) => array_values(array_filter($fake->prices, fn ($p) => $p['lookup_key'] === $key))[0];
+        assert_same(['1', 'metered'], [$rate('mh_calls')['unit_amount_decimal'], $rate('mh_calls')['recurring']['usage_type']], '1p a call minute');
+        assert_same('0.2', $rate('mh_meetings')['unit_amount_decimal'], '12p a person-hour');
+        assert_same(['managehost_burst_minutes', 'managehost_call_minutes', 'managehost_meeting_minutes'], array_values(array_map(fn ($m) => $m['event_name'], $fake->meters)));
         assert_same(1, count($fake->taxRates));
         assert_same(20.0, array_values($fake->taxRates)[0]['percentage']);
         assert_same('false', array_values($fake->portalConfigs)[0]['features']['subscription_cancel']['enabled'], 'cancellations go through us');

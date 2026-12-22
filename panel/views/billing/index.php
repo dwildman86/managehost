@@ -1,5 +1,5 @@
 <?php
-/** @var array $account @var array $sites @var array $quantities @var int $monthly @var array $extras @var array $minutes @var array $invoices @var ?string $invoice_error @var bool $checkout_done */
+/** @var array $account @var array $sites @var array $quantities @var int $monthly @var array $extras @var array $minutes @var ?array $calls @var array $invoices @var ?string $invoice_error @var bool $checkout_done */
 use ManageHost\Billing\Catalogue;
 
 $plan = $account['billing_plan'] ?? null;
@@ -69,6 +69,14 @@ $date = static fn ($v) => $v ? date('j M Y', strtotime((string) $v)) : '—';
         </tbody>
       </table></div>
       <p class="small muted mt">Burst servers this month: <strong><?= e(number_format($burst / 60, 1)) ?> server-hours</strong><?php if ($included > 0): ?> of <?= e(number_format($included / 60)) ?> included<?php endif; ?>. Beyond that, £0.15 an hour, billed in arrears<?= $burstCost > 0 ? ': <strong>' . Catalogue::money($burstCost) . '</strong> so far (ex-VAT)' : '' ?>. Each site's maximum servers setting caps it.</p>
+      <?php if (!empty($calls)): ?>
+        <p class="small muted mt">Calls and meetings this month<?= $calls['updated'] ? ' (to ' . e(date('j M H:i', strtotime((string) $calls['updated']) ?: time())) . ' UTC)' : '' ?>:
+          <strong><?= e(number_format($calls['phone_minutes'])) ?> call minutes</strong> at <?= e(Catalogue::callsPencePerMinute()) ?>p<?= $calls['calls_cost'] > 0 ? ' = ' . Catalogue::money($calls['calls_cost']) : '' ?>,
+          and <strong><?= e(number_format($calls['meeting_minutes'] / 60, 1)) ?> person-hours</strong> of meetings of more than 6 people at <?= e(rtrim(rtrim(number_format((float) Catalogue::meetingPencePerMinute() * 60, 2), '0'), '.')) ?>p an hour<?= $calls['meetings_cost'] > 0 ? ' = ' . Catalogue::money($calls['meetings_cost']) : '' ?>,
+          billed in arrears (ex-VAT). Calls go over your own SIP trunk and numbers; meetings of up to 6 are free.<?php if (count($calls['by_source']) > 1): ?>
+          <?php foreach ($calls['by_source'] as $src => $u): ?><span class="block"><?= e($src) ?>: <?= e(number_format($u['phone_minutes'])) ?> call minutes, <?= e(number_format($u['meeting_minutes'] / 60, 1)) ?> meeting person-hours</span><?php endforeach; ?>
+          <?php endif; ?></p>
+      <?php endif; ?>
     <?php else: ?>
       <p class="muted">Prices appear here once your plan is set up.</p>
     <?php endif; ?>

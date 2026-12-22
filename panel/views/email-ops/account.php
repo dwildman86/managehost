@@ -70,6 +70,21 @@ $owner = $a['owner_details'] ?? [];
   </section>
 </div>
 
+<?php if (empty($a['sub_account_of'])): $mh = !empty($a['billed_by_managehost_at']); ?>
+<section class="card">
+  <header class="card-head"><h3><?= icon('activity') ?> Billing</h3><?= $mh ? status_badge('active', 'Billed by ManageHost') : '' ?></header>
+  <div class="pad-x">
+  <?php if ($mh): ?>
+    <p class="small">Since <?= e(date('j M Y', strtotime((string) $a['billed_by_managehost_at']))) ?>, ManageHost bills this account<?= (int) ($a['sub_accounts'] ?? 0) > 0 ? ' and its ' . (int) $a['sub_accounts'] . ' sub-accounts' : '' ?>: calls and meetings of more than 6 people by the minute, on the customer's ManageHost subscription. GhostParse doesn't charge it, and email has no allowance to run out of.</p>
+    <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/billing" data-confirm="Hand <?= e($a['name']) ?> back to GhostParse's own billing? Calls stop until it has a GhostParse plan, and its email allowance comes back."><?= csrf_field() ?><input type="hidden" name="on" value="0"><button class="btn btn-sm">Hand back to GhostParse billing</button></form>
+  <?php else: ?>
+    <p class="small muted">Bill this account<?= (int) ($a['sub_accounts'] ?? 0) > 0 ? ' and its sub-accounts (for desk-cloud\'s: every hosted Desk organisation)' : '' ?> from ManageHost: its own GhostParse subscription<?= !empty($a['billing']['status']) && $a['billing']['status'] !== 'override' ? ' (' . e((string) $a['billing']['status']) . ')' : '' ?> is cancelled and invoiced now, email has no allowance, and calls and large meetings are charged on the linked customer's ManageHost subscription.</p>
+    <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/billing" data-confirm="Bill <?= e($a['name']) ?> from ManageHost? Any GhostParse subscription it has is cancelled now."><?= csrf_field() ?><input type="hidden" name="on" value="1"><button class="btn btn-sm btn-primary">Bill from ManageHost</button></form>
+  <?php endif; ?>
+  </div>
+</section>
+<?php endif; ?>
+
 <div class="grid-2">
   <section class="card">
     <header class="card-head"><h3><?= icon('pause') ?> Sending and access</h3></header>

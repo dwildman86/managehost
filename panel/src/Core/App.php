@@ -258,6 +258,7 @@ final class App
         $r->post('/admin/email/accounts/{id}/link', [Controllers\EmailOpsController::class, 'link'], $admin);
         $r->post('/admin/email/accounts/{id}/suspend', [Controllers\EmailOpsController::class, 'suspend'], $admin);
         $r->post('/admin/email/accounts/{id}/unsuspend', [Controllers\EmailOpsController::class, 'unsuspend'], $admin);
+        $r->post('/admin/email/accounts/{id}/billing', [Controllers\EmailOpsController::class, 'billing'], $adminConfirm);
         $r->post('/admin/email/accounts/{id}/sending', [Controllers\EmailOpsController::class, 'sending'], $admin);
         $r->post('/admin/email/accounts/{id}/delete', [Controllers\EmailOpsController::class, 'delete'], $adminConfirm);
         $r->get('/admin/email/cleanup', [Controllers\EmailOpsController::class, 'cleanup'], $admin);

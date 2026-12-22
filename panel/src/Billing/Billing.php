@@ -74,7 +74,7 @@ final class Billing
         $log = [];
         $existing = [];
         $keys = array_keys(Catalogue::fixedPrices());
-        $keys = [...$keys, 'mh_burst_critical', 'mh_burst_production', 'mh_burst_essential'];
+        $keys = [...$keys, 'mh_burst_critical', 'mh_burst_production', 'mh_burst_essential', Catalogue::CALLS_KEY, Catalogue::MEETINGS_KEY];
         foreach (array_chunk($keys, 10) as $chunk) {
             foreach ((array) ($s->get('/v1/prices', ['lookup_keys' => $chunk, 'active' => 'true', 'limit' => 100])['data'] ?? []) as $p) {
                 $existing[(string) $p['lookup_key']] = $p;
@@ -145,6 +145,45 @@ final class Billing
             $new = $s->post('/v1/prices', $params, 'mh-price-' . $key . '-' . md5($amount . $meter));
             $this->remember($key, (string) $new['id'], $amount);
             $log[] = "created {$key} (" . ($free / 60) . " hours included, then {$rate}p a minute)";
+        }
+
+        // Calls and large meetings: a meter each, and one price each, from the first minute.
+        foreach ([
+            [Catalogue::CALLS_KEY, Catalogue::CALLS_METER_EVENT, 'Call minutes (your own SIP trunk)', Catalogue::callsPencePerMinute(), 'Calls, a minute'],
+            [Catalogue::MEETINGS_KEY, Catalogue::MEETINGS_METER_EVENT, 'Meetings of more than 6 people (person-minutes)', Catalogue::meetingPencePerMinute(), 'Large meetings, a person-minute'],
+        ] as [$key, $event, $meterName, $rate, $productName]) {
+            $meterId = $this->catalogueId("meter:{$key}");
+            if ($meterId === null) {
+                foreach ((array) ($s->get('/v1/billing/meters', ['status' => 'active', 'limit' => 100])['data'] ?? []) as $m) {
+                    if (($m['event_name'] ?? '') === $event) {
+                        $meterId = (string) $m['id'];
+                    }
+                }
+                if ($meterId === null) {
+                    $meterId = (string) $s->post('/v1/billing/meters', [
+                        'display_name' => $meterName, 'event_name' => $event,
+                        'default_aggregation' => ['formula' => 'sum'],
+                        'customer_mapping' => ['type' => 'by_id', 'event_payload_key' => 'stripe_customer_id'],
+                        'value_settings' => ['event_payload_key' => 'value'],
+                    ], "mh-meter-{$key}")['id'];
+                    $log[] = "created the {$key} meter";
+                }
+                $this->remember("meter:{$key}", $meterId);
+            }
+            $price = $existing[$key] ?? null;
+            if ($price !== null && ($price['metadata']['managehost_rate'] ?? '') === $rate) {
+                $this->remember($key, (string) $price['id'], $rate);
+                continue;
+            }
+            $product = $price !== null ? (string) (is_array($price['product']) ? $price['product']['id'] : $price['product']) : $this->product($key, $productName);
+            $new = $s->post('/v1/prices', [
+                'product' => $product, 'currency' => 'gbp', 'tax_behavior' => 'exclusive', 'unit_amount_decimal' => $rate,
+                'recurring' => ['interval' => 'month', 'usage_type' => 'metered', 'meter' => $meterId],
+                'lookup_key' => $key, 'transfer_lookup_key' => $price !== null,
+                'metadata' => ['managehost' => $key, 'managehost_rate' => $rate],
+            ], 'mh-price-' . $key . '-' . md5($rate . $meterId));
+            $this->remember($key, (string) $new['id'], $rate);
+            $log[] = ($price !== null ? 'repriced ' : 'created ') . "{$key} at {$rate}p";
         }
 
         $vat = Catalogue::vatRate();
@@ -310,7 +349,9 @@ final class Billing
         foreach ($this->quantities($user) as $key => $n) {
             $items[] = ['price' => $this->priceId($key), 'quantity' => $n, 'tax_rates' => $tax ? [$tax] : null];
         }
-        $items[] = ['price' => $this->priceId(Catalogue::burstKey((string) $user['billing_plan'])), 'tax_rates' => $tax ? [$tax] : null];
+        foreach ($this->meteredKeys($user) as $key) {
+            $items[] = ['price' => $this->priceId($key), 'tax_rates' => $tax ? [$tax] : null];
+        }
         $methods = ['bacs_debit'];
         if (Config::get('billing.allow_cards', true)) {
             $methods[] = 'card';
@@ -398,6 +439,21 @@ final class Billing
 
     // ------------------------------------------------------------ keeping Stripe in step
 
+    /**
+     * The metered prices on a customer's subscription: their plan's burst hours, and calls and large meetings once they
+     * have email or hosted Desk with us (and the catalogue has them: `mh billing sync-catalogue`).
+     * @param array<string, mixed> $user
+     * @return list<string>
+     */
+    public function meteredKeys(array $user): array
+    {
+        $keys = [Catalogue::burstKey((string) $user['billing_plan'])];
+        if (CallsUsage::applies($this->db, (int) $user['id']) && $this->catalogueId(Catalogue::CALLS_KEY) !== null && $this->catalogueId(Catalogue::MEETINGS_KEY) !== null) {
+            array_push($keys, Catalogue::CALLS_KEY, Catalogue::MEETINGS_KEY);
+        }
+        return $keys;
+    }
+
     private function priceId(string $key): string
     {
         return $this->catalogueId($key) ?? throw new StripeException("No Stripe price for {$key}: run `mh billing sync-catalogue` on the control server");
@@ -411,7 +467,7 @@ final class Billing
      * @param array<string, int> $desired
      * @return list<array<string, mixed>>
      */
-    public function itemChanges(array $sub, array $desired, string $plan): array
+    public function itemChanges(array $sub, array $desired, string $plan, array $metered = []): array
     {
         $current = [];
         foreach ((array) ($sub['items']['data'] ?? []) as $item) {
@@ -421,26 +477,27 @@ final class Billing
             }
             $current[$key] = $item;
         }
-        $burst = Catalogue::burstKey($plan);
+        $meteredKeys = array_values(array_unique([Catalogue::burstKey($plan), ...$metered]));
         $changes = [];
-        foreach ($desired + [$burst => 0] as $key => $n) {
+        foreach ($desired + array_fill_keys($meteredKeys, 0) as $key => $n) {
             $item = $current[$key] ?? null;
-            $metered = $key === $burst;
+            $isMetered = in_array($key, $meteredKeys, true);
             if ($item === null) {
-                $changes[] = $metered ? ['price' => $this->priceId($key)] : ['price' => $this->priceId($key), 'quantity' => $n];
+                $changes[] = $isMetered ? ['price' => $this->priceId($key)] : ['price' => $this->priceId($key), 'quantity' => $n];
                 continue;
             }
             $priceNow = (string) ($item['price']['id'] ?? '');
             $want = $this->catalogueId($key);
             if ($want !== null && $want !== $priceNow) {
                 // Repriced in a price review: move the item to the current price.
-                $changes[] = $metered ? ['id' => $item['id'], 'price' => $want] : ['id' => $item['id'], 'price' => $want, 'quantity' => $n];
-            } elseif (!$metered && (int) ($item['quantity'] ?? 0) !== $n) {
+                $changes[] = $isMetered ? ['id' => $item['id'], 'price' => $want] : ['id' => $item['id'], 'price' => $want, 'quantity' => $n];
+            } elseif (!$isMetered && (int) ($item['quantity'] ?? 0) !== $n) {
                 $changes[] = ['id' => $item['id'], 'quantity' => $n];
             }
         }
         foreach ($current as $key => $item) {
-            if (!array_key_exists($key, $desired) && $key !== $burst) {
+            // A metered price stays once it's there: removing it could drop usage not yet invoiced.
+            if (!array_key_exists($key, $desired) && !in_array($key, $meteredKeys, true) && !in_array($key, [Catalogue::CALLS_KEY, Catalogue::MEETINGS_KEY], true)) {
                 $changes[] = ['id' => $item['id'], 'deleted' => true];
             }
         }
@@ -478,7 +535,7 @@ final class Billing
             $this->applySubscription($sub);
             return false;
         }
-        $changes = $this->itemChanges($sub, $this->quantities($user), (string) $user['billing_plan']);
+        $changes = $this->itemChanges($sub, $this->quantities($user), (string) $user['billing_plan'], $this->meteredKeys($user));
         $params = [];
         if ($changes !== []) {
             $params['items'] = $changes;
@@ -1156,6 +1213,21 @@ final class Billing
         $r = $billing->reportUsage($now);
         if ($r['failed'] > 0) {
             fwrite(STDERR, "billing: {$r['failed']} usage report(s) failed; retrying next hour\n");
+        }
+        if (\ManageHost\Email\GhostParseClient::configured()) {
+            $calls = new CallsUsage($db);
+            try {
+                $got = $calls->import($now);
+                if ($got['not_billed_here'] !== []) {
+                    fwrite(STDERR, 'billing: GhostParse isn\'t handing calls and meetings to ManageHost for ' . implode(', ', $got['not_billed_here']) . " (Email ops → the account → Billing)\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, 'billing: calls and meetings usage couldn\'t be fetched from GhostParse: ' . mb_substr($e->getMessage(), 0, 300) . "\n");
+            }
+            $c = $calls->report($billing, $now);
+            if ($c['failed'] > 0) {
+                fwrite(STDERR, "billing: {$c['failed']} calls/meetings report(s) failed; retrying next hour\n");
+            }
         }
         foreach ($billing->enforceGrace($now) as $id) {
             fwrite(STDOUT, "billing: customer #{$id} is 14 days overdue; optional add-ons paused\n");

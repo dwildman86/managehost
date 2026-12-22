@@ -103,6 +103,18 @@ final class EmailOpsController extends Controller
         return $this->redirect("/admin/email/accounts/{$id}", 'Suspended: it can\'t send, receive or sign in.', 'warning');
     }
 
+    /** Hand the account's billing to ManageHost (calls and large meetings charged here), or back. */
+    public function billing(Request $request): Response
+    {
+        $id = $this->id($request);
+        $on = $request->string('on') === '1';
+        $r = $this->guard(fn () => $this->ops('POST', "accounts/{$id}/managehost-billing", ['on' => $on]));
+        Auth::audit($on ? 'email_ops.billing_managehost' : 'email_ops.billing_ghostparse', $id);
+        return $this->redirect("/admin/email/accounts/{$id}", $on
+            ? 'ManageHost bills it now' . (!empty($r['cancelled_subscription']) ? ': its GhostParse subscription was cancelled and invoiced.' : '.')
+            : 'Handed back to GhostParse\'s own billing.');
+    }
+
     public function unsuspend(Request $request): Response
     {
         $id = $this->id($request);

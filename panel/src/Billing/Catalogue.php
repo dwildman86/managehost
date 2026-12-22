@@ -42,7 +42,7 @@ final class Catalogue
         'essentials' => ['name' => 'Desk Essentials', 'amount' => 400, 'gb_per_seat' => 10,
             'blurb' => 'Email, calendar, contacts, tickets, files and data requests'],
         'business' => ['name' => 'Desk Business', 'amount' => 800, 'gb_per_seat' => 50,
-            'blurb' => 'Everything in Essentials, with meetings, calls, e-signatures and Stripe payments'],
+            'blurb' => 'Everything in Essentials, with meetings, calls, e-signatures and Stripe payments. Calls (on your own SIP trunk) and meetings of more than 6 are billed by the minute'],
     ];
     public const DESK_STORAGE = ['name' => 'Desk extra storage', 'amount' => 200, 'gb' => 100];
 
@@ -53,6 +53,19 @@ final class Catalogue
     public const BURST_PENCE_PER_MINUTE = '0.25';
 
     public const METER_EVENT = 'managehost_burst_minutes';
+
+    /**
+     * Calls on the customer's own SIP trunks (and numbers), 1p a connected minute, in or out; and web meetings of more
+     * than 6 people, which go through GhostParse's media server, 12p a person-hour (0.2p a person-minute; up to 6 are
+     * peer to peer and free). Both from the first minute, billed in arrears, measured by GhostParse. Email itself isn't
+     * charged by the message.
+     */
+    public const CALLS_PENCE_PER_MINUTE = '1';
+    public const MEETING_PENCE_PER_PERSON_MINUTE = '0.2';
+    public const CALLS_METER_EVENT = 'managehost_call_minutes';
+    public const MEETINGS_METER_EVENT = 'managehost_meeting_minutes';
+    public const CALLS_KEY = 'mh_calls';
+    public const MEETINGS_KEY = 'mh_meetings';
 
     public static function planAmount(string $plan): int
     {
@@ -83,6 +96,27 @@ final class Catalogue
     public static function burstPencePerMinute(): string
     {
         return (string) Config::get('billing.prices.burst_per_minute', self::BURST_PENCE_PER_MINUTE);
+    }
+
+    public static function callsPencePerMinute(): string
+    {
+        return (string) Config::get('billing.prices.calls_per_minute', self::CALLS_PENCE_PER_MINUTE);
+    }
+
+    public static function meetingPencePerMinute(): string
+    {
+        return (string) Config::get('billing.prices.meeting_per_person_minute', self::MEETING_PENCE_PER_PERSON_MINUTE);
+    }
+
+    /** Calls and large meetings so far, in pence (ex-VAT). */
+    public static function callsCost(int $minutes): float
+    {
+        return max(0, $minutes) * (float) self::callsPencePerMinute();
+    }
+
+    public static function meetingsCost(int $personMinutes): float
+    {
+        return max(0, $personMinutes) * (float) self::meetingPencePerMinute();
     }
 
     /** Lookup keys: the stable names of our prices in Stripe. */

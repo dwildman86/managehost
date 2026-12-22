@@ -36,6 +36,15 @@ GhostParse's own dashboard and console APIs, so nothing is copied and there's on
 6. When you're happy, set `DASHBOARD_URL=https://<this panel>` on GhostParse. Its old `/app` and `/ops` then send people
    here, and the old dashboard's API is switched off (sending, receiving and DNS carry on).
 
+## Billing
+
+ManageHost bills email customers itself (docs/BILLING.md): no charge by the email, and calls on their own SIP trunk (1p a
+minute) and meetings of more than 6 people (12p a person-hour) by the minute. On each account ManageHost bills, use
+**Email ops → the account → Billing → Bill from ManageHost**: GhostParse cancels the account's own subscription (invoiced
+now), gives it the Business plan as "Billed by ManageHost", lifts its email allowance, lets its calls and large meetings
+through, and reports their minutes to the panel. Do it for WILDYE's, the Scouts' and desk-cloud's accounts (desk-cloud's
+covers every hosted Desk organisation). **Hand back to GhostParse billing** undoes it.
+
 ## Clearing out unused accounts
 
 **Email ops → Clean up.** Tick the accounts to keep (linked accounts are ticked already; **Find** looks up others by
@@ -66,5 +75,5 @@ the panel uses to send alerts (`mail.ghostparse.api_key`). To stop more spam acc
 
 ## Not here yet
 
-GhostParse's parsers and inspector, routing rules and destinations, phone numbers, team members, its own billing and
-support pages are still only in its old dashboard. Leave `DASHBOARD_URL` unset while anyone still needs them.
+GhostParse's parsers and inspector, routing rules and destinations, SIP trunks, team members and support pages are
+still only in its old dashboard. Leave `DASHBOARD_URL` unset while anyone still needs them.

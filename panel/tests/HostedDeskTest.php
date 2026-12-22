@@ -54,7 +54,8 @@ final class FakeDeskCloud
                     return [422, json_encode(['error' => 'invalid', 'message' => "“{$in['slug']}” is taken."])];
                 }
                 $this->orgs[$in['slug']] = ['slug' => $in['slug'], 'url' => "https://{$in['slug']}.desk.test/", 'status' => $this->stopAtGhostParse ? 'failed' : 'ready',
-                    'error' => $this->stopAtGhostParse ? 'ghostparse: down' : null, 'state' => 'active', 'plan' => $in['plan'], 'seats' => $in['seats'], 'manage_url' => $in['manage_url'], 'ref' => $in['ref']];
+                    'error' => $this->stopAtGhostParse ? 'ghostparse: down' : null, 'state' => 'active', 'plan' => $in['plan'], 'seats' => $in['seats'], 'manage_url' => $in['manage_url'], 'ref' => $in['ref'],
+                    'ghostparse_account_id' => $this->stopAtGhostParse ? null : 'acct_desk_' . $in['slug']];
                 return $this->stopAtGhostParse ? [202, json_encode(['org' => $this->orgs[$in['slug']]])] : [201, json_encode(['org' => $this->orgs[$in['slug']], 'password' => 'abcde-fghjk-mnpqr-stuvw'])];
             }
             if (!preg_match('#^/api/v1/orgs/([a-z0-9-]+)(?:/([a-z]+))?$#', $path, $m) || !isset($this->orgs[$m[1]])) {
@@ -65,6 +66,7 @@ final class FakeDeskCloud
                 case '':
                     return [200, json_encode(['org' => $o + ['usage' => ['users' => $this->users, 'storage_bytes' => 1 << 30]]])];
                 case 'provision':
+                    $o['ghostparse_account_id'] = 'acct_desk_' . $o['slug'];
                     $o['status'] = 'ready';
                     $o['error'] = null;
                     return [200, json_encode(['org' => $o, 'password' => 'vwxyz-abcde-fghjk-mnpqr'])];
@@ -96,7 +98,8 @@ function desk_db(): \ManageHost\Core\Database
     $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
     $pdo->exec("CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT, name TEXT, company TEXT, email TEXT, is_active INT DEFAULT 1, billing_plan TEXT, stripe_customer_id TEXT,
         stripe_subscription_id TEXT, billing_status TEXT, billing_past_due_since TEXT, billing_paused_at TEXT, billing_period_end TEXT, billing_cancel_at TEXT, billing_term_ends_at TEXT,
-        billing_synced_at TEXT, billing_sync_error TEXT)");
+        billing_synced_at TEXT, billing_sync_error TEXT, ghostparse_account_id TEXT)");
+    $pdo->exec('CREATE TABLE billing_catalogue (name TEXT PRIMARY KEY, stripe_id TEXT, amount TEXT, updated_at TEXT)');
     $pdo->exec("CREATE TABLE sites (id INTEGER PRIMARY KEY, user_id INT, domain TEXT, environment TEXT DEFAULT 'production', status TEXT DEFAULT 'active', autoscale_enabled INT DEFAULT 0,
         autoscale_warm INT DEFAULT 0, backup_frequency TEXT DEFAULT 'daily', backup_retention TEXT DEFAULT 'standard', billing_paused TEXT)");
     $pdo->exec('CREATE TABLE billing_extras (user_id INT, addon TEXT, quantity INT, updated_at TEXT)');
@@ -105,6 +108,9 @@ function desk_db(): \ManageHost\Core\Database
     $sql = preg_replace(['/--[^\n]*/', '/AUTO_INCREMENT PRIMARY KEY/', '/INT UNSIGNED/', '/,\s*KEY \w+ \(\w+\)/', '/,\s*CONSTRAINT[^\n]*/', '/\) ENGINE=.*$/s'],
         ['', 'PRIMARY KEY AUTOINCREMENT', 'INTEGER', '', '', ')'], $sql);
     $pdo->exec(str_replace('INTEGER PRIMARY KEY AUTOINCREMENT', 'INTEGER PRIMARY KEY AUTOINCREMENT', $sql));
+    $pdo->exec('ALTER TABLE desk_orgs ADD COLUMN ghostparse_account_id TEXT');
+    $pdo->exec('CREATE TABLE voice_usage (account_id TEXT, day TEXT, user_id INT, source TEXT, phone_minutes INT DEFAULT 0, meeting_seconds INT DEFAULT 0,
+        fetched_at TEXT, reported_at TEXT, report_note TEXT, PRIMARY KEY (account_id, day))');
     $db = new \ManageHost\Core\Database($pdo);
     $db->insert('users', ['id' => 1, 'role' => 'admin', 'name' => 'Ops', 'email' => 'ops@example.test']);
     $db->insert('users', ['id' => 7, 'role' => 'customer', 'name' => 'Ada', 'company' => 'Acme', 'email' => 'ada@acme.test', 'billing_plan' => 'essential',
@@ -290,5 +296,114 @@ test('hosted desk: pausing and resuming a customer\'s add-ons takes their Desk w
         assert_same(['read_only', 1], [$db->first('SELECT * FROM desk_orgs')['state'], (int) $db->first('SELECT * FROM desk_orgs')['state_pending']]);
         $billing->resume($db->first('SELECT * FROM users WHERE id = 7'));
         assert_same('active', $db->first('SELECT * FROM desk_orgs')['state']);
+    });
+});
+
+
+/** GhostParse's ops usage API, as far as the panel's billing needs it. */
+function fake_gp_usage(array &$asked, array $usage, array $notHere = []): callable
+{
+    return function () use (&$asked, $usage, $notHere): \ManageHost\Email\GhostParseClient {
+        return new \ManageHost\Email\GhostParseClient('https://gp.test', str_repeat('s', 40), 'ManageHost billing', function (string $method, string $url) use (&$asked, $usage, $notHere): array {
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $q);
+            $asked[] = [$method, (string) parse_url($url, PHP_URL_PATH), explode(',', (string) $q['accounts']), (string) $q['from']];
+            return [200, json_encode(['usage' => $usage, 'not_billed_here' => $notHere])];
+        });
+    };
+}
+
+test('calls and meetings: GhostParse usage per account and day, for the customer\'s email and each Desk organisation, billed once', function () {
+    $db = desk_db();
+    $now = (int) strtotime('2026-12-10 12:30:00 UTC');
+    $db->update('users', ['ghostparse_account_id' => 'acct_ada', 'stripe_customer_id' => 'cus_ada'], 'id = 7', []);
+    $db->insert('users', ['id' => 8, 'role' => 'customer', 'name' => 'Bea', 'email' => 'bea@b.test', 'billing_plan' => 'essential', 'ghostparse_account_id' => 'acct_bea']);
+    $t = gmdate('Y-m-d H:i:s', $now);
+    $db->insert('desk_orgs', ['user_id' => 7, 'slug' => 'acme', 'name' => 'Acme', 'owner_email' => 'x@acme.test', 'plan' => 'business', 'seats' => 3,
+        'storage_units' => 0, 'status' => 'ready', 'state' => 'active', 'ghostparse_account_id' => 'acct_desk_acme', 'created_at' => $t, 'updated_at' => $t]);
+    $db->insert('desk_orgs', ['user_id' => 7, 'slug' => 'gone', 'name' => 'Gone', 'owner_email' => 'x@acme.test', 'plan' => 'business', 'seats' => 3, 'storage_units' => 0,
+        'status' => 'ready', 'state' => 'closed', 'closed_at' => '2026-09-01 00:00:00', 'ghostparse_account_id' => 'acct_desk_gone', 'created_at' => $t, 'updated_at' => $t]);
+    $calls = new \ManageHost\Billing\CallsUsage($db);
+    assert_same(['acct_ada' => ['user_id' => 7, 'source' => 'Email'], 'acct_bea' => ['user_id' => 8, 'source' => 'Email'], 'acct_desk_acme' => ['user_id' => 7, 'source' => 'Desk: acme']],
+        $calls->accounts($now), 'long-closed organisations are left out');
+
+    $asked = [];
+    $usage = [
+        ['account_id' => 'acct_ada', 'day' => '2026-12-07', 'phone_minutes' => 30, 'meeting_seconds' => 0],
+        ['account_id' => 'acct_desk_acme', 'day' => '2026-12-07', 'phone_minutes' => 12, 'meeting_seconds' => 7259],
+        ['account_id' => 'acct_desk_acme', 'day' => '2026-12-09', 'phone_minutes' => 5, 'meeting_seconds' => 600],
+        ['account_id' => 'acct_bea', 'day' => '2026-12-07', 'phone_minutes' => 3, 'meeting_seconds' => 0],
+        ['account_id' => 'acct_someone_else', 'day' => '2026-12-07', 'phone_minutes' => 999, 'meeting_seconds' => 0],
+    ];
+    $calls = new \ManageHost\Billing\CallsUsage($db, fake_gp_usage($asked, $usage, ['acct_bea_x']));
+    $r = $calls->import($now);
+    assert_same(4, $r['rows'], 'never an account the panel didn\'t ask about');
+    assert_same(['acct_bea_x'], $r['not_billed_here']);
+    assert_same(['GET', '/ops/api/usage', ['acct_ada', 'acct_bea', 'acct_desk_acme'], '2026-12-05'], $asked[0]);
+
+    // Days two days old go to Stripe: call minutes and whole meeting person-minutes, once each; Bea has no subscription.
+    $fake = new FakeStripe();
+    $billing = new Billing($db, $fake->client());
+    $sent = $calls->report($billing, $now);
+    assert_same(['sent' => 2, 'skipped' => 1, 'failed' => 0], $sent);
+    $events = array_map(fn ($e) => [$e['event_name'], $e['payload']['value'], $e['payload']['stripe_customer_id'], $e['timestamp']], $fake->meterEvents);
+    $ts = (string) strtotime('2026-12-07 23:59:00 UTC');
+    assert_same([['managehost_call_minutes', '30', 'cus_ada', $ts], ['managehost_call_minutes', '12', 'cus_ada', $ts], ['managehost_meeting_minutes', '120', 'cus_ada', $ts]], $events);
+    assert_same(3, count(array_unique(array_column($fake->meterEvents, 'identifier'))), 'each its own identifier');
+    assert_same('not billed: no subscription', $db->scalar("SELECT report_note FROM voice_usage WHERE account_id = 'acct_bea'"));
+
+    // GhostParse's later figures change days not yet sent, never ones that were.
+    $usage[1]['phone_minutes'] = 50;
+    $usage[2]['phone_minutes'] = 8;
+    (new \ManageHost\Billing\CallsUsage($db, fake_gp_usage($asked, $usage)))->import($now);
+    assert_same([12, 8], array_map(fn ($r) => (int) $r['phone_minutes'], $db->all("SELECT phone_minutes FROM voice_usage WHERE account_id = 'acct_desk_acme' ORDER BY day")));
+    assert_same(['sent' => 0, 'skipped' => 0, 'failed' => 0], $calls->report($billing, $now), 'sent once; the 9th isn\'t two days old');
+    assert_same(['sent' => 1, 'skipped' => 0, 'failed' => 0], $calls->report($billing, $now + 86400));
+
+    // The Billing page: this month, by where it came from, and what it costs so far.
+    $m = \ManageHost\Billing\CallsUsage::month($db, 7, $now);
+    assert_same([30 + 12 + 8, 120 + 10], [$m['phone_minutes'], $m['meeting_minutes']]);
+    assert_same(50.0, $m['calls_cost']);
+    assert_same(26.0, round($m['meetings_cost'], 2), '130 person-minutes at 12p an hour');
+    assert_same(['Desk: acme', 'Email'], array_keys($m['by_source']));
+});
+
+test('calls and meetings: on the subscriptions of customers with email or Desk, metered, and never taken off', function () {
+    $db = desk_db();
+    foreach (['mh_plan_essential' => 'price_plan', 'mh_burst_essential' => 'price_burst', 'mh_calls' => 'price_calls', 'mh_meetings' => 'price_meet'] as $k => $id) {
+        $db->insert('billing_catalogue', ['name' => $k, 'stripe_id' => $id]);
+    }
+    $billing = new Billing($db, (new FakeStripe())->client());
+    $user = $db->first('SELECT * FROM users WHERE id = 7');
+    assert_same(['mh_burst_essential'], $billing->meteredKeys($user), 'hosting only');
+    $db->update('users', ['ghostparse_account_id' => 'acct_ada'], 'id = 7', []);
+    $user = $db->first('SELECT * FROM users WHERE id = 7');
+    $metered = $billing->meteredKeys($user);
+    assert_same(['mh_burst_essential', 'mh_calls', 'mh_meetings'], $metered);
+    $sub = ['items' => ['data' => [['id' => 'si_plan', 'price' => ['id' => 'price_plan', 'lookup_key' => 'mh_plan_essential'], 'quantity' => 1],
+        ['id' => 'si_burst', 'price' => ['id' => 'price_burst', 'lookup_key' => 'mh_burst_essential']]]]];
+    assert_same([['price' => 'price_calls'], ['price' => 'price_meet']], $billing->itemChanges($sub, ['mh_plan_essential' => 1], 'essential', $metered), 'added without a quantity');
+    $sub['items']['data'][] = ['id' => 'si_calls', 'price' => ['id' => 'price_calls', 'lookup_key' => 'mh_calls']];
+    $sub['items']['data'][] = ['id' => 'si_meet', 'price' => ['id' => 'price_meet', 'lookup_key' => 'mh_meetings']];
+    assert_same([], $billing->itemChanges($sub, ['mh_plan_essential' => 1], 'essential', ['mh_burst_essential']), 'kept even without email now: usage may be waiting');
+    $db->query("DELETE FROM billing_catalogue WHERE name = 'mh_calls'");
+    assert_same(['mh_burst_essential'], $billing->meteredKeys($user), 'not until the catalogue has them');
+    assert_same('1', Catalogue::callsPencePerMinute());
+    assert_same(12.0, Catalogue::meetingsCost(60));
+});
+
+test('calls and meetings: Desk organisations keep their GhostParse account from desk-cloud', function () {
+    with_desk(function () {
+        $db = desk_db();
+        $fake = new FakeDeskCloud();
+        $desk = new HostedDesk($db, $fake->client());
+        $user = $db->first('SELECT * FROM users WHERE id = 7');
+        $desk->create($user, ['slug' => 'acme', 'name' => 'Acme', 'owner_email' => 'ada@acme.test', 'plan' => 'business', 'seats' => 3], 1);
+        assert_same('acct_desk_acme', $db->scalar("SELECT ghostparse_account_id FROM desk_orgs WHERE slug = 'acme'"));
+        $fake->stopAtGhostParse = true;
+        $desk->create($user, ['slug' => 'later', 'name' => 'Later', 'owner_email' => 'ada@acme.test', 'plan' => 'business', 'seats' => 3], 1);
+        assert_same(null, $db->scalar("SELECT ghostparse_account_id FROM desk_orgs WHERE slug = 'later'"));
+        $fake->stopAtGhostParse = false;
+        $desk->retry($desk->find('later'));
+        assert_same('acct_desk_later', $db->scalar("SELECT ghostparse_account_id FROM desk_orgs WHERE slug = 'later'"));
     });
 });

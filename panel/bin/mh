@@ -58,7 +58,7 @@ declare(strict_types=1);
  *   mh sites fix-uids                  Give this server's site users their fixed IDs (100000 + site id) (root)
  *   mh alerts run | test               Check for problems and email administrators now / send a test email (root)
  *   mh billing sync-catalogue | sync <customer id|all> | report-usage | status
- *                                      Stripe billing: create prices, update subscriptions, send burst usage (root)
+ *                                      Stripe billing: create prices, update subscriptions, send burst, call and meeting usage (root)
  *   mh billing card-list | card-block <fingerprint> <reason> | card-unblock <fingerprint>
  *                                      Cards blocked for fraud, shared with GhostParse (root)
  *   mh sites refresh-vhosts            Re-render this server's site web server and WAF config (root)
@@ -343,7 +343,16 @@ try {
                 case 'report-usage':
                     $r = $billing->reportUsage();
                     out("burst usage: {$r['sent']} sent, {$r['skipped']} not billable, {$r['failed']} failed");
-                    exit($r['failed'] > 0 ? 2 : 0);
+                    $failed = $r['failed'];
+                    if (\ManageHost\Email\GhostParseClient::configured()) {
+                        $calls = new \ManageHost\Billing\CallsUsage($db);
+                        $got = $calls->import();
+                        out("calls and meetings: {$got['rows']} account-days fetched from GhostParse" . ($got['not_billed_here'] ? '; not handed to ManageHost billing: ' . implode(', ', $got['not_billed_here']) : ''));
+                        $c = $calls->report($billing);
+                        out("calls and meetings: {$c['sent']} sent, {$c['skipped']} not billable, {$c['failed']} failed");
+                        $failed += $c['failed'];
+                    }
+                    exit($failed > 0 ? 2 : 0);
                 case 'status':
                     out('billing: ' . (\ManageHost\Billing\Billing::enabled() ? 'on' : 'off'));
                     foreach ($db->all('SELECT name, stripe_id, amount FROM billing_catalogue ORDER BY name') as $r) {

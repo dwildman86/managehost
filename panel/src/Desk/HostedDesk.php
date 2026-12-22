@@ -155,6 +155,7 @@ final class HostedDesk
         $now = gmdate('Y-m-d H:i:s');
         $this->db->insert('desk_orgs', [
             'user_id' => (int) $user['id'], 'slug' => $slug, 'name' => $name, 'url' => $o['url'] ?? null, 'owner_email' => $owner,
+            'ghostparse_account_id' => self::gpId($o),
             'plan' => $plan, 'seats' => $seats, 'storage_units' => $units,
             'status' => (string) ($o['status'] ?? 'provisioning'), 'state' => 'active', 'error' => $o['error'] ?? null,
             'created_by' => $actor, 'created_at' => $now, 'updated_at' => $now,
@@ -230,9 +231,20 @@ final class HostedDesk
                 $set[$mine] = $o[$theirs] === null ? null : mb_substr((string) $o[$theirs], 0, $mine === 'error' ? 1000 : 300);
             }
         }
+        // Its GhostParse account: its calls and large meetings are billed from that account's usage.
+        if (($gp = self::gpId($o)) !== null && $gp !== ($org['ghostparse_account_id'] ?? null)) {
+            $set['ghostparse_account_id'] = $gp;
+        }
         if ($set !== []) {
             $this->db->update('desk_orgs', $set + ['updated_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$org['id']]);
         }
+    }
+
+    /** @param array<string, mixed> $o desk-cloud's organisation */
+    private static function gpId(array $o): ?string
+    {
+        $id = (string) ($o['ghostparse_account_id'] ?? '');
+        return preg_match('/^[\w-]{1,64}$/D', $id) ? $id : null;
     }
 
     /** @return array{0: string, 1: int, 2: int} */
@@ -318,9 +330,17 @@ final class HostedDesk
         if (!self::enabled()) {
             return;
         }
-        $r = (new self($db))->pushPending();
+        $desk = new self($db);
+        $r = $desk->pushPending();
         if ($r['failed'] > 0) {
             fwrite(STDERR, "hosted desk: {$r['failed']} state change(s) didn't reach desk-cloud; retrying\n");
+        }
+        // Hourly: organisations set up before desk-cloud said which GhostParse account is theirs, or still being set up.
+        if ((int) gmdate('i') !== 17) {
+            return;
+        }
+        foreach ($db->all("SELECT * FROM desk_orgs WHERE ghostparse_account_id IS NULL AND state <> 'closed' ORDER BY id LIMIT 20") as $org) {
+            $desk->refresh($org);
         }
     }
 }

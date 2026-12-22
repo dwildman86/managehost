@@ -159,8 +159,12 @@ can confirm a name that looks like another brand's.
 | Desk Essentials | £4 a person a month: email, calendar, contacts, tickets, files, data requests; 10 GB a person |
 | Desk Business | £8 a person a month: everything, with meetings, calls, e-signatures and Stripe; 50 GB a person |
 | Desk extra storage | £2 a month per 100 GB |
+| Calls (Business) | 1p a connected minute, on the customer's own SIP trunk and numbers |
+| Meetings of more than 6 (Business) | 12p a person-hour; up to 6 people are free (peer to peer) |
 
-Changes are prorated, like the site add-ons. Buying needs a subscription that's being paid (with billing on); with
+Calls and large meetings are measured by GhostParse for each organisation's GhostParse account (desk-cloud's API gives
+it as `ghostparse_account_id`) and billed by the minute, in arrears (docs/BILLING.md, Calls and meetings): hand
+desk-cloud's GhostParse account to ManageHost once, under Email ops. Changes are prorated, like the site add-ons. Buying needs a subscription that's being paid (with billing on); with
 billing off, the panel sets Desks up and you invoice them yourself. Prices change with `billing.prices.desk_essentials`,
 `desk_business` and `desk_storage`, then `mh billing sync-catalogue`.
 
