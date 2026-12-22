@@ -57,7 +57,38 @@ final class EmailOpsController extends Controller
             'account' => $account,
             'linked' => $this->db()->first('SELECT id, name, company FROM users WHERE ghostparse_account_id = ?', [$id]),
             'customers' => $this->db()->all("SELECT id, name, company, ghostparse_account_id FROM users WHERE role = 'customer' ORDER BY COALESCE(NULLIF(company, ''), name)"),
+            // Where it could move to: the resellers, except itself.
+            'parents' => empty($account['sub_account_of']) && (int) ($account['sub_accounts'] ?? 0) === 0 && empty($account['reseller'])
+                ? array_values(array_filter($this->guard(fn () => $this->ops('GET', 'accounts?filter=resellers'))['accounts'] ?? [],
+                    fn ($a) => (string) ($a['account_id'] ?? $a['id'] ?? '') !== $id))
+                : [],
         ]);
+    }
+
+    /** Put the account under a reseller (or back on its own). Its email, keys and DNS don't change. */
+    public function parent(Request $request): Response
+    {
+        $id = $this->id($request);
+        $to = trim($request->string('parent_id'));
+        if ($to !== '' && !preg_match('/^[\w-]{1,64}$/', $to)) {
+            throw new ValidationException(['parent_id' => 'Choose an account.']);
+        }
+        $r = $this->guard(fn () => $this->ops('POST', "accounts/{$id}/parent", ['parent_id' => $to === '' ? null : $to]), 'parent_id');
+        Auth::audit('email_ops.move', $id . ' → ' . ($to === '' ? 'own account' : $to));
+        $msg = empty($r['moved']) ? 'Nothing to change.' : ($to === ''
+            ? 'It\'s on its own again. Its email, DNS and API keys are as they were.'
+            : 'Moved. Its email, DNS and API keys are as they were; it now runs on its parent\'s plan.');
+        return $this->redirect("/admin/email/accounts/{$id}", $msg);
+    }
+
+    /** Reseller features: an account that looks after other accounts (sub-accounts). */
+    public function reseller(Request $request): Response
+    {
+        $id = $this->id($request);
+        $on = $request->string('enabled') === '1';
+        $this->guard(fn () => $this->ops('POST', "accounts/{$id}/reseller", ['enabled' => $on]), 'reseller');
+        Auth::audit($on ? 'email_ops.reseller_on' : 'email_ops.reseller_off', $id);
+        return $this->redirect("/admin/email/accounts/{$id}", $on ? 'Reseller features are on: other accounts can be moved under it.' : 'Reseller features are off.');
     }
 
     public function link(Request $request): Response

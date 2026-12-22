@@ -1,5 +1,5 @@
 <?php
-/** @var array $account @var ?array $linked @var list<array> $customers @var array $old @var array $errors */
+/** @var array $account @var ?array $linked @var list<array> $customers @var list<array> $parents @var array $old @var array $errors */
 $a = $account;
 $week = $a['last_7_days'] ?? [];
 $received = array_sum(array_map('intval', (array) ($week['received'] ?? [])));
@@ -84,6 +84,39 @@ $owner = $a['owner_details'] ?? [];
   </div>
 </section>
 <?php endif; ?>
+
+<?php $parentOf = $a['sub_account_of'] ?? null; $parentId = is_array($parentOf) ? (string) ($parentOf['id'] ?? '') : (string) $parentOf; $parentName = is_array($parentOf) ? (string) ($parentOf['name'] ?? $parentId) : (string) ($a['parent_name'] ?? $parentId); ?>
+<section class="card" id="parent">
+  <header class="card-head"><h3><?= icon('layers') ?> Parent account</h3><?= !empty($a['reseller']) ? status_badge('active', 'Reseller') : '' ?></header>
+  <div class="pad-x">
+    <?= field_error($errors, 'parent_id') ?><?= field_error($errors, 'reseller') ?>
+    <?php if ($parentId !== ''): ?>
+      <p class="small">Under <a class="link" href="/admin/email/accounts/<?= e($parentId) ?>"><?= e($parentName) ?></a>: it runs on that account's plan, and that account's API keys with the "accounts" permission can act for it.</p>
+      <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/parent" data-confirm="Take <?= e($a['name']) ?> out from under <?= e($parentName) ?>? Its email, DNS and API keys stay as they are."><?= csrf_field() ?><input type="hidden" name="parent_id" value=""><button class="btn btn-sm">Make it a standalone account</button></form>
+    <?php elseif (!empty($a['reseller']) || (int) ($a['sub_accounts'] ?? 0) > 0): ?>
+      <p class="small muted">It looks after <?= (int) ($a['sub_accounts'] ?? 0) ?> account<?= (int) ($a['sub_accounts'] ?? 0) === 1 ? '' : 's' ?>, so it can't go under another one. Move accounts under it from their own pages.</p>
+      <?php if (!empty($a['reseller']) && (int) ($a['sub_accounts'] ?? 0) === 0): ?>
+        <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/reseller"><?= csrf_field() ?><input type="hidden" name="enabled" value="0"><button class="btn btn-sm">Turn reseller features off</button></form>
+      <?php endif; ?>
+    <?php else: ?>
+      <p class="small muted">Move it under another account (a reseller, such as WILDYE). Nothing about its email changes: its domains, DKIM keys, addresses, webhooks, logs and API keys stay with it, so no DNS or code changes. It then runs on the parent's plan, which must be billed by ManageHost or have a plan of its own.</p>
+      <?php if ($parents === []): ?>
+        <p class="small muted">No account has reseller features yet: turn them on, on the parent account's page.</p>
+      <?php else: ?>
+        <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/parent" class="stack" data-confirm="Move <?= e($a['name']) ?> under the chosen account? Its email, DNS and API keys stay as they are.">
+          <?= csrf_field() ?>
+          <select name="parent_id" required><option value="">Choose an account</option>
+            <?php foreach ($parents as $p): ?><option value="<?= e((string) $p['id']) ?>"><?= e((string) $p['name']) ?></option><?php endforeach; ?>
+          </select>
+          <div><button class="btn btn-sm btn-primary">Move under it</button></div>
+        </form>
+      <?php endif; ?>
+      <hr>
+      <form method="post" action="/admin/email/accounts/<?= e($a['id']) ?>/reseller"><?= csrf_field() ?><input type="hidden" name="enabled" value="1"><button class="btn btn-sm">Turn reseller features on</button></form>
+      <p class="hint">So other accounts can be moved under this one.</p>
+    <?php endif; ?>
+  </div>
+</section>
 
 <div class="grid-2">
   <section class="card">

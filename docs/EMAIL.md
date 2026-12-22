@@ -45,6 +45,24 @@ now), gives it the Business plan as "Billed by ManageHost", lifts its email allo
 through, and reports their minutes to the panel. Do it for WILDYE's, the Scouts' and desk-cloud's accounts (desk-cloud's
 covers every hosted Desk organisation). **Hand back to GhostParse billing** undoes it.
 
+## Moving an account under another
+
+**Email ops → the account → Parent account** puts an existing GhostParse account under another one (a reseller, such
+as WILDYE), or back on its own. Nothing about its email changes: its domains, DKIM keys, addresses, webhooks, logs and
+API keys stay with it, so there are no DNS or code changes and no gap in sending or receiving. From then on:
+
+- it runs on its parent's plan and limits (one pool of call minutes, for example) and is billed through the parent;
+- its own API keys carry on working. The parent's keys with the "accounts" permission can also act for it, with the
+  `email-parser-account: <its account id>` header;
+- the ManageHost customer linked to it still manages it under **Email**, and its calls and meetings are still billed
+  to that customer.
+
+The parent needs reseller features (the **Turn reseller features on** button on its page) and a plan: billed by
+ManageHost, or a GhostParse plan. GhostParse refuses to move an account that is a reseller, looks after accounts of its
+own, or still pays for its own GhostParse subscription (handing it to ManageHost billing first cancels that). Made a
+standalone account again, an account taken from a parent billed by ManageHost stays billed by ManageHost. Each move is
+recorded in both accounts' logs.
+
 ## Clearing out unused accounts
 
 **Email ops → Clean up.** Tick the accounts to keep (linked accounts are ticked already; **Find** looks up others by
