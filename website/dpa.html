@@ -75,8 +75,8 @@
       <h2 id="details">2. Details of the processing</h2>
 <ul>
 <li><strong>Subject matter and duration:</strong> providing the Services, for the length of the Agreement and until Customer Data is deleted under the Terms of Service.</li>
-<li><strong>Nature and purpose:</strong> hosting, storing, backing up, transmitting, securing, monitoring and supporting your applications, databases, files and email; receiving, checking, parsing and delivering email for your domains, and sending email for you, through the GhostParse email API; and passing calls and meetings to and from Desk.</li>
-<li><strong>Types of personal data:</strong> whatever you or your Users put on the Platform, typically names, contact details, account and transaction data, the content of email and documents, and IP addresses and other identifiers in logs; for email through the API, the senders, recipients, headers, content and attachments of each email while it's processed; for calls, the numbers called and calling, times and durations, and the audio while a call is connected.</li>
+<li><strong>Nature and purpose:</strong> hosting, storing, backing up, transmitting, securing, monitoring and supporting your applications, databases, files and email; receiving, checking and delivering email for your domains to Desk, and sending email for you through our email API; and passing calls and meetings to and from Desk.</li>
+<li><strong>Types of personal data:</strong> whatever you or your Users put on the Platform, typically names, contact details, account and transaction data, the content of email and documents, and IP addresses and other identifiers in logs; for email we send or receive for you, the senders, recipients, headers, content and attachments of each email while it's processed; for calls, the numbers called and calling, times and durations, and the audio while a call is connected.</li>
 <li><strong>Data subjects:</strong> your Users, customers, employees, contacts, correspondents and website visitors.</li>
 <li><strong>Special category data:</strong> only if you choose to store it, in which case you're responsible for having a lawful basis and telling us if extra measures are needed.</li>
 </ul>
@@ -97,8 +97,8 @@
 <p>The technical and organisational measures we take include:</p>
 <ul>
 <li><strong>Encryption in transit:</strong> TLS 1.3 with post-quantum key agreement (X25519MLKEM768) from browsers to Cloudflare and from Cloudflare to our servers, with mutual TLS on the origin; encrypted connections between our servers.</li>
-<li><strong>Encryption at rest:</strong> backups are encrypted before they leave the server; GhostParse Desk encrypts messages, contacts and files in its database.</li>
-<li><strong>Minimal email retention:</strong> email received through the GhostParse API is parsed in memory and not stored once delivered; the delivery log keeps metadata only (message ID, the sender's domain, outcome and size) for up to 90 days, never subjects, bodies, attachments or senders' addresses. Webhooks are signed so you can verify them.</li>
+<li><strong>Encryption at rest:</strong> backups are encrypted before they leave the server; Desk encrypts messages, contacts and files in its database.</li>
+<li><strong>Minimal email retention:</strong> email we receive for you is checked in memory and not kept by our mail service once delivered to Desk, and email you send isn't kept once passed on; the delivery log keeps metadata only (message ID, the sender's domain, outcome and size) for up to 90 days, never subjects, bodies, attachments or senders' addresses. Webhooks are signed so you can verify them.</li>
 <li><strong>Isolation:</strong> each site runs as its own system user with its own PHP pool; databases and Redis are private to each site and password protected.</li>
 <li><strong>Access control:</strong> control panel access requires two-factor authentication or passkeys for administrators; SSH by key only; least-privilege access for engineers; an audit log of administrative actions.</li>
 <li><strong>Protection:</strong> a web application firewall (ModSecurity with the OWASP Core Rule Set) on every site, Cloudflare edge rules and rate limits, automatic banning of abusive addresses, and behavioural probe detection.</li>
@@ -114,15 +114,14 @@
 <tbody>
 <tr><td>Krystal Hosting Ltd (Katapult)</td><td>Cloud servers and object storage for backups</td><td>UK (London)</td></tr>
 <tr><td>Cloudflare, Inc.</td><td>DNS, TLS, firewall, rate limiting, caching and load balancing in front of every site</td><td>Global network; UK and US</td></tr>
-<tr><td>GhostParse (part of the same group as WILDYE LIMITED)</td><td>Sending and receiving email for Desk mailboxes, the email API and platform alerts; passing calls and large meetings to and from Desk. On Krystal (Katapult) servers</td><td>UK (London)</td></tr>
-<tr><td>Anthropic, PBC</td><td>AI field extraction, only for email to addresses you've given an AI parser. Not used to train its models</td><td>United States</td></tr>
+<tr><td>GhostParse (part of the same group as WILDYE LIMITED)</td><td>Sending and receiving email for Desk mailboxes, sending for hosted sites and applications, and platform alerts; passing calls and large meetings to and from Desk. On Krystal (Katapult) servers</td><td>UK (London)</td></tr>
 <tr><td>Stripe Payments Europe, Ltd.</td><td>Payments and invoicing (account and billing contacts only)</td><td>Ireland, UK and US</td></tr>
 </tbody></table></div>
-<p>The destinations you set up for email (your webhooks, your own storage buckets, and services such as Slack, Microsoft Teams or Google Sheets) and your own SIP provider are not our sub-processors: we deliver to them on your instructions, under your own terms with them.</p>
+<p>Your own SIP provider is not our sub-processor: we pass calls to it on your instructions, under your own terms with it.</p>
 <p>5.3 We'll tell you at least 30 days before adding or replacing a sub-processor, by email or by updating this page with notice to you. If you object on reasonable data protection grounds, we'll discuss it with you in good faith; if we can't resolve it, you may end the affected Services without penalty.</p>
 
       <h2 id="transfers">6. International transfers</h2>
-<p>Your hosted data is stored on servers in the UK. Some sub-processors process data outside the UK: Cloudflare, in transit, and Anthropic, in the US, for AI extraction you turn on. Where personal data is transferred outside the UK, we make sure it's protected by adequacy regulations, the UK International Data Transfer Agreement or Addendum, or another lawful transfer mechanism.</p>
+<p>Your hosted data is stored on servers in the UK. Some sub-processors process data outside the UK: Cloudflare, in transit. Where personal data is transferred outside the UK, we make sure it's protected by adequacy regulations, the UK International Data Transfer Agreement or Addendum, or another lawful transfer mechanism.</p>
 
       <h2 id="audits">7. Information and audits</h2>
 <p>We'll answer reasonable written questions about our security and processing. If that isn't enough to show compliance, you may audit us, or appoint an independent auditor bound by confidentiality, once a year on at least 30 days' notice, during Business Days, in a way that doesn't compromise other customers' data or our security. You pay the costs of an audit, including our reasonable time, unless it reveals a material breach by us.</p>
@@ -169,11 +168,10 @@
       <div>
         <h4>Email</h4>
         <ul>
-          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html">Desk</a></li>
           <li><a href="email.html#moving">Move from Gmail or 365</a></li>
           <li><a href="phone.html">Calls and meetings</a></li>
-          <li><a href="email-api.html">Email API for developers</a></li>
-          <li><a href="tutorials.html">Email API tutorials</a></li>
+          <li><a href="email-api.html">Email for your sites and apps</a></li>
         </ul>
       </div>
       <div>
