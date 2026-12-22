@@ -1131,9 +1131,13 @@ exec((ROOT / "tools/legal.py").read_text())
 exec((ROOT / "tools/docs.py").read_text())
 
 # ---------------------------------------------------------------- sitemap, robots, manifest
+# GhostParse's pages (ghostparse/, written by tools/ghostparse.py from what the GhostParse server renders).
+gp_manifest = ROOT / "tools/ghostparse-manifest.json"
+GHOSTPARSE = [("ghostparse/" if p["path"] == "index.html" else f"ghostparse/{p['path']}", "0.8" if p["path"] == "index.html" else "0.6")
+              for p in (json.loads(gp_manifest.read_text())["pages"] if gp_manifest.exists() else [])]
 (ROOT / "sitemap.xml").write_text(
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-    + "".join(f"  <url><loc>{SITE}/{path}</loc><priority>{prio}</priority></url>\n" for path, prio in SITEMAP)
+    + "".join(f"  <url><loc>{SITE}/{path}</loc><priority>{prio}</priority></url>\n" for path, prio in SITEMAP + GHOSTPARSE)
     + "</urlset>\n")
 (ROOT / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /contact.php\nDisallow: /tools/\n\nSitemap: {SITE}/sitemap.xml\n")
 (ROOT / "site.webmanifest").write_text(json.dumps({

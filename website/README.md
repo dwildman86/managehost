@@ -30,7 +30,26 @@ assets/               site.css, site.js, favicons, og-image.png (social card), b
 tools/build-pages.py  Generates the inner pages, sitemap and robots.txt from index.html's header and footer
 tools/docs.py         The customer guides' content (run by build-pages.py)
 tools/partials/       Shared pieces (the Desk illustration, copied into index.html and email.html)
+tools/ghostparse.py   Brings in GhostParse's website (ghostparse/) from the GhostParse server
+ghostparse/           GhostParse's pages, written by tools/ghostparse.py: don't edit them here
 ```
+
+## GhostParse's pages (`ghostparse/`)
+
+GhostParse's website lives here, at https://wildye.com/ghostparse/. ghostparse.com keeps everything else: MX and
+inbound mail, the API, the customer dashboard (`/app`), downloads, Desk updates and the status page.
+
+The GhostParse server renders its own pages for this site, so plans, prices and features always match the service.
+They keep their own look, and their links to the dashboard, API and downloads go to ghostparse.com. The partners page
+loads the reseller directory from ghostparse.com and sends its form there; nothing else is fetched from anywhere.
+
+To bring them in, or after GhostParse's website changes (a release, new prices):
+
+1. On the GhostParse server, `.env` has `WEBSITE_URL=https://wildye.com/ghostparse` (then `sudo systemctl restart emailparser`).
+2. Here: `python3 website/tools/ghostparse.py`, then `python3 website/tools/build-pages.py` (adds them to the sitemap).
+3. Commit and push; the deploy publishes them.
+4. The first time, once they're live here: set `WEBSITE_REDIRECT=true` on the GhostParse server and restart it. Its
+   own copies of the pages then redirect here (301), so search engines move them across.
 
 ## Before going live
 
