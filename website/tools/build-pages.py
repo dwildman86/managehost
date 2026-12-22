@@ -681,7 +681,8 @@ from      Amira Rahman</pre>
         <details><summary>Does it work on phones?</summary><div><p>Yes. Desk installs from the browser as an app on iPhone, iPad, Android, Windows, Mac and Chrome OS, with new-mail notifications. On Chrome and Edge you can reply straight from the notification.</p></div></details>
         <details><summary>Can we keep using Outlook or Apple Mail?</summary><div><p>Desk is a web app rather than an IMAP server, so it's designed to be used directly. Calendars can be subscribed to from Apple Calendar, Google Calendar or Outlook, and invitations from them land in Desk.</p></div></details>
         <details><summary>Can several people share a mailbox?</summary><div><p>Yes. A shared mailbox such as support@ can belong to several people, with shared labels, rules and templates, and the customer panel shows who's handling each conversation.</p></div></details>
-        <details><summary>What is GhostParse?</summary><div><p>GhostParse sends and receives the email for your domain. It checks incoming mail for spam and authenticity, can pick out fields such as order numbers, and delivers each message to Desk as a signed event.</p></div></details>
+        <details><summary>What is GhostParse?</summary><div><p>GhostParse sends and receives the email for your domain. It checks incoming mail for spam and authenticity, can pick out fields such as order numbers, and delivers each message to Desk as a signed event. Your applications can use it directly too: the <a href="email-api.html">email API</a> is included with your hosting.</p></div></details>
+        <details><summary>Can we take phone calls in Desk?</summary><div><p>Yes, on Desk Business. Connect your phone provider's SIP trunk and calls to your numbers ring in Desk; your people can call out showing your number. We charge 1p a minute for the calls we carry. See <a href="phone.html">calls and meetings</a>.</p></div></details>
         <details><summary>Do we need Desk to host with you?</summary><div><p>No. Desk is optional. If you host with us and keep your email elsewhere, we carry your email records across untouched. If you'd like Desk, we'll set it up and move your mail as part of your onboarding.</p></div></details>
         <details><summary>How is it priced?</summary><div><p>Desk Essentials is £4 a person a month: email, calendar, contacts, tickets, files and data requests, with 10 GB a person. Desk Business is £8 a person a month and adds meetings, calls, e-signatures and Stripe payments, with 50 GB a person. Extra storage is £2 a month per 100 GB. On Business, calls over your own SIP trunk and numbers are 1p a minute, and meetings of more than 6 people are 12p a person-hour (up to 6 are free). Prices are plus VAT, billed with your hosting or on their own.</p></div></details>
       </div>
@@ -690,6 +691,15 @@ from      Amira Rahman</pre>
 """ + cta('Ready for email that’s <span class="hl">actually private</span>?', "From £4 a person a month. Tell us how many people need it and where your email lives today, and we'll set it up and move it for you.", "Get Desk for your team", "contact.html?type=email"),
      current="email.html", crumb="Email", service="Encrypted business email (GhostParse Desk)", priority="0.9")
 
+
+# Email, Desk, calls and meetings: on the pricing page and the email pages (tools/email-pages.py). These match the
+# panel's billing catalogue (panel/src/Billing/Catalogue.php) and GhostParse's limits (src/billing/plans.ts there).
+EMAIL_PRICES = {
+    "fair_use": "250,000", "ai": "10,000", "log_days": "90",
+    "desk_essentials": "£4", "desk_business": "£8", "desk_storage": "£2", "desk_gb_essentials": "10 GB", "desk_gb_business": "50 GB",
+    "call_minute": "1p", "meeting_hour": "12p", "call_cap": "2,000", "call_cap_pounds": "£20", "call_cap_max": "50,000",
+    "meeting_cap": "£50", "calls_per_hour": "60",
+}
 
 # WordPress plans: on the WordPress page and the pricing page.
 WP_PRICES = {"site": "£49", "shop": "£99", "agency": "£29", "move_site": "£150", "move_shop": "£295"}
@@ -768,6 +778,26 @@ page("pricing.html",
     </div>
   </section>
 
+  <section class="band" id="email" aria-labelledby="emailp-title">
+    <div class="wrap">
+      <div class="section-head center"><p class="label">Email, calls and meetings</p><h2 id="emailp-title" class="reveal">Email that comes <span class="hl">with your hosting</span>.</h2><p class="reveal">Sending and receiving through our <a href="email-api.html">email API</a> is included with every plan. Business email in <a href="email.html">GhostParse Desk</a> is per person, and <a href="phone.html">calls and large meetings</a> by the minute.</p></div>
+      <div class="table-wrap reveal">
+        <table class="table">
+          <thead><tr><th></th><th>Price</th><th>What's included</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Email API</strong><br><span class="small">Transactional sending and inbound parsing</span></td><td>Included with every hosting plan</td><td>Up to """ + EMAIL_PRICES["fair_use"] + """ emails a month, AI extraction for """ + EMAIL_PRICES["ai"] + """, unlimited domains, a """ + EMAIL_PRICES["log_days"] + """-day delivery log, DMARC reports and suppressions</td></tr>
+            <tr><td><strong>Desk Essentials</strong></td><td>""" + EMAIL_PRICES["desk_essentials"] + """ a person / month + VAT</td><td>Email, calendar, contacts, tickets, files and data requests, with """ + EMAIL_PRICES["desk_gb_essentials"] + """ a person</td></tr>
+            <tr><td><strong>Desk Business</strong></td><td>""" + EMAIL_PRICES["desk_business"] + """ a person / month + VAT</td><td>Everything in Essentials, plus meetings, calls, e-signatures and Stripe payments, with """ + EMAIL_PRICES["desk_gb_business"] + """ a person</td></tr>
+            <tr><td>Extra Desk storage</td><td>""" + EMAIL_PRICES["desk_storage"] + """ / month + VAT</td><td>Per 100 GB</td></tr>
+            <tr><td>Calls on your own SIP trunk</td><td>""" + EMAIL_PRICES["call_minute"] + """ a minute + VAT</td><td>In or out, each call rounded up to the minute. Trunks, numbers, website calls and emergency calls are free</td></tr>
+            <tr><td>Meetings</td><td>""" + EMAIL_PRICES["meeting_hour"] + """ a person-hour + VAT</td><td>Only for meetings of more than 6 people, billed per person-minute. Up to 6 are free</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="pricing-note">Calls and meetings come with Desk Business. Desk is billed with your hosting or on its own. Calls stop at """ + EMAIL_PRICES["call_cap"] + """ minutes a month and large meetings at """ + EMAIL_PRICES["meeting_cap"] + """ until you change the limits in your control panel. Need more email than the API includes? We'll agree a price with you first.</p>
+    </div>
+  </section>
+
   <section class="band tint" aria-labelledby="all-title">
     <div class="wrap">
       <div class="section-head center"><p class="label">On every plan</p><h2 id="all-title" class="reveal">The whole platform, <span class="hl">whatever you pay</span>.</h2></div>
@@ -822,7 +852,7 @@ page("pricing.html",
       <div class="extras">
         <div><strong>Moving in</strong>£500 to £2,500 + VAT one-off, depending on what we need to untangle first.</div>
         <div><strong>Extra engineering</strong>£95 an hour + VAT, in blocks or as needed.</div>
-        <div><strong>Business email</strong>GhostParse Desk from £4 a person a month (Business £8, with meetings and calls). Calls on your own SIP trunk 1p a minute; meetings of more than 6, 12p a person-hour. <a href="email.html">About Desk</a>.</div>
+        <div><strong>Email</strong>The email API is included. GhostParse Desk from £4 a person a month; calls 1p a minute. <a href="#email">Email prices</a>.</div>
         <div><strong>Terms</strong>Essential and Production are monthly, with 30 days&#39; notice. Critical has a 12-month minimum term. A discount if you pay annually. Bacs Direct Debit or card. See our <a href="terms.html">Terms of Service</a>.</div>
       </div>
     </div>
@@ -1129,12 +1159,14 @@ page("moving.html",
 # ---------------------------------------------------------------- legal and policies
 exec((ROOT / "tools/legal.py").read_text())
 exec((ROOT / "tools/docs.py").read_text())
+exec((ROOT / "tools/email-pages.py").read_text())
 
 # ---------------------------------------------------------------- sitemap, robots, manifest
 # GhostParse's pages (ghostparse/, written by tools/ghostparse.py from what the GhostParse server renders).
 gp_manifest = ROOT / "tools/ghostparse-manifest.json"
 GHOSTPARSE = [("ghostparse/" if p["path"] == "index.html" else f"ghostparse/{p['path']}", "0.8" if p["path"] == "index.html" else "0.6")
-              for p in (json.loads(gp_manifest.read_text())["pages"] if gp_manifest.exists() else [])]
+              for p in (json.loads(gp_manifest.read_text())["pages"] if gp_manifest.exists() else [])
+              if p["path"] not in json.loads((ROOT / "tools/ghostparse-moved.json").read_text())["moved"]]
 (ROOT / "sitemap.xml").write_text(
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
     + "".join(f"  <url><loc>{SITE}/{path}</loc><priority>{prio}</priority></url>\n" for path, prio in SITEMAP + GHOSTPARSE)

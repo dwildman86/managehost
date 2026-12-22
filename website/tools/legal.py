@@ -2,7 +2,7 @@
 # Have a solicitor review these before relying on them, and fill in the [bracketed] company details in
 # COMPANY at the top of build-pages.py.
 
-EFFECTIVE = "5 December 2026"
+EFFECTIVE = "22 December 2026"
 CO = COMPANY["name"]
 EMAIL = COMPANY["email"]
 MAILTO = f'<a href="mailto:{EMAIL}">{EMAIL}</a>'
@@ -93,7 +93,7 @@ legal_page("terms.html", "Terms of Service",
 """),
     ("definitions", "2. Words we use", """
 <ul>
-<li><strong>Services</strong>: what your Order describes, which may include managed hosting, GhostParse Desk business email, migrations (moving in), engineering time and add-ons.</li>
+<li><strong>Services</strong>: what your Order describes, which may include managed hosting, the GhostParse email API, GhostParse Desk business email, calls and meetings in Desk, migrations (moving in), engineering time and add-ons.</li>
 <li><strong>Platform</strong>: our servers, network, control panel and the software we run on them.</li>
 <li><strong>Customer Data</strong>: the code, databases, files, email, messages and other content you or your users put on the Platform.</li>
 <li><strong>Users</strong>: anyone you give access to the Services or the control panel, and anyone who uses your applications or mailboxes.</li>
@@ -107,11 +107,15 @@ legal_page("terms.html", "Terms of Service",
 <p>3.4 We may change how the Platform is built (for example, the servers, software versions or providers we use) as long as the change doesn't materially reduce the Services. Where a change needs anything from you, such as moving off a PHP version that has reached end of life, we'll give you reasonable notice, normally at least 60 days.</p>
 <p>3.5 <strong>Migrations.</strong> If your Order includes moving in, we'll follow the plan agreed with you. You're responsible for giving us access to your existing services and for checking your application on our Platform before the switch.</p>
 """),
-    ("email", "4. Business email (GhostParse Desk)", """
-<p>4.1 Business email is optional and only provided where your Order includes it. Hosting with us doesn't require you to use our email; where you keep another provider, we'll carry your email DNS records across as part of a migration.</p>
+    ("email", "4. Email, calls and meetings", """
+<p>4.1 Business email (GhostParse Desk) is optional and only provided where your Order includes it. Hosting with us doesn't require you to use our email; where you keep another provider, we'll carry your email DNS records across as part of a migration.</p>
 <p>4.2 You're responsible for how your Users use mailboxes, for keeping sign-in methods (passkeys, authenticators) safe, and for complying with the law on sending email, including the Privacy and Electronic Communications Regulations. Bulk or unsolicited email is not allowed (see the Acceptable Use Policy).</p>
 <p>4.3 We may hold or refuse to deliver outgoing email that we reasonably believe is spam, malicious or likely to harm the reputation of our sending infrastructure, and will tell you when we do.</p>
 <p>4.4 Desk encrypts mail, contacts and files in its database with a key held in its settings. If you hold that key yourself and lose it, stored messages can't be recovered by anyone, including us.</p>
+<p>4.5 <strong>The email API.</strong> Sending and receiving email through the GhostParse API is included with hosting plans, for transactional and one-to-one email only (such as receipts, password resets, notifications and replies), up to 250,000 emails a month for each account unless your Order says otherwise. If you regularly need more, we'll agree a charge with you before applying it. Email you receive through the API is delivered to the destinations you set and isn't stored by us; you're responsible for storing, securing and keeping what is delivered to you, for keeping your webhook endpoint available, and for checking our webhook signatures. New accounts may send a limited number of emails a day for their first month, and we may pause an account's sending automatically if too many of its emails bounce, draw complaints or are refused by our checks. Receiving carries on while sending is paused, and we'll tell you why.</p>
+<p>4.6 <strong>Calls on your own SIP trunk.</strong> If you connect a SIP trunk to Desk, your SIP provider supplies your phone numbers and carries your calls under your own agreement with them; we are not your telephone provider. You're responsible for everything your provider charges you, including for every call made from Desk through your trunk (whoever in your organisation makes it, and whether or not you authorised it); for keeping your provider account and SIP password secure; for who in your organisation may make calls; for showing only caller ID numbers that are yours; and for complying with the law on calls, including the Privacy and Electronic Communications Regulations, Ofcom's rules on nuisance and silent calls and caller ID, and the law on recording calls. We charge per minute for calls we pass to and from Desk, at the price in your Order or on our <a href="pricing.html#email">pricing page</a>, whether or not a call reached who you meant it to. Calls stop when your monthly minutes limit is reached, and you can change that limit. We may block numbers or destinations commonly used for fraud (such as premium-rate and satellite numbers), limit how many calls are made, and turn off a trunk or calls out without notice if we suspect fraud, misuse or a risk to our service or others.</p>
+<p>4.7 <strong>Emergency calls.</strong> We pass calls to emergency numbers (such as 999 and 112) to your provider and never charge for them, but whether they connect, and the location they give, depends on your provider and your internet connection, and they won't work if our service or your connection is down. Desk is not a replacement for a phone line: keep another way to call the emergency services.</p>
+<p>4.8 <strong>Meetings.</strong> Meetings of up to 6 people in Desk are included. Larger meetings are charged per person-minute at the price in your Order or on our pricing page, up to a monthly spending limit you can change.</p>
 """),
     ("your-obligations", "5. What we need from you", """
 <p>5.1 You'll:</p>
@@ -126,7 +130,7 @@ legal_page("terms.html", "Terms of Service",
 """),
     ("charges", "6. Charges and payment", """
 <p>6.1 Charges are set out in your Order and, for add-ons switched on in the control panel, in the price shown before you confirm. <strong>All prices exclude VAT</strong>, which is added at the prevailing rate.</p>
-<p>6.2 Plans and add-ons are invoiced monthly or annually in advance. Usage-based charges (such as burst server-hours) and engineering time are invoiced in arrears. Add-ons switched on or off part-way through a period are charged or credited pro rata.</p>
+<p>6.2 Plans and add-ons are invoiced monthly or annually in advance. Usage-based charges (such as burst server-hours, call minutes and large meetings) and engineering time are invoiced in arrears. Add-ons switched on or off part-way through a period are charged or credited pro rata.</p>
 <p>6.3 Invoices are payable when issued, by Bacs Direct Debit or card through our payment provider, Stripe, unless your Order says otherwise.</p>
 <p>6.4 If a payment fails we'll tell you, and keep your sites running while you put it right. If an invoice is still unpaid 14 days after its due date, we may pause paid add-ons (such as warm standbys and frequent backups) until it's paid. If it's still unpaid 30 days after its due date, we may suspend the Services after giving you at least 7 days' written notice. We don't switch off security features or delete backups because of late payment.</p>
 <p>6.5 We may charge interest and compensation on late payments under the Late Payment of Commercial Debts (Interest) Act 1998.</p>
@@ -162,14 +166,15 @@ legal_page("terms.html", "Terms of Service",
 <p>12.2 Subject to clause 12.1, neither of us is liable to the other for: loss of profits, revenue, business, goodwill or anticipated savings; or any indirect or consequential loss; in each case however it arises.</p>
 <p>12.3 Subject to clause 12.1, each party's total liability arising from or in connection with the Agreement in any 12-month period is limited to the total charges paid and payable by you in that 12-month period. This limit doesn't apply to your obligation to pay our charges.</p>
 <p>12.4 We aren't liable for loss or corruption of Customer Data except to the extent it's caused by our breach of the Agreement. In that case our responsibility is to restore the most recent available backup, and clause 12.3 applies to anything further.</p>
-<p>12.5 Except as set out in the Agreement, all warranties and conditions implied by law are excluded to the fullest extent permitted.</p>
-<p>12.6 You'll indemnify us against claims by third parties arising from Customer Data, or from your or your Users' breach of the Acceptable Use Policy.</p>
+<p>12.5 We aren't liable for any failure to connect a call, including an emergency call, caused by your SIP provider, your internet connection or equipment, or anything outside our reasonable control, nor for charges your SIP provider makes for calls made through your trunk.</p>
+<p>12.6 Except as set out in the Agreement, all warranties and conditions implied by law are excluded to the fullest extent permitted.</p>
+<p>12.7 You'll indemnify us against claims by third parties arising from Customer Data, or from your or your Users' breach of the Acceptable Use Policy.</p>
 """),
     ("force-majeure", "13. Events outside our control", """
 <p>Neither of us is responsible for delay or failure caused by events beyond reasonable control, including failures of the wider internet, power or third-party networks we don't control, large-scale attacks that our providers can't absorb, fire, flood, war, government action or pandemic. The affected party will tell the other and do what it reasonably can to limit the effect. This doesn't excuse paying charges for Services actually provided.</p>
 """),
     ("subcontractors", "14. Suppliers and subcontractors", """
-<p>We use carefully chosen suppliers to provide parts of the Services, such as data centres, Cloudflare and Stripe, listed in the <a href="dpa.html#sub-processors">Data Processing Agreement</a>. We remain responsible for the Services they help us provide.</p>
+<p>We use carefully chosen suppliers to provide parts of the Services, such as data centres, Cloudflare, Stripe and, for AI extraction you turn on, Anthropic, listed in the <a href="dpa.html#sub-processors">Data Processing Agreement</a>. We remain responsible for the Services they help us provide.</p>
 """),
     ("general", "15. General", """
 <p>15.1 <strong>Changes to these terms.</strong> We may update these terms, the Acceptable Use Policy or the Support and service levels, and will give you at least 30 days' notice by email of any change that materially affects you. If a change materially disadvantages you, you may end the affected Services without charge before it takes effect. Changes needed for legal or security reasons may take effect sooner.</p>
@@ -215,18 +220,29 @@ legal_page("acceptable-use.html", "Acceptable Use Policy",
 <li>Marketing email only to people who have agreed to receive it, with a working unsubscribe, as the Privacy and Electronic Communications Regulations require.</li>
 <li>No forged headers or sender addresses, and no sending from domains you don't control.</li>
 <li>Mailboxes are for people and the business systems that need them. Mass mailing belongs on a dedicated email marketing service, which you can connect to your domain.</li>
+<li>The email API is for transactional and one-to-one email only. No newsletters, marketing campaigns, cold outreach or other bulk email through it, even to people who agreed to receive it.</li>
+<li>No working around our sending limits or checks, for example by spreading a bulk send across many requests, accounts or domains, or by adding bulk-mail headers.</li>
+</ul>
+<p>Email you send is checked automatically before it leaves, by software on our own servers (no person reads it): we refuse email that looks like spam, links to sites on phishing or spam blocklists, or contains malware, and we compare a fingerprint of each email's content (not the content itself) to notice the same email going to many people. We look at metadata such as volumes, bounces and complaints to enforce this policy, and read the content of email only to investigate abuse reported to us or where the law requires.</p>
+"""),
+    ("calls", "4. Calls", """
+<ul>
+<li>No nuisance, silent or abandoned calls, robocalls or automated dialling, and no calls that break Ofcom's rules or the Privacy and Electronic Communications Regulations.</li>
+<li>Only show caller ID numbers that belong to you.</li>
+<li>No calls intended to generate revenue for you or anyone else (such as calls to premium-rate or "traffic pumping" numbers), and no reselling of calls.</li>
+<li>Record calls only where the law allows, and tell people when you do.</li>
 </ul>
 """),
-    ("resources", "4. Fair use of resources", """
+    ("resources", "5. Fair use of resources", """
 <ul>
 <li>No cryptocurrency mining, and no use of the Platform as general file storage, a backup target for other systems, or a content distribution network for large media files unless your Order includes it.</li>
 <li>Applications should not degrade the Platform for others. If yours does, for example through runaway processes or abnormal disk use, we'll contact you to agree a fix, and may restrict the part causing the problem in the meantime.</li>
 </ul>
 """),
-    ("reporting", "5. Reporting abuse", f"""
+    ("reporting", "6. Reporting abuse", f"""
 <p>Report abuse to {MAILTO} with as much detail as you can: URLs, full email headers, times and IP addresses. We look at every report and act on genuine ones promptly. For copyright complaints, include the work concerned, where it appears, and a statement that you own it or are authorised to act for the owner.</p>
 """),
-    ("enforcement", "6. What happens if the policy is broken", """
+    ("enforcement", "7. What happens if the policy is broken", """
 <p>If we become aware of a breach, we'll normally contact you and give you a reasonable time to fix it. Where the breach is serious, illegal, or puts the Platform, other customers or the public at risk, we may remove the content or suspend the affected service immediately and tell you afterwards. Repeated or serious breaches may lead us to end the Agreement. We co-operate with law enforcement where the law requires.</p>
 """),
     ])
@@ -247,8 +263,8 @@ legal_page("dpa.html", "Data Processing Agreement",
     ("details", "2. Details of the processing", """
 <ul>
 <li><strong>Subject matter and duration:</strong> providing the Services, for the length of the Agreement and until Customer Data is deleted under the Terms of Service.</li>
-<li><strong>Nature and purpose:</strong> hosting, storing, backing up, transmitting, securing, monitoring and supporting your applications, databases, files and email.</li>
-<li><strong>Types of personal data:</strong> whatever you or your Users put on the Platform, typically names, contact details, account and transaction data, the content of email and documents, and IP addresses and other identifiers in logs.</li>
+<li><strong>Nature and purpose:</strong> hosting, storing, backing up, transmitting, securing, monitoring and supporting your applications, databases, files and email; receiving, checking, parsing and delivering email for your domains, and sending email for you, through the GhostParse email API; and passing calls and meetings to and from Desk.</li>
+<li><strong>Types of personal data:</strong> whatever you or your Users put on the Platform, typically names, contact details, account and transaction data, the content of email and documents, and IP addresses and other identifiers in logs; for email through the API, the senders, recipients, headers, content and attachments of each email while it's processed; for calls, the numbers called and calling, times and durations, and the audio while a call is connected.</li>
 <li><strong>Data subjects:</strong> your Users, customers, employees, contacts, correspondents and website visitors.</li>
 <li><strong>Special category data:</strong> only if you choose to store it, in which case you're responsible for having a lawful basis and telling us if extra measures are needed.</li>
 </ul>
@@ -270,6 +286,7 @@ legal_page("dpa.html", "Data Processing Agreement",
 <ul>
 <li><strong>Encryption in transit:</strong> TLS 1.3 with post-quantum key agreement (X25519MLKEM768) from browsers to Cloudflare and from Cloudflare to our servers, with mutual TLS on the origin; encrypted connections between our servers.</li>
 <li><strong>Encryption at rest:</strong> backups are encrypted before they leave the server; GhostParse Desk encrypts messages, contacts and files in its database.</li>
+<li><strong>Minimal email retention:</strong> email received through the GhostParse API is parsed in memory and not stored once delivered; the delivery log keeps metadata only (message ID, the sender's domain, outcome and size) for up to 90 days, never subjects, bodies, attachments or senders' addresses. Webhooks are signed so you can verify them.</li>
 <li><strong>Isolation:</strong> each site runs as its own system user with its own PHP pool; databases and Redis are private to each site and password protected.</li>
 <li><strong>Access control:</strong> control panel access requires two-factor authentication or passkeys for administrators; SSH by key only; least-privilege access for engineers; an audit log of administrative actions.</li>
 <li><strong>Protection:</strong> a web application firewall (ModSecurity with the OWASP Core Rule Set) on every site, Cloudflare edge rules and rate limits, automatic banning of abusive addresses, and behavioural probe detection.</li>
@@ -285,13 +302,15 @@ legal_page("dpa.html", "Data Processing Agreement",
 <tbody>
 <tr><td>Krystal Hosting Ltd (Katapult)</td><td>Cloud servers and object storage for backups</td><td>UK (London)</td></tr>
 <tr><td>Cloudflare, Inc.</td><td>DNS, TLS, firewall, rate limiting, caching and load balancing in front of every site</td><td>Global network; UK and US</td></tr>
-<tr><td>GhostParse (part of the same group as WILDYE LIMITED)</td><td>Sending and receiving email for Desk mailboxes and platform alerts, on Krystal (Katapult) servers</td><td>UK (London)</td></tr>
+<tr><td>GhostParse (part of the same group as WILDYE LIMITED)</td><td>Sending and receiving email for Desk mailboxes, the email API and platform alerts; passing calls and large meetings to and from Desk. On Krystal (Katapult) servers</td><td>UK (London)</td></tr>
+<tr><td>Anthropic, PBC</td><td>AI field extraction, only for email to addresses you've given an AI parser. Not used to train its models</td><td>United States</td></tr>
 <tr><td>Stripe Payments Europe, Ltd.</td><td>Payments and invoicing (account and billing contacts only)</td><td>Ireland, UK and US</td></tr>
 </tbody></table></div>
+<p>The destinations you set up for email (your webhooks, your own storage buckets, and services such as Slack, Microsoft Teams or Google Sheets) and your own SIP provider are not our sub-processors: we deliver to them on your instructions, under your own terms with them.</p>
 <p>5.3 We'll tell you at least 30 days before adding or replacing a sub-processor, by email or by updating this page with notice to you. If you object on reasonable data protection grounds, we'll discuss it with you in good faith; if we can't resolve it, you may end the affected Services without penalty.</p>
 """),
     ("transfers", "6. International transfers", """
-<p>Your hosted data is stored on servers in the UK. Some sub-processors, notably Cloudflare, process data in transit outside the UK. Where personal data is transferred outside the UK, we make sure it's protected by adequacy regulations, the UK International Data Transfer Agreement or Addendum, or another lawful transfer mechanism.</p>
+<p>Your hosted data is stored on servers in the UK. Some sub-processors process data outside the UK: Cloudflare, in transit, and Anthropic, in the US, for AI extraction you turn on. Where personal data is transferred outside the UK, we make sure it's protected by adequacy regulations, the UK International Data Transfer Agreement or Addendum, or another lawful transfer mechanism.</p>
 """),
     ("audits", "7. Information and audits", """
 <p>We'll answer reasonable written questions about our security and processing. If that isn't enough to show compliance, you may audit us, or appoint an independent auditor bound by confidentiality, once a year on at least 30 days' notice, during Business Days, in a way that doesn't compromise other customers' data or our security. You pay the costs of an audit, including our reasonable time, unless it reveals a material breach by us.</p>
@@ -375,6 +394,7 @@ legal_page("privacy.html", "Privacy",
 <li><strong>Security data:</strong> sign-in records, two-factor and passkey registrations (we store only what's needed to check a sign-in, never your biometrics), and an audit log of actions in the control panel with IP addresses.</li>
 <li><strong>Billing:</strong> company name, address, VAT number, invoices and payment status. Card and bank details go directly to Stripe; we never see them.</li>
 <li><strong>Support:</strong> the messages you send us and our notes on them.</li>
+<li><strong>Usage:</strong> counts of emails sent and received, and the minutes of calls and large meetings, to bill for them and enforce limits. The content of your email and calls is your data, handled under the <a href="dpa.html">Data Processing Agreement</a>.</li>
 </ul>
 """),
     ("basis", "3. Our lawful bases", """
@@ -391,7 +411,7 @@ legal_page("privacy.html", "Privacy",
 <li><strong>Cloudflare</strong>, which sits in front of this website and our platform;</li>
 <li><strong>Krystal (Katapult)</strong>, our UK data centre and backup storage provider;</li>
 <li><strong>Stripe</strong>, for payments and invoices;</li>
-<li><strong>GhostParse</strong>, part of the same group of companies as us, which sends and receives our email from UK servers;</li>
+<li><strong>GhostParse</strong>, part of the same group of companies as us, which sends and receives our email and runs the email API, calls and meetings, from UK servers;</li>
 <li>our accountants and professional advisers, where needed.</li>
 </ul>
 <p>We don't sell your information. We'll disclose it if the law requires, or to protect our rights or others' safety.</p>

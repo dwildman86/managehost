@@ -35,4 +35,17 @@
   <url><loc>https://wildye.com/docs-account.html</loc><priority>0.5</priority></url>
   <url><loc>https://wildye.com/docs-billing.html</loc><priority>0.5</priority></url>
   <url><loc>https://wildye.com/docs.html</loc><priority>0.6</priority></url>
+  <url><loc>https://wildye.com/email-api.html</loc><priority>0.8</priority></url>
+  <url><loc>https://wildye.com/phone.html</loc><priority>0.7</priority></url>
+  <url><loc>https://wildye.com/tutorial-save-email-data-to-database.html</loc><priority>0.5</priority></url>
+  <url><loc>https://wildye.com/tutorial-test-webhooks-locally.html</loc><priority>0.5</priority></url>
+  <url><loc>https://wildye.com/tutorial-email-to-slack.html</loc><priority>0.5</priority></url>
+  <url><loc>https://wildye.com/tutorial-pydantic-email-parsing.html</loc><priority>0.5</priority></url>
+  <url><loc>https://wildye.com/tutorial-parse-inbound-email-without-aws-lambda.html</loc><priority>0.5</priority></url>
+  <url><loc>https://wildye.com/tutorial-migrate-from-sendgrid-inbound-parse.html</loc><priority>0.5</priority></url>
+  <url><loc>https://wildye.com/tutorial-migrate-from-postmark-inbound.html</loc><priority>0.5</priority></url>
+  <url><loc>https://wildye.com/tutorials.html</loc><priority>0.6</priority></url>
+  <url><loc>https://wildye.com/sendgrid-inbound-parse-alternative.html</loc><priority>0.6</priority></url>
+  <url><loc>https://wildye.com/postmark-inbound-alternative.html</loc><priority>0.6</priority></url>
+  <url><loc>https://wildye.com/mailgun-routes-alternative.html</loc><priority>0.6</priority></url>
 </urlset>

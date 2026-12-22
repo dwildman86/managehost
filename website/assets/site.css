@@ -692,3 +692,12 @@ input[type="radio"] { accent-color: var(--signal); }
 .intro-x:hover { color: var(--text); border-color: var(--signal); }
 @media (max-width: 480px) { .intro-actions .btn { width: 100%; justify-content: center; } .intro-count { gap: 6px; } }
 @media (prefers-reduced-motion: reduce) { .intro[open], .intro[open]::backdrop { animation: none; } }
+
+/* Email API tutorials: a label above each code block (code in several languages, one after another) */
+.code-label { margin: 18px 0 6px; font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--dim); }
+.term.solo { margin: 0 0 16px; }
+.tutorial .term { margin: 14px 0 20px; }
+.code-label + .term, .tutorial .code-label + .term { margin-top: 0; }
+.link-more { display: inline-block; margin-top: 10px; color: var(--signal); font-weight: 600; }
+.grid-2 > div { min-width: 0; }
+.doc code { overflow-wrap: anywhere; }

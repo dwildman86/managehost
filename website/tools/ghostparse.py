@@ -24,6 +24,8 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "ghostparse"
 MANIFEST = ROOT / "tools" / "ghostparse-manifest.json"
+# Pages that now have their own WILDYE page: build-pages.py writes a redirect page in their place, so they are skipped here.
+MOVED = set(json.loads((ROOT / "tools" / "ghostparse-moved.json").read_text())["moved"])
 DEFAULT = "https://ghostparse.com/site-export.json"
 EXPECTED_BASE = "https://wildye.com/ghostparse"
 SAFE = re.compile(r"^(?:[a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*\.(?:html|css|js|json|txt|woff2|png|svg|webp)$")
@@ -69,8 +71,10 @@ def main() -> None:
         target.write_bytes(data)
         changed += 1
 
-    for p in ex["pages"]:
+    pages = [p for p in ex["pages"] if p["path"] not in MOVED]
+    for p in pages:
         write(p["path"], p["html"].encode())
+    written.update(OUT / m for m in MOVED)  # the redirect pages build-pages.py writes: kept
     for f in ex["files"]:
         write(f["path"], f["content"].encode())
     for a in ex["assets"]:
@@ -97,9 +101,9 @@ def main() -> None:
 
     MANIFEST.write_text(json.dumps({
         "generated_at": ex["generated_at"], "source": ex["app_url"],
-        "pages": [{"path": p["path"], "title": p["title"]} for p in ex["pages"]],
+        "pages": [{"path": p["path"], "title": p["title"]} for p in pages],
     }, indent=2) + "\n")
-    print(f"ghostparse/: {len(ex['pages'])} pages, {len(ex['files'])} files, {len(ex['assets'])} assets; {changed} written, {removed} removed")
+    print(f"ghostparse/: {len(pages)} pages ({len(ex['pages']) - len(pages)} moved to WILDYE pages), {len(ex['files'])} files, {len(ex['assets'])} assets; {changed} written, {removed} removed")
 
 
 if __name__ == "__main__":

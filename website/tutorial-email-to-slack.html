@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en-GB" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Send emails to a Slack channel, with the details picked out · WILDYE tutorials</title>
+<meta name="description" content="Tutorial: post incoming emails, such as website enquiries, to a Slack channel through an incoming webhook, with a parser picking out the name, company and budget, and rules for what goes where. No code.">
+<link rel="canonical" href="https://wildye.com/tutorial-email-to-slack.html">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="WILDYE">
+<meta property="og:locale" content="en_GB">
+<meta property="og:url" content="https://wildye.com/tutorial-email-to-slack.html">
+<meta property="og:title" content="Send emails to a Slack channel, with the details picked out · WILDYE tutorials">
+<meta property="og:description" content="Tutorial: post incoming emails, such as website enquiries, to a Slack channel through an incoming webhook, with a parser picking out the name, company and budget, and rules for what goes where. No code.">
+<meta property="og:image" content="https://wildye.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Send emails to a Slack channel, with the details picked out · WILDYE tutorials">
+<meta name="twitter:description" content="Tutorial: post incoming emails, such as website enquiries, to a Slack channel through an incoming webhook, with a parser picking out the name, company and budget, and rules for what goes where. No code.">
+<meta name="twitter:image" content="https://wildye.com/assets/og-image.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/tutorial-email-to-slack.html", "url": "https://wildye.com/tutorial-email-to-slack.html", "name": "Send emails to a Slack channel, with the details picked out · WILDYE tutorials", "description": "Tutorial: post incoming emails, such as website enquiries, to a Slack channel through an incoming webhook, with a parser picking out the name, company and budget, and rules for what goes where. No code.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Email", "item": "https://wildye.com/email.html"}, {"@type": "ListItem", "position": 3, "name": "Tutorials", "item": "https://wildye.com/tutorials.html"}, {"@type": "ListItem", "position": 4, "name": "Slack", "item": "https://wildye.com/tutorial-email-to-slack.html"}]}]}</script>
+<meta name="theme-color" content="#07100d">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/favicon.ico" sizes="48x48">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preload" href="assets/fonts/space-grotesk-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="logo" href="index.html" aria-label="WILDYE home"><img src="assets/brand/wildye-lockup-reversed.svg" alt="WILDYE" width="132" height="36"></a>
+    <button class="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="platform.html">Platform</a>
+      <a href="security.html">Security</a>
+      <a href="email.html" aria-current="page">Email</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="moving.html">Moving to us</a>
+      <a href="docs.html">Guides</a>
+      <a class="btn btn-small btn-solid" href="contact.html">Get a quote</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="page-head page-head-slim">
+    <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="index.html">Home</a></li><li><a href="email.html">Email</a></li><li><a href="tutorials.html">Tutorials</a></li><li aria-current="page">Slack</li></ol></nav></div>
+    <div class="wrap">
+      <p class="label">Tutorial · no code · 10 minutes</p>
+      <h1>Send emails to a Slack channel, with the details picked out</h1>
+      <p class="lede">Some email, such as website enquiries, invoices and alerts, is meant for a team rather than one person's inbox. This tutorial posts every enquiry sent to <code>enquiries@</code> to <strong>#sales</strong> within seconds, with the person's name, company, phone and budget laid out as fields, so whoever is free can pick it up.</p>
+    </div>
+  </section>
+
+  <div class="wrap docs">
+    <nav class="docs-nav" aria-label="Tutorials"><a class="docs-home" href="tutorials.html">All tutorials</a><p class="docs-group">Tutorials</p><ul><li><a href="tutorial-save-email-data-to-database.html">Databases &amp; encryption</a></li><li><a href="tutorial-test-webhooks-locally.html">Local development</a></li><li><a href="tutorial-email-to-slack.html" aria-current="page">Slack</a></li><li><a href="tutorial-pydantic-email-parsing.html">Structured data</a></li><li><a href="tutorial-parse-inbound-email-without-aws-lambda.html">Without AWS Lambda</a></li><li><a href="tutorial-migrate-from-sendgrid-inbound-parse.html">Migrate from SendGrid</a></li><li><a href="tutorial-migrate-from-postmark-inbound.html">Migrate from Postmark</a></li></ul><p class="docs-group">Reference</p><ul><li><a href="email-api.html">The email API</a></li><li><a href="https://ghostparse.com/docs">API reference</a></li></ul></nav>
+    <article class="prose doc tutorial">
+<!--video-->
+    <p>You need a GhostParse account with a domain that receives email, and permission to add apps to your Slack workspace.</p>
+
+    <section id="webhook">
+      <h2>1. Create an incoming webhook in Slack</h2>
+      <p>An incoming webhook is a URL that posts into one Slack channel. You make it once:</p>
+      <ol>
+        <li>Go to <a href="https://api.slack.com/apps" rel="noopener">api.slack.com/apps</a> and choose <strong>Create New App → From scratch</strong>. Call it GhostParse and pick your workspace.</li>
+        <li>Under <strong>Features</strong>, open <strong>Incoming Webhooks</strong> and switch it <strong>On</strong>.</li>
+        <li>Choose <strong>Add New Webhook to Workspace</strong>, pick <strong>#sales</strong> and choose <strong>Allow</strong>.</li>
+        <li>Copy the webhook URL. It looks like <code>https://hooks.slack.com/services/T…/B…/…</code>.</li>
+      </ol>
+      <p>Treat the URL like a password: anyone who has it can post to that channel. For a second channel, add another webhook to the same app.</p>
+    </section>
+
+    <section id="destination">
+      <h2>2. Add it as a destination</h2>
+      <p>In the GhostParse dashboard, open <strong>Integrations</strong> and fill in <strong>Add a destination</strong>:</p>
+      <ul>
+        <li><strong>Send to:</strong> Slack. <strong>Name:</strong> <code>#sales</code>, so you can tell your channels apart.</li>
+        <li><strong>Incoming webhook URL:</strong> the URL from step 1. It's stored encrypted and never shown again.</li>
+        <li><strong>Include the message text:</strong> untick it if the fields from step 3 are enough. Less of each email then ends up in Slack.</li>
+        <li><strong>Send every email here</strong>, with <strong>Only for addresses like</strong> <code>enquiries@*</code>: only email to that address goes to the channel. Leave the box unticked if you'd rather pick emails with routing rules (step 5).</li>
+      </ul>
+      <p>Choose <strong>Add destination</strong>, then <strong>Send test</strong>: a sample email appears in #sales and the destination shows <em>Working</em>.</p>
+      <p>Or with the API (a key with the <strong>Integrations</strong> permission):</p>
+      <pre class="term">curl https://ghostparse.com/v1/destinations -H "Authorization: Bearer $EMAIL_PARSER_API_KEY" \
+  -H "Content-Type: application/json" -d '{
+    "type": "slack",
+    "name": "#sales",
+    "url": "https://hooks.slack.com/services/T…/B…/…",
+    "include_body": false,
+    "all_mail": true,
+    "filter": { "address": "enquiries@*" }
+  }'
+
+curl -X POST https://ghostparse.com/v1/destinations/dst_…/test -H "Authorization: Bearer $EMAIL_PARSER_API_KEY"</pre>
+    </section>
+
+    <section id="parser">
+      <h2>3. Pick out the details</h2>
+      <p>Without a parser, Slack shows the subject, the sender and the message. A parser adds the details your team actually needs as neat fields. Contact forms send email like this:</p>
+      <pre class="term">Name: Emma Wilson
+Company: Wilson Accounts
+Phone: +44 20 7946 0321
+Budget: £8,000
+Message: We're moving support off a shared Gmail inbox and need a helpdesk for 40 people by January…</pre>
+      <p>Open <strong>Parsers → New parser</strong>, call it <em>Website enquiries</em>, and add one field per line, each one <strong>Text after</strong> its label:</p>
+      <div class="table-wrap"><table class="table">
+        <tr><th>Field</th><th>Type</th><th>Where to find it</th></tr>
+        <tr><td><code>name</code></td><td>Text</td><td>Text after <code>Name:</code></td></tr>
+        <tr><td><code>company</code></td><td>Text</td><td>Text after <code>Company:</code></td></tr>
+        <tr><td><code>phone</code></td><td>Text</td><td>Text after <code>Phone:</code></td></tr>
+        <tr><td><code>budget</code></td><td>Text</td><td>Text after <code>Budget:</code></td></tr>
+        <tr><td><code>message</code></td><td>Text</td><td>Text after <code>Message:</code></td></tr>
+      </table></div>
+      <p>Save it and use <strong>Try it</strong> on a real enquiry. Then open your domain and choose the parser for <code>enquiries@</code> under <strong>Email addresses</strong>. If your forms don't use labels, or every one is different, start from the ready-made <strong>Website contact form</strong> parser instead: it reads the email with AI and also gives you a one-line <code>summary</code> and the <code>enquiry_type</code>.</p>
+    </section>
+
+    <section id="live">
+      <h2>4. Watch one arrive</h2>
+      <p>Fill in your own contact form, or email <code>enquiries@</code> yourself. A second later, #sales gets:</p>
+      <div class="table-wrap"><table class="table">
+        <tr><th>Part of the message</th><th>What's in it</th></tr>
+        <tr><td>Heading</td><td>The subject</td></tr>
+        <tr><td>From</td><td>The sender's name and address</td></tr>
+        <tr><td>Text</td><td>The message, without quoted replies (only with <em>Include the message text</em>)</td></tr>
+        <tr><td>Fields</td><td>Your parser's fields, up to ten</td></tr>
+        <tr><td>Footer</td><td>The address it was sent to, attachment names and the spam score</td></tr>
+      </table></div>
+      <p>Your webhook (if you have one) still gets the full email as usual: Slack gets a copy. Each delivery is in the <strong>Delivery log</strong>.</p>
+    </section>
+
+    <section id="rules">
+      <h2>5. Send different emails to different channels</h2>
+      <p>Routing rules decide what goes where by the sender, subject, text, attachments, spam score or any header. For example, add a second destination for <strong>#sales-urgent</strong> with <em>Send every email here</em> unticked, then on <strong>Routing rules</strong>:</p>
+      <ul>
+        <li><strong>If</strong> the subject contains <code>urgent</code> <strong>then</strong> <em>also send a copy to</em> #sales-urgent.</li>
+        <li><strong>If</strong> the sender's domain is <code>yourbank.example</code> <strong>then</strong> <em>also send a copy to</em> #finance.</li>
+      </ul>
+      <p>Use <strong>Try your rules</strong> on that page to see where an email would go without sending anything. With the API:</p>
+      <pre class="term">curl https://ghostparse.com/v1/rules -H "Authorization: Bearer $EMAIL_PARSER_API_KEY" \
+  -H "Content-Type: application/json" -d '{
+    "name": "Urgent enquiries",
+    "conditions": [{ "field": "subject", "op": "contains", "value": "urgent" }],
+    "action": "copy",
+    "targets": ["dst_…"]
+  }'</pre>
+    </section>
+
+    <section id="troubleshooting">
+      <h2>If nothing appears</h2>
+      <ul>
+        <li><strong>The destination shows Failing:</strong> hover over the badge for Slack's answer. <code>no_service</code> or <code>invalid_token</code> means the webhook was removed or the app uninstalled: make a new webhook and paste it into the destination. <code>channel_is_archived</code> means what it says.</li>
+        <li><strong>It shows Working but nothing new arrives:</strong> check the filter matches the address the email was sent to, and that no routing rule drops or reroutes it (<strong>Try your rules</strong> shows which rule matched).</li>
+        <li><strong>The fields are missing:</strong> the parser isn't set on that address, or the labels in the email are different. <strong>Try it</strong> on the parser's page shows what it finds.</li>
+      </ul>
+      <p>Microsoft Teams works the same way: add a <strong>Microsoft Teams</strong> destination with a Workflows URL instead. <a href="https://ghostparse.com/docs#teams">The steps</a>.</p>
+    </section>
+
+    <section id="next">
+      <h2>Next</h2>
+      <div class="grid-2">
+        <a class="card doc-card" href="tutorial-save-email-data-to-database.html"><h3>Save email data to a database, encrypted</h3><p>Parse supplier invoices and store them with field-level encryption.</p><span class="link-more">Read →</span></a>
+        <a class="card doc-card" href="https://ghostparse.com/docs#routing-rules"><h3>Routing rules</h3><p>Every condition and action, and the destinations they send to.</p><span class="link-more">Docs →</span></a>
+      </div>
+    </section>
+
+      <nav class="doc-pager" aria-label="More tutorials"><a href="tutorial-test-webhooks-locally.html"><small>Previous</small>Local development</a><a class="next" href="tutorial-pydantic-email-parsing.html"><small>Next</small>Structured data</a></nav>
+    </article>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <a class="logo" href="index.html"><img src="assets/brand/wildye-horizontal-reversed.svg" alt="WILDYE · Hosting · Email" width="200" height="55" loading="lazy"></a>
+        <p class="tagline">Managed hosting for bespoke PHP applications and APIs, and encrypted business email. Post-quantum, self-scaling and kept current.</p>
+      </div>
+      <div>
+        <h4>Hosting</h4>
+        <ul>
+          <li><a href="platform.html">The platform</a></li>
+          <li><a href="security.html">Security &amp; post-quantum</a></li>
+          <li><a href="index.html#scaling">Autoscaling</a></li>
+          <li><a href="pricing.html">Pricing</a></li>
+          <li><a href="moving.html">Moving to WILDYE</a></li>
+          <li><a href="docs.html">How-to guides</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Solutions</h4>
+        <ul>
+          <li><a href="laravel-hosting.html">Laravel hosting</a></li>
+          <li><a href="wordpress-hosting.html">WordPress hosting</a></li>
+          <li><a href="symfony-hosting.html">Symfony hosting</a></li>
+          <li><a href="api-hosting.html">API hosting</a></li>
+          <li><a href="agencies.html">For agencies</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Email</h4>
+        <ul>
+          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html#moving">Move from Gmail or 365</a></li>
+          <li><a href="phone.html">Calls and meetings</a></li>
+          <li><a href="email-api.html">Email API for developers</a></li>
+          <li><a href="tutorials.html">Email API tutorials</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Company</h4>
+        <ul>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="index.html#questions">Questions</a></li>
+          <li><a href="legal.html">Legal</a></li>
+          <li><a href="terms.html">Terms of Service</a></li>
+          <li><a href="privacy.html">Privacy</a></li>
+          <li><a href="cookies.html">Cookies</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="bottom">
+      <!-- Company details are written by tools/build-pages.py from COMPANY (UK law requires them). -->
+      <!-- company --><span>© <span data-year>2026</span> WILDYE LIMITED. Registered in England and Wales, company number 14019828. Registered office: 82a James Carter Road, Mildenhall, Bury St. Edmunds, Suffolk, IP28 7DE, United Kingdom. VAT GB408856666. ICO ZB695239. All prices exclude VAT.</span><!-- /company -->
+      <span>No tracking cookies.</span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

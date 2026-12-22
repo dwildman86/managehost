@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en-GB" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test your email webhook handler on localhost · WILDYE tutorials</title>
+<meta name="description" content="Tutorial: simulate signed inbound email webhooks offline, run your own .eml files through your parser, and stream real email to localhost with the CLI.">
+<link rel="canonical" href="https://wildye.com/tutorial-test-webhooks-locally.html">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="WILDYE">
+<meta property="og:locale" content="en_GB">
+<meta property="og:url" content="https://wildye.com/tutorial-test-webhooks-locally.html">
+<meta property="og:title" content="Test your email webhook handler on localhost · WILDYE tutorials">
+<meta property="og:description" content="Tutorial: simulate signed inbound email webhooks offline, run your own .eml files through your parser, and stream real email to localhost with the CLI.">
+<meta property="og:image" content="https://wildye.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Test your email webhook handler on localhost · WILDYE tutorials">
+<meta name="twitter:description" content="Tutorial: simulate signed inbound email webhooks offline, run your own .eml files through your parser, and stream real email to localhost with the CLI.">
+<meta name="twitter:image" content="https://wildye.com/assets/og-image.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/tutorial-test-webhooks-locally.html", "url": "https://wildye.com/tutorial-test-webhooks-locally.html", "name": "Test your email webhook handler on localhost · WILDYE tutorials", "description": "Tutorial: simulate signed inbound email webhooks offline, run your own .eml files through your parser, and stream real email to localhost with the CLI.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Email", "item": "https://wildye.com/email.html"}, {"@type": "ListItem", "position": 3, "name": "Tutorials", "item": "https://wildye.com/tutorials.html"}, {"@type": "ListItem", "position": 4, "name": "Local development", "item": "https://wildye.com/tutorial-test-webhooks-locally.html"}]}]}</script>
+<meta name="theme-color" content="#07100d">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/favicon.ico" sizes="48x48">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preload" href="assets/fonts/space-grotesk-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="logo" href="index.html" aria-label="WILDYE home"><img src="assets/brand/wildye-lockup-reversed.svg" alt="WILDYE" width="132" height="36"></a>
+    <button class="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="platform.html">Platform</a>
+      <a href="security.html">Security</a>
+      <a href="email.html" aria-current="page">Email</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="moving.html">Moving to us</a>
+      <a href="docs.html">Guides</a>
+      <a class="btn btn-small btn-solid" href="contact.html">Get a quote</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="page-head page-head-slim">
+    <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="index.html">Home</a></li><li><a href="email.html">Email</a></li><li><a href="tutorials.html">Tutorials</a></li><li aria-current="page">Local development</li></ol></nav></div>
+    <div class="wrap">
+      <p class="label">Tutorial · any language · 10 minutes</p>
+      <h1>Test your email webhook handler on localhost</h1>
+      <p class="lede">Your webhook handler runs on your laptop, but email arrives on the internet. The GhostParse CLI closes that gap two ways: it simulates signed webhooks offline, and it streams real email to localhost as it arrives. You don't need a tunnel or a deploy.</p>
+    </div>
+  </section>
+
+  <div class="wrap docs">
+    <nav class="docs-nav" aria-label="Tutorials"><a class="docs-home" href="tutorials.html">All tutorials</a><p class="docs-group">Tutorials</p><ul><li><a href="tutorial-save-email-data-to-database.html">Databases &amp; encryption</a></li><li><a href="tutorial-test-webhooks-locally.html" aria-current="page">Local development</a></li><li><a href="tutorial-email-to-slack.html">Slack</a></li><li><a href="tutorial-pydantic-email-parsing.html">Structured data</a></li><li><a href="tutorial-parse-inbound-email-without-aws-lambda.html">Without AWS Lambda</a></li><li><a href="tutorial-migrate-from-sendgrid-inbound-parse.html">Migrate from SendGrid</a></li><li><a href="tutorial-migrate-from-postmark-inbound.html">Migrate from Postmark</a></li></ul><p class="docs-group">Reference</p><ul><li><a href="email-api.html">The email API</a></li><li><a href="https://ghostparse.com/docs">API reference</a></li></ul></nav>
+    <article class="prose doc tutorial">
+<section id="simulate">
+      <h2>1. Simulate a webhook, with no account</h2>
+      <p>Start your app, then point the sandbox at it. It posts a realistic <code>email.received</code> event, signed exactly as real ones are:</p>
+      <pre class="term">npx @wildye/email-parser-cli simulate http://localhost:3000/webhooks/email</pre>
+      <pre class="term">! No signing secret given, so this test one is used: whsec_5mY0B…
+  Give your app the same secret (or pass --secret with your real one) so it accepts these webhooks.
+10:42:07 200 jane@sample.invalid → support@yourcompany.example "Re: Your order #1042 has shipped" 14 ms</pre>
+      <p>Pass <code>--secret whsec_…</code> with the secret your app uses (from <strong>Email → Receiving</strong> in your control panel). Every simulated event has <code>data.sandbox: true</code>, so your code can tell a test from real mail.</p>
+    </section>
+
+    <section id="events">
+      <h2>2. Every event, and the awkward cases</h2>
+      <pre class="term">email-parser simulate http://localhost:3000/webhooks/email --event bounced      # an email you sent bounced
+email-parser simulate http://localhost:3000/webhooks/email --event complained   # marked as spam
+email-parser simulate http://localhost:3000/webhooks/email --repeat 3           # the same webhook-id three times
+email-parser simulate http://localhost:3000/webhooks/email --bad-signature      # a forgery: must be refused</pre>
+      <ul>
+        <li><strong><code>--repeat</code></strong> sends the same webhook id each time, the way a retry would: your handler should store it once.</li>
+        <li><strong><code>--bad-signature</code></strong> passes only if your endpoint answers 4xx. If it says your endpoint accepted it, you aren't verifying signatures.</li>
+      </ul>
+    </section>
+
+    <section id="eml">
+      <h2>3. Your own emails, through your own parser</h2>
+      <p>Save any email as an <code>.eml</code> file (in most mail apps: <em>Save as</em> or <em>Download message</em>). With an API key, the sandbox parses it with the same parser real mail goes through, and with <code>--parser</code>, adds what your rules parser extracts:</p>
+      <pre class="term">export EMAIL_PARSER_API_KEY=ek_live_…
+email-parser simulate http://localhost:3000/webhooks/email --eml ./invoice.eml --to invoices@yourcompany.com
+email-parser simulate http://localhost:3000/webhooks/email --eml ./invoice.eml --parser prs_…</pre>
+      <p>Nothing is delivered, stored or counted against your plan. Add <code>--print</code> to see the event's JSON.</p>
+    </section>
+
+    <section id="listen">
+      <h2>4. Real email, streamed to localhost</h2>
+      <p>When you're ready for the real thing, <code>listen</code> forwards every email your account receives to your local URL, unchanged and still signed:</p>
+      <pre class="term">email-parser listen --forward http://localhost:3000/webhooks/email</pre>
+      <p>Now send an email to one of your addresses and watch it arrive. Or send our realistic sample through the whole pipeline with <code>email-parser sample</code>.</p>
+    </section>
+
+    <section id="verify">
+      <h2>5. Check your handler verifies signatures</h2>
+      <p>The one thing every handler must do. With our SDKs it's one line:</p>
+      <p class="code-label">Node.js</p>
+<pre class="term">import { verifyWebhook } from "@wildye/email-parser";
+const event = verifyWebhook(rawBody, req.headers, process.env.GHOSTPARSE_WEBHOOK_SECRET); // throws if forged</pre>
+<p class="code-label">Python</p>
+<pre class="term">from email_parser import verify_webhook
+event = verify_webhook(raw_body, request.headers, os.environ["GHOSTPARSE_WEBHOOK_SECRET"])  # raises if forged</pre>
+
+      <p>Then <code>email-parser simulate … --bad-signature</code> should print <em>Your endpoint rejected the bad signature</em>. More languages in the <a href="https://ghostparse.com/docs#verify-signatures">docs</a>.</p>
+    </section>
+
+    <section id="next">
+      <h2>Next</h2>
+      <div class="grid-2">
+        <a class="card doc-card" href="tutorial-save-email-data-to-database.html"><h3>Save email data to a database, encrypted</h3><p>Parse supplier invoices and store them with field-level encryption.</p><span class="link-more">Read →</span></a>
+        <a class="card doc-card" href="https://ghostparse.com/docs#cli"><h3>CLI reference</h3><p>Every command and option.</p><span class="link-more">Docs →</span></a>
+      </div>
+    </section>
+
+      <nav class="doc-pager" aria-label="More tutorials"><a href="tutorial-save-email-data-to-database.html"><small>Previous</small>Databases &amp; encryption</a><a class="next" href="tutorial-email-to-slack.html"><small>Next</small>Slack</a></nav>
+    </article>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <a class="logo" href="index.html"><img src="assets/brand/wildye-horizontal-reversed.svg" alt="WILDYE · Hosting · Email" width="200" height="55" loading="lazy"></a>
+        <p class="tagline">Managed hosting for bespoke PHP applications and APIs, and encrypted business email. Post-quantum, self-scaling and kept current.</p>
+      </div>
+      <div>
+        <h4>Hosting</h4>
+        <ul>
+          <li><a href="platform.html">The platform</a></li>
+          <li><a href="security.html">Security &amp; post-quantum</a></li>
+          <li><a href="index.html#scaling">Autoscaling</a></li>
+          <li><a href="pricing.html">Pricing</a></li>
+          <li><a href="moving.html">Moving to WILDYE</a></li>
+          <li><a href="docs.html">How-to guides</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Solutions</h4>
+        <ul>
+          <li><a href="laravel-hosting.html">Laravel hosting</a></li>
+          <li><a href="wordpress-hosting.html">WordPress hosting</a></li>
+          <li><a href="symfony-hosting.html">Symfony hosting</a></li>
+          <li><a href="api-hosting.html">API hosting</a></li>
+          <li><a href="agencies.html">For agencies</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Email</h4>
+        <ul>
+          <li><a href="email.html">GhostParse Desk</a></li>
+          <li><a href="email.html#moving">Move from Gmail or 365</a></li>
+          <li><a href="phone.html">Calls and meetings</a></li>
+          <li><a href="email-api.html">Email API for developers</a></li>
+          <li><a href="tutorials.html">Email API tutorials</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Company</h4>
+        <ul>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="index.html#questions">Questions</a></li>
+          <li><a href="legal.html">Legal</a></li>
+          <li><a href="terms.html">Terms of Service</a></li>
+          <li><a href="privacy.html">Privacy</a></li>
+          <li><a href="cookies.html">Cookies</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="bottom">
+      <!-- Company details are written by tools/build-pages.py from COMPANY (UK law requires them). -->
+      <!-- company --><span>© <span data-year>2026</span> WILDYE LIMITED. Registered in England and Wales, company number 14019828. Registered office: 82a James Carter Road, Mildenhall, Bury St. Edmunds, Suffolk, IP28 7DE, United Kingdom. VAT GB408856666. ICO ZB695239. All prices exclude VAT.</span><!-- /company -->
+      <span>No tracking cookies.</span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,105 @@
+{
+  "mailgun-routes-alternative": {
+    "specs": [
+      [
+        "Routes by plan",
+        "Mailgun lists one inbound route on its Free plan, five on Basic ($15 a month), and full inbound routing from Foundation ($35 a month), as listed in October 2026."
+      ],
+      [
+        "Payload",
+        "Mailgun forwards matched email to your URL as form fields (sender, recipient, body-plain, stripped-text, attachments), signed with your webhook signing key."
+      ]
+    ],
+    "source": "From Mailgun's public pages and documentation, October 2026. Plans and prices change, so check Mailgun's site for the latest.",
+    "table": "<div class=\"table-wrap\">\n        <table class=\"table\">\n          <thead><tr><th scope=\"col\">Mailgun Routes</th><th scope=\"col\">GhostParse</th></tr></thead>\n          <tbody>\n          <tr><td><code class=\"mono\">sender / recipient</code></td><td><code class=\"mono\">data.envelope.mail_from / data.envelope.rcpt_to</code></td></tr>\n          <tr><td><code class=\"mono\">from / subject</code></td><td><code class=\"mono\">data.from / data.subject</code></td></tr>\n          <tr><td><code class=\"mono\">body-plain / body-html</code></td><td><code class=\"mono\">data.text / data.html</code></td></tr>\n          <tr><td><code class=\"mono\">stripped-text</code></td><td><code class=\"mono\">data.reply_text</code></td></tr>\n          <tr><td><code class=\"mono\">Message-Id</code></td><td><code class=\"mono\">data.message_id</code></td></tr>\n          <tr><td><code class=\"mono\">message-headers</code></td><td><code class=\"mono\">data.headers (an object, not a JSON string)</code></td></tr>\n          <tr><td><code class=\"mono\">attachment-count, attachment-1…</code></td><td><code class=\"mono\">data.attachments[] (filename, content_type, size, content)</code></td></tr>\n          <tr><td><code class=\"mono\">timestamp / token / signature</code></td><td><code class=\"mono\">webhook-timestamp / webhook-id / webhook-signature headers (Standard Webhooks)</code></td></tr>\n          </tbody>\n        </table>\n      </div>",
+    "faq": [
+      [
+        "Can I keep sending with Mailgun?",
+        "<p>Yes. Receiving and sending are separate, so you can move only your inbound email (the MX record) and keep sending with Mailgun, or send with us too.</p>"
+      ],
+      [
+        "Can I try it without moving my main domain?",
+        "<p>Yes. Use a subdomain such as inbound.yourapp.com. Your main mailbox carries on as it is.</p>"
+      ],
+      [
+        "How do I check the webhooks are really from you?",
+        "<p>Each webhook carries a webhook-signature header (Standard Webhooks, HMAC-SHA256). Our SDKs for Node.js, Python, PHP, Ruby and Go verify it in one line.</p>"
+      ],
+      [
+        "Do you store the emails?",
+        "<p>No. Email is parsed in memory and delivered to you; we keep a short log of metadata (who, when, what happened), never the message itself. <a href=\"privacy.html\">How we handle data</a>.</p>"
+      ]
+    ],
+    "migration": null
+  },
+  "postmark-inbound-alternative": {
+    "specs": [
+      [
+        "Where inbound is available",
+        "Postmark lists inbound processing on its Pro and Platform plans (Pro from $16.50 a month for 10,000 emails, as listed in October 2026), not on Basic."
+      ],
+      [
+        "Payload",
+        "Postmark posts each inbound email to your webhook as JSON, with the reply text and attachments included."
+      ]
+    ],
+    "source": "From Postmark's public pages and documentation, October 2026. Plans and prices change, so check Postmark's site for the latest.",
+    "table": "<div class=\"table-wrap\">\n        <table class=\"table\">\n          <thead><tr><th scope=\"col\">Postmark Inbound</th><th scope=\"col\">GhostParse</th></tr></thead>\n          <tbody>\n          <tr><td><code class=\"mono\">FromFull.Email / FromFull.Name</code></td><td><code class=\"mono\">data.from.address / data.from.name</code></td></tr>\n          <tr><td><code class=\"mono\">ToFull[].Email</code></td><td><code class=\"mono\">data.to[].address (and data.recipients[] for your own addresses)</code></td></tr>\n          <tr><td><code class=\"mono\">Subject</code></td><td><code class=\"mono\">data.subject</code></td></tr>\n          <tr><td><code class=\"mono\">TextBody / HtmlBody</code></td><td><code class=\"mono\">data.text / data.html</code></td></tr>\n          <tr><td><code class=\"mono\">StrippedTextReply</code></td><td><code class=\"mono\">data.reply_text</code></td></tr>\n          <tr><td><code class=\"mono\">Headers → Message-ID</code></td><td><code class=\"mono\">data.message_id (headers are also in data.headers)</code></td></tr>\n          <tr><td><code class=\"mono\">Attachments[].Name / ContentType / ContentLength</code></td><td><code class=\"mono\">data.attachments[].filename / content_type / size</code></td></tr>\n          <tr><td><code class=\"mono\">Attachments[].Content</code></td><td><code class=\"mono\">data.attachments[].content (base64), or multipart parts: your choice</code></td></tr>\n          </tbody>\n        </table>\n      </div>",
+    "faq": [
+      [
+        "Can I keep sending with Postmark?",
+        "<p>Yes. Receiving and sending are separate, so you can move only your inbound email (the MX record) and keep sending with Postmark, or send with us too.</p>"
+      ],
+      [
+        "Can I try it without moving my main domain?",
+        "<p>Yes. Use a subdomain such as inbound.yourapp.com. Your main mailbox carries on as it is.</p>"
+      ],
+      [
+        "How do I check the webhooks are really from you?",
+        "<p>Each webhook carries a webhook-signature header (Standard Webhooks, HMAC-SHA256). Our SDKs for Node.js, Python, PHP, Ruby and Go verify it in one line.</p>"
+      ],
+      [
+        "Do you store the emails?",
+        "<p>No. Email is parsed in memory and delivered to you; we keep a short log of metadata (who, when, what happened), never the message itself. <a href=\"privacy.html\">How we handle data</a>.</p>"
+      ]
+    ],
+    "migration": "tutorial-migrate-from-postmark-inbound.html"
+  },
+  "sendgrid-inbound-parse-alternative": {
+    "specs": [
+      [
+        "Format",
+        "SendGrid Inbound Parse posts multipart/form-data (fields such as from, to, subject, text, html, envelope, plus each attachment as a file)."
+      ],
+      [
+        "Signing",
+        "SendGrid offers signature verification (ECDSA) and OAuth for Inbound Parse as a security policy you set up."
+      ],
+      [
+        "Free plan",
+        "SendGrid replaced its permanent free plan with a 60-day trial in 2025."
+      ]
+    ],
+    "source": "",
+    "table": "<div class=\"table-wrap\">\n        <table class=\"table\">\n          <thead><tr><th scope=\"col\">SendGrid Inbound Parse</th><th scope=\"col\">GhostParse</th></tr></thead>\n          <tbody>\n          <tr><td><code class=\"mono\">from / to</code></td><td><code class=\"mono\">data.from / data.to (parsed objects, not strings)</code></td></tr>\n          <tr><td><code class=\"mono\">envelope (JSON string)</code></td><td><code class=\"mono\">data.envelope</code></td></tr>\n          <tr><td><code class=\"mono\">subject</code></td><td><code class=\"mono\">data.subject</code></td></tr>\n          <tr><td><code class=\"mono\">text / html</code></td><td><code class=\"mono\">data.text / data.html</code></td></tr>\n          <tr><td><code class=\"mono\">headers (raw text)</code></td><td><code class=\"mono\">data.headers (an object)</code></td></tr>\n          <tr><td><code class=\"mono\">attachments, attachment1…</code></td><td><code class=\"mono\">data.attachments[] (filename, content_type, size, content)</code></td></tr>\n          <tr><td><code class=\"mono\">SPF / dkim</code></td><td><code class=\"mono\">data.authentication (SPF, DKIM, DMARC and an overall verdict)</code></td></tr>\n          <tr><td><code class=\"mono\">(none)</code></td><td><code class=\"mono\">data.reply_text: the reply without the quoted history</code></td></tr>\n          </tbody>\n        </table>\n      </div>",
+    "faq": [
+      [
+        "Can I keep sending with SendGrid?",
+        "<p>Yes. Receiving and sending are separate, so you can move only your inbound email (the MX record) and keep sending with SendGrid, or send with us too.</p>"
+      ],
+      [
+        "Can I try it without moving my main domain?",
+        "<p>Yes. Use a subdomain such as inbound.yourapp.com. Your main mailbox carries on as it is.</p>"
+      ],
+      [
+        "How do I check the webhooks are really from you?",
+        "<p>Each webhook carries a webhook-signature header (Standard Webhooks, HMAC-SHA256). Our SDKs for Node.js, Python, PHP, Ruby and Go verify it in one line.</p>"
+      ],
+      [
+        "Do you store the emails?",
+        "<p>No. Email is parsed in memory and delivered to you; we keep a short log of metadata (who, when, what happened), never the message itself. <a href=\"privacy.html\">How we handle data</a>.</p>"
+      ]
+    ],
+    "migration": "tutorial-migrate-from-sendgrid-inbound-parse.html"
+  }
+}
