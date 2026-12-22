@@ -18,6 +18,8 @@ The prices and rules come from the pricing decision ("Customer pricing and billi
 | Load balancing | £25 per site | Set by an admin |
 | Network file storage | £20 per 100 GB | Set by an admin |
 | Burst server-hours | £0.15 an hour beyond the allowance | Measured: 200 hours a month included on Critical, 100 on Production |
+| Desk Essentials / Business | £4 / £8 a person a month | Each hosted Desk that's set up and not cancelled (docs/DESK-CLOUD.md, Selling Desk from the panel) |
+| Desk extra storage | £2 per 100 GB | Chosen with each Desk |
 
 **The site add-ons follow the sites' settings.** Whoever switches them on (the customer on their Billing page, or an admin on the site), the subscription is updated straight away, prorated. A deleted site stops being billed.
 
@@ -74,7 +76,7 @@ Stripe retries failed payments and emails the customer. In the panel:
 | --- | --- |
 | Straight away | A red banner on every page for the customer, and an email through GhostParse (if alerts are configured) |
 | 7 days | An alert to administrators ("<customer> has an unpaid invoice") until it's paid |
-| 14 days | **Warm standbys and frequent backups are paused**, and the subscription is credited for them |
+| 14 days | **Warm standbys and frequent backups are paused**, and the subscription is credited for them. Hosted Desk becomes read-only (nothing is lost) |
 | Paid | Paused add-ons switch back on by themselves, and are charged again from that day |
 
 **Never paused:** the WAF, edge rules and other security features, daily backups, backups already taken (extended retention is kept), and autoscaling, because the site's availability depends on it. **Suspending a site is always an admin's decision.** An admin can also resume paused add-ons by hand from the customer's page.

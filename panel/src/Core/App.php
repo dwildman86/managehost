@@ -250,6 +250,13 @@ final class App
         $r->post('/reports/emails', [Controllers\ReportController::class, 'emails']);
         $r->post('/reports/make', [Controllers\ReportController::class, 'make'], $admin);
         $r->get('/reports/{period}', [Controllers\ReportController::class, 'show']);
+        $r->get('/desk', [Controllers\DeskController::class, 'index']);
+        $r->post('/desk', [Controllers\DeskController::class, 'store']);
+        $r->get('/desk/{slug}', [Controllers\DeskController::class, 'show']);
+        $r->post('/desk/{slug}/plan', [Controllers\DeskController::class, 'plan']);
+        $r->post('/desk/{slug}/close', [Controllers\DeskController::class, 'close'], ['confirm' => true]);
+        $r->post('/desk/{slug}/reopen', [Controllers\DeskController::class, 'reopen']);
+        $r->post('/desk/{slug}/retry', [Controllers\DeskController::class, 'retry']);
         $r->get('/billing', [Controllers\BillingController::class, 'show']);
         $r->get('/billing/addon', [Controllers\BillingController::class, 'previewAddon']);
         $r->post('/billing/addon', [Controllers\BillingController::class, 'setAddon']);

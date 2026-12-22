@@ -22,7 +22,7 @@ $date = static fn ($v) => $v ? date('j M Y', strtotime((string) $v)) : '—';
   <?php endif; ?>
 <?php endif; ?>
 <?php if (!empty($account['billing_past_due_since'])): ?>
-  <div class="alert alert-error"><strong>A payment has failed</strong> (since <?= e($date($account['billing_past_due_since'])) ?>). Your sites keep running. Please pay the open invoice below or update your payment details.<?= empty($account['billing_paused_at']) ? ' After 14 days, optional add-ons (warm standby, frequent backups) are paused until it is paid.' : '' ?></div>
+  <div class="alert alert-error"><strong>A payment has failed</strong> (since <?= e($date($account['billing_past_due_since'])) ?>). Your sites keep running. Please pay the open invoice below or update your payment details.<?= empty($account['billing_paused_at']) ? ' After 14 days, optional add-ons (warm standby, frequent backups) are paused, and hosted Desk becomes read-only, until it is paid.' : '' ?></div>
 <?php endif; ?>
 <?php if (!empty($account['billing_paused_at'])): ?>
   <div class="alert alert-warning">Warm standbys and frequent backups are <strong>paused</strong> until the overdue invoice is paid; they switch back on by themselves when it is. Security features and your daily backups are never paused.</div>

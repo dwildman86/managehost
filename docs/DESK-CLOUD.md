@@ -123,3 +123,59 @@ existing servers (never lowering a larger value). Measured on 4 CPUs with 40 org
 `docs/LOAD-TEST.md`): about 2,400 Desk pages and 450–500 signed-in requests a second, signed-in requests twice as
 fast with the larger caches, and pages half as fast again with APCu. For more organisations, raise the caches (about
 60 table definitions per organisation) and add servers to the site before the database.
+
+## Selling Desk from the panel
+
+Customers buy hosted Desk in the panel (**Desk** in the menu), and pay for it on their ManageHost invoice. The panel
+asks desk-cloud to make and run each organisation over desk-cloud's API (its README, Sold through ManageHost), and
+keeps what it bills in `desk_orgs`.
+
+**Set up:**
+
+1. On the desk-cloud site, `desk-cloud api:secret` (the site's Console tab) prints a secret. Add it to desk-cloud's
+   `admin.php` on its Desk cloud tab: `'managehost' => ['secret' => '…', 'allow_ips' => '<control server address>']`,
+   and save (it's sent to every server).
+2. In `/etc/managehost/config.php`:
+   ```php
+   'desk' => [
+       'api_url' => 'https://billing.desk.example.com/',   // desk-cloud's billing site
+       'api_secret' => '…',                                // the same secret
+       'base_domain' => 'desk.example.com',                // shown on the order form
+   ],
+   ```
+3. `mh billing sync-catalogue` adds Desk's prices to Stripe.
+
+**What customers do** (Desk → Get Desk): choose the organisation's name and address, Essentials or Business, how
+many people and any extra storage, and who runs it. Setting it up takes a few seconds; the first administrator's
+password is shown once. From the Desk's page they change the plan, people or storage (never fewer people than use
+it: desk-cloud checks), open Desk, or cancel it. Desk's own **Settings → Billing** brings its administrators back
+to that page. Admins see every customer's Desks under Desk, buy one for a customer (from the customer's page), and
+can confirm a name that looks like another brand's.
+
+**Billing:** each Desk is an item on the customer's subscription, per person, from the moment it's set up:
+
+| Item | Price (ex-VAT) |
+| --- | --- |
+| Desk Essentials | £4 a person a month: email, calendar, contacts, tickets, files, data requests; 10 GB a person |
+| Desk Business | £8 a person a month: everything, with meetings, calls, e-signatures and Stripe; 50 GB a person |
+| Desk extra storage | £2 a month per 100 GB |
+
+Changes are prorated, like the site add-ons. Buying needs a subscription that's being paid (with billing on); with
+billing off, the panel sets Desks up and you invoice them yourself. Prices change with `billing.prices.desk_essentials`,
+`desk_business` and `desk_storage`, then `mh billing sync-catalogue`.
+
+**When payments fall behind**, Desk follows the customer's account:
+
+| ManageHost | Desk |
+| --- | --- |
+| A payment fails | past due: everything works, Desk's administrators see a warning |
+| Add-ons paused (14 days unpaid) | read-only: signing in, reading and downloading work; sending and changes wait |
+| Paid | active again, by itself |
+| Subscription ended | cancelled (read-only), listed in desk-cloud for deletion after 30 days |
+
+A cancelled Desk stops being billed straight away and can be reopened until desk-cloud's operator deletes it
+(`desk-cloud org:delete`, after `billing.delete_after_days`). If desk-cloud doesn't answer when a state changes, the
+change is kept and sent again every minute by the control server (shown on the Desk's page to admins).
+
+Desks that customers buy here never use desk-cloud's own Stripe checkout or trial; organisations that signed up
+directly with desk-cloud carry on as before, and the panel can't see or change them.

@@ -190,6 +190,15 @@ return [
             'mode' => 'COMPLIANCE',   // or GOVERNANCE (removable by an account allowed to bypass it)
         ],
     ],
+    // Hosted Desk sold from the panel (docs/DESK-CLOUD.md, Selling Desk from the panel): desk-cloud's billing site
+    // (e.g. https://billing.desk.example.com/), the secret shared with it (desk-cloud api:secret; at least 32
+    // characters) and its base domain, shown on the order form. Empty: no Desk page.
+    'desk' => [
+        'api_url' => '',
+        'api_secret' => '',
+        'base_domain' => '',
+    ],
+
     // Customer billing through Stripe (docs/BILLING.md). The restricted key and
     // webhook signing secret go in config.php under billing.stripe.
     'billing' => [

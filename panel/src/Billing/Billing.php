@@ -224,7 +224,8 @@ final class Billing
         if (empty($user['billing_plan'])) {
             return [];
         }
-        return Catalogue::quantities((string) $user['billing_plan'], $sites ?? $this->sites((int) $user['id']), $this->extras((int) $user['id']));
+        return Catalogue::quantities((string) $user['billing_plan'], $sites ?? $this->sites((int) $user['id']), $this->extras((int) $user['id']),
+            \ManageHost\Desk\HostedDesk::quantities($this->db, (int) $user['id']));
     }
 
     /**
@@ -692,6 +693,7 @@ final class Billing
                         if (!empty($user['billing_paused_at'])) {
                             $this->resume($user);
                         }
+                        \ManageHost\Desk\HostedDesk::customerState($this->db, (int) $user['id'], 'active');
                     }
                     break;
                 case 'invoice.payment_failed':
@@ -700,6 +702,8 @@ final class Billing
                             $this->db->update('users', ['billing_past_due_since' => gmdate('Y-m-d H:i:s')], 'id = ?', [$user['id']]);
                         }
                         $this->notifyFailed($user, $object);
+                        // Desk keeps working, and warns its administrators.
+                        \ManageHost\Desk\HostedDesk::customerState($this->db, (int) $user['id'], 'past_due');
                     }
                     break;
             }
@@ -947,6 +951,10 @@ final class Billing
             $data['billing_past_due_since'] = gmdate('Y-m-d H:i:s');
         }
         $this->db->update('users', $data, 'id = ?', [$user['id']]);
+        if ($status === 'canceled') {
+            // Their subscription has ended: so have their Desks (read-only until an operator deletes them).
+            \ManageHost\Desk\HostedDesk::customerState($this->db, (int) $user['id'], 'closed');
+        }
     }
 
     /** @param array<string, mixed> $user @param array<string, mixed> $invoice */
@@ -960,7 +968,7 @@ final class Billing
         $name = (string) Config::get('app.name', 'ManageHost');
         $text = "Hello {$user['name']},\n\nWe couldn't collect payment of {$amount} for your hosting (invoice " . ($invoice['number'] ?? '') . ").\n\n"
             . "Your sites keep running. Please pay or update your payment details here:\n{$link}\n\n"
-            . "If it stays unpaid for 14 days, optional add-ons (warm standby, frequent backups) are paused until it is paid. Security features are never switched off.\n\n{$name}";
+            . "If it stays unpaid for 14 days, optional add-ons (warm standby, frequent backups) are paused until it is paid, and hosted Desk becomes read-only (nothing is lost). Security features are never switched off.\n\n{$name}";
         $html = '<p>' . nl2br(htmlspecialchars($text, ENT_QUOTES)) . '</p>';
         try {
             \ManageHost\Mail\GhostParse::fromConfig()->send((string) Config::get('alerts.from'), $name, [(string) $user['email']], "Payment failed: {$amount}", $text, $html, 'mh-payfail-' . ($invoice['id'] ?? uniqid()));
@@ -1008,6 +1016,8 @@ final class Billing
             }
         }
         $this->db->update('users', ['billing_paused_at' => gmdate('Y-m-d H:i:s', $now ?? time())], 'id = ?', [$user['id']]);
+        // Hosted Desk: read-only (nothing is lost; sending and changes wait) until it's paid.
+        \ManageHost\Desk\HostedDesk::customerState($this->db, (int) $user['id'], 'read_only');
         $this->log($user, 'panel.addons_paused');
         $this->afterChange((int) $user['id']);
     }
@@ -1027,6 +1037,7 @@ final class Billing
             $this->db->update('sites', $set, 'id = ?', [$s['id']]);
         }
         $this->db->update('users', ['billing_paused_at' => null, 'billing_past_due_since' => null], 'id = ?', [$user['id']]);
+        \ManageHost\Desk\HostedDesk::customerState($this->db, (int) $user['id'], 'active');
         $this->log($user, 'panel.addons_resumed');
         $this->afterChange((int) $user['id']);
     }
