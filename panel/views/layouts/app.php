@@ -1,40 +1,8 @@
 <?php
 /** @var string $content @var string $title @var array $user @var array $flash @var string $currentPath */
-$nav = [
-    ['/', 'Dashboard', 'dashboard'],
-    ...((($user['role'] ?? '') === 'admin') ? [['/customers', 'Customers', 'users']] : []),
-    ['/sites', 'Sites', 'globe'],
-    ['/databases', 'Databases', 'database'],
-    ['/dns', 'DNS & Cloudflare', 'cloud'],
-    ['/jobs', 'Activity', 'activity'],
-    ['/reports', 'Reports', 'chart'],
-    ...(\ManageHost\Email\EmailAccounts::visible() ? [['/email', 'Email', 'inbox']] : []),
-    ...(\ManageHost\Desk\HostedDesk::enabled() ? [['/desk', 'Desk', 'mail']] : []),
-    ...((($user['role'] ?? '') === 'customer' && \ManageHost\Billing\Billing::enabled()) ? [['/billing', 'Billing', 'list']] : []),
-];
-$adminNav = [
-    ['/servers', 'Servers', 'server'],
-    ['/capacity', 'Capacity', 'chart'],
-    ['/alerts', 'Alerts', 'activity'],
-    ['/db-clusters', 'Database HA', 'database'],
-    ['/users', 'Team', 'shield'],
-    ['/backups', 'Backups', 'cloud'],
-    ['/security', 'Security checkup', 'shield'],
-    ['/security/edge', 'Edge security', 'activity'],
-    ['/firewall', 'Firewall', 'lock'],
-    ...(\ManageHost\Email\GhostParseClient::configured() ? [['/admin/email', 'Email ops', 'inbox']] : []),
-    ['/settings', 'Settings', 'settings'],
-    ['/audit', 'Audit log', 'list'],
-];
-// The longest matching entry wins, so /security/edge doesn't also light up Security checkup.
-$matches = static fn (string $href): bool => $href === '/' ? $currentPath === '/' : ($currentPath === $href || str_starts_with($currentPath, rtrim($href, '/') . '/'));
-$best = '';
-foreach ([...$nav, ...$adminNav] as [$href]) {
-    if ($matches($href) && strlen($href) > strlen($best)) {
-        $best = $href;
-    }
-}
-$isActive = static fn (string $href): bool => $href === $best;
+$navGroups = \ManageHost\Core\Navigation::groups($user);
+$activeHref = \ManageHost\Core\Navigation::active($navGroups, $currentPath);
+$tabs = \ManageHost\Core\Navigation::tabs($user);
 ?>
 <!doctype html>
 <html lang="en">
@@ -57,19 +25,17 @@ $isActive = static fn (string $href): bool => $href === $best;
       <span class="brand-mark"><?= icon('zap', 18) ?></span>
       <span><?= e(config('app.name', 'ManageHost')) ?></span>
     </a>
-    <nav class="nav">
-      <?php foreach ($nav as [$href, $label, $ico]): ?>
-        <a href="<?= $href ?>" class="nav-link<?= $isActive($href) ? ' active' : '' ?>"><?= icon($ico) ?><span><?= e($label) ?></span></a>
-      <?php endforeach; ?>
-      <?php if (($user['role'] ?? '') === 'admin'): ?>
-        <div class="nav-section">Administration</div>
-        <?php foreach ($adminNav as [$href, $label, $ico]): ?>
-          <a href="<?= $href ?>" class="nav-link<?= $isActive($href) ? ' active' : '' ?>"><?= icon($ico) ?><span><?= e($label) ?></span></a>
+    <button type="button" class="nav-search" data-palette-open aria-haspopup="dialog"><?= icon('search', 15) ?><span>Search</span><kbd data-palette-key>⌘K</kbd></button>
+    <nav class="nav" aria-label="Main">
+      <?php foreach ($navGroups as [$group, $items]): ?>
+        <?php if ($group !== ''): ?><div class="nav-section"><?= e($group) ?></div><?php endif; ?>
+        <?php foreach ($items as [$href, $label, $ico]): ?>
+          <a href="<?= $href ?>" class="nav-link<?= $href === $activeHref ? ' active' : '' ?>"<?= $href === $activeHref ? ' aria-current="page"' : '' ?>><?= icon($ico) ?><span><?= e($label) ?></span></a>
         <?php endforeach; ?>
-      <?php endif; ?>
+      <?php endforeach; ?>
     </nav>
     <div class="sidebar-foot">
-      <span class="dot dot-ok"></span> Percona · Cloudflare
+      <span class="dot dot-ok"></span> <?= e(config('app.company', 'WILDYE LIMITED')) ?>
     </div>
   </aside>
 
@@ -115,5 +81,25 @@ $isActive = static fn (string $href): bool => $href === $best;
     </main>
   </div>
 </div>
+<nav class="tabbar" aria-label="Quick">
+  <?php foreach ($tabs as [$href, $label, $ico]): ?>
+    <a href="<?= $href ?>"<?= $href === $activeHref ? ' aria-current="page"' : '' ?>><?= icon($ico, 22) ?><span><?= e($label) ?></span></a>
+  <?php endforeach; ?>
+  <button type="button" data-toggle-sidebar><?= icon('more', 22) ?><span>More</span></button>
+</nav>
+<dialog class="palette" data-palette aria-label="Search the panel">
+  <div class="palette-box">
+    <label class="palette-field"><?= icon('search', 18) ?><input type="search" placeholder="Go to…" autocomplete="off" spellcheck="false" data-palette-input aria-controls="palette-list"></label>
+    <ul class="palette-list" id="palette-list" role="listbox" data-palette-list>
+      <?php foreach ($navGroups as [$group, $items]): ?>
+        <?php foreach ($items as [$href, $label, $ico]): ?>
+          <li role="option"><a href="<?= $href ?>" data-palette-item><?= icon($ico, 16) ?><span><?= e($label) ?></span><small><?= e($group === '' ? 'Overview' : $group) ?></small></a></li>
+        <?php endforeach; ?>
+      <?php endforeach; ?>
+      <li role="option"><a href="/account" data-palette-item><?= icon('user', 16) ?><span>Your account</span><small>Passkeys, password, alerts</small></a></li>
+    </ul>
+    <p class="palette-empty muted small" data-palette-empty hidden>Nothing matches. Sites are on the <a class="link" href="/sites">Sites</a> page.</p>
+  </div>
+</dialog>
 </body>
 </html>

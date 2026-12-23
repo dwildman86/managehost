@@ -14,12 +14,102 @@
       try { localStorage.setItem('mh-theme', root.dataset.theme); } catch (e) { /* ignore */ }
     }));
 
-    // Mobile sidebar.
+    // Mobile sidebar: a drawer that opens and closes on a spring, can be dragged
+    // closed 1:1 from wherever it's grabbed, and carries the finger's speed on release.
     const sidebar = $('#sidebar');
-    $$('[data-toggle-sidebar]').forEach((b) => b.addEventListener('click', () => sidebar && sidebar.classList.toggle('open')));
+    const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const drawer = sidebar && (() => {
+      let x = -1, v = 0, target = -1, raf = 0, last = 0; // x: 0 = open, -1 = closed (fraction of width)
+      const w = () => sidebar.offsetWidth || 280;
+      const paint = () => {
+        sidebar.style.transform = x <= -1 ? '' : `translateX(${(x * 100).toFixed(3)}%)`;
+        sidebar.classList.toggle('open', x > -1 || target === 0);
+        document.body.classList.toggle('drawer-open', target === 0);
+        document.body.style.setProperty('--drawer', String(1 + Math.max(-1, Math.min(0, x))));
+      };
+      // Critically damped spring (no bounce), response 0.35s; starts from the current position and speed.
+      const step = (t) => {
+        const dt = Math.min(0.032, (t - last) / 1000 || 0.016); last = t;
+        const k = Math.pow(2 * Math.PI / 0.35, 2), c = 2 * Math.sqrt(k);
+        v += (-k * (x - target) - c * v) * dt; x += v * dt;
+        if (Math.abs(x - target) < 0.001 && Math.abs(v) < 0.01) { x = target; v = 0; raf = 0; paint(); return; }
+        paint(); raf = requestAnimationFrame(step);
+      };
+      const go = (to, velocity) => {
+        target = to; if (velocity !== undefined) v = velocity;
+        if (still()) { x = to; v = 0; paint(); return; }
+        if (!raf) { last = performance.now(); raf = requestAnimationFrame(step); }
+      };
+      // Drag to close: 1:1 with the finger, resistance past fully open, momentum projected on release.
+      let drag = null;
+      sidebar.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' || target !== 0 || innerWidth > 820) return;
+        drag = { x0: e.clientX, y0: e.clientY, start: x, on: false, hist: [[e.timeStamp, e.clientX]] };
+      });
+      sidebar.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        const dx = e.clientX - drag.x0;
+        if (!drag.on) {
+          if (Math.abs(e.clientY - drag.y0) > 10) { drag = null; return; } // a scroll, not a drag
+          if (Math.abs(dx) < 10) return;
+          drag.on = true; sidebar.setPointerCapture(e.pointerId); cancelAnimationFrame(raf); raf = 0; v = 0;
+        }
+        let nx = drag.start + dx / w();
+        if (nx > 0) nx = (nx * 0.55) / (1 + 0.55 * nx); // rubber band
+        x = Math.max(-1, nx); paint();
+        drag.hist.push([e.timeStamp, e.clientX]); if (drag.hist.length > 5) drag.hist.shift();
+      });
+      const release = (e) => {
+        if (!drag) return;
+        const d = drag; drag = null;
+        if (!d.on) return;
+        const [t0, x0] = d.hist[0], [t1, x1] = d.hist[d.hist.length - 1];
+        const pxs = t1 > t0 ? ((x1 - x0) / (t1 - t0)) * 1000 : 0; // px/s
+        const projected = x + ((pxs / 1000) * 0.998 / (1 - 0.998)) / w();
+        go(projected < -0.5 ? -1 : 0, pxs / w());
+      };
+      sidebar.addEventListener('pointerup', release);
+      sidebar.addEventListener('pointercancel', release);
+      return { open: () => go(0), close: () => go(-1), toggle: () => go(target === 0 ? -1 : 0), isOpen: () => target === 0 };
+    })();
+    $$('[data-toggle-sidebar]').forEach((b) => b.addEventListener('click', () => drawer && drawer.toggle()));
     document.addEventListener('click', (e) => {
-      if (sidebar && sidebar.classList.contains('open') && !sidebar.contains(e.target) && !e.target.closest('[data-toggle-sidebar]')) sidebar.classList.remove('open');
+      if (drawer && drawer.isOpen() && !sidebar.contains(e.target) && !e.target.closest('[data-toggle-sidebar]')) drawer.close();
     });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawer && drawer.isOpen()) drawer.close(); });
+
+    // ⌘K / Ctrl+K (or "/"): jump to any page by typing part of its name.
+    const palette = $('[data-palette]');
+    if (palette && typeof palette.showModal === 'function') {
+      const input = $('[data-palette-input]', palette);
+      const items = $$('[data-palette-item]', palette);
+      const empty = $('[data-palette-empty]', palette);
+      const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+      $$('[data-palette-key]').forEach((k) => { k.textContent = mac ? '⌘K' : 'Ctrl K'; });
+      let sel = 0;
+      const shown = () => items.filter((a) => !a.parentElement.hidden);
+      const mark = () => shown().forEach((a, i) => a.classList.toggle('sel', i === sel));
+      const filter = () => {
+        const q = input.value.trim().toLowerCase();
+        items.forEach((a) => { a.parentElement.hidden = q !== '' && !a.textContent.toLowerCase().includes(q); });
+        empty.hidden = shown().length > 0; sel = 0; mark();
+      };
+      const open = () => { if (drawer) drawer.close(); input.value = ''; filter(); palette.showModal(); input.focus(); };
+      $$('[data-palette-open]').forEach((b) => b.addEventListener('click', open));
+      document.addEventListener('keydown', (e) => {
+        const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable;
+        if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing && !palette.open)) {
+          e.preventDefault(); palette.open ? palette.close() : open();
+        }
+      });
+      input.addEventListener('input', filter);
+      input.addEventListener('keydown', (e) => {
+        const list = shown();
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % Math.max(1, list.length); mark(); list[sel]?.scrollIntoView({ block: 'nearest' }); }
+        if (e.key === 'Enter' && list[sel]) { e.preventDefault(); location.href = list[sel].href; }
+      });
+      palette.addEventListener('click', (e) => { if (e.target === palette) palette.close(); });
+    }
 
     // Site tabs on a phone scroll sideways: bring the current one into view.
     const tab = $('.site-tabs a[aria-current="page"]');

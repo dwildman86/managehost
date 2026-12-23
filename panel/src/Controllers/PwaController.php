@@ -26,8 +26,8 @@ final class PwaController extends Controller
             'scope' => '/',
             'display' => 'standalone',
             'orientation' => 'any',
-            'background_color' => '#0c0f16',
-            'theme_color' => '#5b5bf6',
+            'background_color' => '#0a0c0f',
+            'theme_color' => '#0a0c0f',
             'icons' => [
                 $icon('icon-192.png', '192x192'),
                 $icon('icon-512.png', '512x512'),
@@ -101,7 +101,7 @@ final class PwaController extends Controller
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-        <meta name="theme-color" content="#5b5bf6">
+        <meta name="theme-color" content="#0a0c0f">
         <title>Offline · {$name}</title>
         <link rel="stylesheet" href="/assets/app.css?v={$v}">
         <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">

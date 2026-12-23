@@ -92,6 +92,16 @@ ModSecurity audit log (every server) ─▶ agent ─▶ waf_events ─▶ contr
 
 `queued → running → done | failed`. Cloudflare errors that look transient (network, HTTP 429, HTTP 5xx) are retried up to 3 times with backoff. Validation errors fail immediately with the reason in the job log, and the site's `status_message` is shown on its page. Jobs left `running` by a crashed worker are recovered when the worker starts. Every provisioning step is idempotent, so *Retry provisioning* re-runs `site.create` safely.
 
+## Panel navigation (since v0.71.0)
+
+The menus come from one place, `panel/src/Core/Navigation.php`, so the sidebar, the phone tab bar and the search all list the same pages and follow the same rules about who sees what.
+
+- **Sidebar:** pages in groups (Hosting, Email, Security, Business, Platform). Admin-only groups and links never reach customers, and features that are switched off (Email, Desk, Email ops, Billing) drop out.
+- **Search:** press ⌘K (Ctrl K on Windows and Linux) or `/`, or use the search box at the top of the sidebar. Type part of a page name, use the arrow keys, press Enter.
+- **Site pages:** five sections (Overview, Deploy, Observe, Protect, Configure), then the pages in that section. Console, Incident, Desk cloud and Domains are admin-only, as before.
+- **Phone:** a tab bar along the bottom with four places and More, which opens the full menu. The menu follows your finger and can be swiped away.
+- **Look:** the accent colour is the website's green. Bars and menus are see-through and blur what scrolls beneath them. Turn on Reduce transparency, Increase contrast or Reduce motion in the device's settings and the panel uses solid surfaces, stronger edges or no movement.
+
 ## Panel security
 
 - Passwords are hashed with Argon2id. Login attempts are throttled per email and per IP.
