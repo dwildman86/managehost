@@ -102,6 +102,20 @@ The menus come from one place, `panel/src/Core/Navigation.php`, so the sidebar, 
 - **Phone:** a tab bar along the bottom with four places and More, which opens the full menu. The menu follows your finger and can be swiped away.
 - **Look:** the accent colour is the website's green. Bars and menus are see-through and blur what scrolls beneath them. Turn on Reduce transparency, Increase contrast or Reduce motion in the device's settings and the panel uses solid surfaces, stronger edges or no movement.
 
+## Dashboard (since v0.72.0)
+
+The dashboard opens with what needs someone, then four figures, then sites and activity. Figures come from `panel/src/Reports/Dashboard.php`. Admins see the whole platform; customers see only their own sites and zones.
+
+- **Needs you:** open critical and warning alerts (admins only), sites in trouble, jobs that failed today, and active sites with no backup from the last 26 hours. When there is nothing, it says "All systems normal".
+- **Attacks stopped · 7 days:** counted the same way as the website counter: edge blocks and unsolved challenges, plus firewall and probe-monitor blocks. The arrow compares with the 7 days before.
+- **Served without errors · 7 days:** the share of requests that didn't get a 5xx, with one bar per day (green 99.9% or more, amber 99% or more, red below).
+- **Backups:** active sites with a finished backup in the last 26 hours.
+- **Customers** (admins) or **Databases and DNS** (customers).
+- **Sites:** a health dot, the live release, and the 95th-percentile response time over the last hour. The dot is red at 5% server errors, amber at 1% or a p95 of 1.5 s or more (once a site has had 20 requests that hour).
+- **Activity:** deploys and roll-backs, finished and failed jobs, and (admins) alerts opening and clearing.
+
+The greeting uses `app.timezone`.
+
 ## Panel security
 
 - Passwords are hashed with Argon2id. Login attempts are throttled per email and per IP.
