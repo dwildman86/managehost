@@ -224,6 +224,16 @@ final class Dashboard
             foreach ($this->db->all("SELECT severity, subject, url FROM alerts WHERE status = 'open' AND severity IN ('critical','warning') ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, opened_at DESC LIMIT 5") as $a) {
                 $out[] = ['level' => $a['severity'] === 'critical' ? 'bad' : 'warn', 'text' => (string) $a['subject'], 'url' => (string) ($a['url'] ?: '/alerts')];
             }
+            try {
+                // The last few days' log reviews that found something and nobody has marked reviewed.
+                $since = gmdate('Y-m-d', $this->now - 3 * 86400);
+                foreach ($this->db->all("SELECT id, day, attention FROM log_reviews WHERE verdict = 'attention' AND reviewed_at IS NULL AND day >= ? ORDER BY day DESC LIMIT 1", [$since]) as $r) {
+                    $n = (int) $r['attention'];
+                    $out[] = ['level' => 'warn', 'text' => 'Log review for ' . gmdate('D j M', (int) strtotime($r['day'] . ' UTC')) . ' found ' . ($n === 1 ? '1 thing' : "{$n} things") . ' to look at', 'url' => '/security/logs/' . (int) $r['id']];
+                }
+            } catch (\PDOException) {
+                // not migrated yet
+            }
         }
         foreach ($siteRows as $s) {
             if ($s['health'] === 'bad') {

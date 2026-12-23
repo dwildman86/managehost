@@ -75,6 +75,11 @@ return [
         'ship' => true,
         'site_logs' => true,          // each site's access and error logs too
         'retention_days' => 365,      // PCI DSS 10.5.1: a year, three months of it at hand
+        // The daily log review (PCI DSS 10.4.1.1, docs/OPERATIONS.md): every line is read on the
+        // control server and the day before is compared with the week before it. Nothing leaves the platform.
+        'review' => true,
+        'review_hour' => 7,           // local time (app.timezone) the review of the day before is emailed
+        'review_email' => 'always',   // always | attention (only when something's found) | off
     ],
     // Who may reach the panel at all: addresses or ranges, e.g. ['203.0.113.7', '198.51.100.0/24'].
     // Empty: everyone. Webhooks, enrolment and decoy routes stay open (docs/OPERATIONS.md).

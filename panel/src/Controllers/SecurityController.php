@@ -30,6 +30,33 @@ final class SecurityController extends Controller
         return $this->view('security-edge', ['title' => 'Edge security', 'o' => $edge->overview(null, $range), 'p' => $edge->platform($range), 'problem' => $edge->problem()]);
     }
 
+    /** The daily log review: the newest (or the one asked for) and the last 30 days. */
+    public function logs(Request $request): Response
+    {
+        $db = $this->db();
+        $id = (int) $request->param('id');
+        $review = $id > 0 ? $db->first('SELECT r.*, u.name AS reviewer FROM log_reviews r LEFT JOIN users u ON u.id = r.reviewed_by WHERE r.id = ?', [$id])
+            : $db->first('SELECT r.*, u.name AS reviewer FROM log_reviews r LEFT JOIN users u ON u.id = r.reviewed_by ORDER BY r.day DESC LIMIT 1');
+        if ($id > 0 && $review === null) {
+            throw new HttpException(404, 'No such log review.');
+        }
+        return $this->view('security-logs', [
+            'title' => 'Log review',
+            'review' => $review,
+            'history' => $db->all('SELECT id, day, verdict, attention, line_count, reviewed_at FROM log_reviews ORDER BY day DESC LIMIT 30'),
+            'enabled' => \ManageHost\Security\LogReview::enabled(),
+            'started' => \ManageHost\Security\LogReview::cursor($db) > 0,
+        ]);
+    }
+
+    public function logReviewed(Request $request): Response
+    {
+        $id = (int) $request->param('id');
+        (new \ManageHost\Security\LogReview($this->db()))->acknowledge($id, (int) Auth::id(), $request->string('note'));
+        Auth::audit('log_review.reviewed', "Log review #{$id} marked reviewed");
+        return $this->redirect("/security/logs/{$id}", 'Marked as reviewed.');
+    }
+
     public function events(Request $request): Response
     {
         return $this->view('security-events', ['title' => 'Security events', 'events' => (new \ManageHost\Security\SecurityEvents($this->db()))->recent(30)]);

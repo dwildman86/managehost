@@ -854,6 +854,19 @@ final class Worker
                         fwrite(STDERR, "custom hostnames: {$e->getMessage()}\n");
                     }
                 }
+                if (\ManageHost\Security\LogReview::enabled()) {
+                    try {
+                        // The daily log review: read what arrived (the backup broker does too, before
+                        // archiving), and once a day review the day before and email it.
+                        $review = new \ManageHost\Security\LogReview($this->db);
+                        $review->tally(null, 10);
+                        if ((int) gmdate('i') % 10 === 7 && ($id = $review->run()) !== null) {
+                            fwrite(STDOUT, "log review: reviewed the day before (#{$id})\n");
+                        }
+                    } catch (\Throwable $e) {
+                        fwrite(STDERR, "log review: {$e->getMessage()}\n");
+                    }
+                }
                 if (\ManageHost\Security\DomainWatch::enabled()) {
                     try {
                         // Domain registrations (expiry, nameservers, registrar) daily, a few an hour;

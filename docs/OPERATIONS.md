@@ -797,6 +797,39 @@ mh logs archive --force                  # pack what's waiting now
 
 Each line is printed as `<source><tab><line>`. The time filter works on when each chunk was sent, so widen it by a minute or two. The archive objects are under `<prefix>/<panel domain>/logs/server-<id>/` in the bucket. Like backups, servers can't delete them: only the control server holds the storage credentials.
 
+
+### Daily log review (since v0.74.0)
+
+PCI DSS 10.4.1.1 allows the daily log review to be automated. The control server reads every line each server ships before the line is archived, and counts what each line is. Nothing is sent outside your servers.
+
+**Alerts sent as soon as they happen** (emailed with the other alerts; listed on Security events as "Found in the logs"):
+
+- an SSH sign-in from an address that account hasn't used before;
+- root signing in over SSH;
+- a Linux account added to `sudo`, `adm`, `wheel`, `admin` or `root`;
+- a severity-1 network IDS (Suricata) alert.
+
+**The morning review.** Each morning, at `logs.review_hour` (7:00 local time by default), the day before is compared with the seven days before it. The review flags:
+
+- **things seen for the first time:** a new SSH address, a new sudo command, a new IDS signature, a new nginx critical error, a new PHP fatal error, and Linux accounts that don't belong to a site;
+- **counts at least three times their normal level:** failed SSH or panel sign-ins, fail2ban bans, nginx critical errors, audit events, IDS alerts, and each site's 5xx responses and PHP fatal errors;
+- **auditd keys that should hardly ever fire:** `mh-keys`, `mh-modules`, `mh-time`, `mh-sshd`, `mh-audit-*`;
+- **missing logs:** a server whose `auth` or `audit` log went quiet, or that sent no logs at all.
+
+The review is emailed to every administrator who gets alerts and is kept under **Security → Log review**. Mark each review as reviewed there, with a note: this is your evidence that the review was followed up.
+
+**The first seven days.** The review learns what's normal. New things are recorded but not flagged, except root signing in.
+
+**Settings:**
+
+- `logs.review` turns the review on or off.
+- `logs.review_hour` sets when the review is emailed.
+- `logs.review_email` is `always`, `attention` (only when something is found) or `off`.
+
+To run a review by hand: `mh logs review --day=YYYY-MM-DD [--email]`.
+
+Archiving waits for the review to read each line. If the review stops working, archiving carries on regardless.
+
 ## Vulnerability scans
 
 PCI DSS 11.3.1 asks for an internal vulnerability scan at least every three months, and a rescan after fixing anything high-risk. ManageHost scans every `security.vuln_scan_days` (default 30). To scan now, use **Security checkup → Vulnerability scans → Scan now**, or run `mh vulnscan run`.

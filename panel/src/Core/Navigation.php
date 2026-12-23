@@ -46,6 +46,7 @@ final class Navigation
                 ['/security/edge', 'Edge security', 'activity'],
                 ['/firewall', 'Firewall', 'lock'],
                 ['/security', 'Security checkup', 'shield'],
+                ['/security/logs', 'Log review', 'list'],
             ] : []],
             ['Business', [
                 $admin ? ['/customers', 'Customers', 'users'] : null,

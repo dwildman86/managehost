@@ -50,6 +50,7 @@ declare(strict_types=1);
  *   mh logs fetch --server=<id> [--since=] [--until=] [--source=] [--grep=]
  *                                      Read a server's logs back from the control server and its archives (control)
  *   mh logs archive [--force] | prune  Pack waiting logs into the backup bucket now / remove those past retention (control)
+ *   mh logs review [--day=YYYY-MM-DD] [--email]  Run the daily log review now and print it (control)
  *   mh vulnscan run | list | show <id> Internal vulnerability scans: packages, dependencies, network (control)
  *   mh db-grants                      Re-apply app database users' rights (table changes only in deploy windows) (root)
  *   mh db-tls status | setup [--renew] The control database's certificate from the platform CA; nodes verify it (root)
@@ -603,8 +604,23 @@ try {
                 out('archives removed: ' . $archive->prune());
                 break;
             }
+            if ($sub === 'review') {
+                // The daily log review, by hand: count what's waiting, then review a day (default yesterday, UTC).
+                $review = new \ManageHost\Security\LogReview($db);
+                out('lines read: ' . $review->tally(null, 300));
+                $day = (string) ($opts['day'] ?? gmdate('Y-m-d', time() - 86400));
+                preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) || fail('--day: YYYY-MM-DD');
+                $id = $review->review($day);
+                $r = $db->first('SELECT * FROM log_reviews WHERE id = ?', [$id]);
+                [$subject, $text] = \ManageHost\Security\LogReview::message($r);
+                out($text);
+                if (isset($opts['email'])) {
+                    out($review->email($id) ? 'emailed' : 'not emailed (logs.review_email, GhostParse or no recipients)');
+                }
+                break;
+            }
             if ($sub !== 'fetch') {
-                fail('usage: mh logs fetch --server=<id> [--since=] [--until=] [--source=] [--grep=] | archive [--force] | prune');
+                fail('usage: mh logs fetch --server=<id> [--since=] [--until=] [--source=] [--grep=] | archive [--force] | prune | review [--day=YYYY-MM-DD] [--email]');
             }
             $server = (int) ($opts['server'] ?? 0);
             $server > 0 || fail('usage: mh logs fetch --server=<id> [--since="2026-01-31 10:00"] [--until=] [--source=audit|auth|site:<domain>:*|…] [--grep=<regex>]');

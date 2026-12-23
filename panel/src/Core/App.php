@@ -109,6 +109,9 @@ final class App
         $r->get('/security/edge', [Controllers\SecurityController::class, 'edge'], $admin);
         $r->get('/capacity', [Controllers\CapacityController::class, 'index'], $admin);
         $r->get('/security/events', [Controllers\SecurityController::class, 'events'], $admin);
+        $r->get('/security/logs', [Controllers\SecurityController::class, 'logs'], $admin);
+        $r->get('/security/logs/{id}', [Controllers\SecurityController::class, 'logs'], $admin);
+        $r->post('/security/logs/{id}/reviewed', [Controllers\SecurityController::class, 'logReviewed'], $admin);
         $r->post('/sites/{id}/compromised/clear', [Controllers\SiteController::class, 'clearCompromised'], $adminConfirm);
         $r->post('/sites/{id}/freeze', [Controllers\ContainmentController::class, 'freeze'], $admin);
         $r->get('/sites/{id}/incident', [Controllers\IncidentController::class, 'show'], $admin);
