@@ -247,9 +247,9 @@ test('security: networks blocked platform-wide go into every zone\'s blocklist r
     }
 });
 
-test('security: DigitalOcean is blocked on every zone by default', function () {
+test('security: DigitalOcean and BestDC are blocked on every zone by default', function () {
     $defaults = require MH_ROOT . '/config/defaults.php';
-    assert_same([14061], $defaults['cloudflare']['block_networks']);
+    assert_same([14061, 216014], $defaults['cloudflare']['block_networks']);
 });
 
 test('security: a zone running Desk lets GhostParse\'s emails and phone calls past the edge checks, with Bot Fight Mode and AI Labyrinth off', function () {
