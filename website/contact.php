@@ -77,7 +77,7 @@ $website = filter_var(field('website', 250), FILTER_VALIDATE_URL) ?: '';
 $type = in_array($_POST['type'] ?? '', ['product', 'api', 'wordpress', 'agency', 'email', 'other'], true) ? $_POST['type'] : 'not given';
 $mailChoices = ['keep' => 'Keep current provider', 'desk' => 'Set up Desk and move email', 'info' => 'Wants to know more about Desk'];
 $mail = $mailChoices[$_POST['mail'] ?? ''] ?? 'Not sure yet';
-$tiers = ['essential' => 'Essential', 'production' => 'Production', 'critical' => 'Critical', 'wpsite' => 'WordPress Site', 'wpshop' => 'WordPress Shop', 'wpagency' => 'WordPress for agencies'];
+$tiers = ['app' => 'PHP App', 'essential' => 'Production', 'production' => 'Scale', 'critical' => 'Critical', 'wpsite' => 'WordPress Site', 'wpshop' => 'WordPress Shop', 'wpagency' => 'WordPress for agencies'];
 $tier = $tiers[$_POST['tier'] ?? ''] ?? 'Not sure yet';
 $message = field('message', 5000);
 

@@ -218,7 +218,7 @@ return [
         // for the confirmation email. Accounts open when the first payment clears.
         'signup' => [
             'enabled' => false,
-            'plans' => ['essential', 'production'],
+            'plans' => ['app', 'essential', 'production'],
             'max_sites' => 5,
             'max_databases' => 10,
             'per_ip_per_day' => 5,

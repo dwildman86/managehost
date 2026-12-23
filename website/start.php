@@ -7,7 +7,7 @@ declare(strict_types=1);
  * site's environment (.env one folder up), or 'panel_url' in
  * contact-config.php. Without one, sign-up isn't open yet: the quote form.
  */
-$plan = in_array($_GET['plan'] ?? '', ['essential', 'production'], true) ? $_GET['plan'] : 'essential';
+$plan = in_array($_GET['plan'] ?? '', ['app', 'essential', 'production'], true) ? $_GET['plan'] : 'app';
 $url = '';
 $envFile = dirname(__DIR__) . '/.env';
 foreach (is_readable($envFile) ? (file($envFile, FILE_IGNORE_NEW_LINES) ?: []) : [] as $line) {

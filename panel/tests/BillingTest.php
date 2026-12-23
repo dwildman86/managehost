@@ -342,3 +342,17 @@ test('billing: shared card blocklist requests are signed, timed and checked', fu
     // Same scheme as GhostParse's (Node): HMAC-SHA256 of "<t>.<body>", hex.
     assert_same('t=1800000000,v1=' . hash_hmac('sha256', "{$t}.{$body}", $secret), $sig);
 });
+
+test('billing: PHP App is a plan of its own; the old plans keep their keys under their new names', function () {
+    assert_same(['app', 'essential', 'production', 'critical'], array_keys(Catalogue::PLANS));
+    assert_same(['PHP App', 'Production', 'Scale', 'Critical'], array_column(Catalogue::PLANS, 'name'));
+    assert_same(6900, Catalogue::planAmount('app'));
+    assert_same(19500, Catalogue::planAmount('essential'), 'existing customers\' prices unchanged');
+    assert_same(['mh_plan_app' => 1], Catalogue::quantities('app', [], []));
+    assert_same('PHP App plan', Catalogue::fixedPrices()['mh_plan_app']['name']);
+    assert_same('mh_burst_essential', Catalogue::burstKey('app'), 'no burst hours included, like Production');
+    assert_same(0.0, Catalogue::burstCost('app', 0));
+    assert_same(null, Catalogue::unavailable('frequent_backups', 'app', ['autoscale_enabled' => 0]));
+    assert_true(str_contains((string) Catalogue::unavailable('warm_standby', 'app', ['autoscale_enabled' => 1]), 'PHP App'));
+    assert_same(['app', 'essential', 'production'], \ManageHost\Billing\Signup::plans());
+});

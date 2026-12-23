@@ -76,13 +76,18 @@ final class Billing
         $keys = array_keys(Catalogue::fixedPrices());
         $keys = [...$keys, 'mh_burst_critical', 'mh_burst_production', 'mh_burst_essential', Catalogue::CALLS_KEY, Catalogue::MEETINGS_KEY];
         foreach (array_chunk($keys, 10) as $chunk) {
-            foreach ((array) ($s->get('/v1/prices', ['lookup_keys' => $chunk, 'active' => 'true', 'limit' => 100])['data'] ?? []) as $p) {
+            foreach ((array) ($s->get('/v1/prices', ['lookup_keys' => $chunk, 'active' => 'true', 'limit' => 100, 'expand' => ['data.product']])['data'] ?? []) as $p) {
                 $existing[(string) $p['lookup_key']] = $p;
             }
         }
 
         foreach (Catalogue::fixedPrices() as $key => $def) {
             $price = $existing[$key] ?? null;
+            // A renamed plan or add-on: the product keeps its prices and takes the new name (invoices, the portal).
+            if ($price !== null && is_array($price['product']) && isset($price['product']['name']) && $price['product']['name'] !== $def['name']) {
+                $s->post('/v1/products/' . $price['product']['id'], ['name' => $def['name']], 'mh-product-name-' . $key . '-' . md5($def['name']));
+                $log[] = "renamed {$key} to {$def['name']}";
+            }
             if ($price !== null && (int) $price['unit_amount'] === $def['amount'] && ($price['currency'] ?? '') === 'gbp') {
                 $this->remember($key, (string) $price['id'], (string) $def['amount']);
                 continue;
@@ -986,7 +991,7 @@ final class Billing
         $plan = null;
         foreach ((array) ($sub['items']['data'] ?? []) as $item) {
             $key = $this->priceKey((array) ($item['price'] ?? []));
-            if (preg_match('/^mh_plan_(essential|production|critical)$/D', $key, $m)) {
+            if (preg_match('/^mh_plan_(' . implode('|', array_keys(Catalogue::PLANS)) . ')$/D', $key, $m)) {
                 $plan = $m[1];
             }
         }

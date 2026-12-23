@@ -42,7 +42,7 @@ final class Signup
     /** @return list<string> the plans people can buy online */
     public static function plans(): array
     {
-        $plans = (array) Config::get('billing.signup.plans', ['essential', 'production']);
+        $plans = (array) Config::get('billing.signup.plans', ['app', 'essential', 'production']);
         return array_values(array_filter(array_keys(Catalogue::PLANS), static fn ($p) => in_array($p, $plans, true)));
     }
 
