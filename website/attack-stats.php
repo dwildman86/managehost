@@ -43,7 +43,8 @@ $clean = static function (mixed $d): ?array {
 $cached = $read();
 $data = $cached !== null && time() - (int) $cached['fetched'] < FRESH ? $cached['data'] : null;
 if ($data === null && preg_match('#^https://[a-z0-9.-]+(:\d+)?$#i', rtrim($url, '/'))) {
-    $ctx = stream_context_create(['http' => ['timeout' => 4, 'ignore_errors' => false, 'header' => "Accept: application/json\r\n"]]);
+    // A user agent of its own: the edge challenges requests without one (SecurityManager), which would hide the counter.
+    $ctx = stream_context_create(['http' => ['timeout' => 4, 'ignore_errors' => false, 'user_agent' => 'WILDYE-website/1.0 (+attack-stats)', 'header' => "Accept: application/json\r\n"]]);
     $fresh = $clean(json_decode((string) @file_get_contents(rtrim($url, '/') . '/public/attack-stats', false, $ctx), true));
     if ($fresh !== null) {
         $data = $fresh;
