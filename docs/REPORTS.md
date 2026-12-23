@@ -43,3 +43,18 @@ Per-minute traffic and firewall figures are kept for 30 days, so each site's day
     'from' => '',          // empty: alerts.from
 ],
 ```
+
+## Attacks stopped, on the website (since v0.70.0)
+
+`GET /public/attack-stats` answers, without signing in and outside the panel gate, the attacks stopped across the whole platform in the last 7 days:
+
+| Field | What's counted |
+|---|---|
+| `edge` | Cloudflare blocks, plus challenges nobody got through. "I'm Under Attack" mode's challenges are left out, because it challenges real visitors too |
+| `firewall` | Requests the web application firewall blocked on the servers, plus scanners the probe monitor throttled or banned |
+| `bans` | Addresses banned platform-wide in the period |
+| `total` | `edge` + `firewall` |
+
+Totals only: no site, customer, domain or address is in it, and each figure is rounded down to two significant figures over 100 (12,345 becomes 12,000), so it can't be used to watch one customer's traffic. It's worked out at most every 10 minutes (`src/Reports/AttackStats.php`).
+
+The website's `attack-stats.php` fetches it from `PANEL_URL` on the web server, so visitors' browsers never contact the panel, and the counter on the home and security pages fills in from that. If the panel can't be reached, the last figures are shown for up to a day, then the counter is hidden.

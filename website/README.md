@@ -29,6 +29,7 @@ docs.html, docs-*.html Customer guides to the panel (tools/docs.py) │
 sitemap.xml, robots.txt, site.webmanifest   generated too
 contact.php           Form handler: validation, honeypot, time trap, hourly limit per IP, mail()
 start.php             "Start now": redirects to the panel's sign-up form (PANEL_URL), or the quote form
+attack-stats.php      Attacks stopped in the last 7 days, from the panel (PANEL_URL), for the counter on the home and security pages
 assets/               site.css, site.js, favicons, og-image.png (social card), brand/ (logo SVGs), fonts/ (SIL OFL)
 tools/build-pages.py  Generates the inner pages, sitemap and robots.txt from index.html's header and footer
 tools/docs.py         The customer guides' content (run by build-pages.py)
@@ -90,7 +91,7 @@ Fill in or check these placeholders:
    - `CONTACT_FROM`: the sender address. It must be on a domain verified in GhostParse.
    - `GHOSTPARSE_API_KEY`: a GhostParse sending key (mark it secret).
    - Optional: `CONTACT_PER_HOUR` (default 5 per visitor).
-   - Optional: `PANEL_URL`, the panel's address (`https://panel.example.com`). **Start now** on the pricing page goes to its sign-up form (`start.php`). Without it, those buttons open the quote form.
+   - Optional: `PANEL_URL`, the panel's address (`https://panel.example.com`). **Start now** on the pricing page goes to its sign-up form (`start.php`). Without it, those buttons open the quote form, and the "attacks stopped" counter stays hidden. With it, this server fetches `PANEL_URL/public/attack-stats` (every 10 minutes at most), so if the site has an outbound allowlist, add the panel's hostname to it.
 5. **Deploy**. Send a test enquiry from `/contact.html`. Failures are logged to the site's PHP error log as `contact form: GhostParse send failed`.
 
 `contact.php` reads the site's `.env` (which the Environment tab writes into each release) itself, because PHP-FPM doesn't pass it through `getenv()`. Without a GhostParse key it falls back to PHP's `mail()`.
