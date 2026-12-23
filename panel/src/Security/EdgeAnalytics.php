@@ -50,6 +50,7 @@ final class EdgeAnalytics
         'ban_zones' => 3,
         'ban_window_minutes' => 60,
         'ban_min_events' => 10,
+        'ban_probe_events' => 50,    // exploit-probe blocks on one zone alone that ban an address (0: off)
         'ban_minutes' => 1440,
         'spike_min_events' => 500,   // in one 15-minute bucket
         'spike_factor' => 10,        // times the zone's normal bucket
@@ -371,11 +372,13 @@ final class EdgeAnalytics
         );
         $already = array_flip(array_column($this->db->all('SELECT ip FROM blocked_ips'), 'ip'));
         $banned = [];
-        foreach (self::offenders($signals, max(2, (int) $c['ban_zones']), max(1, (int) $c['ban_min_events'])) as $o) {
+        foreach (self::offenders($signals, max(2, (int) $c['ban_zones']), max(1, (int) $c['ban_min_events']), max(0, (int) $c['ban_probe_events'])) as $o) {
             if (isset($already[$o['ip']]) || isset($already["{$o['ip']}/32"]) || isset($already["{$o['ip']}/128"]) || isset($already[Correlator::range($o['ip'])])) {
                 continue;
             }
-            $what = "blocked at Cloudflare's edge on {$o['zones']} zones within {$window} minutes ({$o['events']} requests)";
+            $what = $o['zones'] > 1
+                ? "blocked at Cloudflare's edge on {$o['zones']} zones within {$window} minutes ({$o['events']} requests)"
+                : "probing for exploits at Cloudflare's edge: {$o['events']} requests blocked on one zone within {$window} minutes";
             try {
                 $cidr = $firewall->ban($o['ip'], $what, 'edge', max(5, (int) $c['ban_minutes']) * 60);
                 $banned[] = "{$cidr} ({$what})";
@@ -390,11 +393,12 @@ final class EdgeAnalytics
     /**
      * Addresses blocked on enough zones (pure; unit-tested). Challenges don't
      * count (a real person on a VPN is challenged everywhere), and neither do
-     * blocks by the blocklist itself or by country/network blocking.
+     * blocks by the blocklist itself or by country/network blocking. One zone is enough for an address our
+     * exploit-probe rule blocked $probeEvents times or more (backup files, .env, payloads): no visitor does that.
      * @param list<array{ip: string, zone_id: int|string, action: string, source: string, rule: string, events: int|string}> $signals
      * @return list<array{ip: string, zones: int, events: int}>
      */
-    public static function offenders(array $signals, int $minZones = 3, int $minEvents = 10): array
+    public static function offenders(array $signals, int $minZones = 3, int $minEvents = 10, int $probeEvents = 0): array
     {
         $by = [];
         foreach ($signals as $s) {
@@ -408,10 +412,15 @@ final class EdgeAnalytics
             }
             $by[$ip]['zones'][(int) $s['zone_id']] = true;
             $by[$ip]['events'] = ($by[$ip]['events'] ?? 0) + (int) $s['events'];
+            if (str_starts_with($rule, 'Block ') && (str_contains($rule, 'probes') || str_contains($rule, 'attack payloads'))) {
+                $zone = (int) $s['zone_id'];
+                $by[$ip]['probes'][$zone] = ($by[$ip]['probes'][$zone] ?? 0) + (int) $s['events'];
+            }
         }
         $out = [];
         foreach ($by as $ip => $b) {
-            if (count($b['zones']) >= $minZones && $b['events'] >= $minEvents) {
+            $probing = $probeEvents > 0 && max([0, ...array_values($b['probes'] ?? [])]) >= $probeEvents;
+            if ((count($b['zones']) >= $minZones && $b['events'] >= $minEvents) || $probing) {
                 $out[] = ['ip' => (string) $ip, 'zones' => count($b['zones']), 'events' => (int) $b['events']];
             }
         }
@@ -436,6 +445,15 @@ final class EdgeAnalytics
         );
         if ($latest === null) {
             return ['events' => 0, 'baseline' => 0.0, 'bucket' => null];
+        }
+        // One address doing nearly all of it is one attacker, which the edge is already stopping and enforce()
+        // bans: not a reason to put every visitor through "I'm Under Attack". Count the rest.
+        $top = $this->db->first(
+            "SELECT client_ip, SUM(events) AS events FROM edge_counts WHERE zone_id = ? AND bucket = ? AND source <> 'securitylevel' GROUP BY client_ip ORDER BY events DESC LIMIT 1",
+            [$zoneId, $latest['bucket']],
+        );
+        if ($top !== null && (int) $top['events'] >= 0.8 * (int) $latest['events']) {
+            $latest['events'] = (int) $latest['events'] - (int) $top['events'];
         }
         $end = strtotime($latest['bucket'] . ' UTC') - 3600;
         $total = (int) $this->db->scalar(

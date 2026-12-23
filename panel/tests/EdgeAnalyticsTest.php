@@ -115,6 +115,12 @@ test('edge analytics: an address blocked on several zones is banned with a doubl
     assert_same([], EdgeAnalytics::offenders([$sig('81.2.69.1', 1, 'managed_challenge'), $sig('81.2.69.1', 2, 'managed_challenge'), $sig('81.2.69.1', 3, 'managed_challenge')], 3, 1), 'a VPN user is challenged everywhere');
     assert_same([], EdgeAnalytics::offenders([$sig('81.2.69.1', 1, 'block', '[ManageHost] Platform IP blocklist'), $sig('81.2.69.1', 2, 'block', '[ManageHost] Platform IP blocklist'), $sig('81.2.69.1', 3, 'block', '[ManageHost] Platform IP blocklist')], 3, 1), 'already banned');
     assert_same([], EdgeAnalytics::offenders([$sig('81.2.69.1', 1, 'block', '', 1), $sig('81.2.69.1', 2, 'block', '', 1), $sig('81.2.69.1', 3, 'block', '', 1)], 3, 10), 'too few requests');
+    // Exploit probes on one zone: enough on their own.
+    $probes = '[ManageHost] Block exploit probes, WordPress/Joomla probes and attack payloads';
+    assert_same([['ip' => '193.47.62.32', 'zones' => 1, 'events' => 181]], EdgeAnalytics::offenders([$sig('193.47.62.32', 1, 'block', $probes, 181), $sig('193.47.62.32', 1, 'managed_challenge', '[ManageHost] Challenged countries', 313)], 3, 10, 50));
+    assert_same([], EdgeAnalytics::offenders([$sig('193.47.62.32', 1, 'block', $probes, 49)], 3, 10, 50), 'under the count');
+    assert_same([], EdgeAnalytics::offenders([$sig('193.47.62.32', 1, 'block', $probes, 181)], 3, 10, 0), 'switched off');
+    assert_same([], EdgeAnalytics::offenders([$sig('81.2.69.3', 1, 'block', '[ManageHost] Block AI crawlers and scanners', 500)], 3, 10, 50), 'a crawler blocked by name on one zone');
 
     $fake = new FakeCloudflare();
     $db = edge_db();
@@ -137,21 +143,33 @@ test('edge analytics: a spike against the zone\'s normal is an attack signal; th
     $db = edge_db();
     $db->insert('zones', ['id' => 1, 'name' => 'shop.test', 'cf_zone_id' => 'cf1', 'status' => 'active']);
     $now = strtotime('2026-12-12 10:21:00 UTC');
-    $put = static fn (string $bucket, int $n, string $source = 'firewallCustom') => $db->insert('edge_counts', ['zone_id' => 1, 'bucket' => $bucket, 'action' => 'block', 'source' => $source, 'rule_id' => '', 'rule' => '', 'client_ip' => '81.2.69.1', 'country' => '', 'asn' => null, 'as_name' => null, 'events' => $n]);
+    $put = static fn (string $bucket, int $n, string $source = 'firewallCustom', string $ip = '81.2.69.1') => $db->insert('edge_counts', ['zone_id' => 1, 'bucket' => $bucket, 'action' => 'block', 'source' => $source, 'rule_id' => '', 'rule' => '', 'client_ip' => $ip, 'country' => '', 'asn' => null, 'as_name' => null, 'events' => $n]);
     for ($t = $now - 86400; $t < $now - 7200; $t += 900) {
         $put(gmdate('Y-m-d H:i:s', intdiv($t, 900) * 900), 10); // normally 10 a bucket
     }
-    $put('2026-12-12 10:00:00', 400);
+    foreach (['81.2.69.10', '81.2.69.11', '81.2.69.12', '81.2.69.13'] as $ip) {
+        $put('2026-12-12 10:00:00', 100, 'firewallCustom', $ip);
+    }
     $put('2026-12-12 10:00:00', 5000, 'securitylevel');
     $edge = new EdgeAnalytics($db);
     $s = $edge->spikeSignal(1, $now);
     assert_same(400, $s['events'], 'security level challenges left out');
     assert_true(abs($s['baseline'] - 10.0) < 1.5, (string) $s['baseline']);
     assert_same([], $edge->spikes($now), '400 is under the 500 floor');
-    $put('2026-12-12 10:00:00', 600);
+    foreach (['81.2.69.14', '81.2.69.15', '81.2.69.16'] as $ip) {
+        $put('2026-12-12 10:00:00', 200, 'firewallCustom', $ip);
+    }
     $spikes = $edge->spikes($now);
     assert_same([1, 1000], [$spikes[0]['zone_id'] ?? null, $spikes[0]['events'] ?? null]);
     assert_same([], $edge->spikes($now + 3600), 'an old bucket is not a current spike');
+
+    // One address doing nearly all of it (an attack tool sweeping for backups): the edge is already stopping it
+    // and it gets banned, so it's no reason for "I'm Under Attack".
+    $db->query("DELETE FROM edge_counts WHERE bucket = '2026-12-12 10:00:00'");
+    $put('2026-12-12 10:00:00', 4900, 'firewallCustom', '193.47.62.32');
+    $put('2026-12-12 10:00:00', 30, 'firewallCustom', '81.2.69.20');
+    assert_same(30, $edge->spikeSignal(1, $now)['events']);
+    assert_same([], $edge->spikes($now));
 
     $calm = ['recent_rpm' => 5.0, 'baseline_rpm' => 5.0, 's5xx_share' => 0.0, 'p95_ms' => 80, 'attackers' => 0];
     assert_same(null, AttackMode::judge($calm + ['edge_events' => 400, 'edge_baseline' => 10.0]));
