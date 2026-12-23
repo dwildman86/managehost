@@ -136,3 +136,15 @@ test('email: the Receiving tab only shows for accounts that already use an accou
     \ManageHost\Core\Session::forget('email_receiving:acct_desk');
     \ManageHost\Core\Session::forget('email_receiving:acct_hook');
 });
+
+test('email: only administrators can give a reseller account\'s key the sub-accounts permission', function () {
+    assert_same(['send', 'domains'], \ManageHost\Controllers\EmailController::keyScopes(false), 'customers never');
+    assert_same(['send', 'domains', 'accounts'], \ManageHost\Controllers\EmailController::keyScopes(true));
+    $page = fn (bool $admin, bool $reseller) => \ManageHost\Core\View::capture('email/keys', ['keys' => [['id' => 'k1', 'name' => 'Desk cloud', 'prefix' => 'ek_live_ab',
+        'scopes' => ['send', 'accounts'], 'created_at' => '2026-12-23 10:00:00']], 'newKey' => null, 'customer' => null, 'admin' => $admin, 'label' => 'WILDYE #1',
+        'customers' => [], 'account' => 'acct_w', 'old' => [], 'errors' => [], 'reseller' => $reseller]);
+    assert_true(str_contains($page(true, true), 'value="accounts"'), 'admin, reseller account: offered');
+    assert_true(!str_contains($page(true, false), 'value="accounts"'), 'not a reseller: not offered');
+    assert_true(!str_contains($page(false, true), 'value="accounts"'), 'customer: not offered');
+    assert_true(str_contains($page(true, true), 'Send email, Sub-accounts'), 'scopes shown by name');
+});

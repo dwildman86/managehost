@@ -140,7 +140,16 @@ class EmailController extends Controller
         $keys = $this->guard(fn () => $this->call($ctx, 'GET', 'api-keys'))['api_keys'] ?? [];
         $shown = Session::get('email_new_key');
         Session::forget('email_new_key');
-        return $this->view('email/keys', $ctx + ['title' => 'API keys · Email', 'keys' => $keys, 'newKey' => is_array($shown) ? $shown : null]);
+        // Administrators may give a reseller account's key the "accounts" permission (desk-cloud's reseller key).
+        $reseller = false;
+        if ($ctx['admin']) {
+            try {
+                $reseller = !empty($this->call($ctx, 'GET', 'me')['reseller']);
+            } catch (\Throwable) {
+                // Not known: the option isn't offered.
+            }
+        }
+        return $this->view('email/keys', $ctx + ['title' => 'API keys · Email', 'keys' => $keys, 'newKey' => is_array($shown) ? $shown : null, 'reseller' => $reseller]);
     }
 
     public function createKey(Request $request): Response
@@ -150,14 +159,24 @@ class EmailController extends Controller
         if ($name === '' || mb_strlen($name) > 60) {
             throw new ValidationException(['name' => 'Name the key (up to 60 characters) after what uses it, e.g. "WordPress at example.com".']);
         }
-        $scopes = array_values(array_intersect(['send', 'domains'], (array) ($request->post['scopes'] ?? [])));
+        $scopes = array_values(array_intersect(self::keyScopes($ctx['admin']), (array) ($request->post['scopes'] ?? [])));
         if ($scopes === []) {
             throw new ValidationException(['scopes' => 'Choose what the key may do.']);
         }
-        $made = $this->guard(fn () => $this->call($ctx, 'POST', 'api-keys', ['name' => $name, 'scopes' => $scopes]), 'name');
+        $made = $this->guard(fn () => $this->call($ctx, 'POST', 'api-keys', ['name' => $name, 'scopes' => $scopes]), in_array('accounts', $scopes, true) ? 'scopes' : 'name');
         Session::put('email_new_key', ['name' => $made['name'], 'key' => $made['key']]);
         Auth::audit('email.key_create', "{$made['prefix']} \"{$name}\" ({$ctx['label']})");
         return $this->redirect('/email/keys', 'Key made. Copy it now: it isn\'t shown again.');
+    }
+
+    /**
+     * What a key made here may be given. "accounts" (create sub-accounts and act for them) only by an administrator;
+     * GhostParse also refuses it on an account without reseller features.
+     * @return list<string>
+     */
+    public static function keyScopes(bool $admin): array
+    {
+        return $admin ? ['send', 'domains', 'accounts'] : ['send', 'domains'];
     }
 
     public function revokeKey(Request $request): Response

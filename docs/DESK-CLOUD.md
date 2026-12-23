@@ -47,7 +47,8 @@ the WAF's narrow exclusions):
    - **Settings**: `config.php` starts filled in with the paths ManageHost chose (`base_domain`, `key_file`,
      `storage_root`, `webmail_dir`, `billing.url`) and the reader from Database accounts. Paste `admin.php` from
      desk-cloud's `config/admin.example.php` with the two lines Database accounts showed, GhostParse's
-     reseller key, Stripe, email and backups. The platform key is made the first time you save.
+     reseller key (**Email → API keys** for the reseller account, as an administrator, with *Manage sub-accounts*),
+     Stripe, email and backups. The platform key is made the first time you save.
 5. The site's **Console**: `desk-cloud migrate` (if the code came before the settings), then `desk-cloud billing:sync`
    once Stripe is set, and `desk-cloud console:link --as=you` for the operator console.
 6. Stripe's webhook: `https://billing.{domain}/stripe-webhook.php`.
