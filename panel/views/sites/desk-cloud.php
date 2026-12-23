@@ -1,4 +1,4 @@
-<?php /** @var array $site @var bool $applies @var ?string $cloudUser @var string $config @var array $jobs @var array $errors @var array $old */
+<?php /** @var array $site @var bool $applies @var ?string $cloudUser @var string $config @var array $jobs @var array $databases @var ?array $accounts @var string $prefix @var array $errors @var array $old */
 $id = (int) $site['id'];
 ?>
 <?= \ManageHost\Core\View::capture('partials/site-head', ['site' => $site, 'subtitle' => 'desk-cloud: its code, its settings and its own account']) ?>
@@ -35,6 +35,29 @@ $id = (int) $site['id'];
     <?= csrf_field() ?>
     <button class="btn btn-primary">Update code</button>
     <span class="muted small">Fetches the branch onto every server, swaps it in whole, then runs <code>desk-cloud migrate</code>.</span>
+  </form>
+  <?php endif; ?>
+</section>
+
+<section class="card">
+  <header class="card-head"><h3><?= icon('database') ?> Database accounts</h3></header>
+  <?php if ($accounts !== null): ?>
+  <div class="alert alert-warning">
+    <p><strong>Shown once.</strong> Paste these into <code>admin.php</code> below (replacing its <code>'db'</code> and <code>'mysql_admin'</code> lines), then <strong>Save and send to the servers</strong>. <code>config.php</code>'s reader line is already filled in.</p>
+    <?php $snippet = "    'db' => ['host' => " . var_export($accounts['host'], true) . ", 'port' => 3306, 'name' => " . var_export($accounts['database'], true) . ", 'user' => " . var_export($accounts['rw_user'], true) . ", 'pass' => " . var_export($accounts['rw_pass'], true) . "],\n"
+        . "    'mysql_admin' => ['host' => " . var_export($accounts['host'], true) . ", 'port' => 3306, 'user' => " . var_export($accounts['admin'], true) . ", 'pass' => " . var_export($accounts['admin_pass'], true) . "],"; ?>
+    <pre class="copyable small secret" data-copy="<?= e($snippet) ?>"><?= e($snippet) ?></pre>
+  </div>
+  <?php endif; ?>
+  <p class="muted small">Desk cloud's registry needs three MySQL accounts. ManageHost makes them on the registry's database server: the database's own user (read-write, for desk-cloud) gets a new password; <code><?= e($prefix) ?>_ro</code> can only read the registry (Desk finds organisations with it); <code><?= e($prefix) ?>_admin</code> creates each organisation's database and user (<code>desk_o1</code>, <code>desk_o2</code> …) and can reach no other database.</p>
+  <?php $linked = array_values(array_filter($databases, static fn ($d) => $d['status'] === 'active')); ?>
+  <?php if ($linked === []): ?>
+  <p class="muted">First create the registry: <a href="/databases">Databases</a> → new database, linked to this site.</p>
+  <?php else: ?>
+  <form method="post" action="/sites/<?= $id ?>/desk-cloud/accounts" class="actions" data-confirm="Create the accounts? Run again, all three get new passwords: paste the new admin.php lines and save, or desk-cloud stops reaching its database.">
+    <?= csrf_field() ?>
+    <label class="field"><span>Registry database</span><select name="database_id"><?php foreach ($linked as $d): ?><option value="<?= (int) $d['id'] ?>"><?= e((string) $d['name']) ?></option><?php endforeach; ?></select><?= field_error($errors, 'database_id') ?></label>
+    <button class="btn btn-primary">Create accounts</button>
   </form>
   <?php endif; ?>
 </section>

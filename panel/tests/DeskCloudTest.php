@@ -199,3 +199,16 @@ test('desk cloud: the panel keeps admin.php and the platform key sealed, and sen
     assert_same('site.desk_cloud_publish', $db->first('SELECT type FROM jobs WHERE id = ?', [$svc->dispatch($withKey, 'settings', null)])['type']);
     assert_throws(\Exception::class, fn () => $svc->dispatch(['app_preset' => AppPresets::DESK] + $withKey, 'nonsense', null));
 });
+
+test('desk cloud: config.php\'s reader line is filled in with the registry\'s read-only user', function () {
+    $site = ['id' => 7, 'domain' => 'desk.example', 'system_user' => 'mh_site7', 'app_preset' => AppPresets::DESK_CLOUD];
+    $a = ['database' => 'u3_dcreg', 'reader' => 'dc7_ro', 'reader_pass' => "pa'ss", 'host' => '10.0.0.5'];
+    $out = \ManageHost\Services\DeskCloudService::withReader(\ManageHost\Services\DeskCloudService::configTemplate($site), $a);
+    assert_true(str_contains($out, "'reader' => ['host' => '10.0.0.5', 'port' => 3306, 'name' => 'u3_dcreg', 'user' => 'dc7_ro', 'pass' => 'pa\\'ss'],"), $out);
+    assert_true(str_contains($out, "'org_db' => ['host' => '10.0.0.5', 'port' => 3306"), 'organisations\' databases are on the same server');
+    $file = tempnam(sys_get_temp_dir(), 'dc');
+    file_put_contents($file, $out);
+    assert_same("pa'ss", (require $file)['reader']['pass'], 'still valid PHP');
+    unlink($file);
+    assert_same('dc7', \ManageHost\Services\DeskCloudService::accountPrefix($site));
+});

@@ -81,6 +81,7 @@ function job_label(string $type): string
         'site.unsuspend' => 'Restore site',
         'database.create' => 'Create database',
         'database.password' => 'Reset database password',
+        'database.desk_cloud_accounts' => 'Desk cloud database accounts',
         'database.delete' => 'Drop database',
         'database.schema_open' => 'Allow table changes for a while',
         'database.schema_close' => 'End table changes',

@@ -122,6 +122,62 @@ PHP;
         $this->db->update('sites', $data, 'id = ?', [$site['id']]);
     }
 
+    /** The two extra registry accounts' names start with this: dc<site id> (dc20_ro, dc20_admin). @param array<string, mixed> $site */
+    public static function accountPrefix(array $site): string
+    {
+        return 'dc' . (int) $site['id'];
+    }
+
+    /**
+     * The registry's database accounts, made (or remade) on its database server: a new password for the app's own
+     * user (read-write), plus the read-only user Desk resolves organisations with and the account that makes each
+     * organisation's database. config.php's reader line is filled in; the rest is returned once, to paste into
+     * admin.php.
+     * @param array<string, mixed> $site
+     * @return array{database: string, rw_user: string, rw_pass: string, reader: string, reader_pass: string, admin: string, admin_pass: string, host: string}
+     */
+    public function createAccounts(array $site, int $databaseId, int $actor): array
+    {
+        $database = $this->db->first("SELECT * FROM `databases` WHERE id = ? AND site_id = ? AND status = 'active'", [$databaseId, $site['id']]);
+        if ($database === null) {
+            throw new ValidationException(['database_id' => 'Choose an active database linked to this site.']);
+        }
+        $prefix = self::accountPrefix($site);
+        $out = [
+            'database' => (string) $database['name'],
+            'rw_user' => (string) $database['db_user'], 'rw_pass' => random_password(28),
+            'reader' => "{$prefix}_ro", 'reader_pass' => random_password(28),
+            'admin' => "{$prefix}_admin", 'admin_pass' => random_password(28),
+            'host' => '127.0.0.1',
+        ];
+        $server = (int) $database['server_id'];
+        $siteServer = (new Placements($this->db))->primaryServerId((int) $site['id']);
+        if ($siteServer !== $server) {
+            // The registry is on another server: reach it over the private network where there is one.
+            $out['host'] = (string) ($this->db->scalar("SELECT COALESCE(NULLIF(private_ip, ''), public_ipv4) FROM servers WHERE id = ?", [$server]) ?: '127.0.0.1');
+        }
+        $this->jobs->dispatch('database.password', ['database_id' => $databaseId, 'password' => $out['rw_pass']], $actor, null, $databaseId, $server);
+        $this->jobs->dispatch('database.desk_cloud_accounts', ['database_id' => $databaseId, 'prefix' => $prefix,
+            'reader_password' => $out['reader_pass'], 'admin_password' => $out['admin_pass']], $actor, (int) $site['id'], $databaseId, $server);
+        $config = (string) ($site['desk_cloud_config'] ?? '') ?: self::configTemplate($site);
+        $this->db->update('sites', ['desk_cloud_config' => self::withReader($config, $out)], 'id = ?', [$site['id']]);
+        return $out;
+    }
+
+    /**
+     * config.php with its reader line naming the registry and its read-only user (the line is left alone if it
+     * has been rewritten beyond recognition).
+     * @param array{database: string, reader: string, reader_pass: string, host: string} $a
+     */
+    public static function withReader(string $config, array $a): string
+    {
+        $line = "'reader' => ['host' => " . var_export($a['host'], true) . ", 'port' => 3306, 'name' => " . var_export($a['database'], true)
+            . ", 'user' => " . var_export($a['reader'], true) . ", 'pass' => " . var_export($a['reader_pass'], true) . '],';
+        $org = "'org_db' => ['host' => " . var_export($a['host'], true) . ',';
+        $config = (string) preg_replace_callback("/'reader'\s*=>\s*\[[^\]\n]*\],/", static fn () => $line, $config, 1);
+        return (string) preg_replace_callback("/'org_db'\s*=>\s*\[\s*'host'\s*=>\s*'[^'\n]*',/", static fn () => $org, $config, 1);
+    }
+
     /** Send the code ('code') or the settings ('settings') to every server, from the control server's worker. */
     public function dispatch(array $site, string $what, ?int $actor): int
     {

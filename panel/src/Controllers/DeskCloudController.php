@@ -7,6 +7,7 @@ use ManageHost\Core\Access;
 use ManageHost\Core\Auth;
 use ManageHost\Core\Request;
 use ManageHost\Core\Response;
+use ManageHost\Core\Session;
 use ManageHost\Provisioning\AppPresets;
 use ManageHost\Services\DeskCloudService;
 
@@ -23,14 +24,19 @@ final class DeskCloudController extends Controller
     public function show(Request $request): Response
     {
         $site = Access::site((int) $request->param('id'));
+        $accounts = Session::get('_dc_accounts');
+        Session::forget('_dc_accounts');
         return $this->view('sites/desk-cloud', [
+            'accounts' => is_array($accounts) && (int) ($accounts['site_id'] ?? 0) === (int) $site['id'] ? $accounts : null,
+            'databases' => $this->db()->all("SELECT id, name, db_user, status FROM `databases` WHERE site_id = ? ORDER BY id", [$site['id']]),
+            'prefix' => DeskCloudService::accountPrefix($site),
             'title' => "{$site['domain']} · Desk cloud",
             'site' => $site,
             'applies' => DeskCloudService::applies($site),
             'cloudUser' => AppPresets::cloudUser($site),
             'config' => (string) ($site['desk_cloud_config'] ?? '') ?: DeskCloudService::configTemplate($site),
             'jobs' => $this->db()->all("SELECT id, type, status, log, created_at, finished_at FROM jobs
-                WHERE site_id = ? AND type IN ('site.desk_cloud_publish','site.desk_cloud') ORDER BY id DESC LIMIT 8", [$site['id']]),
+                WHERE site_id = ? AND type IN ('site.desk_cloud_publish','site.desk_cloud','database.desk_cloud_accounts') ORDER BY id DESC LIMIT 8", [$site['id']]),
         ]);
     }
 
@@ -59,6 +65,15 @@ final class DeskCloudController extends Controller
         $job = $this->service()->dispatch($fresh, 'settings', (int) Auth::id());
         Auth::audit('site.desk_cloud_settings', "{$site['domain']}" . (trim($admin) !== '' ? ' (admin.php replaced)' : '') . " · job #{$job}");
         return $this->redirect("/sites/{$site['id']}/desk-cloud", 'Saved and sent to every server.');
+    }
+
+    public function accounts(Request $request): Response
+    {
+        $site = $this->cloudSite($request);
+        $out = $this->service()->createAccounts($site, $request->int('database_id'), (int) Auth::id());
+        Auth::audit('site.desk_cloud_accounts', "{$site['domain']}: {$out['database']} ({$out['rw_user']}, {$out['reader']}, {$out['admin']})");
+        Session::put('_dc_accounts', ['site_id' => (int) $site['id']] + $out);
+        return $this->redirect("/sites/{$site['id']}/desk-cloud", 'Creating the accounts on the database server. config.php\'s reader line is filled in; copy the admin.php lines below now.');
     }
 
     /** @return array<string, mixed> */
