@@ -35,6 +35,17 @@ $v = static fn (string $k, mixed $default = '') => $old[$k] ?? ($site[$k] ?? $de
     <div class="table-wrap"><table class="table">
       <thead><tr><th>Release</th><th>Commit</th><th>Started</th><th>By</th><th>Status</th><th></th></tr></thead>
       <tbody>
+      <?php
+      $live = null;
+      foreach ($deployments as $x) {
+          if ($x['release_id'] === $site['current_release'] && $x['status'] === 'active') {
+              $live = $x;
+              break;
+          }
+      }
+      $relLine = static fn (array $r): string => ($r['commit_sha'] ? substr((string) $r['commit_sha'], 0, 7) : $r['release_id']);
+      $relNote = static fn (array $r): string => trim(mb_strimwidth((string) ($r['commit_message'] ?? ''), 0, 60, '…'));
+      ?>
       <?php foreach ($deployments as $d): ?>
         <tr data-href="/deployments/<?= (int) $d['id'] ?>">
           <td><a class="link mono" href="/deployments/<?= (int) $d['id'] ?>"><?= e($d['release_id']) ?></a><?= $d['kind'] === 'rollback' ? ' <span class="chip">' . icon('rewind', 12) . ' rollback</span>' : '' ?></td>
@@ -49,7 +60,11 @@ $v = static fn (string $k, mixed $default = '') => $old[$k] ?? ($site[$k] ?? $de
           } ?></td>
           <td class="right">
             <?php if (in_array($d['status'], ['superseded', 'active'], true) && $d['release_id'] !== $site['current_release'] && in_array($d['release_id'], $available, true)): ?>
-              <form method="post" action="/sites/<?= $id ?>/deploy/<?= (int) $d['id'] ?>/rollback" data-confirm="Switch every server back to release <?= e($d['release_id']) ?>?"><?= csrf_field() ?><button class="btn btn-sm" <?= $inProgress ? 'disabled' : '' ?>><?= icon('rewind', 15) ?> Roll back</button></form>
+              <form method="post" action="/sites/<?= $id ?>/deploy/<?= (int) $d['id'] ?>/rollback" data-confirm="Roll back to <?= e($relLine($d)) ?>? Every server switches to this release. It's still on disk, so it takes seconds. Database changes made since aren't undone." data-confirm-action="Roll back now"><?= csrf_field() ?>
+                <template data-confirm-body><ul class="sheet-rows">
+                  <?php if ($live): ?><li><span class="sheet-k">From</span><span><b class="mono"><?= e($relLine($live)) ?></b><small><?= e($relNote($live)) ?><?= $relNote($live) !== '' ? ' · ' : '' ?>live since <?= e(time_ago($live['finished_at'] ?? $live['started_at'])) ?></small></span></li><?php endif; ?>
+                  <li><span class="sheet-k">To</span><span><b class="mono"><?= e($relLine($d)) ?></b><small><?= e($relNote($d)) ?><?= $relNote($d) !== '' ? ' · ' : '' ?>deployed <?= e(time_ago($d['started_at'])) ?></small></span></li>
+                </ul></template><button class="btn btn-sm" <?= $inProgress ? 'disabled' : '' ?>><?= icon('rewind', 15) ?> Roll back</button></form>
             <?php endif; ?>
           </td>
         </tr>

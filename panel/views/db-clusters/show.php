@@ -80,9 +80,11 @@ $roleLabel = ['primary' => 'Primary', 'replica' => 'Standby', 'joining' => 'Join
 
 <section class="card danger-zone">
   <header class="card-head"><h3>Dissolve cluster</h3></header>
-  <form method="post" action="/db-clusters/<?= $id ?>/action" class="inline-form">
+  <form method="post" action="/db-clusters/<?= $id ?>/action" class="inline-form"
+        data-confirm="Dissolve <?= e($c['name']) ?>? The standby stops replicating (its copy is kept, read-write) and sites connect to the primary directly."
+        data-confirm-type="<?= e($c['name']) ?>" data-confirm-action="Dissolve cluster">
     <?= csrf_field() ?><input type="hidden" name="action" value="remove">
-    <input name="confirm" placeholder="Type <?= e($c['name']) ?> to confirm" autocomplete="off">
+    <input name="confirm" placeholder="Type <?= e($c['name']) ?> to confirm" autocomplete="off" data-confirm-inline>
     <button class="btn btn-danger" <?= $busy ? 'disabled' : '' ?>>Dissolve</button>
   </form>
   <p class="hint">The standby stops replicating (its copy is kept, read-write) and sites connect to the primary directly.</p>
