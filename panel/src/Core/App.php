@@ -160,6 +160,7 @@ final class App
         $r->post('/sites/{id}/desk-cloud/code', [Controllers\DeskCloudController::class, 'code'], $adminConfirm);
         $r->post('/sites/{id}/desk-cloud/update', [Controllers\DeskCloudController::class, 'update'], $admin);
         $r->post('/sites/{id}/desk-cloud/settings', [Controllers\DeskCloudController::class, 'settings'], $adminConfirm);
+        $r->post('/sites/{id}/desk-cloud/accounts', [Controllers\DeskCloudController::class, 'accounts'], $adminConfirm);
         $r->get('/sites/{id}/waf', [Controllers\WafController::class, 'show']);
         $r->post('/sites/{id}/waf', [Controllers\WafController::class, 'settings'], $admin);
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);

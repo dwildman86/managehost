@@ -539,6 +539,9 @@ final class Worker
             case 'database.create':
                 $this->databases()->create((int) $payload['database_id'], (string) $payload['password']);
                 break;
+            case 'database.desk_cloud_accounts':
+                $this->databases()->deskCloudAccounts((int) $payload['database_id'], (string) $payload['prefix'], (string) $payload['reader_password'], (string) $payload['admin_password']);
+                break;
             case 'database.password':
                 $this->databases()->changePassword((int) $payload['database_id'], (string) $payload['password']);
                 break;
@@ -630,7 +633,7 @@ final class Worker
 
     private function scrubSecrets(int $id, string $type): void
     {
-        $this->queue->scrub($id, ['password', 'hash', 'certificate', 'deploy_key', 'env', 'htpasswd', 'redis']);
+        $this->queue->scrub($id, ['password', 'reader_password', 'admin_password', 'hash', 'certificate', 'deploy_key', 'env', 'htpasswd', 'redis']);
     }
 
     // ------------------------------------------------------------ housekeeping

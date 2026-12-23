@@ -2157,6 +2157,55 @@ test('integration: an app\'s database user works with rows only; tables change i
     }
 });
 
+test('integration: Desk cloud\'s registry accounts: read-only reader, and an admin that reaches only desk_o databases', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");
+    [$dbId, $name, $user] = (new DatabaseService($db, Itest::$queue))->create(Itest::$bob, 'dcreg', (int) $site['id'], (int) Itest::$bob['id']);
+    Itest::work();
+    Itest::$root->exec("DROP TABLE IF EXISTS `{$name}`.orgs");
+    Itest::$root->exec("CREATE TABLE `{$name}`.orgs (id INT PRIMARY KEY)");
+    $svc = new \ManageHost\Services\DeskCloudService($db, Itest::$queue);
+    assert_throws(\ManageHost\Core\ValidationException::class, fn () => $svc->createAccounts($site, 999999, (int) Itest::$admin['id']), 'not this site\'s');
+    $a = $svc->createAccounts($site, $dbId, (int) Itest::$admin['id']);
+    assert_same('done', Itest::work()['status']);
+    assert_same("dc{$site['id']}_ro", $a['reader']);
+    assert_same('127.0.0.1', $a['host']);
+    $config = (string) $db->scalar('SELECT desk_cloud_config FROM sites WHERE id = ?', [$site['id']]);
+    assert_true(str_contains($config, "'name' => '{$name}', 'user' => '{$a['reader']}', 'pass' => '{$a['reader_pass']}'"), 'config.php names the registry and its reader');
+    $as = fn (string $u, string $p, string $dbname = '') => new PDO('mysql:host=127.0.0.1' . ($dbname !== '' ? ";dbname={$dbname}" : ''), $u, $p, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    try {
+        $as($user, $a['rw_pass'], $name)->exec('INSERT INTO orgs VALUES (1)');
+        $reader = $as($a['reader'], $a['reader_pass'], $name);
+        assert_same('1', (string) $reader->query('SELECT COUNT(*) FROM orgs')->fetchColumn());
+        assert_throws(PDOException::class, fn () => $reader->exec('INSERT INTO orgs VALUES (2)'));
+        $admin = $as($a['admin'], $a['admin_pass']);
+        $admin->exec('CREATE DATABASE desk_o9901');
+        $admin->exec("CREATE USER 'desk_o9901'@'localhost' IDENTIFIED BY 'org-pass-1234567890'");
+        $admin->exec("GRANT ALL PRIVILEGES ON `desk\\_o9901`.* TO 'desk_o9901'@'localhost'"); // exactly that database, as desk-cloud 0.8.1+ grants
+        $as('desk_o9901', 'org-pass-1234567890', 'desk_o9901')->exec('CREATE TABLE mail (id INT)');
+        foreach (['CREATE DATABASE other_9901', "SELECT * FROM `{$name}`.orgs", 'SELECT * FROM mysql.user', 'CREATE DATABASE desko9901'] as $sql) {
+            assert_throws(PDOException::class, fn () => $admin->query($sql), $sql);
+        }
+        $admin->exec('DROP DATABASE desk_o9901');
+        $admin->exec("DROP USER 'desk_o9901'@'localhost'");
+        // Again: new passwords, the old ones stop working.
+        $b = $svc->createAccounts($db->first('SELECT * FROM sites WHERE id = ?', [$site['id']]), $dbId, (int) Itest::$admin['id']);
+        Itest::work();
+        assert_throws(PDOException::class, fn () => $as($a['reader'], $a['reader_pass'], $name));
+        $as($b['reader'], $b['reader_pass'], $name)->query('SELECT 1');
+        assert_true(!str_contains((string) $db->scalar("SELECT payload FROM jobs WHERE type = 'database.desk_cloud_accounts' ORDER BY id DESC LIMIT 1"), $b['admin_pass']), 'passwords scrubbed from the job');
+    } finally {
+        Itest::$root->exec('DROP DATABASE IF EXISTS desk_o9901');
+        Itest::$root->exec("DROP DATABASE IF EXISTS `{$name}`");
+        foreach (['localhost', '127.0.0.1'] as $h) {
+            foreach (["desk_o9901", "dc{$site['id']}_ro", "dc{$site['id']}_admin"] as $u) {
+                Itest::$root->exec("DROP USER IF EXISTS '{$u}'@'{$h}'");
+            }
+        }
+        $db->update('sites', ['desk_cloud_config' => null], 'id = ?', [$site['id']]);
+    }
+});
+
 test('integration: decoy credentials are planted and their use, a shell from site PHP and a node\'s reports reach the control server', function () {
     $db = Itest::$db;
     $site = $db->first("SELECT * FROM sites WHERE domain = 'bob-app.test'");

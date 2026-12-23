@@ -28,22 +28,29 @@ the WAF's narrow exclusions):
 
 ## Setting it up
 
-1. Create the site (`desk.example.com`) and a database for the registry, linked to the site. Each organisation
-   gets a database of its own, made by desk-cloud with a MySQL account that may create databases and users
-   (ask an administrator for one on the site's database server, `CREATE`, `CREATE USER`, `GRANT OPTION`).
-   Give the registry a second, read-only user too (`GRANT SELECT`): Desk reads the registry with it.
+1. Create the site (`desk.example.com`). Desk cloud gives organisations addresses one level under it
+   (`acme.desk.example.com`), which Cloudflare's free certificate covers only when the site's domain is a zone of its
+   own: use a domain of its own (`deskexample.com`), not a subdomain of another site's domain.
 2. Deployments: the `webmail` repository, **Application → GhostParse Desk cloud**, and deploy.
-3. The site's **Desk cloud** tab (administrators):
+3. **Databases**: create the registry, linked to the site.
+4. The site's **Desk cloud** tab (administrators):
+   - **Database accounts**: choose the registry and **Create accounts**. On the registry's database server, its own
+     user (read-write, for desk-cloud) gets a new password, and two accounts are made: `dc<site>_ro`, which can only
+     read the registry (Desk finds organisations with it), and `dc<site>_admin`, which creates each organisation's
+     database and user (`desk_o1`, `desk_o2` …: `CREATE USER`, and everything on `desk\_o%` with grant option, nothing
+     else). `config.php`'s `reader` line (and `org_db`'s host) are filled in; the `db` and `mysql_admin` lines for
+     `admin.php` are shown once. Pressing it again gives all three new passwords. desk-cloud 0.8.1 or later is needed
+     (earlier versions grant in a way an account limited like this may not).
    - **Code**: desk-cloud's repository and branch, then add the deploy key shown there at the repository
      (read-only) and **Update code**. ManageHost fetches it onto every server serving the site, swaps it in whole
      and runs `desk-cloud migrate`. **Update code** again whenever desk-cloud changes.
    - **Settings**: `config.php` starts filled in with the paths ManageHost chose (`base_domain`, `key_file`,
-     `storage_root`, `webmail_dir`, `billing.url`); add the registry's read-only user. Paste `admin.php` from
-     desk-cloud's `config/admin.example.php` with the read-write registry user, the MySQL account above, GhostParse's
+     `storage_root`, `webmail_dir`, `billing.url`) and the reader from Database accounts. Paste `admin.php` from
+     desk-cloud's `config/admin.example.php` with the two lines Database accounts showed, GhostParse's
      reseller key, Stripe, email and backups. The platform key is made the first time you save.
-4. The site's **Console**: `desk-cloud migrate` (if the code came before the settings), then `desk-cloud billing:sync`
+5. The site's **Console**: `desk-cloud migrate` (if the code came before the settings), then `desk-cloud billing:sync`
    once Stripe is set, and `desk-cloud console:link --as=you` for the operator console.
-5. Stripe's webhook: `https://billing.{domain}/stripe-webhook.php`.
+6. Stripe's webhook: `https://billing.{domain}/stripe-webhook.php`.
 
 ## Two accounts
 

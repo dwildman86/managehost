@@ -24,6 +24,9 @@ final class DatabaseProvisioner
     public const RUNTIME_PRIVILEGES = 'SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW';
 
     /** Taken away outside a window. */
+    /** The databases desk-cloud makes for organisations (desk_o1, desk_o2 …): its admin account's only reach. */
+    public const DESK_ORG_PATTERN = 'desk\\_o%';
+
     public const SCHEMA_PRIVILEGES = 'CREATE, DROP, ALTER, INDEX, REFERENCES, CREATE VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER';
 
     public function __construct(
@@ -74,6 +77,40 @@ final class DatabaseProvisioner
         }
         $this->panel->query('DELETE FROM `databases` WHERE id = ?', [$databaseId]);
         $this->system->log("database {$row['name']} dropped");
+    }
+
+    /**
+     * GhostParse Desk cloud: the two accounts its registry needs besides the app's own user, created (again) on the
+     * hosts that user connects from. "{prefix}_ro" only reads the registry (Desk resolves organisations with it);
+     * "{prefix}_admin" creates each organisation's database and user, which desk-cloud names desk_o<id>, and can
+     * touch no other database. Run again, both get the new passwords.
+     */
+    public function deskCloudAccounts(int $databaseId, string $prefix, string $readerPassword, string $adminPassword): void
+    {
+        $row = $this->load($databaseId);
+        $this->assertPassword($readerPassword);
+        $this->assertPassword($adminPassword);
+        $reader = $prefix . '_ro';
+        $admin = $prefix . '_admin';
+        if (!preg_match('/^dc\d{1,9}$/', $prefix)) {
+            throw new ProvisioningException('Invalid Desk cloud account prefix');
+        }
+        $hosts = $this->hostsOf($row['db_user']) ?: self::HOSTS;
+        foreach ($hosts as $host) {
+            if ($host !== 'localhost' && $host !== '%' && filter_var($host, FILTER_VALIDATE_IP) === false) {
+                continue;
+            }
+            foreach ([$reader => $readerPassword, $admin => $adminPassword] as $user => $password) {
+                $account = $this->account($user, $host);
+                $quoted = $this->mysql->quote($password);
+                $this->mysql->exec("CREATE USER IF NOT EXISTS {$account} IDENTIFIED BY {$quoted}");
+                $this->mysql->exec("ALTER USER {$account} IDENTIFIED BY {$quoted}");
+            }
+            $this->mysql->exec("GRANT SELECT ON `{$row['name']}`.* TO " . $this->account($reader, $host));
+            $this->mysql->exec('GRANT CREATE USER ON *.* TO ' . $this->account($admin, $host));
+            $this->mysql->exec('GRANT ALL PRIVILEGES ON `' . self::DESK_ORG_PATTERN . '`.* TO ' . $this->account($admin, $host) . ' WITH GRANT OPTION');
+        }
+        $this->system->log("{$reader} reads {$row['name']}; {$admin} manages desk_o* databases (" . implode(', ', $hosts) . ')');
     }
 
     /**
