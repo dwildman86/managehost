@@ -64,8 +64,17 @@ test('ids: ManageHost\'s signatures fire on the attack tool\'s traffic and stay 
     $body = "<html><title>{$marker}</title></html>";
     assert_same([9100005], ids_run('tcp', ['93.184.216.34', 40000, '10.0.0.5', 80, ids_http('Mozilla/5.0'), bin2hex("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " . strlen($body) . "\r\n\r\n{$body}")]));
 
+    // The redirector kit: its agent and helper scripts, the reverse tunnel's poll, its server name and routing header.
+    assert_same([9100016], ids_run('tcp', [...$out, ids_http('artex-redirector-agent/1.0'), $ok]));
+    assert_same([9100017], ids_run('tcp', [...$out, ids_http('artex-arsenal-kit/1.0'), $ok]));
+    assert_same([9100018], ids_run('tcp', [...$out, ids_http('Python-urllib/3.12', '/agent/poll?name=redirector-1&timeout=25'), $ok]));
+    assert_same([], ids_run('tcp', [...$out, ids_http('Python-urllib/3.12', '/api/agent/poll'), $ok]), 'an ordinary path with the same words');
+    assert_same([9100019], ids_run('tcp', ['203.0.113.9', 50000, '10.0.0.5', 80, ids_http('curl/8.5.0', '/health'), bin2hex("HTTP/1.1 200 OK\r\nServer: artex-redirector/1.0 Python/3.12.3\r\nContent-Length: 2\r\n\r\nok")]));
+    assert_same([9100020], ids_run('tcp', ['203.0.113.9', 50000, '10.0.0.5', 80, bin2hex("POST /mcp HTTP/1.1\r\nHost: x\r\nX-Redirector-Target: redirector-1\r\nContent-Length: 2\r\n\r\n{}"), $ok]));
+
     $web = bin2hex("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello");
     assert_same([9100004], ids_run('tcp', ['203.0.113.9', 50000, '10.0.0.5', 8787, bin2hex("GET / HTTP/1.1\r\nHost: x\r\n\r\n"), $web]));
+    assert_same([9100021], ids_run('tcp', ['203.0.113.9', 50000, '10.0.0.5', 8791, bin2hex("GET / HTTP/1.1\r\nHost: x\r\n\r\n"), $web]));
 
     $q = '';
     foreach (['mitm', 'it'] as $label) {

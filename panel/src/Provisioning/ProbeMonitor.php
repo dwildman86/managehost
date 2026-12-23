@@ -329,6 +329,7 @@ final class ProbeMonitor
             'trap_paths' => preg_match('/^n=\d+:\s*(.+)$/s', $arg, $x) ? 'Asked for decoys: ' . $x[1] : 'Asked for decoys',
             'persisted_after_block' => ($n = $num('n')) !== null && ($sec = $num('seconds')) !== null ? "Carried on after being blocked: {$n} more refused requests in {$sec} seconds" : 'Carried on after being blocked',
             'probe_touch' => ($n = $num('paths')) !== null ? "{$n} refused pages" : 'Refused pages',
+            'browser_imposter' => ($n = $num('paths')) !== null ? "Claims to be Chrome without Chrome's headers, refused on {$n} pages" : "Claims to be Chrome without Chrome's headers",
             'ai_attack_agent_ua' => $arg !== '' ? "Attack tool's browser name: {$arg}" : "An attack tool's browser name",
             default => ucfirst(str_replace('_', ' ', $m[1])) . ($arg !== '' ? " ({$arg})" : ''),
         };

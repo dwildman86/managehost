@@ -725,6 +725,7 @@ Every server runs Suricata on its main network interface with a short rule set o
 | Rule | Severity |
 |---|---|
 | Traffic from known implant and interception tools: their user agents, a server answering on port 8787, their marker text in requests or responses, look-ups of `mitm.it` | Critical |
+| A server used as an attack tool's redirector or relay: its agent's user agent, polling a relay for jobs (`/agent/poll?name=…&timeout=…`), a redirector's server name or `X-Redirector-Target` header, something answering on port 8790 or 8791 | Critical |
 | Cryptocurrency mining (stratum `mining.subscribe`, XMRig sign-ins) | Critical |
 | Shell output (`uid=… gid=…`) leaving the server | Critical |
 | Connections out to common reverse-shell ports (4444, 1337, 31337) or IRC | Warning |

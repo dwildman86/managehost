@@ -184,6 +184,10 @@ server {
 
     # Never run PHP from upload folders: that is where planted web shells land.
     location ~* /uploads?/.*\.(?:php\d?|phtml|phar)$ { return 404; }
+
+    # Dependency lockfiles and changelogs name every package's exact version: attack tools read them
+    # to pick CVEs. Nothing a visitor needs, so they look missing, whatever folder the site serves.
+    location ~* ^/(?:composer\.(?:json|lock)|package(?:-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|gemfile(?:\.lock)?|requirements\.txt|changelog(?:\.md|\.txt)?|changes\.txt)$ { return 404; }
 <?php if ($preset['deny_dirs'] !== [] || $preset['deny_files'] !== []): ?>
 
     # The application's private files (it serves its repository's top folder).

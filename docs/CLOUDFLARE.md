@@ -104,6 +104,7 @@ Each is written as `(lower(url_decode(http.request.uri)) contains "…")`. These
 **Tor, VPNs and hosting networks.** Two settings, each *Challenge* (the website profile's default), *Block* or *Allow*:
 
 - **Tor** matches Cloudflare's country code for Tor exit nodes, `T1`.
+- **Fake browsers** (on by default for websites): a request over HTTPS whose user agent says Chrome (Edge, Opera and Brave say so too) but that carries no `Sec-Fetch-Mode` header, which every one of those browsers sends. Scripts and attack tools that borrow Chrome's name don't. It is a managed challenge, so a real browser passes without noticing; verified bots are exempt, and on plans where Cloudflare can't verify bots the rule is left out (Googlebot's user agent says Chrome too). Untick it if a service you rely on fetches pages pretending to be Chrome.
 - **VPNs and hosting networks** matches a list kept in the code (`SecurityManager::VPN_ASNS`). It covers the networks most commercial VPNs and rented servers use: M247, Datacamp/CDN77, NordVPN's and Mullvad's own networks, Proton, GSL, Clouvider, OVHcloud, Hetzner, DigitalOcean, Linode, Vultr, Leaseweb, Contabo, Scaleway, WorldStream and IP Volume. Updates extend the list.
 
 A challenge is a short check that a person passes and a script doesn't; verified search-engine bots are let through. The big clouds (AWS, Google Cloud, Azure) are left out on purpose, because payment providers, uptime monitors and webhooks send from them.
@@ -197,7 +198,7 @@ Each zone uses one of two profiles, chosen on its DNS page. For a new zone, the 
 | | Website | API / app backend |
 | --- | --- | --- |
 | Blocklist, exploit-probe and attack-payload blocking, country blocking | ✓ | ✓ |
-| Challenges (country challenge, empty user agent) | optional | never |
+| Challenges (country challenge, empty user agent, fake browsers) | optional | never |
 | Bot Fight Mode, Browser Integrity Check | on | off |
 | Security level | your choice | *essentially off* |
 | Rate limiting | login pages | the API path (default `/`), per client IP |
