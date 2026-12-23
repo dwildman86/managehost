@@ -509,9 +509,11 @@ $isAdmin = $user['role'] === 'admin';
         <?php endif; ?>
       </form>
     <?php endif; ?>
-    <form method="post" action="/sites/<?= (int) $site['id'] ?>/delete" class="inline-form">
+    <form method="post" action="/sites/<?= (int) $site['id'] ?>/delete" class="inline-form"
+          data-confirm="Delete <?= e($site['domain']) ?>? Its vhost, PHP pool, DNS records and Linux user are removed and its certificate is revoked. Files are archived to the server's backup folder; linked databases are kept."
+          data-confirm-type="<?= e($site['domain']) ?>" data-confirm-action="Delete site">
       <?= csrf_field() ?>
-      <input name="confirm" placeholder="Type <?= e($site['domain']) ?> to confirm" autocomplete="off" required>
+      <input name="confirm" placeholder="Type <?= e($site['domain']) ?> to confirm" autocomplete="off" required data-confirm-inline>
       <button class="btn btn-danger" <?= $site['status'] === 'deleting' ? 'disabled' : '' ?>><?= icon('trash') ?> Delete site</button>
     </form>
   </div>

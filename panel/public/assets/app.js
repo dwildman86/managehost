@@ -117,8 +117,154 @@
       tab.parentElement.scrollLeft = tab.offsetLeft - (tab.parentElement.clientWidth - tab.offsetWidth) / 2;
     }
 
-    // Confirm dialogs for destructive forms.
-    $$('form[data-confirm]').forEach((f) => f.addEventListener('submit', (e) => { if (!confirm(f.dataset.confirm)) e.preventDefault(); }));
+    // Confirmation sheet for anything marked data-confirm (on the form or on the button pressed).
+    // Phones: a sheet from the bottom that follows the finger and can be flicked away.
+    // Wider screens: a card in the middle. Either way the page behind is dimmed and inert.
+    const sheet = (() => {
+      if (typeof HTMLDialogElement !== 'function') return null;
+      const d = document.createElement('dialog');
+      d.className = 'sheet';
+      d.setAttribute('aria-labelledby', 'sheet-title');
+      d.innerHTML = '<div class="sheet-panel" role="document"><div class="sheet-grab" aria-hidden="true"></div>'
+        + '<h2 id="sheet-title" class="sheet-title"></h2><p class="sheet-detail"></p><div class="sheet-body"></div>'
+        + '<label class="sheet-type" hidden><span>Type <b></b> to confirm</span><input autocomplete="off" autocapitalize="off" spellcheck="false"></label>'
+        + '<div class="sheet-actions"><button type="button" class="btn sheet-ok"></button><button type="button" class="btn sheet-cancel">Cancel</button></div></div>';
+      document.body.appendChild(d);
+      const panel = $('.sheet-panel', d), ok = $('.sheet-ok', d), cancel = $('.sheet-cancel', d);
+      const type = $('.sheet-type', d), typeInput = $('input', type);
+      const phone = () => innerWidth <= 820;
+      let y = 1, v = 0, target = 1, raf = 0, last = 0, done = null, want = '';
+      const paint = () => {
+        const p = Math.max(0, Math.min(1, 1 - y));
+        d.style.setProperty('--sheet', p.toFixed(3));
+        panel.style.transform = phone() ? `translateY(${(Math.max(y, -0.2) * 100).toFixed(2)}%)` : '';
+      };
+      const settle = () => { if (target === 1 && d.open) { d.close(); panel.style.transform = ''; } };
+      const step = (t) => { // critically damped spring, response 0.3s, from the current place and speed
+        const dt = Math.min(0.032, (t - last) / 1000 || 0.016); last = t;
+        const k = Math.pow(2 * Math.PI / 0.3, 2), c = 2 * Math.sqrt(k);
+        v += (-k * (y - target) - c * v) * dt; y += v * dt;
+        if (Math.abs(y - target) < 0.001 && Math.abs(v) < 0.01) { y = target; v = 0; raf = 0; paint(); settle(); return; }
+        paint(); raf = requestAnimationFrame(step);
+      };
+      const go = (to, velocity) => {
+        target = to; if (velocity !== undefined) v = velocity;
+        if (still() || !phone()) { y = to; v = 0; cancelAnimationFrame(raf); raf = 0; paint(); settle(); return; }
+        if (!raf) { last = performance.now(); raf = requestAnimationFrame(step); }
+      };
+      const finish = (yes) => {
+        if (!done) return;
+        const cb = done; done = null;
+        go(1);
+        cb(yes);
+      };
+      const check = () => { ok.disabled = want !== '' && typeInput.value.trim() !== want; };
+      typeInput.addEventListener('input', check);
+      typeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!ok.disabled) finish(true); } });
+      ok.addEventListener('click', () => finish(true));
+      cancel.addEventListener('click', () => finish(false));
+      d.addEventListener('cancel', (e) => { e.preventDefault(); finish(false); }); // Escape
+      d.addEventListener('click', (e) => { if (e.target === d) finish(false); }); // the dimmed page
+
+      // Drag down to dismiss: 1:1, resistance upwards, a flick projected to decide.
+      let drag = null;
+      panel.addEventListener('pointerdown', (e) => {
+        if (!phone() || e.target.closest('button, input, a, label, select, textarea')) return;
+        drag = { y0: e.clientY, x0: e.clientX, start: y, on: false, hist: [[e.timeStamp, e.clientY]] };
+      });
+      panel.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        const dy = e.clientY - drag.y0;
+        if (!drag.on) {
+          if (Math.abs(e.clientX - drag.x0) > 10 && Math.abs(dy) < 10) { drag = null; return; }
+          if (Math.abs(dy) < 10) return;
+          drag.on = true; panel.setPointerCapture(e.pointerId); cancelAnimationFrame(raf); raf = 0; v = 0;
+        }
+        const h = panel.offsetHeight || 1;
+        let ny = drag.start + dy / h;
+        if (ny < 0) ny = -((-ny * 0.55) / (1 + 0.55 * -ny) * 0.4); // rubber band
+        y = ny; paint();
+        drag.hist.push([e.timeStamp, e.clientY]); if (drag.hist.length > 5) drag.hist.shift();
+      });
+      const release = () => {
+        if (!drag) return;
+        const g = drag; drag = null;
+        if (!g.on) return;
+        const h = panel.offsetHeight || 1;
+        const [t0, y0] = g.hist[0], [t1, y1] = g.hist[g.hist.length - 1];
+        const pxs = t1 > t0 ? ((y1 - y0) / (t1 - t0)) * 1000 : 0;
+        const projected = y + ((pxs / 1000) * 0.998 / (1 - 0.998)) / h;
+        if (projected > 0.5) { v = pxs / h; finish(false); } else go(0, pxs / h);
+      };
+      panel.addEventListener('pointerup', release);
+      panel.addEventListener('pointercancel', release);
+
+      return (o) => new Promise((resolve) => {
+        if (done) { resolve(false); return; }
+        $('.sheet-title', d).textContent = o.title;
+        const detail = $('.sheet-detail', d);
+        detail.textContent = o.detail || ''; detail.hidden = !o.detail;
+        const body = $('.sheet-body', d);
+        body.replaceChildren(); body.hidden = !o.body;
+        if (o.body) body.appendChild(o.body);
+        want = o.type || '';
+        type.hidden = !want; typeInput.value = ''; $('b', type).textContent = want;
+        ok.className = 'btn sheet-ok ' + (o.tone === 'danger' ? 'btn-danger' : 'btn-primary');
+        ok.replaceChildren();
+        if (o.icon) ok.appendChild(o.icon);
+        ok.append(o.action || 'Confirm');
+        check();
+        done = resolve;
+        cancelAnimationFrame(raf); raf = 0;
+        if (!d.open) d.showModal();
+        y = 1; v = 0; paint(); go(0);
+        (want ? typeInput : (o.tone === 'danger' ? cancel : ok)).focus({ preventScroll: true });
+      });
+    })();
+    window.mhConfirm = (o) => (sheet ? sheet(o) : Promise.resolve(window.confirm([o.title, o.detail].filter(Boolean).join('\n\n'))));
+
+    // What a data-confirm asks: "Question? Explanation." becomes a heading and a line under it.
+    const confirmFor = (form, btn) => {
+      const src = btn && btn.dataset.confirm !== undefined ? btn : form;
+      const text = (src.dataset.confirm || '').trim();
+      const m = text.match(/^([^?]+\?)\s+([\s\S]+)$/) || text.match(/^(.+?[.!])\s+([\s\S]+)$/);
+      const label = (btn ? btn.textContent : '').replace(/\s+/g, ' ').replace(/…$/, '').trim();
+      const tone = src.dataset.confirmTone || (btn && /(^|\s)(btn-danger|danger)(\s|$)/.test(btn.className) ? 'danger' : 'primary');
+      const tpl = $('template[data-confirm-body]', form);
+      const svg = btn && $('svg', btn);
+      return {
+        title: m ? m[1] : text, detail: m ? m[2] : '',
+        action: src.dataset.confirmAction || label || 'Confirm',
+        tone,
+        type: src.dataset.confirmType || '',
+        icon: svg ? svg.cloneNode(true) : null,
+        body: tpl ? tpl.content.cloneNode(true) : null,
+      };
+    };
+    // Forms whose typed confirmation moves into the sheet hide their own box (it stays for no-JavaScript use).
+    $$('[data-confirm-type]').forEach((el) => {
+      const form = el.closest('form') || el;
+      $$('[data-confirm-inline]', form).forEach((i) => { i.hidden = true; i.required = false; });
+    });
+    document.addEventListener('submit', (e) => {
+      const form = e.target;
+      if (!(form instanceof HTMLFormElement) || form.dataset.confirmed === '1') return;
+      const btn = e.submitter && e.submitter.form === form ? e.submitter : null;
+      if (!(btn && btn.dataset.confirm !== undefined) && form.dataset.confirm === undefined) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const o = confirmFor(form, btn);
+      window.mhConfirm(o).then((yes) => {
+        if (!yes) return;
+        if (o.type) {
+          const name = (btn && btn.dataset.confirmField) || form.dataset.confirmField || 'confirm';
+          const field = form.querySelector(`[name="${name}"]`);
+          if (field) field.value = o.type;
+        }
+        form.dataset.confirmed = '1';
+        try { form.requestSubmit(btn || undefined); } finally { delete form.dataset.confirmed; }
+      });
+    }, true);
 
     // Prevent double submits.
     $$('form').forEach((f) => f.addEventListener('submit', (e) => {
@@ -493,7 +639,7 @@
         const file = ui.form.file.files[0];
         if (!file) return;
         if (!/\.(sql|sql\.gz|gz)$/i.test(file.name)) { fail(`${file.name} isn't a .sql or .sql.gz file.`); ui.error.hidden = false; ui.box.hidden = false; return; }
-        if (ui.form.drop_existing.checked && !confirm('Drop everything in this database before importing?')) return;
+        if (ui.form.drop_existing.checked && !(await window.mhConfirm({ title: 'Drop everything in this database before importing?', detail: 'Every table in it is removed first, then the file is imported.', action: 'Drop and import', tone: 'danger' }))) return;
         ui.form.hidden = true; ui.error.hidden = true;
         try {
           const start = await form(imp.dataset.start, { filename: file.name, size: file.size, drop_existing: ui.form.drop_existing.checked ? '1' : '' });

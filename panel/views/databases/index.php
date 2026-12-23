@@ -50,9 +50,11 @@
                   <button class="menu-item"><?= icon('rewind', 15) ?> Restore to a moment</button>
                 </form>
                 <?php endif; ?>
-                <form method="post" action="/databases/<?= (int) $d['id'] ?>/delete" class="stack-sm">
+                <form method="post" action="/databases/<?= (int) $d['id'] ?>/delete" class="stack-sm"
+                      data-confirm="Drop <?= e($d['name']) ?>? Every table and row in it is deleted and its database user is removed."
+                      data-confirm-type="<?= e($d['name']) ?>" data-confirm-action="Drop database" data-confirm-tone="danger">
                   <?= csrf_field() ?>
-                  <input name="confirm" placeholder="Type <?= e($d['name']) ?>" autocomplete="off" required>
+                  <input name="confirm" placeholder="Type <?= e($d['name']) ?>" autocomplete="off" required data-confirm-inline>
                   <button class="menu-item danger"><?= icon('trash', 15) ?> Drop database</button>
                 </form>
               </div>

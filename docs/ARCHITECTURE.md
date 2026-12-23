@@ -116,6 +116,20 @@ The dashboard opens with what needs someone, then four figures, then sites and a
 
 The greeting uses `app.timezone`.
 
+## Confirmation sheets (since v0.73.0)
+
+Anything risky asks in a sheet rather than the browser's own pop-up. On a phone the sheet rises from the bottom and can be swiped away; on a wider screen it's a card in the middle. Escape, Cancel or tapping the dimmed page cancels and sends nothing.
+
+For page authors, add these to a `<form>`, or to the button that submits it:
+
+- `data-confirm="Question? Explanation."` is the only required one. The question becomes the heading and the rest the line under it.
+- `data-confirm-action` sets the confirm button's label. By default it reuses the pressed button's label and icon.
+- `data-confirm-tone="danger"` makes the button red. Buttons with `btn-danger` or `danger` already get this.
+- `data-confirm-type="name"` makes the person type the name before the button works. The typed value is sent as `confirm`. Keep the form's own `<input name="confirm" … data-confirm-inline>` so the form still works without JavaScript; the sheet hides it. Deleting a site, dropping a database and dissolving a database cluster use this.
+- `<template data-confirm-body>` inside the form adds extra content to the sheet. Roll back uses it to show the release you're leaving and the one you're going back to.
+
+Scripts can ask the same way: `await window.mhConfirm({ title, detail, action, tone })`.
+
 ## Panel security
 
 - Passwords are hashed with Argon2id. Login attempts are throttled per email and per IP.
