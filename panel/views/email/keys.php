@@ -1,8 +1,12 @@
 <?php
-/** @var list<array> $keys @var ?array $newKey @var ?array $customer @var bool $admin @var string $label @var list<array> $customers @var ?string $account @var array $old @var array $errors */
+/** @var list<array> $keys @var ?array $newKey @var bool $reseller @var ?array $customer @var bool $admin @var string $label @var list<array> $customers @var ?string $account @var array $old @var array $errors */
 $ctx = compact('customer', 'account', 'admin', 'label', 'customers');
 $live = array_values(array_filter($keys, fn ($k) => empty($k['revoked_at'])));
 $scopes = ['send' => 'Send email', 'domains' => 'Manage domains and addresses (Desk needs this)'];
+if ($admin && !empty($reseller)) {
+    $scopes['accounts'] = 'Manage sub-accounts: create this account\'s customers\' accounts and act for them (desk-cloud\'s reseller key)';
+}
+$scopeNames = ['send' => 'Send email', 'domains' => 'Manage domains', 'accounts' => 'Sub-accounts', 'integrations' => 'Integrations'];
 ?>
 <?= \ManageHost\Core\View::capture('email/_nav', ['here' => '/email/keys', 'ctx' => $ctx]) ?>
 <?php if ($newKey !== null): ?>
@@ -24,7 +28,7 @@ $scopes = ['send' => 'Send email', 'domains' => 'Manage domains and addresses (D
       <tr>
         <td><strong><?= e($k['name']) ?></strong><small class="muted block">Made <?= e(date('j M Y', strtotime((string) $k['created_at']))) ?></small></td>
         <td class="mono small"><?= e($k['prefix']) ?>…</td>
-        <td class="small"><?= e(implode(', ', (array) $k['scopes'])) ?></td>
+        <td class="small"><?= e(implode(', ', array_map(static fn ($sc) => $scopeNames[$sc] ?? $sc, (array) $k['scopes']))) ?></td>
         <td class="small muted"><?= !empty($k['last_used_at']) ? e(date('j M Y H:i', strtotime((string) $k['last_used_at']))) : 'Never' ?></td>
         <td><form method="post" action="/email/keys/<?= e($k['id']) ?>/revoke" data-confirm="Revoke <?= e($k['name']) ?>? Anything using it stops sending straight away."><?= csrf_field() ?><button class="btn btn-sm btn-ghost">Revoke</button></form></td>
       </tr>
