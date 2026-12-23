@@ -366,7 +366,12 @@ body.guest { min-height: 100vh; background: radial-gradient(1200px 600px at 10% 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
 /* Site sub-navigation */
-.site-tabs { display: flex; gap: 2px; margin: -4px 0 18px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.site-tabs { display: flex; flex-wrap: wrap; gap: 2px; margin: -4px 0 18px; border-bottom: 1px solid var(--border); }
+/* Phones: one scrolling row (the current tab is scrolled into view by app.js), fading at the edge so more is clearly there. */
+@media (max-width: 820px) {
+  .site-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); mask-image: linear-gradient(to right, #000 85%, transparent); }
+  .site-tabs::-webkit-scrollbar { display: none; }
+}
 .site-tabs a { display: inline-flex; align-items: center; gap: 7px; padding: 10px 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; text-decoration: none; }
 .site-tabs a:hover { color: var(--text); }
 .site-tabs a[aria-current="page"] { color: var(--primary); border-bottom-color: var(--primary); }

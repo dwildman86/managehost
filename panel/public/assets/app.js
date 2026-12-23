@@ -21,6 +21,12 @@
       if (sidebar && sidebar.classList.contains('open') && !sidebar.contains(e.target) && !e.target.closest('[data-toggle-sidebar]')) sidebar.classList.remove('open');
     });
 
+    // Site tabs on a phone scroll sideways: bring the current one into view.
+    const tab = $('.site-tabs a[aria-current="page"]');
+    if (tab && tab.parentElement.scrollWidth > tab.parentElement.clientWidth) {
+      tab.parentElement.scrollLeft = tab.offsetLeft - (tab.parentElement.clientWidth - tab.offsetWidth) / 2;
+    }
+
     // Confirm dialogs for destructive forms.
     $$('form[data-confirm]').forEach((f) => f.addEventListener('submit', (e) => { if (!confirm(f.dataset.confirm)) e.preventDefault(); }));
 
