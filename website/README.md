@@ -44,19 +44,20 @@ ghostparse/           Redirect pages for GhostParse's old addresses, and the imp
 GhostParse's marketing pages are now WILDYE pages: sending for hosted sites and apps (`email-api.html`) and calls and
 meetings (`phone.html`), written by `tools/email-pages.py`. Parsing inbound email is no longer offered, so the old
 tutorials, comparison and parser pages redirect to `email-api.html`. Their prices come from `EMAIL_PRICES` in
-`tools/build-pages.py`, which match the panel's billing catalogue. ghostparse.com keeps MX and inbound mail, the API,
-its API reference (`/docs`, `/developers`), the dashboard, downloads, Desk updates and the status page.
+`tools/build-pages.py`, which match the panel's billing catalogue. The developer guide for sending is
+`docs-email.html` (a customer guide, in `tools/docs.py`), and GhostParse's own `/docs` and `/developers` redirect to it.
+ghostparse.com keeps MX and inbound mail, the API, `openapi.json`, the dashboard, Desk updates and the status page.
 
 With `WEBSITE_REDIRECT=true` on the GhostParse server, ghostparse.com's pages redirect (301) to
-`https://wildye.com/ghostparse/<page>.html`. For every page listed in `tools/ghostparse-moved.json`, build-pages.py
-writes a small page there that sends visitors and search engines on to the WILDYE page that replaced it. No
-GhostParse release is needed:
+`https://wildye.com/ghostparse/<page>.html`. Every page GhostParse exports is listed in `tools/ghostparse-moved.json`,
+and build-pages.py writes a small page there for each that sends visitors and search engines on to the WILDYE page
+that replaced it, so nothing needs importing. Once this website is deployed, on the GhostParse server:
 
-1. On the GhostParse server, `.env` has `WEBSITE_URL=https://wildye.com/ghostparse` and `WEBSITE_REDIRECT=true`
-   (then `sudo systemctl restart emailparser`).
-2. The API reference (`/docs` and the other pages not in the list) redirects here too, so bring it in first:
-   `python3 website/tools/ghostparse.py`, then `python3 website/tools/build-pages.py`, commit and deploy. Until you do,
-   leave `WEBSITE_REDIRECT` off. The import skips the pages in the list and keeps their redirect pages.
+1. `.env` has `WEBSITE_URL=https://wildye.com/ghostparse` and `WEBSITE_REDIRECT=true`;
+2. `sudo systemctl restart emailparser`.
+
+If a GhostParse release adds a page, `tools/ghostparse.py` (which reads GhostParse's `/site-export.json`) imports it;
+list it in `tools/ghostparse-moved.json` instead if a WILDYE page replaces it.
 
 ## Before going live
 

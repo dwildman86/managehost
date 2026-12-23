@@ -1,5 +1,5 @@
 {
-  "_about": "GhostParse's old pages (ghostparse/<path>) and the WILDYE page that replaced each. build-pages.py writes a redirect page for each; tools/ghostparse.py doesn't import them. Pages not listed (the API reference: docs, developers) still come from GhostParse.",
+  "_about": "GhostParse's old pages (ghostparse/<path>) and the WILDYE page that replaced each. build-pages.py writes a redirect page for each, and tools/ghostparse.py doesn't import them. Every page GhostParse exports is listed, so nothing is imported now.",
   "moved": {
     "index.html": "email-api.html",
     "platform.html": "email-api.html",
@@ -22,6 +22,8 @@
     "tutorials/migrate-from-postmark-inbound.html": "email-api.html",
     "tutorials/migrate-from-sendgrid-inbound-parse.html": "email-api.html",
     "tutorials/parse-inbound-email-without-aws-lambda.html": "email-api.html",
-    "parsers.html": "email-api.html"
+    "parsers.html": "email-api.html",
+    "docs.html": "docs-email.html",
+    "developers.html": "docs-email.html"
   }
 }

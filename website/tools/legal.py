@@ -302,7 +302,7 @@ legal_page("dpa.html", "Data Processing Agreement",
 <tbody>
 <tr><td>Krystal Hosting Ltd (Katapult)</td><td>Cloud servers and object storage for backups</td><td>UK (London)</td></tr>
 <tr><td>Cloudflare, Inc.</td><td>DNS, TLS, firewall, rate limiting, caching and load balancing in front of every site</td><td>Global network; UK and US</td></tr>
-<tr><td>GhostParse (part of the same group as WILDYE LIMITED)</td><td>Sending and receiving email for Desk mailboxes, sending for hosted sites and applications, and platform alerts; passing calls and large meetings to and from Desk. On Krystal (Katapult) servers</td><td>UK (London)</td></tr>
+<tr><td>GhostParse (WILDYE LIMITED is its parent company)</td><td>Sending and receiving email for Desk mailboxes, sending for hosted sites and applications, and platform alerts; passing calls and large meetings to and from Desk. On Krystal (Katapult) servers</td><td>UK (London)</td></tr>
 <tr><td>Stripe Payments Europe, Ltd.</td><td>Payments and invoicing (account and billing contacts only)</td><td>Ireland, UK and US</td></tr>
 </tbody></table></div>
 <p>Your own SIP provider is not our sub-processor: we pass calls to it on your instructions, under your own terms with it.</p>
@@ -410,7 +410,7 @@ legal_page("privacy.html", "Privacy",
 <li><strong>Cloudflare</strong>, which sits in front of this website and our platform;</li>
 <li><strong>Krystal (Katapult)</strong>, our UK data centre and backup storage provider;</li>
 <li><strong>Stripe</strong>, for payments and invoices;</li>
-<li><strong>GhostParse</strong>, part of the same group of companies as us, which sends and receives our email and runs the email API, calls and meetings, from UK servers;</li>
+<li><strong>GhostParse</strong>, whose parent company is WILDYE LIMITED, which sends and receives our email and runs the email API, calls and meetings, from UK servers;</li>
 <li>our accountants and professional advisers, where needed.</li>
 </ul>
 <p>We don't sell your information. We'll disclose it if the law requires, or to protect our rights or others' safety.</p>
