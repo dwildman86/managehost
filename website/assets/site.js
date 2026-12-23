@@ -226,6 +226,45 @@
     var started = form.querySelector('input[name="started"]');
     if (started) started.value = String(Math.floor(Date.now() / 1000));
   }
+  // Attacks stopped in the last 7 days (attack-stats.php): stays hidden if the figures can't be had.
+  var counters = document.querySelectorAll('[data-attack-stats]');
+  if (counters.length && window.fetch) {
+    fetch('attack-stats.php', { headers: { Accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !(d.total > 0)) return;
+        var fmt = function (n) { return Number(n).toLocaleString('en-GB'); };
+        var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var updated = new Date(d.updated);
+        counters.forEach(function (el) {
+          var t = el.querySelector('[data-updated]');
+          if (t && !isNaN(updated)) {
+            t.dateTime = d.updated;
+            t.textContent = updated.toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+          }
+          var nums = el.querySelectorAll('[data-n]');
+          var run = function () {
+            var start = performance.now();
+            var step = function (now) {
+              var p = still ? 1 : Math.min(1, (now - start) / 1200);
+              var ease = 1 - Math.pow(1 - p, 3);
+              nums.forEach(function (n) { n.textContent = fmt(Math.round((d[n.getAttribute('data-n')] || 0) * ease)); });
+              if (p < 1) requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          };
+          el.hidden = false;
+          if ('IntersectionObserver' in window && !still) {
+            var io = new IntersectionObserver(function (es) { if (es[0].isIntersecting) { io.disconnect(); run(); } }, { threshold: 0.3 });
+            io.observe(el);
+          } else {
+            run();
+          }
+        });
+      })
+      .catch(function () { /* stays hidden */ });
+  }
+
   // Launch intro: shown once per browser until launch day, then never. ?intro=1 shows it again.
   var LAUNCH = Date.UTC(2027, 0, 4); // Monday 4 January 2027, 00:00 UK time
   var store = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },

@@ -176,3 +176,52 @@ test('edge analytics: a spike against the zone\'s normal is an attack signal; th
     assert_true(str_starts_with((string) AttackMode::judge($calm + ['edge_events' => 1000, 'edge_baseline' => 10.0]), 'attack at the edge: Cloudflare blocked or challenged 1000 requests'));
     assert_same(null, AttackMode::judge($calm + ['edge_events' => 1000, 'edge_baseline' => 200.0]), 'a zone that is always busy at the edge');
 });
+
+test('attack stats: 7 days of edge blocks, unsolved challenges, WAF blocks and stopped probes, rounded, totals only', function () {
+    $db = edge_db();
+    $pdo = (fn () => $this->pdo)->call($db);
+    $pdo->exec('CREATE TABLE waf_events (id INTEGER PRIMARY KEY, site_id INT, action TEXT, client_ip TEXT, occurred_at TEXT)');
+    $pdo->exec('CREATE TABLE probe_alerts (id INTEGER PRIMARY KEY, site_id INT, action TEXT, client_ip TEXT, occurred_at TEXT)');
+    $now = strtotime('2026-12-23 12:00:00 UTC');
+    $recent = gmdate('Y-m-d H:i:s', $now - 86400);
+    $old = gmdate('Y-m-d H:i:s', $now - 8 * 86400);
+    $edge = $pdo->prepare('INSERT INTO edge_counts (zone_id, bucket, action, source, client_ip, events) VALUES (1, ?, ?, ?, ?, ?)');
+    foreach ([
+        [$recent, 'block', 'firewallCustom', '1.1.1.1', 1234],
+        [$recent, 'managed_challenge', 'firewallManaged', '2.2.2.2', 300],
+        [$recent, 'managed_challenge_interactive_solved', 'firewallManaged', '2.2.2.3', 50],
+        [$recent, 'managed_challenge', 'securitylevel', '3.3.3.3', 9999], // Under Attack mode: real visitors too
+        [$recent, 'log', 'firewallCustom', '4.4.4.4', 500],
+        [$old, 'block', 'firewallCustom', '5.5.5.5', 7777],
+    ] as $row) {
+        $edge->execute($row);
+    }
+    foreach ([[$recent, 'blocked'], [$recent, 'blocked'], [$recent, 'detected'], [$old, 'blocked']] as [$at, $a]) {
+        $pdo->prepare("INSERT INTO waf_events (site_id, action, client_ip, occurred_at) VALUES (1, ?, '6.6.6.6', ?)")->execute([$a, $at]);
+    }
+    foreach ([[$recent, 'banned'], [$recent, 'throttled'], [$recent, 'observed']] as [$at, $a]) {
+        $pdo->prepare("INSERT INTO probe_alerts (site_id, action, client_ip, occurred_at) VALUES (1, ?, '7.7.7.7', ?)")->execute([$a, $at]);
+    }
+    $pdo->prepare("INSERT INTO blocked_ips (ip, source, created_at) VALUES ('8.8.8.8', 'fail2ban', ?)")->execute([$recent]);
+
+    $s = (new \ManageHost\Reports\AttackStats($db))->compute($now);
+    assert_same(1400, $s['edge'], '1,234 blocked + 250 unsolved challenges = 1,484, shown as 1,400');
+    assert_same(4, $s['firewall'], '2 WAF blocks + 2 probes stopped');
+    assert_same(1404, $s['total']);
+    assert_same(1, $s['bans']);
+    assert_same(7, $s['days']);
+    assert_same('2026-12-23T12:00:00Z', $s['updated']);
+    $json = json_encode($s);
+    foreach (['1.1.1.1', '6.6.6.6', 'zone', 'site'] as $leak) {
+        assert_true(!str_contains($json, $leak), "nothing about one customer: {$leak}");
+    }
+    assert_same([0, 99, 120, 12000, 1200000], array_map([\ManageHost\Reports\AttackStats::class, 'round'], [0, 99, 129, 12345, 1234567]));
+
+    $file = tempnam(sys_get_temp_dir(), 'mhstats');
+    unlink($file);
+    $first = (new \ManageHost\Reports\AttackStats($db))->cached($file, $now);
+    $pdo->exec("UPDATE edge_counts SET events = events * 10");
+    assert_same($first, (new \ManageHost\Reports\AttackStats($db))->cached($file, $now + 300), 'cached for 10 minutes');
+    assert_true((new \ManageHost\Reports\AttackStats($db))->cached($file, $now + 700)['edge'] > $first['edge'], 'then worked out again');
+    unlink($file);
+});

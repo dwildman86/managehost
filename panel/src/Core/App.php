@@ -213,6 +213,8 @@ final class App
         $r->get('/imports/{id}/download', [Controllers\ImportController::class, 'download'], $open);
         // The database's server sending a finished export: token + its own address.
         $r->post('/exports/{id}/upload', [Controllers\DataController::class, 'receive'], $open);
+        // Attacks stopped platform-wide in the last 7 days, totals only, for the public website.
+        $r->get('/public/attack-stats', [Controllers\PublicStatsController::class, 'attacks'], $open);
         $r->get('/enrol/{server}/{token}/package', [Controllers\EnrolController::class, 'package'], $open);
         $r->get('/enrol/{server}/{token}/bundle', [Controllers\EnrolController::class, 'bundle'], $open);
         $r->post('/enrol/{server}/{token}/key', [Controllers\EnrolController::class, 'key'], $open);
