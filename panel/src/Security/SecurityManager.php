@@ -53,7 +53,7 @@ final class SecurityManager
     public const ATTACK_PATTERNS = [
         'union select', 'union all select', 'information_schema', 'sleep(', 'benchmark(', 'load_file(',
         'into outfile', "' or '1'='1", '<script', 'javascript:', 'onerror=', '/etc/passwd', '${jndi:',
-        'base64_decode(', 'eval(',
+        'base64_decode(', 'eval(', 'onload=', '<svg', '{{7*7}}', '${7*7}', '<%= 7*7',
     ];
     /**
      * AI crawlers and fetchers that identify themselves (training, AI search
@@ -122,6 +122,9 @@ final class SecurityManager
         ],
     ];
 
+    /** A request claiming to be Chrome (or Edge, Opera, Brave) over HTTPS without the Sec-Fetch-Mode header they all send. */
+    public const FAKE_BROWSER_EXPRESSION = '(ssl and lower(http.user_agent) contains "chrome/" and not any(lower(http.request.headers.names[*])[*] eq "sec-fetch-mode"))';
+
     public const LOGIN_PATHS = ['/wp-login.php', '/xmlrpc.php', '/administrator/index.php', '/user/login', '/admin/login', '/login'];
 
     private const DEFAULTS = [
@@ -132,6 +135,7 @@ final class SecurityManager
         'login_rate_limit' => true,
         'login_requests' => 10,      // per 10 seconds per IP (Free plan period)
         'challenge_empty_ua' => false,
+        'challenge_fake_browsers' => true, // "Chrome" without the headers Chrome always sends: a script in disguise
         'block_countries' => [],
         'challenge_countries' => [],
         'security_level' => 'medium',
@@ -159,6 +163,7 @@ final class SecurityManager
         'login_rate_limit' => false,
         'api_rate_limit' => true,
         'challenge_empty_ua' => false,
+        'challenge_fake_browsers' => false,
         'challenge_countries' => [],
         'security_level' => 'essentially_off',
         'browser_check' => false,
@@ -271,6 +276,7 @@ final class SecurityManager
                 'login_rate_limit' => false,
                 'login_requests' => $requests,
                 'challenge_empty_ua' => false,
+                'challenge_fake_browsers' => false,
                 'block_countries' => $countries('block_countries'),
                 'challenge_countries' => [],
                 // Every other level challenges low-reputation IPs, which API clients can't pass.
@@ -302,6 +308,7 @@ final class SecurityManager
             'login_rate_limit' => $bool('login_rate_limit'),
             'login_requests' => $requests,
             'challenge_empty_ua' => $bool('challenge_empty_ua'),
+            'challenge_fake_browsers' => $bool('challenge_fake_browsers'),
             'block_countries' => $countries('block_countries'),
             'challenge_countries' => $countries('challenge_countries'),
             'security_level' => $level,
@@ -489,6 +496,12 @@ final class SecurityManager
             if ($s['challenge_empty_ua']) {
                 $challenge[] = '(http.user_agent eq "")';
             }
+            // Only where Cloudflare can exempt verified bots: Googlebot's user agent says Chrome too.
+            if (($s['challenge_fake_browsers'] ?? false) && $verifiedBotField) {
+                // Chromium browsers send Sec-Fetch-Mode with every HTTPS request; curl, Python and scanners wearing
+                // a copied Chrome name don't. A real browser passes the challenge without noticing.
+                $challenge[] = self::FAKE_BROWSER_EXPRESSION;
+            }
             if ($tor === 'challenge') {
                 $challenge[] = '(ip.src.country eq "' . self::TOR_COUNTRY . '")';
             }
@@ -499,7 +512,7 @@ final class SecurityManager
         if ($challenge) {
             // Verified bots (search engines) are let through, where the plan can tell them apart.
             $expr = '(' . implode(' or ', $challenge) . ')' . ($verifiedBotField ? ' and not cf.client.bot' : '');
-            $rules[] = self::rule('challenge', 'Challenged countries, networks, Tor, VPNs and empty user agents', $expr, 'managed_challenge');
+            $rules[] = self::rule('challenge', 'Challenged countries, networks, Tor, VPNs, fake browsers and empty user agents', $expr, 'managed_challenge');
         }
         return self::withWebhooks($rules, (array) ($s['webhooks'] ?? []));
     }

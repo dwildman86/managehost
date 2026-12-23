@@ -17,7 +17,7 @@ page("email-api.html",
         <p class="label">Email for your sites and apps</p>
         <h1 class="reveal">Receipts, resets and replies that <em>arrive</em>.</h1>
         <p class="lede reveal reveal-d1">The sites and applications we host send their email through our own email service, from your domain, signed with your domain's key. WordPress sites use it with nothing to set up, and it's included with your hosting.</p>
-        <div class="actions reveal reveal-d2"><a class="btn btn-solid btn-glow" href="contact.html?type=email">Switch it on <span class="arrow" aria-hidden="true">→</span></a><a class="btn btn-ghost" href="email.html">Business email (Desk)</a></div>
+        <div class="actions reveal reveal-d2"><a class="btn btn-solid btn-glow" href="contact.html?type=email">Switch it on <span class="arrow" aria-hidden="true">→</span></a><a class="btn btn-ghost" href="docs-email.html">Developer guide</a></div>
       </div>
       <div class="visual reveal reveal-d2">
 <pre class="term solo">curl https://ghostparse.com/v1/emails \\
@@ -53,7 +53,7 @@ page("email-api.html",
       <div class="grid-3">
         <article class="card reveal" data-spotlight><p class="label">Your own domain</p><h3>Sent as you, signed as you.</h3><p>Every email is DKIM-signed with your domain's key. We publish the records for domains on our Cloudflare, and check them live for the rest.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><p class="label">WordPress</p><h3>Nothing to set up.</h3><p>WordPress sites on our platform send through it from the start: contact forms, WooCommerce receipts and password resets, with no SMTP plugin or password to keep.</p></article>
-        <article class="card reveal reveal-d2" data-spotlight><p class="label">Applications</p><h3>One API call.</h3><p>Your own applications send with a single HTTPS request, using an API key from your control panel under <strong>Email</strong>.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><p class="label">Applications</p><h3>One API call.</h3><p>Your own applications send with a single HTTPS request, using an API key from your control panel under <strong>Email</strong>. <a href="docs-email.html">See the guide →</a></p></article>
         <article class="card reveal" data-spotlight><p class="label">Bounces</p><h3>Bad addresses dealt with.</h3><p>Addresses that bounce or complain go on your suppression list, so you stop sending to them. See and clear it in the control panel.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><p class="label">DMARC</p><h3>See who sends as you.</h3><p>DMARC reports are read for you, so you can see which services send as your domain and whether they pass.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><p class="label">Transactional</p><h3>Kept clean on purpose.</h3><p>Receipts, resets, notifications and replies only. No newsletters or campaigns, which is how your mail keeps landing in inboxes.</p></article>

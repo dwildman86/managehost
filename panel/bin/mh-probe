@@ -143,6 +143,10 @@ class RequestEvent:
     # Whether the site's application answered (nginx's $upstream_status), or the platform itself did
     # (the WAF, the probe throttle, a ban). None: an older log line without the field.
     upstream: object = None
+    # Whether the request carried the Sec-Fetch-Mode / Sec-CH-UA headers every Chromium browser sends over
+    # HTTPS, and whether it came over HTTPS. None: an older log line without the fields.
+    browser_headers: object = None
+    https: object = None
 
 
 class SiteProbeScorer:
@@ -343,6 +347,10 @@ TRAP_PATHS = frozenset((
     "/web.config.bak", "/settings.php.bak", "/credentials.json", "/secrets.json", "/docker-compose.yml",
     "/_ignition/execute-solution", "/_profiler/phpinfo", "/debug/default/view", "/console",
     "/admin/backup", "/admin/config", "/api/admin/users", "/api/internal/config",
+    # Version fingerprinting (lockfiles and changelogs matched to CVEs) and container/cloud recon.
+    "/composer.lock", "/package-lock.json", "/yarn.lock", "/pnpm-lock.yaml", "/gemfile.lock", "/requirements.txt",
+    "/rails/info", "/rails/info/properties", "/_ping", "/containers/json", "/api/v1/namespaces", "/version.json",
+    "/latest/meta-data", "/computemetadata/v1", "/metadata/instance",
 ))
 TRAP_MARKERS = ("nonexistent", "artex", "zzz-")   # ARTEX's 404 baseline probes and probe file names
 TRAP_STATUSES = (404, 410)   # the path doesn't exist here: a real page that refuses a visitor never traps them
@@ -402,6 +410,69 @@ class TrapTracker:
             del self.hits[ip]
         for ip in [ip for ip, t in self.alerted.items() if t < now_ts - self.realert_sec]:
             del self.alerted[ip]
+
+
+# Chromium browsers (Chrome, Edge, Opera, Brave) send Sec-Fetch-Mode and Sec-CH-UA with every HTTPS request.
+# Attack tools copy a Chrome user agent onto curl, Python or a scanner, which send neither.
+CHROMIUM_UA_RE = re.compile(r"\b(?:Chrome|Edg|OPR)/\d+")
+
+
+def chromium_imposter(ev: "RequestEvent") -> bool:
+    """A request whose user agent says Chromium but that a Chromium browser didn't send."""
+    if ev.browser_headers is None or ev.browser_headers or ev.https is not True:
+        return False
+    # Chrome on iPhone is Safari underneath, and headless Chrome says so: neither is counted.
+    ua = ev.ua.lower()
+    return bool(CHROMIUM_UA_RE.search(ev.ua)) and "headlesschrome" not in ua and "crios/" not in ua
+
+
+class ImposterTracker:
+    """Addresses claiming to be Chrome without Chrome's headers, refused on several different paths.
+
+    One such request is nothing (a link preview, an old monitor). Several refused paths from one
+    address, all with a borrowed Chrome name, is a script dressed up as a browser while it looks
+    for something. Throttled (enforcing sites); the control server sees it across sites as well.
+    """
+
+    def __init__(self, allow_nets: list, window_sec: int = 600, min_paths: int = 4, realert_sec: int = 3600):
+        self.allow_nets = allow_nets
+        self.window_sec = window_sec
+        self.min_paths = min_paths
+        self.realert_sec = realert_sec
+        self.paths = {}     # (site, ip) -> {skel_path: ts}
+        self.alerted = {}   # (site, ip) -> time of its last alert
+
+    def ingest(self, ev: RequestEvent):
+        if ev.status not in PROBE_STATUSES or not chromium_imposter(ev) or is_protected_ip(ev.ip, self.allow_nets):
+            return None
+        key = (ev.site, ev.ip)
+        seen = self.paths.setdefault(key, {})
+        seen[ev.skel_path] = ev.ts
+        cutoff = ev.ts - self.window_sec
+        for p in [p for p, t in seen.items() if t < cutoff]:
+            del seen[p]
+        if len(seen) < self.min_paths or ev.ts - self.alerted.get(key, 0.0) < self.realert_sec:
+            return None
+        self.alerted[key] = ev.ts
+        return {
+            "ts": datetime.datetime.fromtimestamp(ev.ts, tz=datetime.timezone.utc).isoformat(),
+            "site": ev.site,
+            "ip": ev.ip,
+            "score": round(min(8.0, 4.0 + 0.5 * len(seen)), 2),
+            "recommended_tier": "challenge_or_throttle",
+            "events": len(seen),
+            "unique_paths": len(seen),
+            "unique_signatures": 0,
+            "waf_rule_ids": [],
+            "reasons": [f"browser_imposter(paths={len(seen)})"],
+        }
+
+    def evict(self, now_ts: float) -> None:
+        cutoff = now_ts - self.window_sec
+        for key in [k for k, seen in self.paths.items() if not seen or max(seen.values()) < cutoff]:
+            del self.paths[key]
+        for key in [k for k, t in self.alerted.items() if t < now_ts - self.realert_sec]:
+            del self.alerted[key]
 
 
 class TouchTracker:
@@ -682,6 +753,7 @@ def main() -> int:
     ap.add_argument("--persist-after", type=int, default=15, help="Refused requests after a block, within --persist-window, that ban an address")
     ap.add_argument("--persist-window", type=int, default=300)
     ap.add_argument("--touch-paths", type=int, default=3, help="Refused paths on one site that send the control server a notice")
+    ap.add_argument("--imposter-paths", type=int, default=4, help="Refused paths on one site, from an address with a borrowed Chrome name, that throttle it")
     ap.add_argument("--from-start", action="store_true")
     ap.add_argument(
         "--enforce-hook",
@@ -697,6 +769,7 @@ def main() -> int:
     traps = TrapTracker(settings.allow_nets, min_traps=args.trap_hits)
     persist = PersistenceTracker(settings.allow_nets, args.persist_window, args.persist_after)
     touches = TouchTracker(settings.allow_nets, min_paths=args.touch_paths)
+    imposters = ImposterTracker(settings.allow_nets, min_paths=args.imposter_paths)
     waf = WafIndex(args.waf_log, args.window)
     cooldowns = {}
     last = {"waf": 0.0, "evict": time.time(), "config": 0.0}
@@ -721,6 +794,7 @@ def main() -> int:
             traps.evict(now)
             persist.evict(now)
             touches.evict(now)
+            imposters.evict(now)
             for k in [k for k, t in cooldowns.items() if now - t > args.cooldown]:
                 del cooldowns[k]
 
@@ -766,6 +840,9 @@ def main() -> int:
         skel_path, sig, endpoint = canonicalize_uri(uri)
         up = rec.get("up")
         upstream = None if up is None else str(up).strip() not in ("", "-")
+        sfm, chua, https = rec.get("sfm"), rec.get("chua"), rec.get("https")
+        browser_headers = None if sfm is None else bool(str(sfm).strip() or str(chua or "").strip())
+        https_on = None if https is None else str(https).strip().lower() in ("on", "https", "onhttps")
         try:
             ts = float(rec.get("ts", now))
         except (TypeError, ValueError):
@@ -783,6 +860,8 @@ def main() -> int:
             waf_rules=waf.rules_for(ip),
             endpoint=endpoint,
             upstream=upstream,
+            browser_headers=browser_headers,
+            https=https_on,
         )
 
         alerts = []
@@ -801,6 +880,9 @@ def main() -> int:
         persist_alert = persist.ingest(ev)
         if persist_alert:
             alerts.append(persist_alert)
+        imposter_alert = imposters.ingest(ev)
+        if imposter_alert:
+            alerts.append(imposter_alert)
         touch = touches.ingest(ev)  # for the control server's view across sites
         if touch:
             alerts.append(touch)

@@ -171,6 +171,31 @@ test('probe monitor: two decoy paths answered 404, or an AI attack agent\'s user
     assert_same('ban', $ua[0]['recommended_tier']);
 });
 
+test('probe monitor: lockfiles, container and cloud-metadata paths are decoys too', function () {
+    $t = 1_700_000_000.0;
+    $req = static fn (float $ts, string $uri) => ['ts' => $ts, 'site' => 'shop.test', 'ip' => '81.2.69.45', 'method' => 'GET', 'uri' => $uri, 'status' => 404, 'bytes' => 100, 'ua' => 'Mozilla/5.0'];
+    $alerts = probe_run([$req($t, '/composer.lock'), $req($t + 30, '/latest/meta-data')]);
+    assert_same(1, count($alerts), json_encode($alerts));
+    assert_same('trap_paths(n=2: /composer.lock, /latest/meta-data)', $alerts[0]['reasons'][0]);
+});
+
+test('probe monitor: "Chrome" without Chrome\'s headers, refused on several paths, is throttled; real browsers and old log lines are not', function () {
+    $t = 1_700_000_000.0;
+    $chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    $req = static fn (int $i, string $ip, array $extra) => ['ts' => $t + $i * 25, 'site' => 'shop.test', 'ip' => $ip, 'method' => 'GET', 'uri' => '/p' . $i, 'status' => 404, 'bytes' => 100, 'ua' => $chrome, 'up' => '404'] + $extra;
+    $bare = ['sfm' => '', 'chua' => '', 'https' => 'on'];
+    $alerts = probe_behaviour(probe_run(array_map(static fn ($i) => $req($i, '81.2.69.80', $bare), range(0, 4))));
+    assert_same(1, count($alerts), json_encode($alerts));
+    assert_same(['challenge_or_throttle', 'browser_imposter(paths=4)'], [$alerts[0]['recommended_tier'], $alerts[0]['reasons'][0]]);
+
+    $real = ['sfm' => 'navigate', 'chua' => '"Chromium";v="143"', 'https' => 'on'];
+    assert_same([], probe_behaviour(probe_run(array_map(static fn ($i) => $req($i, '81.2.69.81', $real), range(0, 4)))), 'a real Chrome');
+    assert_same([], probe_behaviour(probe_run(array_map(static fn ($i) => $req($i, '81.2.69.82', ['sfm' => '', 'chua' => '', 'https' => '']), range(0, 4)))), 'plain HTTP, where browsers leave the headers out');
+    assert_same([], probe_behaviour(probe_run(array_map(static fn ($i) => $req($i, '81.2.69.83', []), range(0, 4)))), 'log lines from before the fields');
+    assert_same([], probe_behaviour(probe_run(array_map(static fn ($i) => $req($i, '81.2.69.84', $bare), range(0, 2)))), 'three refused pages');
+    assert_same([], probe_behaviour(probe_run(array_map(static fn ($i) => ['ua' => 'curl/8.5.0'] + $req($i, '81.2.69.85', $bare), range(0, 4)))), 'not claiming to be a browser');
+});
+
 test('probe monitor: carrying on after a block is a ban alert; a visitor who meets one block is not', function () {
     $t = 1_700_000_000.0;
     $req = static fn (float $ts, string $ip, string $uri, int $status) => ['ts' => $ts, 'site' => 'shop.test', 'ip' => $ip, 'method' => 'POST', 'uri' => $uri, 'status' => $status, 'bytes' => 100, 'ua' => 'python-requests/2.31'];
@@ -228,6 +253,7 @@ test('probe monitor: reasons read in plain English on the Firewall tab', functio
     assert_same('Asked for decoys: /_profiler/phpinfo, /credentials.json', $d('trap_paths(n=2: /_profiler/phpinfo, /credentials.json)'));
     assert_same('Slow probing: 14 refused requests over 6 hours', $d('slow_repeat_probing(errors=14,hours=6,sites=2)'));
     assert_same("Attack tool's browser name: hexstrike", $d('ai_attack_agent_ua(hexstrike)'));
+    assert_same("Claims to be Chrome without Chrome's headers, refused on 4 pages", $d('browser_imposter(paths=4)'));
     assert_same('Something new (x=1)', $d('something_new(x=1)'));
 });
 

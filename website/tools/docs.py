@@ -332,7 +332,150 @@ guide("wordpress", "WordPress", "Installing or bringing over WordPress, and mana
 <p>Every day, and after each change, WordPress's files are compared with the originals WordPress.org publishes. If anything has been changed or added, the site is marked <strong>changed</strong>, the files are listed on the WordPress tab, and we're alerted. Choose <strong>Reinstall core files</strong> to put clean copies back, or reinstall the plugin concerned. Talk to us too: the changed files may show how someone got in.</p>
 """),
     ("email", "Email from WordPress", """
-<p>Password resets, order emails and contact forms are sent for you through our email service, so you don't need an SMTP plugin. Sending over SMTP from the server is blocked.</p>
+<p>Password resets, order emails and contact forms are sent for you through our email service, so you don't need an SMTP plugin. Sending over SMTP from the server is blocked. See <a href="docs-email.html">Sending email</a> for the domain and its records.</p>
+"""),
+])
+
+# ================================================================ Email
+API = "https://ghostparse.com/v1"
+guide("email", "Sending email", "Your domains, sending addresses and API keys, sending from your own code, and bounces.", "Email", [
+    ("overview", "Email in your panel", """
+<p>The sites and applications we host send their email through our own email service, from your domain. WordPress sites are set up for you and need nothing here. Use this guide when your own application sends email, or to see what happened to it.</p>
+<p>Open <strong>Email</strong> in the control panel. Its tabs:</p>
+<div class="table-wrap"><table class="table">
+<tr><td><strong>Domains</strong></td><td>The domains you send from, their DNS records, and the addresses on each.</td></tr>
+<tr><td><strong>API keys</strong></td><td>The keys your applications send with.</td></tr>
+<tr><td><strong>Delivery log</strong></td><td>What happened to each email received for your domains (who it was for, when, and the outcome). Never the content.</td></tr>
+<tr><td><strong>Suppressed</strong></td><td>Addresses you no longer send to because they bounced or reported your email as spam.</td></tr>
+<tr><td><strong>DMARC</strong></td><td>Reports from mailbox providers on who sends as your domain, and whether it passes.</td></tr>
+<tr><td><strong>Phone</strong></td><td>Calls in Desk, if you use them. See <a href="phone.html">calls and meetings</a>.</td></tr>
+</table></div>
+<p>Don't see <strong>Email</strong>? It isn't switched on for your account yet: <a href="contact.html?type=email">ask us</a>.</p>
+"""),
+    ("domain", "Add your domain", """
+<p>Under <strong>Domains</strong>, choose <strong>Add a domain</strong> and enter the domain your email comes from, such as <code>yourapp.com</code>. Open it to see the records it needs:</p>
+<ul>
+  <li><strong>SPF</strong>, <strong>DKIM</strong> and <strong>DMARC</strong>: needed before it can send.</li>
+  <li><strong>MX</strong>: only if email for the domain is received here, for Desk.</li>
+</ul>
+<p>Add them where the domain's DNS is managed. If its DNS is with us on Cloudflare, the records can go in on <a href="docs-dns.html">DNS and Cloudflare</a>. Then choose <strong>Check DNS now</strong>. The domain sends once SPF, DKIM and DMARC check out, and it's checked again regularly after that.</p>
+"""),
+    ("addresses", "Sending addresses", """
+<p>Only the addresses listed on a domain can send. On the domain's page, under <strong>Addresses</strong>, add each one you'll send from (for example <code>orders</code> or <code>no-reply</code>) with <strong>Sends</strong> ticked. Sub-addresses count as their base address, so <code>orders+eu@yourapp.com</code> sends as <code>orders</code>.</p>
+<p><strong>Receives</strong> is for addresses whose mail goes to Desk. Removing an address stops mail from and to it straight away.</p>
+"""),
+    ("keys", "API keys", """
+<p>Under <strong>API keys</strong>, choose <strong>New key</strong> and give it a name you'll recognise, such as <em>Booking system</em>. The key is shown <strong>once</strong>: copy it into your application's environment variables straight away (see <a href="docs-environment.html">environment variables</a>), never into your code.</p>
+<p>Give each application its own key, so you can <strong>Revoke</strong> one without touching the rest. A revoked key stops sending immediately. WordPress sites and Desk have keys of their own, made for you.</p>
+"""),
+    ("send", "Send an email", """
+<p>Send one email with one HTTPS request to <code>POST """ + API + """/emails</code>, with your key in the <code>Authorization</code> header:</p>
+<pre class="term solo">curl """ + API + """/emails \\
+  -H "Authorization: Bearer $EMAIL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -H "Idempotency-Key: order-1042-receipt" \\
+  -d '{
+    "from": { "address": "orders@yourapp.com", "name": "Your App" },
+    "to": "sam@example.com",
+    "subject": "Your receipt for order #1042",
+    "text": "Thanks for your order.",
+    "html": "&lt;p&gt;Thanks for your order.&lt;/p&gt;"
+  }'</pre>
+<p class="code-label">PHP, with nothing to install</p>
+<pre class="term solo">$res = file_get_contents('""" + API + """/emails', false, stream_context_create(['http' => [
+    'method' => 'POST',
+    'header' => "Authorization: Bearer " . getenv('EMAIL_API_KEY') . "\\r\\nContent-Type: application/json\\r\\n",
+    'content' => json_encode([
+        'from' => 'orders@yourapp.com',
+        'to' => 'sam@example.com',
+        'subject' => 'Your receipt for order #1042',
+        'text' => 'Thanks for your order.',
+    ]),
+    'ignore_errors' => true,
+]]));
+$sent = json_decode($res, true);</pre>
+<p class="code-label">Node.js</p>
+<pre class="term solo">const res = await fetch(\"""" + API + """/emails\", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${process.env.EMAIL_API_KEY}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ from: "orders@yourapp.com", to: "sam@example.com",
+    subject: "Your receipt for order #1042", text: "Thanks for your order." }),
+});
+const sent = await res.json();
+if (!res.ok) throw new Error(sent.message);</pre>
+<p>A successful send returns <strong>200</strong> once the email has been handed to our outbound mail server:</p>
+<pre class="term solo">{
+  "id": "out_2f154a2f-…",
+  "message_id": "&lt;…@yourapp.com&gt;",
+  "thread_id": "thr_2c9e0d1f…",
+  "accepted": ["sam@example.com"],
+  "rejected": [],
+  "suppressed": [],
+  "sent_at": "2026-10-02T09:15:16.835Z"
+}</pre>
+<p>Store the <code>id</code> if you need it later: we don't keep a copy of the email.</p>
+"""),
+    ("fields", "Request fields", """
+<p>An address is a string (<code>"sam@example.com"</code>) or an object (<code>{"address": "sam@example.com", "name": "Sam"}</code>). Recipient fields take one address or a list.</p>
+<div class="table-wrap"><table class="table">
+<thead><tr><th>Field</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>from</code> <small>required</small></td><td>An address listed on a checked domain, with <strong>Sends</strong> ticked.</td></tr>
+<tr><td><code>from_name</code></td><td>The name shown with it, up to 200 characters. Overrides a name in <code>from</code>.</td></tr>
+<tr><td><code>to</code>, <code>cc</code>, <code>bcc</code></td><td>At least one recipient, at most 5 across all three.</td></tr>
+<tr><td><code>reply_to</code></td><td>Where replies go, if not the From address.</td></tr>
+<tr><td><code>subject</code> <small>required</small></td><td>1 to 998 characters.</td></tr>
+<tr><td><code>text</code>, <code>html</code></td><td>At least one. Sending both is best; with only HTML, a text version is made for you.</td></tr>
+<tr><td><code>headers</code></td><td>Your own headers, such as <code>{"X-Order-Id": "1042"}</code>. Headers that set the sender, recipients or message structure, and bulk-mail headers such as <code>List-Unsubscribe</code> and <code>Precedence</code>, aren't allowed.</td></tr>
+<tr><td><code>attachments</code></td><td>See <a href="#attachments">attachments</a>.</td></tr>
+<tr><td><code>in_reply_to</code>, <code>references</code></td><td>See <a href="#threading">replies</a>.</td></tr>
+</tbody></table></div>
+"""),
+    ("attachments", "Attachments and inline images", """
+<p>Each attachment has a <code>filename</code>, its <code>content</code> as base64, and optionally a <code>content_type</code> (guessed from the filename otherwise). Give it a <code>content_id</code> to show it inline: <code>&lt;img src="cid:logo@yourapp"&gt;</code>.</p>
+<pre class="term solo">"attachments": [
+  { "filename": "receipt-1042.pdf", "content": "JVBERi0xLjQK…", "content_type": "application/pdf" }
+]</pre>
+<p>An email can be up to 25 MB before base64 encoding. Many mailbox providers refuse anything near that size, so send a download link for large files.</p>
+"""),
+    ("threading", "Replies and threading", """
+<p>To make an email part of a conversation, set <code>in_reply_to</code> to the Message-ID you're replying to, and <code>references</code> to the conversation's earlier Message-IDs. Each send returns its own <code>message_id</code>, so store it if you'll reply later.</p>
+"""),
+    ("retries", "Retrying without duplicates", """
+<p>If a request times out, you can't tell whether the email went. Send an <code>Idempotency-Key</code> header tied to the event, such as <code>order-1042-receipt</code>: repeating the request with the same key within 24 hours returns the first result instead of sending again. If the send failed, the key is released and a retry sends normally.</p>
+"""),
+    ("bounces", "Bounces and suppressions", """
+<p>Every email is DKIM-signed with your domain's key and sent over TLS, and bounces come back to us rather than to your From mailbox. When an address doesn't exist, or its owner reports your email as spam, it's added to your suppression list. Later emails skip it and list it in <code>suppressed</code>; if every recipient is suppressed, the send fails with <code>422 recipients_suppressed</code>.</p>
+<p>See and clear the list under <strong>Suppressed</strong>, or with the API:</p>
+<div class="table-wrap"><table class="table">
+<tr><td><code>GET /v1/suppressions</code></td><td>The addresses you no longer send to, newest first.</td></tr>
+<tr><td><code>POST /v1/suppressions</code></td><td>Add one yourself: <code>{"address": "…"}</code>.</td></tr>
+<tr><td><code>DELETE /v1/suppressions/{address}</code></td><td>Send to it again. Only if you're sure it works now.</td></tr>
+</table></div>
+""" + note("Temporary problems, such as a full mailbox, don't suppress an address.")),
+    ("errors", "Errors", """
+<p>Errors come back as JSON with a code and a plain message, such as <code>{"error": "sender_not_allowed", "message": "…"}</code>. The ones you're most likely to see:</p>
+<div class="table-wrap"><table class="table">
+<thead><tr><th>Status</th><th>Code</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td>401</td><td></td><td>The key is missing, wrong or revoked.</td></tr>
+<tr><td>403</td><td><code>domain_not_verified</code></td><td>Add the domain and its records, then <strong>Check DNS now</strong>.</td></tr>
+<tr><td>403</td><td><code>sender_not_allowed</code></td><td>List the From address on the domain with <strong>Sends</strong> ticked.</td></tr>
+<tr><td>403</td><td><code>policy_violation</code></td><td>Too many recipients, or a header that isn't allowed.</td></tr>
+<tr><td>422</td><td><code>recipients_suppressed</code></td><td>Every recipient is suppressed. See <a href="#bounces">bounces</a>.</td></tr>
+<tr><td>422</td><td><code>content_refused</code></td><td>The email looked like spam, linked to a blocklisted site or carried malware. Change the email; several in a day pause sending.</td></tr>
+<tr><td>403 / 429</td><td><code>sending_paused</code>, <code>ramp_limit</code></td><td>Sending is paused (too many bounces or complaints), or a new account has reached its daily limit for its first month. <a href="contact.html?type=email">Talk to us</a>.</td></tr>
+<tr><td>429</td><td></td><td>Too many requests: wait a moment and retry.</td></tr>
+</tbody></table></div>
+"""),
+    ("limits", "Limits", """
+<div class="table-wrap"><table class="table">
+<tr><td>Emails a month</td><td>Up to """ + EMAIL_PRICES["fair_use"] + """ included with hosting (more by agreement: see <a href="pricing.html#email">pricing</a>)</td></tr>
+<tr><td>Recipients per email</td><td>5 (to, cc and bcc together)</td></tr>
+<tr><td>Email size</td><td>25 MB</td></tr>
+<tr><td>API requests</td><td>120 a minute per key</td></tr>
+<tr><td>What it's for</td><td>Transactional and one-to-one email only: no newsletters or marketing (<a href="acceptable-use.html">Acceptable Use Policy</a>)</td></tr>
+</table></div>
 """),
 ])
 

@@ -23,6 +23,21 @@ test('security: rules are built from settings and countries are validated', func
     assert_throws(ValidationException::class, fn () => SecurityManager::normalize(['security_level' => 'paranoid']));
 });
 
+test('security: requests claiming Chrome without Chrome\'s headers are challenged on websites, never on APIs', function () {
+    assert_same([true, false], [SecurityManager::defaults()['challenge_fake_browsers'], SecurityManager::defaults('api')['challenge_fake_browsers']]);
+    $on = SecurityManager::normalize(['challenge_fake_browsers' => '1']);
+    $byRef = array_column(SecurityManager::customRules($on), 'expression', 'ref');
+    assert_same('(' . SecurityManager::FAKE_BROWSER_EXPRESSION . ') and not cf.client.bot', $byRef['managehost_challenge']);
+    assert_true(str_contains(SecurityManager::FAKE_BROWSER_EXPRESSION, 'not any(lower(http.request.headers.names[*])[*] eq "sec-fetch-mode")'));
+    assert_same(false, SecurityManager::normalize([])['challenge_fake_browsers'], 'unticked on the form');
+    assert_same(false, SecurityManager::normalize(['profile' => 'api', 'challenge_fake_browsers' => '1'])['challenge_fake_browsers'], 'API clients can\'t solve challenges');
+    // Template-injection and SVG event probes (the arithmetic markers scripts look for) join the attack payloads.
+    $probes = array_column(SecurityManager::customRules(SecurityManager::defaults()), 'expression', 'ref')['managehost_probes'];
+    foreach (['onload=', '<svg', '{{7*7}}', '${7*7}'] as $p) {
+        assert_true(str_contains($probes, 'contains "' . $p . '"'), $p);
+    }
+});
+
 test('security: attack payloads share the probes rule, so a Free-plan zone stays within five custom rules', function () {
     $all = SecurityManager::normalize(['block_probes' => '1', 'block_attacks' => '1', 'block_cms_probes' => '1', 'block_scanners' => '1', 'block_ai_bots' => '1', 'block_fake_bots' => '1',
         'block_countries' => 'kp', 'block_asns' => 'AS64500', 'challenge_countries' => 'ru', 'challenge_asns' => 'as132203, 45102', 'challenge_empty_ua' => '1']);
@@ -119,6 +134,7 @@ test('security: AI and fake-bot blocking fall back cleanly where the plan refuse
     assert_true(!str_contains(implode(' ', $rules), 'cf.client.bot') && str_contains($rules['managehost_bots'], '"gptbot"') && str_contains($rules['managehost_probes'], '/.env'), 'everything else still applied');
     assert_true(str_starts_with($rules['managehost_challenge'], '((ip.src.asnum in {132203}) or (ip.src.country eq "T1") or (ip.src.asnum in {9009 ')
         && str_ends_with($rules['managehost_challenge'], '}))'), 'challenges still applied, without the verified-bot exemption: ' . $rules['managehost_challenge']);
+    assert_true(!str_contains($rules['managehost_challenge'], 'sec-fetch-mode'), 'no fake-browser challenge where Googlebot can\'t be told apart');
     assert_same('block', $fake->botManagement[$zoneId]['ai_bots_protection'], 'the all-in-one switch is used instead');
     assert_true(!isset($fake->botManagement[$zoneId]['ai_training']));
     // The API profile leaves AI Labyrinth off (no HTML pages), and settings can be switched off.
