@@ -8,7 +8,7 @@ The prices and rules come from the pricing decision ("Customer pricing and billi
 
 | Item | Price (ex-VAT) | How it's counted |
 | --- | --- | --- |
-| Essential / Production / Critical plan | £195 / £595 / £1,650 a month | The customer's plan |
+| PHP App / Production / Scale / Critical plan | £69 / £195 / £595 / £1,650 a month | The customer's plan. Stable keys (`billing_plan`, Stripe `mh_plan_<key>`): `app`, `essential`, `production`, `critical`: since v0.69.0 `essential` is sold as Production and `production` as Scale; `mh billing sync-catalogue` renames the Stripe products |
 | Autoscaling | £99 a month per site | Sites with autoscaling on (included on Critical) |
 | Warm standby | £49 a month per site | Sites with autoscaling and a warm standby (Critical includes one) |
 | Frequent backups | £29 a month per site | Sites on the frequent backup schedule |
@@ -17,7 +17,7 @@ The prices and rules come from the pricing decision ("Customer pricing and billi
 | Extra staging environment | £35 each | Set by an admin |
 | Load balancing | £25 per site | Set by an admin |
 | Network file storage | £20 per 100 GB | Set by an admin |
-| Burst server-hours | £0.15 an hour beyond the allowance | Measured: 200 hours a month included on Critical, 100 on Production |
+| Burst server-hours | £0.15 an hour beyond the allowance | Measured: 200 hours a month included on Critical, 100 on Scale |
 | Desk Essentials / Business | £4 / £8 a person a month | Each hosted Desk that's set up and not cancelled (docs/DESK-CLOUD.md, Selling Desk from the panel) |
 | Desk extra storage | £2 per 100 GB | Chosen with each Desk |
 | Calls | 1p a connected minute, in or out | Measured by GhostParse on the customer's own SIP trunk and numbers (Email, or a Desk Business organisation) |
@@ -62,7 +62,7 @@ With billing on, customers with panel access get a **Billing** page:
 
 ## Self-service sign-up
 
-People can buy **Essential** or **Production** online, with no call. Critical stays a conversation, because of its 12-month term and the autoscaling planned with each customer.
+People can buy **PHP App**, **Production** or **Scale** online, with no call. Critical stays a conversation, because of its 12-month term and the autoscaling planned with each customer.
 
 1. On the website they choose **Start now** on a plan. `start.php` sends them to the panel's `/signup?plan=…`.
 2. They give their name, company, email and a password, and accept the terms (`legal.terms_url`). Nothing is created yet. We email a link to confirm the address, which works for 24 hours.

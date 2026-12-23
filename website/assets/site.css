@@ -369,6 +369,8 @@ input[type="range"] { width: 100%; accent-color: var(--signal); height: 28px; }
 
 /* pricing */
 .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-items: stretch; }
+.plans-4 { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 1240px) { .plans-4 { grid-template-columns: repeat(2, 1fr); } }
 .plan { display: flex; flex-direction: column; padding: 32px; }
 .plan .tier { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .plan .tier span { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--dim); }

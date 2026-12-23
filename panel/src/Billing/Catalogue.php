@@ -12,9 +12,15 @@ use ManageHost\Core\Config;
  */
 final class Catalogue
 {
+    /**
+     * The keys are the plans' stable names (Stripe lookup keys mh_plan_<key>, users.billing_plan) and never change;
+     * the names customers see do. Since v0.69.0: 'app' is PHP App, 'essential' is sold as Production and
+     * 'production' as Scale.
+     */
     public const PLANS = [
-        'essential' => ['name' => 'Essential', 'amount' => 19500, 'term_months' => 0],
-        'production' => ['name' => 'Production', 'amount' => 59500, 'term_months' => 0],
+        'app' => ['name' => 'PHP App', 'amount' => 6900, 'term_months' => 0],
+        'essential' => ['name' => 'Production', 'amount' => 19500, 'term_months' => 0],
+        'production' => ['name' => 'Scale', 'amount' => 59500, 'term_months' => 0],
         'critical' => ['name' => 'Critical', 'amount' => 165000, 'term_months' => 12],
     ];
 
@@ -25,8 +31,8 @@ final class Catalogue
     public const ADDONS = [
         'autoscaling' => ['name' => 'Autoscaling', 'amount' => 9900, 'unit' => 'site', 'site' => true, 'plans' => ['production', 'critical'], 'self_service' => false],
         'warm_standby' => ['name' => 'Warm standby', 'amount' => 4900, 'unit' => 'site', 'site' => true, 'plans' => ['production', 'critical'], 'self_service' => true],
-        'frequent_backups' => ['name' => 'Frequent backups', 'amount' => 2900, 'unit' => 'site', 'site' => true, 'plans' => ['essential', 'production', 'critical'], 'self_service' => true],
-        'extended_retention' => ['name' => 'Extended backup retention', 'amount' => 1900, 'unit' => 'site', 'site' => true, 'plans' => ['essential', 'production', 'critical'], 'self_service' => true],
+        'frequent_backups' => ['name' => 'Frequent backups', 'amount' => 2900, 'unit' => 'site', 'site' => true, 'plans' => ['app', 'essential', 'production', 'critical'], 'self_service' => true],
+        'extended_retention' => ['name' => 'Extended backup retention', 'amount' => 1900, 'unit' => 'site', 'site' => true, 'plans' => ['app', 'essential', 'production', 'critical'], 'self_service' => true],
         'backup_storage' => ['name' => 'Backup storage beyond 10 GB', 'amount' => 500, 'unit' => '10 GB', 'site' => false],
         'staging' => ['name' => 'Extra staging environment', 'amount' => 3500, 'unit' => 'environment', 'site' => false],
         'load_balancing' => ['name' => 'Load balancing', 'amount' => 2500, 'unit' => 'site', 'site' => false],
@@ -47,7 +53,7 @@ final class Catalogue
     public const DESK_STORAGE = ['name' => 'Desk extra storage', 'amount' => 200, 'gb' => 100];
 
     /** Burst server-hours included each month (in minutes), by plan. */
-    public const BURST_INCLUDED_MINUTES = ['critical' => 12000, 'production' => 6000, 'essential' => 0];
+    public const BURST_INCLUDED_MINUTES = ['critical' => 12000, 'production' => 6000, 'essential' => 0, 'app' => 0];
 
     /** £0.15 a server-hour = 0.25p a server-minute. */
     public const BURST_PENCE_PER_MINUTE = '0.25';
@@ -130,7 +136,7 @@ final class Catalogue
         return "mh_addon_{$addon}";
     }
 
-    /** Burst prices differ only in the free first tier: Critical, or everyone else. */
+    /** Burst prices differ only in the free first tier: Critical, Scale ('production'), or everyone else (PHP App shares Production's). */
     public static function burstKey(string $plan): string
     {
         return $plan === 'critical' ? 'mh_burst_critical' : ($plan === 'production' ? 'mh_burst_production' : 'mh_burst_essential');
