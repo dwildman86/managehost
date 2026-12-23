@@ -49,25 +49,36 @@ final class LogArchive
         }
         $now ??= time();
         $done = 0;
-        foreach ($this->db->all('SELECT server_id, MIN(created_at) AS oldest, SUM(LENGTH(gz)) AS waiting FROM log_chunks WHERE archive_id IS NULL GROUP BY server_id') as $s) {
+        // The daily log review reads every line first (LogReview); nothing it hasn't read is packed away.
+        // If it can't run, archiving carries on regardless: keeping the logs matters more.
+        $upTo = PHP_INT_MAX;
+        if (LogReview::enabled()) {
+            try {
+                (new LogReview($this->db))->tally($now);
+                $upTo = LogReview::cursor($this->db);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "log review: {$e->getMessage()}\n");
+            }
+        }
+        foreach ($this->db->all('SELECT server_id, MIN(created_at) AS oldest, SUM(LENGTH(gz)) AS waiting FROM log_chunks WHERE archive_id IS NULL AND id <= ? GROUP BY server_id', [$upTo]) as $s) {
             $due = $force || strtotime($s['oldest'] . ' UTC') <= $now - self::EVERY_SECONDS || (int) $s['waiting'] >= self::PACK_BYTES;
             if ($due) {
-                $done += $this->pack((int) $s['server_id'], $now) ? 1 : 0;
+                $done += $this->pack((int) $s['server_id'], $now, $upTo) ? 1 : 0;
             }
         }
         return $done;
     }
 
-    private function pack(int $serverId, int $now): bool
+    private function pack(int $serverId, int $now, int $upTo = PHP_INT_MAX): bool
     {
-        $range = $this->db->first('SELECT MIN(id) AS a, MAX(id) AS b FROM log_chunks WHERE server_id = ? AND archive_id IS NULL', [$serverId]);
+        $range = $this->db->first('SELECT MIN(id) AS a, MAX(id) AS b FROM log_chunks WHERE server_id = ? AND archive_id IS NULL AND id <= ?', [$serverId, $upTo]);
         if ($range === null || $range['a'] === null) {
             return false;
         }
         // At most ~256 MB of compressed logs in one archive; the rest goes in the next.
         $to = (int) $range['b'];
         $sum = 0;
-        foreach ($this->db->all('SELECT id, LENGTH(gz) AS n FROM log_chunks WHERE server_id = ? AND archive_id IS NULL ORDER BY id', [$serverId]) as $c) {
+        foreach ($this->db->all('SELECT id, LENGTH(gz) AS n FROM log_chunks WHERE server_id = ? AND archive_id IS NULL AND id <= ? ORDER BY id', [$serverId, $upTo]) as $c) {
             $sum += (int) $c['n'];
             if ($sum > 4 * self::PACK_BYTES) {
                 $to = (int) $c['id'];
