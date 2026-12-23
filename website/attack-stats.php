@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 /**
  * Attacks stopped across the platform in the last 7 days, for the counter on
- * the home and security pages. Asks the panel (PANEL_URL, as start.php does)
+ * the home and security pages. Asks the panel (PANEL_URL, as start.php does,
+ * or our own panel when it isn't set)
  * from this server, so visitors' browsers never talk to the panel, and keeps
  * the answer for 10 minutes. Only the panel's rounded totals are passed on.
  * If the panel can't be reached, the last answer is used for up to a day;
@@ -22,6 +23,12 @@ foreach (is_readable($envFile) ? (file($envFile, FILE_IGNORE_NEW_LINES) ?: []) :
 if ($url === '' && is_file(__DIR__ . '/contact-config.php')) {
     $url = (string) (((array) require __DIR__ . '/contact-config.php')['panel_url'] ?? '');
 }
+if ($url === '') {
+    $url = (string) (getenv('PANEL_URL') ?: '');
+}
+// The counter shows our own platform's figures, so it needn't wait for PANEL_URL (which also
+// turns on "Start now" sign-ups): without one, ask our panel. STATS_PANEL_URL overrides both.
+$url = (string) (getenv('STATS_PANEL_URL') ?: ($url !== '' ? $url : 'https://panel.wildye.com'));
 
 $cache = sys_get_temp_dir() . '/wildye-attack-stats.json';
 $read = static function () use ($cache): ?array {
