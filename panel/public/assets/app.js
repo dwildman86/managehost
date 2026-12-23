@@ -141,6 +141,22 @@
       } catch (e) { /* clipboard unavailable */ }
     }));
 
+    // Dashboard figures count up once, quickly (not with reduced motion).
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      $$('[data-count]').forEach((el) => {
+        const end = Number(el.dataset.count) || 0;
+        if (end < 10) return;
+        const fmt = new Intl.NumberFormat('en-GB');
+        const t0 = performance.now();
+        const step = (t) => {
+          const p = Math.min(1, (t - t0) / 900);
+          el.textContent = fmt.format(Math.round(end * (1 - Math.pow(1 - p, 3))));
+          if (p < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+    }
+
     // Meter widths (set from JS so the CSP can forbid inline styles).
     $$('[data-width]').forEach((el) => {
       const w = Math.max(0, Math.min(100, Number(el.dataset.width) || 0));
