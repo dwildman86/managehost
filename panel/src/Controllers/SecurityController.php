@@ -143,10 +143,10 @@ final class SecurityController extends Controller
         $id = (int) $request->param('id');
         $db->scalar('SELECT id FROM cis_scans WHERE id = ?', [$id]) ?? throw new HttpException(404);
         $out = fopen('php://temp', 'w+');
-        fputcsv($out, ['CIS section', 'Rule', 'Title', 'Severity', 'Result', 'Servers', 'Server count', 'Phase', 'Expected exception', 'Fix', 'Risk to customers'], ',', '"', '');
+        fputcsv($out, ['CIS section', 'Rule', 'Title', 'Severity', 'Result', 'Servers', 'Server count', 'Phase', 'Expected exception', 'Check or decide first', 'Fix', 'Risk to customers'], ',', '"', '');
         foreach (CisScan::workingList($db, $id) as $r) {
             fputcsv($out, [$r['cis_ref'] ?? '', $r['rule'], $r['title'], $r['severity'], $r['result'], implode(', ', $r['servers']), count($r['servers']),
-                CisScan::PHASES[$r['phase']], $r['exception'] ?? '', '', ''], ',', '"', '');
+                CisScan::PHASES[$r['phase']], $r['exception'] ?? '', $r['decision'] ?? '', '', ''], ',', '"', '');
         }
         rewind($out);
         $csv = (string) stream_get_contents($out);

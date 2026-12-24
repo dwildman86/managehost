@@ -54,6 +54,18 @@ test('cis: each failing rule maps to the phase of the plan that fixes it', funct
     assert_true(CisScan::exception('package_nginx_removed') !== null, 'web servers need nginx');
     assert_true(CisScan::exception('nftables_ensure_default_deny_policy') !== null);
     assert_same(null, CisScan::exception('sshd_set_max_auth_tries'));
+    // From the first scan of the control server.
+    assert_same('B', CisScan::phase('disable_host_auth'), 'host-based auth is an SSH setting');
+    assert_same('D', CisScan::phase('account_disable_post_pw_expiration'));
+    assert_same('A', CisScan::phase('grub2_password'), 'not D just because the name says password');
+    foreach (['package_timesyncd_installed', 'service_chronyd_disabled', 'package_ufw_removed', 'service_nftables_enabled', 'package_rsync_removed', 'service_nginx_disabled'] as $rule) {
+        assert_true(CisScan::exception($rule) !== null, "{$rule} is one of the benchmark's alternatives, or something the platform needs");
+    }
+    assert_same(null, CisScan::exception('service_rsyncd_disabled'), 'the rsync daemon can still go');
+    foreach (['aide_build_database', 'no_empty_passwords_unix', 'grub2_uefi_password', 'set_ufw_default_rule', 'ufw_rules_for_open_ports', 'sysctl_net_ipv6_conf_all_accept_ra'] as $rule) {
+        assert_true(CisScan::decision($rule) !== null, "{$rule} needs a check first");
+    }
+    assert_same(null, CisScan::decision('sysctl_kernel_randomize_va_space'));
 });
 
 test('cis: the working list names each rule once, with every server it fails on', function () {

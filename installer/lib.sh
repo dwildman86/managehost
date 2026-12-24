@@ -174,7 +174,11 @@ managed_paths() {
         /usr/local/lib/managehost/audit-destructive-rules.sh \
         /etc/systemd/system/managehost-sentinel.service \
         /etc/managehost/aide.conf \
-        /etc/logrotate.d/managehost
+        /etc/logrotate.d/managehost \
+        /etc/modprobe.d/managehost-cis.conf \
+        /etc/sysctl.d/60-managehost-cis.conf \
+        /etc/security/limits.d/60-managehost-cis.conf \
+        /etc/systemd/coredump.conf.d/60-managehost-cis.conf
     for v in "${PHP_LIST[@]}"; do
         printf '%s\n' "/etc/php/${v}/fpm/pool.d/managehost-panel.conf" "/etc/php/${v}/fpm/pool.d/managehost-idle.conf"
     done
@@ -275,6 +279,120 @@ install_security_tools() {
     echo "  installing ${missing[*]}"
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" > /dev/null \
         || warn "could not install ${missing[*]}: the security checkup will list what's missing"
+}
+
+# CIS Ubuntu Level 1, Phase A (docs/CIS-PLAN.md §3): low-risk settings with no
+# service impact. Every file here is in managed_paths, so a failed update
+# removes it again. CIS_HARDENING=no in install.env leaves a server out.
+cis_phase_a() {
+    echo "  CIS Level 1, Phase A"
+    install -d -m 0755 /etc/modprobe.d /etc/sysctl.d
+    install -m 0644 "${TEMPLATES}/cis/modprobe-managehost-cis.conf" /etc/modprobe.d/managehost-cis.conf
+    install -m 0644 "${TEMPLATES}/cis/sysctl-managehost-cis.conf" /etc/sysctl.d/60-managehost-cis.conf
+    install -d -m 0755 /etc/security/limits.d /etc/systemd/coredump.conf.d
+    install -m 0644 "${TEMPLATES}/cis/limits-managehost-cis.conf" /etc/security/limits.d/60-managehost-cis.conf
+    install -m 0644 "${TEMPLATES}/cis/coredump-managehost-cis.conf" /etc/systemd/coredump.conf.d/60-managehost-cis.conf
+    # Other settings files in /etc that set the same keys differently (Ubuntu's 10-network-security.conf
+    # sets rp_filter=2) are commented out, keeping a copy as <file>.mh-pre-cis.
+    local key conf
+    for conf in /etc/sysctl.conf /etc/sysctl.d/*.conf /etc/ufw/sysctl.conf; do
+        if [[ ! -f "${conf}" || -L "${conf}" || "${conf}" == /etc/sysctl.d/60-managehost-cis.conf ]]; then continue; fi
+        while read -r key; do
+            if grep -Eq "^[[:space:]]*${key//./[./]}[[:space:]]*=" "${conf}"; then
+                if [[ ! -f "${conf}.mh-pre-cis" ]]; then cp -p "${conf}" "${conf}.mh-pre-cis"; fi
+                sed -i -E "s|^([[:space:]]*${key//./[./]}[[:space:]]*=.*)$|# managehost-cis (see 60-managehost-cis.conf): \\1|" "${conf}"
+            fi
+        done < <(awk -F'[[:space:]]*=' '/^[a-z]/{print $1}' /etc/sysctl.d/60-managehost-cis.conf)
+    done
+    # Kernel settings now (a container may refuse some: the files still apply at boot).
+    sysctl -q -p /etc/sysctl.d/60-managehost-cis.conf > /dev/null 2>&1 || warn "some CIS kernel settings could not be applied now; they apply at the next boot"
+
+    # Apport (crash reports) off; the rsync daemon off (the rsync command stays: deploys and backups use it).
+    local unit
+    for unit in apport.service apport.socket apport-forward.socket rsync.service; do
+        if systemctl list-unit-files "${unit}" > /dev/null 2>&1 && systemctl cat "${unit}" > /dev/null 2>&1; then
+            svc disable --now "${unit}" > /dev/null 2>&1 || true
+            if [[ "${unit}" == apport* ]]; then svc mask "${unit}" > /dev/null 2>&1 || true; fi
+        fi
+    done
+
+    # cron and at: root-owned, not readable by others, and only root may add jobs. Site schedulers
+    # run from systemd and Supervisor; any account that already has a crontab keeps its access.
+    if [[ -f /etc/crontab ]]; then chown root:root /etc/crontab; chmod 0600 /etc/crontab; fi
+    local d
+    for d in /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /etc/cron.d; do
+        if [[ -d "${d}" ]]; then chown root:root "${d}"; chmod 0700 "${d}"; fi
+    done
+    local allow=(root) u
+    if [[ -d /var/spool/cron/crontabs ]]; then
+        for u in /var/spool/cron/crontabs/*; do
+            if [[ ! -f "${u}" ]]; then continue; fi
+            u="$(basename "${u}")"
+            if [[ "${u}" == root ]]; then continue; fi
+            allow+=("${u}")
+            warn "${u} has its own crontab: added to /etc/cron.allow so it keeps working"
+        done
+    fi
+    printf '%s\n' "${allow[@]}" > /etc/cron.allow
+    chown root:root /etc/cron.allow; chmod 0640 /etc/cron.allow
+    echo root > /etc/at.allow
+    chown root:root /etc/at.allow; chmod 0640 /etc/at.allow
+    rm -f /etc/cron.deny /etc/at.deny
+
+    # Account files, as CIS asks.
+    local f
+    for f in /etc/passwd /etc/passwd- /etc/group /etc/group-; do
+        if [[ -f "${f}" ]]; then chown root:root "${f}"; chmod 0644 "${f}"; fi
+    done
+    for f in /etc/shadow /etc/shadow- /etc/gshadow /etc/gshadow-; do
+        if [[ -f "${f}" ]]; then chown root:shadow "${f}"; chmod 0640 "${f}"; fi
+    done
+
+    # Shell start-up files of accounts that can sign in: not writable by group, nothing for others.
+    local home shell
+    while IFS=: read -r u _ _ _ _ home shell; do
+        case "${shell}" in */nologin|*/false|/usr/sbin/nologin|"") continue ;; esac
+        if [[ ! -d "${home}" || "${home}" == / ]]; then continue; fi
+        for f in "${home}"/.bashrc "${home}"/.bash_profile "${home}"/.bash_login "${home}"/.bash_logout "${home}"/.profile "${home}"/.zshrc "${home}"/.cshrc "${home}"/.kshrc "${home}"/.login "${home}"/.logout; do
+            if [[ -f "${f}" && ! -L "${f}" ]]; then chmod g-wx,o-rwx "${f}"; fi
+        done
+    done < /etc/passwd
+
+    # Old clients and desktop services no server needs. Only removed when nothing else goes with them.
+    local legacy=() p
+    for p in telnet inetutils-telnet ftp tnftp rsh-client talk nis ldap-utils avahi-daemon cups; do
+        if dpkg -s "${p}" > /dev/null 2>&1; then legacy+=("${p}"); fi
+    done
+    if (( ${#legacy[@]} )); then
+        local extra
+        extra="$(apt-get -s purge "${legacy[@]}" 2> /dev/null | awk '/^Purg /{print $2}' | grep -vxF -f <(printf '%s\n' "${legacy[@]}") || true)"
+        if [[ -n "${extra}" ]]; then
+            warn "not removing ${legacy[*]}: other packages would go with them ($(echo ${extra}))"
+        else
+            if DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq "${legacy[@]}" > /dev/null 2>&1; then echo "  removed ${legacy[*]}"; else warn "could not remove ${legacy[*]}"; fi
+        fi
+    fi
+
+    # AppArmor: its tools, and enabled on the kernel command line from the next reboot.
+    local aa=()
+    for p in apparmor apparmor-utils; do
+        if ! dpkg -s "${p}" > /dev/null 2>&1; then aa+=("${p}"); fi
+    done
+    if (( ${#aa[@]} )); then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${aa[@]}" > /dev/null 2>&1 || warn "could not install ${aa[*]}"
+    fi
+    if [[ -f /etc/default/grub ]] && command -v update-grub > /dev/null && ! grep -q '^GRUB_CMDLINE_LINUX=.*apparmor=1' /etc/default/grub; then
+        if [[ ! -f /etc/default/grub.mh-pre-cis ]]; then cp -p /etc/default/grub /etc/default/grub.mh-pre-cis; fi
+        if grep -q '^GRUB_CMDLINE_LINUX=' /etc/default/grub; then
+            sed -i -E 's/^(GRUB_CMDLINE_LINUX=")(.*)"/\1\2 apparmor=1 security=apparmor"/; s/^(GRUB_CMDLINE_LINUX=")[[:space:]]+/\1/' /etc/default/grub
+        else
+            echo 'GRUB_CMDLINE_LINUX="apparmor=1 security=apparmor"' >> /etc/default/grub
+        fi
+        if ! update-grub > /dev/null 2>&1; then
+            cp -p /etc/default/grub.mh-pre-cis /etc/default/grub
+            warn "update-grub failed: the boot settings were put back"
+        fi
+    fi
 }
 
 # Their configuration (called from apply_system_config): ManageHost's audit rules,
@@ -581,6 +699,7 @@ apply_system_config() {
     render managehost-update-check.timer /etc/systemd/system/managehost-update-check.timer
     render logrotate-managehost /etc/logrotate.d/managehost
     configure_security_tools
+    if [[ "${CIS_HARDENING:-yes}" == "yes" ]]; then cis_phase_a; fi
 
     # Validate everything before anything is reloaded.
     nginx -t -q || die "nginx rejected the configuration"
@@ -665,6 +784,7 @@ write_install_env() {
         printf 'PANEL_PHP=%q\n' "${PANEL_PHP}"
         printf 'PHP_VERSIONS=%q\n' "${PHP_LIST[*]}"
         printf 'FIREWALL=%q\n' "${FIREWALL}"
+        printf 'CIS_HARDENING=%q\n' "${CIS_HARDENING:-yes}"
         printf 'UPDATED_AT=%q\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     } > "${MH_ETC}/install.env"
     umask 022

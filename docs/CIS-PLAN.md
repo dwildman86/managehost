@@ -1,6 +1,6 @@
 # Plan: CIS Ubuntu Linux Benchmark, Level 1 – Server
 
-Status: **§2 (measure) is built** (v0.78.0): every server is scanned read-only. Nothing in §3 has been applied to any server yet.
+Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated. Phases B–F are not applied yet.
 
 This plan covers bringing every ManageHost server (control, web nodes, database nodes, storage) to the CIS Ubuntu Linux Benchmark, Level 1 – Server profile. The GhostParse server is planned separately, on its own date, so that two platforms are never being changed at the same time.
 
@@ -56,6 +56,15 @@ Many controls already exist in the installer (`installer/lib.sh`, `install.sh`) 
 - **Phase D:** pam_pwquality, `pam_wheel` for `su`, umask.
 - **Phase E:** `/var/log` permissions.
 
+**First scan of the control server (24 Dec):** 109 failing rules. v0.78.1 records 12 as expected exceptions (above), fixes the phase of three rules, and marks 12 as **check or decide first**:
+- AIDE's database path and timer (ours differ from Ubuntu's defaults);
+- the "empty passwords" rule, most likely Ubuntu's `nullok` in PAM;
+- a GRUB password (not in the plan yet);
+- the ufw rules: default deny, loopback, a rule for every open port. Check `ufw status verbose` first;
+- IP forwarding and IPv6 router advertisements.
+
+That leaves 85 to fix: A 39, B 18, C 4, D 21, E 3.
+
 Real servers will check more rules. **Next:** run *Scan now* on production, download the working list, and fill in *Fix* and *Risk*.
 
 ---
@@ -64,7 +73,36 @@ Real servers will check more rules. **Next:** run *Scan now* on production, down
 
 Each phase ships as an installer/update change with a panel version bump. That keeps it reproducible on new servers and reversible by a normal rollback. Nothing is changed by hand on one server only.
 
-### Phase A: low-risk, no service impact
+### Phase A: low-risk, no service impact — built in v0.79.0
+
+**What `update.sh` now does on each server** (`cis_phase_a` in `installer/lib.sh`):
+- **Unused filesystems and protocols** off: `/etc/modprobe.d/managehost-cis.conf`. squashfs, NFS and overlay stay available.
+- **Kernel settings:** `/etc/sysctl.d/60-managehost-cis.conf`, applied at once. Other `/etc` settings files that set the same keys are commented out, with a copy kept as `<file>.mh-pre-cis`; Ubuntu's `10-network-security.conf` sets `rp_filter=2`. **Left out until checked:** IP forwarding and IPv6 `accept_ra`.
+- **Core dumps** off (`limits.d`, systemd-coredump). Apport stopped and masked.
+- **The rsync daemon** off. The `rsync` command stays.
+- **cron and at:** `/etc/crontab` and the `cron.*` folders root-only; `cron.allow` and `at.allow` (root). An account that already has a crontab is added to `cron.allow`, with a warning, so it keeps working.
+- **Account files** (`passwd`, `shadow`, `group`, `gshadow` and their backups) with CIS ownership and modes.
+- **Shell start-up files** of accounts that can sign in: not writable by group, nothing for others.
+- **Legacy packages** purged if present: telnet, ftp, rsh, talk, nis, ldap-utils, avahi, cups. The removal is simulated first and skipped if anything else would go with them.
+- **AppArmor:** `apparmor-utils` installed, and `apparmor=1 security=apparmor` on the kernel command line from the next reboot. `/etc/default/grub` is kept as `grub.mh-pre-cis`, and is put back if `update-grub` fails.
+
+**Not changed automatically** (marked *check or decide first* on the scan page):
+- world-writable and group-less files, as customer files may be among them;
+- AppArmor profiles in another mode;
+- chrony's server line;
+- the ufw rules;
+- forwarding and `accept_ra`.
+
+The banners already pass.
+
+**Rollback:** the four drop-in files are managed paths. A failed update removes them, and if that update was the one that first added them, it puts the commented-out files and `/etc/default/grub` back and reloads the kernel settings. Package removals and permission changes stay; nothing depends on them.
+
+**Leaving a server out:** set `CIS_HARDENING=no` in `/etc/managehost/install.env` before updating it. The setting is kept across updates.
+
+**Tested:** in the build container (24.04), Phase A ran cleanly under the update script's `set -e` and error trap, twice; the second run changed nothing. The scan went from 130 to 133 passing. Most Phase A rules don't apply inside a container, so the real measure is the scan on each server after its update.
+
+The plan as written:
+
 
 - **Unused filesystems and protocols** off with `/etc/modprobe.d/managehost-cis.conf`: cramfs, freevxfs, hfs, hfsplus, jffs2, udf, usb-storage, dccp, sctp, rds, tipc.
   - *Check:* NFS for network storage still loads (nfs/nfsv4 are not on the list).
@@ -170,6 +208,10 @@ These are recorded with their reason and reviewed every six months.
 | `/tmp` `noexec` | Only if a customer build step can't be moved off `/tmp` | Per-site `TMPDIR`; AIDE and ClamAV on `/tmp` |
 | Separate partitions (`/var` etc.) | Level 2 in the 24.04 benchmark; single-disk VMs | Disk-usage alerts; logs off-server |
 | `squashfs` / `rpcbind` | Snaps / NFS for network storage | Only where used |
+| timesyncd installed, chrony disabled (2.3.1.1) | The benchmark accepts chrony *or* timesyncd; the profile checks both | chrony, already configured and monitored |
+| ufw removed, nftables enabled (4.3.2, 4.3.9) | The benchmark accepts ufw *or* nftables; the profile checks both | ufw's own rules are checked (4.2.x) |
+| rsync removed (2.1.13) | Deploys, backups and migrations use rsync | The rsync daemon stays disabled |
+| nginx installed and running (2.1.18) | Web servers and the control panel serve with it | WAF, TLS 1.3, egress lock |
 
 ---
 

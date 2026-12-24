@@ -929,3 +929,5 @@ a.kpi:active { transform: scale(.985); }
 .finding-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .finding-file { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; overflow-wrap: anywhere; }
 .finding pre { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.08)); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.text-warning { color: var(--warning); }

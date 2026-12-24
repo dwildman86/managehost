@@ -48,7 +48,7 @@ foreach ($rules as $r) {
 <?php if ($rules): ?>
 <section class="card flush mt">
   <div class="toolbar pad">
-    <div class="grow"><h3>Working list</h3><small class="muted">Each failing rule once, with the servers it fails on and the phase of the hardening plan that fixes it. Rules marked as expected exceptions are recorded with their reason rather than changed.</small></div>
+    <div class="grow"><h3>Working list</h3><small class="muted">Each failing rule once, with the servers it fails on and the phase of the hardening plan that fixes it. Rules marked as expected exceptions are recorded with their reason rather than changed; those marked "check or decide first" need a look before anything is changed.</small></div>
     <input type="search" class="search" placeholder="Filter rules…" data-filter="#cis-table">
   </div>
   <div class="table-wrap">
@@ -61,7 +61,8 @@ foreach ($rules as $r) {
         <td class="mono small nowrap"><?= e($r['cis_ref'] ?? '–') ?></td>
         <td><?= e($r['title']) ?> <span class="badge <?= $sevClass[$r['severity']] ?? 'badge-neutral' ?>"><?= e($r['severity']) ?></span><?= $r['result'] !== 'fail' ? ' <span class="chip">' . e($r['result']) . '</span>' : '' ?>
           <small class="muted block mono"><?= e($r['rule']) ?></small>
-          <?= $r['exception'] ? '<small class="block muted">Expected exception: ' . e($r['exception']) . '</small>' : '' ?></td>
+          <?= $r['exception'] ? '<small class="block muted">Expected exception: ' . e($r['exception']) . '</small>' : '' ?>
+          <?= $r['decision'] ? '<small class="block text-warning">Check or decide first: ' . e($r['decision']) . '</small>' : '' ?></td>
         <td class="small"><?= e(implode(', ', $r['servers'])) ?></td>
         <td class="small nowrap"><?= e(CisScan::PHASES[$phase]) ?></td>
       </tr>

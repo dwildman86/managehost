@@ -1338,7 +1338,7 @@ try {
                         out("  {$h['name']}: {$h['status']}" . ($h['detail'] ? " - {$h['detail']}" : '') . ($h['new_failures'] !== null ? " ({$h['new_failures']} new, {$h['fixed']} fixed)" : ''));
                     }
                     foreach (\ManageHost\Security\CisScan::workingList($db, (int) $scan['id']) as $r) {
-                        out(sprintf('  %s %-9s %-8s %s [%s] on %s%s', $r['phase'], $r['cis_ref'] ?? '-', $r['severity'], $r['title'], $r['rule'], implode(', ', $r['servers']), $r['exception'] ? ' (expected exception)' : ''));
+                        out(sprintf('  %s %-9s %-8s %s [%s] on %s%s', $r['phase'], $r['cis_ref'] ?? '-', $r['severity'], $r['title'], $r['rule'], implode(', ', $r['servers']), $r['exception'] ? ' (expected exception)' : ($r['decision'] ? ' (check or decide first)' : '')));
                     }
                 } else {
                     fail('usage: mh security cis-scan [run | list | show <id> | here]');
