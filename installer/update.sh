@@ -210,6 +210,14 @@ rollback() {
         grep -qxF "${f#/}" "${SNAP}/system-files.txt" || rm -f "${f}"   # files the update created
     done
     tar -xzf "${SNAP}/system.tar.gz" -C / && ok "system configuration restored"
+    # The update that first added the CIS settings: put back the files it commented out.
+    if ! grep -qxF etc/sysctl.d/60-managehost-cis.conf "${SNAP}/system-files.txt"; then
+        for f in /etc/sysctl.conf.mh-pre-cis /etc/sysctl.d/*.mh-pre-cis /etc/ufw/sysctl.conf.mh-pre-cis /etc/default/grub.mh-pre-cis; do
+            [[ -f "${f}" ]] && mv -f "${f}" "${f%.mh-pre-cis}"
+        done
+        [[ -f /etc/default/grub ]] && command -v update-grub > /dev/null && update-grub > /dev/null 2>&1
+        sysctl -q --system > /dev/null 2>&1
+    fi
     reload_services > /dev/null 2>&1
     svc start managehost-worker > /dev/null 2>&1
     svc start managehost-agent > /dev/null 2>&1 || true

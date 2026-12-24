@@ -70,6 +70,10 @@ final class CisScan
         'sysctl_net_ipv4_ip_forward' => 'Check no server routes traffic before turning forwarding off',
         'sysctl_net_ipv6_conf_all_forwarding' => 'Check no server routes traffic before turning forwarding off',
         'sysctl_net_ipv6_conf_all_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
+        'all_apparmor_profiles_in_enforce_complain_mode' => 'aa-status lists the profiles in another mode (Ubuntu 24.04 ships some as "unconfined"): review each one',
+        'file_permissions_unauthorized_world_writable' => 'Not changed automatically, as site files could be among them: list with find / -xdev -type f -perm -0002 and fix each',
+        'file_permissions_ungroupowned' => 'Not changed automatically: list with find / -xdev -nogroup and fix each',
+        'chronyd_configure_pool_and_server' => 'chrony uses Ubuntu\'s NTP pool; CIS also wants a server line (Katapult\'s or another)',
         'sysctl_net_ipv6_conf_default_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
     ];
 
