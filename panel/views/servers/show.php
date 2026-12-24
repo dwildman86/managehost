@@ -1,20 +1,22 @@
-<?php /** @var array $server @var string $range @var array $m @var array $sites @var array $runs @var array $customers @var bool $busy @var array $user @var array $errors @var array $old */
+<?php /** @var array $server @var string $range @var array $m @var array $sites @var array $runs @var array $customers @var bool $busy @var ?array $email @var array $user @var array $errors @var array $old */
 use ManageHost\Core\Chart;
 $id = (int) $server['id'];
 $days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+$isEmail = ($server['kind'] ?? 'web') === 'email';
 $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => '30 days'];
 ?>
 <section class="site-head card">
   <div class="site-title">
-    <span class="favicon lg"><?= icon('server') ?></span>
+    <span class="favicon lg"><?= icon($isEmail ? 'mail' : 'server') ?></span>
     <div>
       <h2><?= e($server['name']) ?> <?= status_badge($server['status'] === 'offline' ? 'failed' : ($server['status'] === 'pending' ? 'pending' : 'active'), ucfirst($server['status'])) ?></h2>
-      <p class="muted"><?= $server['role'] === 'control' ? 'Control plane' : ($server['customer'] ? 'Belongs to ' . e($server['customer']) : 'Shared node') ?> · <?= e($server['os_release'] ?: 'OS unknown') ?><?= $server['kernel'] ? ' · kernel ' . e($server['kernel']) : '' ?></p>
+      <p class="muted"><?= $isEmail ? 'API email server (GhostParse)' : ($server['role'] === 'control' ? 'Control plane' : ($server['customer'] ? 'Belongs to ' . e($server['customer']) : 'Shared node')) ?> · <?= e($server['os_release'] ?: 'OS unknown') ?><?= $server['kernel'] ? ' · kernel ' . e($server['kernel']) : '' ?></p>
     </div>
   </div>
   <div class="site-actions">
+    <a class="btn btn-sm" href="/servers/<?= $id ?>/logs"><?= icon('list', 15) ?> Logs</a>
     <form method="post" action="/servers/<?= $id ?>/check"><?= csrf_field() ?><button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>><?= icon('refresh', 15) ?> Check for updates</button></form>
-    <?php if ($server['role'] === 'node' && empty($server['isolated_at'])): ?>
+    <?php if ($server['role'] === 'node' && !$isEmail && empty($server['isolated_at'])): ?>
     <form method="post" action="/servers/<?= $id ?>/isolate" data-confirm="Isolate <?= e($server['name']) ?>? It can no longer connect anywhere but the control server, sites that have other servers stop being sent here, deploys to its sites stop, and in two minutes its control database account is locked. Use this when you think someone has got into it."><?= csrf_field() ?><button class="btn btn-sm" title="Contain a break-in"><?= icon('lock', 15) ?> Isolate</button></form>
     <?php endif; ?>
   </div>
@@ -42,6 +44,8 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
   <?= field_error($errors, 'public_key') ?>
 </section>
 <?php endif; ?>
+
+<?php if ($isEmail && $email !== null) { require __DIR__ . '/_email.php'; } ?>
 
 <div class="stat-tiles">
   <div class="stat-tile"><div class="stat-label">Load (1 min)</div><div class="stat-value"><?= $server['load1'] !== null ? e($server['load1']) : '—' ?></div><div class="stat-sub"><?= (int) $server['cpu_count'] ?> CPU core(s)</div></div>
@@ -79,12 +83,14 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
           <select name="patch_hour"><?php for ($h = 0; $h < 24; $h++): ?><option value="<?= $h ?>" <?= (int) $server['patch_hour'] === $h ? 'selected' : '' ?>><?= sprintf('%02d:00', $h) ?></option><?php endfor; ?></select></label>
       </div>
       <label class="check"><input type="checkbox" name="auto_reboot" value="1" <?= (int) $server['auto_reboot'] ? 'checked' : '' ?>> <span>Reboot when an update requires it (kernel, libc)</span></label>
+      <?php if (!$isEmail): ?>
       <label class="field"><span>Network storage mount point</span>
         <input name="shared_storage_path" value="<?= e($old['shared_storage_path'] ?? (string) $server['shared_storage_path']) ?>" placeholder="/mnt/managehost-files" spellcheck="false">
         <small class="hint"><?= $server['shared_storage_path'] ? ((int) $server['shared_storage_ok'] === 1 ? '<span class="badge badge-success">Mounted</span> ' : '<span class="badge badge-danger">Not mounted</span> ') : '' ?>Where the shared NFS volume (e.g. Krystal File Storage) is mounted: <code>sudo mh storage mount --source=&lt;server:/export&gt;</code> on the server.</small>
         <?= field_error($errors, 'shared_storage_path') ?></label>
       <label class="check"><input type="checkbox" name="shared_host" value="1" <?= (int) $server['shared_host'] ? 'checked' : '' ?>> <span>New sites can go here – a shared host; new sites go to the shared host with the most room</span></label>
-      <?php if ($server['role'] === 'node'): ?>
+      <?php endif; ?>
+      <?php if ($server['role'] === 'node' && !$isEmail): ?>
       <label class="check"><input type="checkbox" name="autoscale_pool" value="1" <?= (int) $server['autoscale_pool'] ? 'checked' : '' ?>> <span>In the autoscaling pool – busy sites may grow onto this server</span></label>
       <label class="field"><span>Belongs to</span>
         <select name="user_id"><option value="">Nobody – shared node</option>
@@ -97,7 +103,11 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
       <form method="post" action="/servers/<?= $id ?>/patch" data-confirm="Install security updates on <?= e($server['name']) ?> now?"><?= csrf_field() ?><input type="hidden" name="mode" value="security"><input type="hidden" name="reboot" value="<?= (int) $server['auto_reboot'] ?>"><button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>>Install security updates</button></form>
       <form method="post" action="/servers/<?= $id ?>/patch" data-confirm="Install all updates on <?= e($server['name']) ?> now?"><?= csrf_field() ?><input type="hidden" name="mode" value="all"><input type="hidden" name="reboot" value="<?= (int) $server['auto_reboot'] ?>"><button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>>Install all updates</button></form>
     </div>
+    <?php if ($isEmail): ?>
+    <p class="hint">Mail keeps arriving while packages install: senders retry anything refused for a moment. A reboot takes inbound mail and the API away for a minute or two, so it's off by default here: reboot in a quiet hour with <em>Install all updates</em> once the box above is ticked.</p>
+    <?php else: ?>
     <p class="hint">Sites also served by another server are taken out of rotation first and return once this server is patched (and back from any reboot). Single-server sites stay online; services restart briefly.</p>
+    <?php endif; ?>
   </section>
 
   <section class="card">
@@ -114,6 +124,7 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
   </section>
 </div>
 
+<?php if (!$isEmail): ?>
 <section class="card" id="sites">
   <header class="card-head"><h3><?= icon('globe') ?> Sites on this server</h3></header>
   <?php if (!$sites): ?><p class="muted">No sites yet.</p><?php else: ?>
@@ -126,3 +137,4 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
     </ul>
   <?php endif; ?>
 </section>
+<?php endif; ?>

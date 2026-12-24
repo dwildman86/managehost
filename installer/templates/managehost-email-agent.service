@@ -1,0 +1,18 @@
+[Unit]
+Description=ManageHost email agent (health, mail checks, logs and updates for this API email server)
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/php {{PANEL_DIR}}/bin/mh email-agent
+Restart=always
+RestartSec=5
+# Installing a GhostParse release or OS updates can take a while.
+TimeoutStopSec=15min
+# Not stopped when the agent itself is updated: a release install it is running carries on.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

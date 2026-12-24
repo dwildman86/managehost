@@ -886,6 +886,12 @@ final class Worker
                     fwrite(STDERR, "attack mode: {$e->getMessage()}\n");
                 }
             }
+            try {
+                // A GhostParse install whose email server never finished it (replaced mid-install).
+                (new \ManageHost\Email\EmailServers($this->db, $this->queue))->expireStale(time());
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "email servers: {$e->getMessage()}\n");
+            }
             if (\ManageHost\Backup\BackupTargets::allowed()) {
                 try {
                     // Customers' own backup storage saved without a fresh secret: check it (needs the vault key).

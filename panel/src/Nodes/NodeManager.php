@@ -73,9 +73,11 @@ final class NodeManager
             throw new \InvalidArgumentException('Set --db-host (the control server address nodes reach the database on, ideally a private IP) or cluster.db_host.');
         }
 
+        $kind = ($spec['kind'] ?? 'web') === 'email' ? 'email' : 'web';
         $id = $this->db->insert('servers', [
             'name' => $name,
             'role' => 'node',
+            'kind' => $kind,
             'user_id' => $spec['user_id'] ?? null,
             'hostname' => $spec['hostname'] ?? null,
             'public_ipv4' => $spec['ipv4'],
@@ -83,11 +85,14 @@ final class NodeManager
             'private_ip' => $private ?: null,
             'status' => 'pending',
             'created_at' => gmdate('Y-m-d H:i:s'),
-        ]);
+        ] + ($kind === 'email' ? [
+            // Mail must not go down by surprise: security updates in the window, but no automatic reboots.
+            'auto_reboot' => 0,
+        ] : []));
 
         $schema = (string) Config::get('db.name', 'managehost');
         $password = (new NodeAccess($admin, $schema))->apply($id, $private ?: $spec['ipv4'], null, (bool) Config::get('cluster.db_require_tls', true));
-        return ['server_id' => $id, 'bundle' => $this->bundle($admin, $id, $name, $spec['ipv4'], $ipv6 ?: '', $dbHost, $password)];
+        return ['server_id' => $id, 'bundle' => $this->bundle($admin, $id, $name, $spec['ipv4'], $ipv6 ?: '', $dbHost, $password, $kind)];
     }
 
     /**
@@ -126,13 +131,14 @@ final class NodeManager
         return substr(hash_hmac('sha256', 'managehost node database password', $token), 0, 32);
     }
 
-    private function bundle(PDO $admin, int $id, string $name, string $ipv4, string $ipv6, string $dbHost, ?string $password): string
+    private function bundle(PDO $admin, int $id, string $name, string $ipv4, string $ipv6, string $dbHost, ?string $password, string $kind = 'web'): string
     {
         $schema = (string) Config::get('db.name', 'managehost');
         $bundle = [
             'v' => 1,
             'server_id' => $id,
             'name' => $name,
+            'kind' => $kind,
             'panel_domain' => (string) Config::get('app.panel_domain', ''),
             'ipv4' => $ipv4,
             'ipv6' => $ipv6,
@@ -151,7 +157,7 @@ final class NodeManager
             // Never the storage credentials: a node uploads and reads through the control server's broker
             // (BackupBroker), so nothing on it can delete a backup. Never the platform key either: a node
             // encrypts with the keys of the accounts it hosts (BackupKeys), which the control worker sends it sealed.
-            'backups' => $password !== null && (bool) Config::get('backups.enabled', false) ? array_diff_key((array) Config::get('backups'), ['encryption_key' => true, 's3' => true]) : null,
+            'backups' => $password !== null && $kind === 'web' && (bool) Config::get('backups.enabled', false) ? array_diff_key((array) Config::get('backups'), ['encryption_key' => true, 's3' => true]) : null,
         ];
         return base64_encode(json_encode($bundle, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
     }
@@ -212,7 +218,7 @@ final class NodeManager
         }
         $config = [
             'app' => ['name' => 'ManageHost', 'panel_domain' => (string) $bundle['panel_domain'], 'timezone' => 'UTC', 'debug' => false],
-            'node' => ['server_id' => (int) $bundle['server_id'], 'role' => 'node', 'name' => (string) $bundle['name']],
+            'node' => ['server_id' => (int) $bundle['server_id'], 'role' => 'node', 'name' => (string) $bundle['name'], 'kind' => ($bundle['kind'] ?? 'web') === 'email' ? 'email' : 'web'],
             'db' => [
                 'host' => (string) $bundle['db']['host'],
                 'port' => (int) $bundle['db']['port'],

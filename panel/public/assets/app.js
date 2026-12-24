@@ -675,6 +675,50 @@
       }));
     }
 
+    // GhostParse release upload (API email servers): in pieces under the panel's request limit.
+    const rel = $('[data-release-upload]');
+    if (rel) {
+      const csrf = () => { const m = $('meta[name="csrf-token"]'); return m ? m.content : ''; };
+      const bar = $('[data-release-bar]', rel), note = $('[data-release-note]', rel), btn = $('button', rel);
+      const say = (t, bad) => { note.hidden = false; note.textContent = t; note.classList.toggle('error', !!bad); };
+      const post = async (url, body, type) => {
+        const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'X-CSRF-Token': csrf(), ...(type ? { 'Content-Type': type } : {}) }, body });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || `The panel answered ${res.status}`);
+        return json;
+      };
+      rel.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const file = rel.elements.file.files[0];
+        if (!file) return;
+        btn.disabled = true; bar.hidden = false;
+        try {
+          const f = new FormData();
+          f.append('name', file.name); f.append('size', String(file.size)); f.append('sha256', rel.elements.sha256.value.trim());
+          const start = await post('/email-releases', f);
+          const size = start.chunk || Number(rel.dataset.chunk);
+          let offset = 0, tries = 0;
+          while (offset < file.size) {
+            try {
+              const r = await post(`/email-releases/${start.id}/chunk?offset=${offset}`, file.slice(offset, offset + size), 'application/octet-stream');
+              offset = r.received; tries = 0;
+            } catch (e) {
+              if (++tries > 4) throw e;
+              await new Promise((ok) => setTimeout(ok, 1500 * tries));
+            }
+            $('span', bar).style.width = `${Math.round(offset / file.size * 100)}%`;
+            say(`Uploading… ${Math.round(offset / file.size * 100)}%`);
+          }
+          say('Checking the package…');
+          await post(`/email-releases/${start.id}/complete`, new FormData());
+          say('Uploaded and checked.');
+          location.reload();
+        } catch (e) {
+          say(e.message, true); btn.disabled = false;
+        }
+      });
+    }
+
     // Auto-refresh pages with in-progress work, except while a one-time password is
     // on screen: it would be gone after the reload. Bring it into view instead.
     const auto = $('[data-autorefresh]');

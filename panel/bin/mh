@@ -722,6 +722,7 @@ try {
                         'db_host' => isset($opts['db-host']) ? (string) $opts['db-host'] : null,
                         'hostname' => isset($opts['hostname']) ? (string) $opts['hostname'] : null,
                         'user_id' => $userId !== null ? (int) $userId : null,
+                        'kind' => (string) ($opts['kind'] ?? 'web'),
                     ]);
                     $bind = (string) adminPdo()->query('SELECT @@bind_address')->fetchColumn();
                     if (in_array($bind, ['127.0.0.1', 'localhost', '::1'], true)) {
@@ -734,7 +735,7 @@ try {
                     }
                     out("server #{$result['server_id']} created (pending). On the new server, as root:");
                     out('');
-                    out("  bash install.sh --join={$result['bundle']}");
+                    out(($opts['kind'] ?? '') === 'email' ? "  bash email-agent.sh --join={$result['bundle']}" : "  bash install.sh --join={$result['bundle']}");
                     out('');
                     out('The bundle contains a database password: treat it as a secret.');
                     break;
@@ -808,6 +809,22 @@ try {
             // control-plane work (failovers, DNS) never waits behind a long build on this server.
             $worker->setScope((string) ($opts['scope'] ?? 'all'));
             $worker->run(isset($opts['once']));
+            break;
+
+        case 'email-agent':
+            // An API email server (GhostParse): health, mail checks, logs, updates. See Email\EmailAgent.
+            requireRoot();
+            requireConfig();
+            if (!\ManageHost\Email\EmailAgent::isEmailServer()) {
+                fail('this server is not an API email server (node.kind is not "email")');
+            }
+            $agent = new \ManageHost\Email\EmailAgent(Database::connection(), new System(), Placements::localServerId());
+            if (isset($opts['once'])) {
+                $status = $agent->check(time());
+                out(json_encode($status, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                break;
+            }
+            $agent->run();
             break;
 
         case 'heartbeat':
