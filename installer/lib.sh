@@ -263,7 +263,7 @@ install_waf_packages() {
 # packages: AIDE's would add a mail server. MH_SECURITY_TOOLS=no skips them.
 install_security_tools() {
     # OpenSCAP for the vulnerability scans on every server; nmap only on the control server (MH_ROLE).
-    local pkgs=(chrony auditd aide clamav clamav-freshclam openscap-scanner bzip2) missing=() p
+    local pkgs=(chrony auditd aide clamav clamav-freshclam openscap-scanner bzip2 xz-utils) missing=() p
     # The network IDS (Suricata, ManageHost's signatures only). MH_IDS=no leaves it out.
     [[ "${MH_IDS:-yes}" == "yes" ]] && pkgs+=(suricata)
     [[ "${MH_ROLE:-control}" == "node" ]] || pkgs+=(nmap)

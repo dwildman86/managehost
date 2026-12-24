@@ -1,6 +1,6 @@
 # Plan: CIS Ubuntu Linux Benchmark, Level 1 – Server
 
-Status: **plan only**. Nothing in this document has been applied to any server yet.
+Status: **§2 (measure) is built** (v0.78.0): every server is scanned read-only. Nothing in §3 has been applied to any server yet.
 
 This plan covers bringing every ManageHost server (control, web nodes, database nodes, storage) to the CIS Ubuntu Linux Benchmark, Level 1 – Server profile. The GhostParse server is planned separately, on its own date, so that two platforms are never being changed at the same time.
 
@@ -29,14 +29,34 @@ Many controls already exist in the installer (`installer/lib.sh`, `install.sh`) 
 
 ---
 
-## 2. Measure first (week 1, no changes)
+## 2. Measure first (week 1, no changes) — built in v0.78.0
 
-1. **The tool.** Use OpenSCAP with the ComplianceAsCode content, profile `xccdf_org.ssgproject.content_profile_cis_level1_server`. OpenSCAP is already installed for the OVAL scans.
-   - Ubuntu's own `usg` tool needs Ubuntu Pro; that's an alternative if we subscribe.
-   - **Check before starting:** a published CIS benchmark and ComplianceAsCode profile must exist for the release we run. CIS publishes for LTS releases some months after they ship. A 24.04 benchmark exists. Until a 26.04 benchmark is published, 26.04 servers are scored against the 24.04 profile and differences are noted.
-2. **Add `mh security cis-scan`.** It runs `oscap xccdf eval --profile … --results-arf` read-only, at idle priority like the vulnerability scan. It stores the pass/fail list and score per server, and shows them on the Security page next to the checkup. It changes nothing.
-3. **Scan every server.** Export the failures into a spreadsheet: rule, servers affected, fix, risk to customers, phase. This is the working list for everything below.
-4. **Baseline in the log review.** Note the score per server. A later drop (for example a package re-adding a world-writable file) is an alert, the same way AIDE changes are.
+1. **The tool.** OpenSCAP (`oscap xccdf eval`, already installed for the OVAL scans) with ComplianceAsCode's Ubuntu 24.04 data stream, profile `xccdf_org.ssgproject.content_profile_cis_level1_server` (CIS Ubuntu Linux 24.04 LTS Benchmark v1.0.0, Level 1 – Server).
+   - **What we found when checking:** Ubuntu's own `ssg-debderived` package (0.1.71 on 24.04) has **no Ubuntu content at all**, and ComplianceAsCode 0.1.83's 26.04 data stream has **no CIS profile yet**. So the 24.04 content from release 0.1.83 is bundled in the panel (`panel/resources/cis`, 430 KB compressed, checksum-pinned; see its README). Each release carries it, covered by the release signature.
+   - **26.04 servers** are scored against the 24.04 benchmark, as planned. The data stream's own "is this 24.04?" check would otherwise mark every rule "not applicable", so a copy without that one line is used, and the result says it was scored against 24.04. Tested: the same rules are evaluated.
+   - Ubuntu Pro's `usg` stays the alternative if we subscribe (decision 1, §6).
+2. **`mh security cis-scan`** — built.
+   - `mh security cis-scan` (control) queues a scan of every ManageHost server: control, web, database and storage. **Not** API email servers: GhostParse is planned separately.
+   - Each server runs `nice -n 19 ionice -c 3 oscap xccdf eval --profile …` without `--remediate`. It **changes nothing**. It takes about a minute and records the score, the pass and fail counts and every failing rule, with its CIS section, through the node's own database views.
+   - `mh security cis-scan here` runs it on the server you are on and prints the result, without the database.
+   - `mh security cis-scan list | show <id>`.
+   - **Score** = rules passed ÷ rules checked (pass + fail). Rules that don't apply to the machine (for example GDM on a server) aren't counted. oscap's own weighted score is different; ours is the one in the panel.
+   - **Panel:** Security → *CIS benchmark* shows each server's latest score, failures and change since its previous scan, with *Scan now*. Each scan has its own page.
+3. **The working list** — built.
+   - The scan page lists each failing rule once, with the servers it fails on and the phase of §3 that fixes it. Rules already expected as exceptions (§4) are marked with the reason.
+   - *Working list (CSV)* downloads it as a spreadsheet: CIS section, rule, title, severity, servers, phase, expected exception, and empty *Fix* and *Risk to customers* columns to fill in. Each download is in the audit log.
+4. **Baseline and drift** — built.
+   - The first scan of a server is its baseline. Each later scan counts the rules that **started failing** and those **fixed** since that server's previous scan.
+   - A rule that starts failing raises a security alert and appears in that day's log review, the same way AIDE changes do.
+   - Scans run every `security.cis_scan_days` (default **7**; 0 turns them off) and are kept for two years.
+
+**First measurement (the build sandbox, a 24.04 container, so the mount and kernel rules mostly don't apply):** 130 of 152 checked rules pass (85.5%). The 22 failures:
+- **Phase A:** AppArmor, nftables (expected: ufw), world-writable and unowned files, user dotfile modes, and nginx installed (expected).
+- **Phase C:** `/dev/shm` options and `/tmp` partition.
+- **Phase D:** pam_pwquality, `pam_wheel` for `su`, umask.
+- **Phase E:** `/var/log` permissions.
+
+Real servers will check more rules. **Next:** run *Scan now* on production, download the working list, and fill in *Fix* and *Risk*.
 
 ---
 
@@ -159,7 +179,7 @@ The phases run one platform at a time, one server at a time. GhostParse and emai
 
 | Week | Work |
 |---|---|
-| 1 | §2: build `mh security cis-scan` (read-only), scan everything, working list |
+| 1 | §2: ~~build `mh security cis-scan` (read-only)~~ (done, v0.78.0); scan everything; working list |
 | 2 | Phase A on one web node → 24 h → other nodes → control |
 | 3 | Phase B: lockout safeguards first, then one server per day |
 | 4 | Phase D: personal admin accounts, sudo; then `PermitRootLogin no` |

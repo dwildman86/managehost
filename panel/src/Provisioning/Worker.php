@@ -28,7 +28,7 @@ final class Worker
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
         'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
-        'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish', 'site.deploy_build', 'job.unhold', 'checkout.check',
+        'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish', 'cisscan.finish', 'site.deploy_build', 'job.unhold', 'checkout.check',
         'site.recover',
     ];
 
@@ -443,6 +443,12 @@ final class Worker
                 break;
             case 'vulnscan.finish':
                 (new \ManageHost\Security\VulnScan($this->db, $this->system))->finish((int) $payload['scan_id']);
+                break;
+            case 'cisscan.host':
+                $this->queue->setOutput((int) $job['id'], (new \ManageHost\Security\CisScan($this->db, $this->system))->host((int) $payload['scan_id'], $this->serverId));
+                break;
+            case 'cisscan.finish':
+                (new \ManageHost\Security\CisScan($this->db, $this->system))->finish((int) $payload['scan_id']);
                 break;
             case 'node.db_tls':
                 if ($this->control) {
@@ -971,6 +977,13 @@ final class Worker
                 }
             } catch (\Throwable $e) {
                 fwrite(STDERR, "vulnerability scan: {$e->getMessage()}\n");
+            }
+            try {
+                if (($scan = \ManageHost\Security\CisScan::startIfDue($this->db, $this->queue)) !== null) {
+                    fwrite(STDOUT, "CIS benchmark scan #{$scan} started (scheduled)\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "CIS benchmark scan: {$e->getMessage()}\n");
             }
             try {
                 // Each server gets the backup keys of the accounts it hosts, and loses the rest.

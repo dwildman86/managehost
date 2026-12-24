@@ -476,6 +476,21 @@ final class LogReview
             }
         }
 
+        // The CIS baseline (docs/CIS-PLAN.md §2): a scan that day where rules
+        // started failing, as with an AIDE change.
+        try {
+            foreach ($this->db->all(
+                "SELECT h.server_id, h.scan_id, h.new_failures, h.score FROM cis_scan_hosts h
+                  WHERE h.status = 'done' AND h.finished_at >= ? AND h.finished_at < ? AND h.new_failures > 0",
+                [$day . ' 00:00:00', gmdate('Y-m-d', strtotime("{$day} UTC") + 86400) . ' 00:00:00'],
+            ) as $c) {
+                $server = (int) $c['server_id'];
+                $add('warning', "CIS benchmark: {$c['new_failures']} rule(s) started failing on {$name($server)}", "Score now {$c['score']}%. See CIS scan #{$c['scan_id']} on the Security page.", $server, 'cis', (int) $c['new_failures']);
+            }
+        } catch (\PDOException) {
+            // not migrated yet
+        }
+
         $order = ['alert' => 0, 'warning' => 1, 'info' => 2];
         usort($findings, static fn ($a, $b) => [$order[$a['severity']], $a['title']] <=> [$order[$b['severity']], $b['title']]);
         $context = $this->context($day);

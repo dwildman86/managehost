@@ -139,6 +139,9 @@ final class NodeAccess
             // Vulnerability scans: its own results, for its own sites only.
             'vuln_scan_hosts' => ["SELECT * FROM {$m}.`vuln_scan_hosts` WHERE server_id = {$n}", 'SELECT, UPDATE (status, advisories, detail, finished_at)'],
             'vuln_findings' => ["SELECT * FROM {$m}.`vuln_findings` WHERE server_id = {$n} AND (site_id IS NULL OR site_id IN ({$placed}))", 'SELECT, INSERT, DELETE'],
+            // CIS benchmark scans: its own score and failures.
+            'cis_scan_hosts' => ["SELECT * FROM {$m}.`cis_scan_hosts` WHERE server_id = {$n}", 'SELECT, UPDATE (status, os, passed, failed, other, score, detail, finished_at)'],
+            'cis_failures' => ["SELECT * FROM {$m}.`cis_failures` WHERE server_id = {$n}", 'SELECT, INSERT, DELETE'],
         ];
     }
 

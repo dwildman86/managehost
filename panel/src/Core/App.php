@@ -129,6 +129,9 @@ final class App
         $r->post('/sites/{id}/incident/close', [Controllers\IncidentController::class, 'close'], $admin);
         $r->post('/sites/{id}/unfreeze', [Controllers\ContainmentController::class, 'unfreeze'], $adminConfirm);
         $r->get('/security/scans/{id}', [Controllers\SecurityController::class, 'showScan'], $admin);
+        $r->post('/security/cis', [Controllers\SecurityController::class, 'cisScan'], $admin);
+        $r->get('/security/cis/{id}', [Controllers\SecurityController::class, 'showCis'], $admin);
+        $r->get('/security/cis/{id}/csv', [Controllers\SecurityController::class, 'cisCsv'], $admin);
         $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);
         $r->post('/firewall/ban', [Controllers\FirewallController::class, 'ban'], $admin);
         $r->post('/firewall/unban', [Controllers\FirewallController::class, 'unban'], $adminConfirm);

@@ -475,6 +475,18 @@ final class Alerts
         foreach ($this->db->all("SELECT id, critical, high FROM vuln_scans WHERE status = 'done' AND finished_at >= ? AND critical + high > 0", [$since]) as $v) {
             $add("vulnscan:{$v['id']}", 'security', (int) $v['critical'] > 0 ? 'critical' : 'warning', "Vulnerability scan: {$v['critical']} critical, {$v['high']} high", 'PCI DSS asks for these to be fixed and the scan run again until it is clean. Most are fixed by installing security updates.', "/security/scans/{$v['id']}");
         }
+        try {
+            foreach ($this->db->all(
+                "SELECT h.scan_id, h.server_id, h.new_failures, s.name FROM cis_scan_hosts h JOIN servers s ON s.id = h.server_id
+                  WHERE h.status = 'done' AND h.finished_at >= ? AND h.new_failures > 0",
+                [$since],
+            ) as $c) {
+                $add("cisscan:{$c['scan_id']}:{$c['server_id']}", 'security', 'warning', "CIS benchmark: {$c['new_failures']} rule(s) started failing on {$c['name']}",
+                    'They passed in the scan before. Something changed the setting: an update, a package or a person. Check the rules and put them back.', "/security/cis/{$c['scan_id']}");
+            }
+        } catch (\PDOException) {
+            // not migrated yet
+        }
         foreach ($this->db->all("SELECT id, domain, redis_failover_at FROM sites WHERE redis_failover_at >= ?", [$since]) as $r) {
             $add("redis.failover:{$r['id']}:" . strtotime((string) $r['redis_failover_at'] . ' UTC'), 'redis', 'warning', "Redis for {$r['domain']} failed over", "A replica was promoted at {$r['redis_failover_at']} UTC.", "/sites/{$r['id']}/app");
         }
