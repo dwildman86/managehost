@@ -979,6 +979,14 @@ final class Worker
                 fwrite(STDERR, "vulnerability scan: {$e->getMessage()}\n");
             }
             try {
+                // The threat map's country database: DB-IP publishes a new one each month.
+                if (($month = \ManageHost\Security\GeoIp::updateIfDue()) !== null) {
+                    fwrite(STDOUT, "country database: now {$month}\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "country database: {$e->getMessage()}\n");
+            }
+            try {
                 if (($scan = \ManageHost\Security\CisScan::startIfDue($this->db, $this->queue)) !== null) {
                     fwrite(STDOUT, "CIS benchmark scan #{$scan} started (scheduled)\n");
                 }

@@ -141,6 +141,16 @@ Every visitor then passes Cloudflare's browser check before reaching the site, w
 - `mh attack status` lists zones in the mode and recent switches; `mh attack check` shows each zone's numbers now and the verdict. Thresholds are in the `attack_mode` block of the configuration; `'enabled' => false` turns it off everywhere.
 - The origin signals see traffic that reached the servers; the edge signal sees what Cloudflare stopped, read every 15 minutes, so it reacts a little later.
 
+### Live threat map
+
+*Security → Live threat map* (`/security/map`, admins): every attack on the platform drawn from its country to our servers, with a running feed, totals for the hour and day, and the busiest countries. Choose a country for its busiest addresses, each with a link to block it.
+
+- **Sources:** Cloudflare's edge (`edge_counts`), WAF blocks (`waf_events`), scanners the probe monitor throttled or banned (`probe_alerts`), and new bans (`blocked_ips`; fail2ban shows as "SSH or sign-in").
+- **How live:** the page asks every 10 seconds. Our servers' blocks appear within seconds; each 15-minute Cloudflare batch is replayed over the 15 minutes after it arrives.
+- **Countries:** Cloudflare gives them for the edge. For our own servers' events, `GeoIp` looks the address up in DB-IP's free country database ("IP Geolocation by DB-IP", CC BY 4.0). A copy ships in `panel/resources/geoip`; the control server fetches each new month's file into `paths.geoip`. `mh security geoip [status|update|lookup <ip>]`.
+- **The website:** `/public/attack-map` (open, like `/public/attack-stats`) gives countries and rounded counts only, for the hour ending 15 minutes ago, worked out at most every 5 minutes. `website/attack-map.php` fetches it server-side for the map on `security.html#attack-map`. No address, site, customer, network or rule is in it.
+- The map is Natural Earth (public domain), drawn by `panel/resources/map-source/build-map.py`. `panel/public/assets/threat-map.js` must match `website/assets/threat-map.js` (a test checks); run `website/tools/stamp-assets.sh` after changing it.
+
 ### Edge security analytics
 
 Every 15 minutes the control server reads what Cloudflare's edge blocked or challenged on each zone (the platform's custom rules, rate limiting, Bot Fight Mode, the security level and Cloudflare's own protections) from the GraphQL Analytics API, a few minutes after each 15-minute bucket closes. It needs **Zone · Analytics : Read** on the API token; without it the zone and security pages say so, nothing else is affected, and the zone is tried again every six hours.

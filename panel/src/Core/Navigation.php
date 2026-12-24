@@ -43,6 +43,7 @@ final class Navigation
                 $admin && $f['email_ops'] ? ['/admin/email', 'Email ops', 'settings'] : null,
             ]],
             ['Security', $admin ? [
+                ['/security/map', 'Live threat map', 'globe'],
                 ['/security/edge', 'Edge security', 'activity'],
                 ['/firewall', 'Firewall', 'lock'],
                 ['/security', 'Security checkup', 'shield'],

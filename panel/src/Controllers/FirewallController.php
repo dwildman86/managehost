@@ -26,7 +26,7 @@ final class FirewallController extends Controller
             'zones' => $this->db()->all('SELECT id, name, security_synced_at, security_message FROM zones ORDER BY name'),
             'probePaths' => SecurityManager::PROBE_PATHS,
             'loginPaths' => SecurityManager::LOGIN_PATHS,
-        ]);
+        ] + (filter_var($request->string('ip'), FILTER_VALIDATE_IP) !== false ? ['old' => ['ip' => $request->string('ip')]] : []));
     }
 
     public function ban(Request $request): Response

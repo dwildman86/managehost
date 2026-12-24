@@ -111,6 +111,9 @@ final class App
         $r->get('/security', [Controllers\SecurityController::class, 'checkup'], $admin);
         $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);
         $r->get('/security/edge', [Controllers\SecurityController::class, 'edge'], $admin);
+        $r->get('/security/map', [Controllers\SecurityController::class, 'map'], $admin);
+        $r->get('/security/map/feed', [Controllers\SecurityController::class, 'mapFeed'], $admin);
+        $r->get('/security/map/country/{cc}', [Controllers\SecurityController::class, 'mapCountry'], $admin);
         $r->get('/capacity', [Controllers\CapacityController::class, 'index'], $admin);
         $r->get('/security/events', [Controllers\SecurityController::class, 'events'], $admin);
         $r->get('/security/logs', [Controllers\SecurityController::class, 'logs'], $admin);
@@ -228,6 +231,8 @@ final class App
         $r->post('/exports/{id}/upload', [Controllers\DataController::class, 'receive'], $open);
         // Attacks stopped platform-wide in the last 7 days, totals only, for the public website.
         $r->get('/public/attack-stats', [Controllers\PublicStatsController::class, 'attacks'], $open);
+        // Attacks in the hour to 15 minutes ago, by country and rounded, for the website's map.
+        $r->get('/public/attack-map', [Controllers\PublicStatsController::class, 'map'], $open);
         $r->get('/enrol/{server}/{token}/package', [Controllers\EnrolController::class, 'package'], $open);
         $r->get('/enrol/{server}/{token}/bundle', [Controllers\EnrolController::class, 'bundle'], $open);
         $r->post('/enrol/{server}/{token}/key', [Controllers\EnrolController::class, 'key'], $open);
