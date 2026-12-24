@@ -53,6 +53,7 @@ declare(strict_types=1);
  *   mh logs review [--day=YYYY-MM-DD] [--email]  Run the daily log review now and print it (control)
  *   mh vulnscan run | list | show <id> Internal vulnerability scans: packages, dependencies, network (control)
  *   mh security cis-scan [run|list|show <id>|here]  CIS Level 1 benchmark, read-only (control; 'here' scans this server)
+ *   mh security geoip [status|update|lookup <ip>]  the threat map's country database (DB-IP Lite, monthly)
  *   mh db-grants                      Re-apply app database users' rights (table changes only in deploy windows) (root)
  *   mh db-tls status | setup [--renew] The control database's certificate from the platform CA; nodes verify it (root)
  *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
@@ -1303,6 +1304,22 @@ try {
             exit($failed > 0 ? 2 : 0);
 
         case 'security':
+            if (($args[0] ?? '') === 'geoip') {
+                $sub = $args[1] ?? 'status';
+                if ($sub === 'lookup') {
+                    $ip = $args[2] ?? fail('usage: mh security geoip lookup <ip>');
+                    out($ip . ': ' . (\ManageHost\Security\GeoIp::country($ip) ?? 'unknown (private, reserved or not listed)'));
+                    exit(0);
+                }
+                if ($sub === 'update') {
+                    @unlink(\ManageHost\Security\GeoIp::dir() . '/country.json');   // try now, whatever the last attempt
+                    $month = \ManageHost\Security\GeoIp::updateIfDue();
+                    out($month !== null ? "country database: now {$month}" : 'country database: already this month\'s, or no newer file could be fetched');
+                }
+                $st = \ManageHost\Security\GeoIp::status();
+                out('In use: ' . ($st['month'] ?? 'unknown') . ' (' . ($st['source'] === 'bundled' ? 'the copy that ships with the panel' : 'fetched from db-ip.com') . '). ' . \ManageHost\Security\GeoIp::ATTRIBUTION . '.');
+                exit(0);
+            }
             if (($args[0] ?? '') === 'cis-scan') {
                 // Read-only CIS Level 1 measurement (docs/CIS-PLAN.md §2).
                 $sub = $args[1] ?? 'run';

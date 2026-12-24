@@ -724,3 +724,43 @@ input[type="radio"] { accent-color: var(--signal); }
 .shot figcaption { margin-top: 12px; font-size: 14px; color: var(--muted); }
 .shot-wide { margin: clamp(32px, 5vw, 56px) 0 0; }
 .shot-doc { margin: 20px 0 24px; }
+
+/* Live threat map (threat-map.js). The same rules are in the website's site.css. */
+.tm-stage { position: relative; aspect-ratio: 1000 / 394; background: radial-gradient(120% 140% at 50% 0%, #10241f 0%, #08130f 70%); overflow: hidden; }
+.tm-svg { display: block; width: 100%; height: 100%; }
+.tm-svg .land path { fill: #183a31; stroke: #0a1814; stroke-width: .6; transition: fill .2s; }
+.tm-svg .land path[data-cc]:hover { fill: #22503f; }
+.tm-svg .land path.tm-selected { fill: #2f6b55; }
+.tm-arc { fill: none; stroke-linecap: round; opacity: .9; }
+.tm-head, .tm-dot { stroke: none; }
+.tm-ping, .tm-ring { fill: none; stroke-width: 1.2; }
+.tm-dot { transition: opacity 1.2s ease; }
+.tm-dot.tm-fade { opacity: 0; }
+.tm-home-halo { fill: rgba(94, 234, 212, .14); stroke: rgba(94, 234, 212, .5); stroke-width: 1; }
+.tm-home-dot { fill: #5eead4; }
+.tm-home-label { fill: #ccfbf1; font: 600 11px/1 system-ui, sans-serif; letter-spacing: .02em; paint-order: stroke; stroke: #08130f; stroke-width: 3px; }
+.tm-arc.tm-edge, .tm-ping.tm-edge, .tm-ring.tm-edge { stroke: #38bdf8; }
+.tm-arc.tm-waf, .tm-ping.tm-waf, .tm-ring.tm-waf { stroke: #fb923c; }
+.tm-arc.tm-probe, .tm-ping.tm-probe, .tm-ring.tm-probe { stroke: #facc15; }
+.tm-arc.tm-ban, .tm-ping.tm-ban, .tm-ring.tm-ban { stroke: #fb7185; }
+.tm-arc.tm-ssh, .tm-ping.tm-ssh, .tm-ring.tm-ssh { stroke: #c4b5fd; }
+.tm-head.tm-edge, .tm-dot.tm-edge, .tm-swatch.tm-edge { fill: #38bdf8; background: #38bdf8; }
+.tm-head.tm-waf, .tm-dot.tm-waf, .tm-swatch.tm-waf { fill: #fb923c; background: #fb923c; }
+.tm-head.tm-probe, .tm-dot.tm-probe, .tm-swatch.tm-probe { fill: #facc15; background: #facc15; }
+.tm-head.tm-ban, .tm-dot.tm-ban, .tm-swatch.tm-ban { fill: #fb7185; background: #fb7185; }
+.tm-head.tm-ssh, .tm-dot.tm-ssh, .tm-swatch.tm-ssh { fill: #c4b5fd; background: #c4b5fd; }
+.tm-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: .05em; }
+.tm-status { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; padding: 8px 14px; border-radius: 999px; background: rgba(8, 19, 15, .85); color: #ccfbf1; font-size: 13px; }
+.tm-failed .tm-status-failed, .tm-offline .tm-status-offline { display: block; }
+.tm-offline .tm-status-offline { top: auto; bottom: 12px; transform: translateX(-50%); }
+.threat { padding: clamp(40px, 6vw, 72px) 0; border-bottom: 1px solid var(--line); }
+.threat h2 { font: 700 clamp(30px, 4vw, 52px)/1.08 var(--display); letter-spacing: -0.03em; margin: 10px 0 14px; }
+.threat-lede { color: var(--muted); font-size: clamp(16px, 1.4vw, 19px); max-width: 44em; margin: 0 0 26px; }
+.threat-lede strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.threat-map { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.threat-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px 28px; margin-top: 16px; }
+.threat .tm-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 14px; }
+.threat-top { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.threat-top li { display: inline-flex; gap: 8px; padding: 6px 12px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 13px; color: var(--muted); }
+.threat-top .tm-top-n { color: var(--text); font-variant-numeric: tabular-nums; }
+.threat .tm-swatch { width: 10px; height: 10px; }

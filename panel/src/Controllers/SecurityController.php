@@ -32,6 +32,33 @@ final class SecurityController extends Controller
         return $this->view('security-edge', ['title' => 'Edge security', 'o' => $edge->overview(null, $range), 'p' => $edge->platform($range), 'problem' => $edge->problem()]);
     }
 
+    /** The live threat map. The page asks mapFeed() every 10 seconds. */
+    public function map(Request $request): Response
+    {
+        return $this->view('security-map', [
+            'title' => 'Live threat map',
+            'scripts' => ['/assets/threat-map.js'],
+            'geo' => \ManageHost\Security\GeoIp::status(),
+            'edgeProblem' => (new EdgeAnalytics($this->db()))->problem(),
+        ]);
+    }
+
+    public function mapFeed(Request $request): Response
+    {
+        $now = time();
+        $since = (int) $request->string('since');
+        return Response::json((new \ManageHost\Security\ThreatMap($this->db()))->feed($since > 0 ? $since : $now - 300, (int) $request->string('edge'), $now));
+    }
+
+    public function mapCountry(Request $request): Response
+    {
+        $cc = strtoupper((string) $request->param('cc'));
+        if (!preg_match('/^[A-Z]{2}$/', $cc)) {
+            throw new HttpException(404, 'No such country.');
+        }
+        return Response::json((new \ManageHost\Security\ThreatMap($this->db()))->country($cc));
+    }
+
     /** The daily log review: the newest (or the one asked for) and the last 30 days. */
     public function logs(Request $request): Response
     {

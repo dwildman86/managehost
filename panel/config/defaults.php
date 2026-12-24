@@ -242,6 +242,7 @@ return [
         'delete_archive_days' => 30,   // encrypted archives of deleted sites are removed after this (0: keep)
     ],
     'paths' => [
+        'geoip' => '/var/lib/managehost-state/geoip',             // the country database (threat map), on the control server
         'cis' => '/var/lib/managehost-state/cis',                 // CIS benchmark content and rule index, on every server
         'sites_root' => '/home/sites',
         'nginx_sites' => '/etc/nginx/managehost/sites',

@@ -29,8 +29,9 @@
 <link rel="manifest" href="site.webmanifest">
 <link rel="preload" href="assets/fonts/space-grotesk-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/site.css?v=c5d2d2cf">
+<link rel="stylesheet" href="assets/site.css?v=2f12b2a2">
 <script src="assets/site.js?v=7d74e88d" defer></script>
+<script src="assets/threat-map.js?v=19e8846d" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -106,6 +107,20 @@
         <a class="btn btn-solid btn-glow" href="pricing.html">See plans from £69</a>
         <a class="btn btn-ghost" href="contact.html?type=product">Talk to us</a>
       </div>
+    </div>
+  </section>
+
+  <section class="threat" id="attack-map" data-threat-map data-mode="public" data-feed="attack-map.php" data-assets="assets/map/" hidden aria-labelledby="threat-title">
+    <div class="wrap">
+      <p class="label"><span class="live-dot" aria-hidden="true"></span>Attack map · the hour to <time data-tm-public-to></time></p>
+      <h2 id="threat-title">Where the attacks <span class="hl">come from</span>.</h2>
+      <p class="threat-lede">Each line is an attack on a site we host, drawn from the country it came from to our servers in London. <strong data-tm-public-total>0</strong> were stopped in the hour shown, at Cloudflare's edge or by our own firewall.</p>
+      <div class="threat-map"><div class="tm-stage" data-tm-stage></div></div>
+      <div class="threat-foot">
+        <ul class="tm-legend" aria-label="Colours"><li><span class="tm-swatch tm-edge"></span>Stopped at the edge</li><li><span class="tm-swatch tm-waf"></span>Stopped by our firewall</li></ul>
+        <ol class="threat-top" data-tm-top aria-label="Busiest countries"></ol>
+      </div>
+      <p class="attacks-note">Countries and rounded counts only, from data at least 15 minutes old: no customer, site or address. The hour is played back a minute at a time. IP geolocation by <a href="https://db-ip.com" rel="noopener">DB-IP</a>.</p>
     </div>
   </section>
 
