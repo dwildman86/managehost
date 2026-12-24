@@ -140,6 +140,9 @@ final class App
         $r->post('/sites/{id}/deploy/settings', [Controllers\DeployController::class, 'settings'], $adminConfirm);
         $r->post('/sites/{id}/deploy/key', [Controllers\DeployController::class, 'rotateKey'], $admin);
         $r->post('/sites/{id}/deploy/guard', [Controllers\DeployController::class, 'guard'], $admin);
+        $r->post('/sites/{id}/deploy/code-checks', [Controllers\DeployController::class, 'codeChecks'], $admin);
+        $r->post('/sites/{id}/deploy/drift', [Controllers\DeployController::class, 'driftCheck'], $admin);
+        $r->get('/sites/{id}/code-checks/{check}', [Controllers\DeployController::class, 'check']);
         $r->post('/sites/{id}/deploy/webhook', [Controllers\DeployController::class, 'rotateWebhook'], $admin);
         $r->post('/sites/{id}/deploy/{deployment}/rollback', [Controllers\DeployController::class, 'rollback']);
         $r->get('/deployments/{id}', [Controllers\DeployController::class, 'deployment']);

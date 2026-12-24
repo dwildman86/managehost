@@ -468,6 +468,23 @@ try {
             }
             exit($failed ? 1 : 0);
 
+        case 'code-scan':
+            // Run the deploy checks on a folder: mh code-scan <dir> [--json]. Needs no config; changes nothing.
+            $dir = $args[0] ?? '';
+            if ($dir === '' || !is_dir($dir)) {
+                fail('usage: mh code-scan <folder> [--json]');
+            }
+            $r = (new \ManageHost\Security\CodeCheck(\ManageHost\Security\CodeCheck::linter(new \ManageHost\Provisioning\System(static fn () => null), PHP_BINARY, null)))->run(realpath($dir) ?: $dir);
+            if (in_array('--json', $args, true)) {
+                echo json_encode($r, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), "\n";
+                exit($r['blocked'] ? 1 : 0);
+            }
+            foreach ($r['findings'] as $f) {
+                out(sprintf('%-6s %-8s %-4s %s%s  %s', !empty($f['blocking']) ? 'BLOCK' : strtoupper((string) $f['severity']), $f['check'], (string) ($f['owasp'] ?? ''), $f['file'], $f['line'] ? ":{$f['line']}" : '', $f['message']));
+            }
+            out($r['summary'] . ($r['blocked'] ? ' (a deploy would be stopped)' : ''));
+            exit($r['blocked'] ? 1 : 0);
+
         case 'vulnscan':
             requireConfig();
             requireControl();

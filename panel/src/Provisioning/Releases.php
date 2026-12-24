@@ -68,6 +68,11 @@ final class Releases
             $this->system->run(['chmod', '-R', 'u+rwX,g+rX,g-w,o-rwx', $dir]);
             $this->system->run(['chmod', '2750', $dir]);
 
+            if ($runReleaseCommands) {
+                // Once per deploy (the first server), on the code as committed: before anything of it runs.
+                $this->checkCode($deploymentId, $site, $dir, $commit);
+            }
+
             $this->linkShared($site, $dir);
 
             if (trim((string) $site['build_commands']) !== '') {
@@ -82,6 +87,9 @@ final class Releases
             $docroot = trim((string) $site['docroot'], '/');
             $phpFiles = \ManageHost\Security\PhpLock::scan($docroot === '' || $docroot === '.' ? $dir : "{$dir}/{$docroot}");
             $this->system->writeFile(\ManageHost\Security\PhpLock::listFile($home, $releaseId), \ManageHost\Security\PhpLock::encode($phpFiles), 0644, 'root', 'root');
+            // What this release holds, so the live code can be compared with it later (CodeDrift).
+            $n = \ManageHost\Security\CodeDrift::record($home, $releaseId, $dir);
+            $this->system->log("build: {$n} files fingerprinted");
             if (!empty($site['code_lock'])) {
                 // Read-only from here on: built, before it takes any traffic.
                 (new \ManageHost\Security\CodeLock($this->system))->seal($dir, $user);
@@ -167,6 +175,7 @@ final class Releases
             $this->remove($home, $id);
             $this->system->log("pruned release {$id}");
         }
+        \ManageHost\Security\CodeDrift::prune($home);
     }
 
     /**
@@ -298,6 +307,41 @@ final class Releases
     }
 
     /** @param array<string, mixed> $site */
+    /**
+     * Syntax, Composer and committed secrets (can stop the deploy), and the OWASP scan (report
+     * only). The result is kept with the deployment for the panel.
+     * @param array<string, mixed> $site
+     */
+    private function checkCode(int $deploymentId, array $site, string $dir, string $commit): void
+    {
+        $mode = (string) ($site['code_checks'] ?? 'block');
+        if ($mode === 'off') {
+            return;
+        }
+        $php = '/usr/bin/php' . $site['php_version'];
+        $check = new \ManageHost\Security\CodeCheck(\ManageHost\Security\CodeCheck::linter($this->system, is_file($php) ? $php : PHP_BINARY, (string) $site['system_user']));
+        $this->system->log('checks: syntax, Composer, secrets and security scan…');
+        $r = $check->run($dir, $mode);
+        try {
+            $this->db->insert('code_checks', [
+                'site_id' => (int) $site['id'], 'deployment_id' => $deploymentId, 'commit_sha' => $commit,
+                'status' => $r['status'], 'blocked' => $r['blocked'] ? 1 : 0, 'files' => $r['files'],
+                'summary' => mb_substr($r['summary'], 0, 500),
+                'findings' => json_encode($r['findings'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
+                'created_at' => gmdate('Y-m-d H:i:s'),
+            ]);
+        } catch (\Throwable $e) {
+            $this->system->log('checks: the result could not be saved: ' . $e->getMessage());
+        }
+        $this->system->log("checks: {$r['summary']}");
+        foreach (array_slice(array_filter($r['findings'], static fn ($f) => $f['blocking']), 0, 10) as $f) {
+            $this->system->log("  ✗ {$f['file']}" . ($f['line'] ? ":{$f['line']}" : '') . " {$f['message']}");
+        }
+        if ($r['blocked']) {
+            throw new ProvisioningException(\ManageHost\Security\CodeCheck::blockMessage($r));
+        }
+    }
+
     private function runAsSite(array $site, string $dir, string $commands, string $releaseId): void
     {
         $user = (string) $site['system_user'];

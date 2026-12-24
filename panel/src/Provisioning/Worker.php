@@ -321,6 +321,11 @@ final class Worker
             case 'release.activate':
                 $this->releases()->activate(isset($payload['deployment_id']) ? (int) $payload['deployment_id'] : null, $site, (string) $payload['release_id']);
                 break;
+            case 'site.drift_check':
+                $siteRow = $this->db->first('SELECT id, system_user FROM sites WHERE id = ?', [$site]) ?? throw new ProvisioningException('No such site');
+                $row = (new \ManageHost\Security\CodeDrift($this->db))->check($siteRow, $this->serverId, Paths::siteHome((string) $siteRow['system_user']), (bool) ($payload['accept'] ?? false));
+                $this->system->log($row === null ? 'not deployed from git on this server: nothing to compare' : ((bool) ($payload['accept'] ?? false) ? 'the live files are now the reference' : "live code: {$row['status']} ({$row['added']} added, {$row['changed']} changed, {$row['removed']} removed)"));
+                break;
             case 'release.discard':
                 $this->releases()->discard($site, (string) $payload['release_id']);
                 break;
@@ -710,6 +715,17 @@ final class Worker
                     \ManageHost\Reports\Capacity::databaseSizes($this->db, fn (): \PDO => $this->mysqlPdo(), $this->serverId);
                 } catch (\Throwable $e) {
                     fwrite(STDERR, "database sizes: {$e->getMessage()}\n");
+                }
+            }
+            if ((int) gmdate('i') === ($this->serverId * 7) % 60) {
+                // Each server at its own minute of the hour: is the live code still what was deployed?
+                $drift = new \ManageHost\Security\CodeDrift($this->db);
+                foreach ($this->db->all("SELECT s.id, s.system_user FROM sites s JOIN site_placements p ON p.site_id = s.id WHERE p.server_id = ? AND s.deploy_repo IS NOT NULL AND s.deploy_repo <> ''", [$this->serverId]) as $s) {
+                    try {
+                        $drift->check($s, $this->serverId, Paths::siteHome((string) $s['system_user']));
+                    } catch (\Throwable $e) {
+                        fwrite(STDERR, "code drift ({$s['id']}): {$e->getMessage()}\n");
+                    }
                 }
             }
             try {
