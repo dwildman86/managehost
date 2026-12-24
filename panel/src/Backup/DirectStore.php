@@ -8,22 +8,29 @@ use ManageHost\Core\Database;
 
 final class DirectStore implements BackupStore
 {
-    public function __construct(private readonly Database $db, private readonly S3Client $s3)
+    private readonly BackupTargets $targets;
+
+    public function __construct(private readonly Database $db, private readonly S3Client $s3, ?BackupTargets $targets = null)
     {
+        $this->targets = $targets ?? new BackupTargets($db);
     }
 
     public function put(array $backup, string $path): string
     {
-        $key = BackupStores::keyFor($backup);
-        $this->s3->putFile($key, $path);
+        // A site's account may keep its backups in its own bucket (BackupTargets).
+        $targetId = $backup['kind'] !== 'server' && $backup['site_id'] !== null ? $this->targets->forSite((int) $backup['site_id']) : null;
+        $target = $targetId !== null ? $this->db->first('SELECT * FROM backup_targets WHERE id = ?', [$targetId]) : null;
+        $key = BackupTargets::keyIn($target, BackupStores::keyFor($backup));
+        $this->targets->client($targetId, $this->s3)->putFile($key, $path);
         // Seen in storage by the control server itself.
-        $this->db->update('backups', ['storage_key' => $key, 'verified_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$backup['id']]);
+        $this->db->update('backups', ['storage_key' => $key, 'target_id' => $targetId, 'verified_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$backup['id']]);
         return $key;
     }
 
     public function get(array $backup, string $dest): void
     {
-        $this->s3->getFile((string) $backup['storage_key'], $dest);
+        $target = $backup['target_id'] ?? null;
+        $this->targets->client($target !== null ? (int) $target : null, $this->s3)->getFile((string) $backup['storage_key'], $dest);
     }
 
     public function canDelete(): bool
@@ -31,9 +38,9 @@ final class DirectStore implements BackupStore
         return true;
     }
 
-    public function delete(string $key): void
+    public function delete(string $key, ?int $targetId = null): void
     {
-        $this->s3->delete($key);
+        $this->targets->client($targetId, $this->s3)->delete($key);
     }
 
     public function test(): string

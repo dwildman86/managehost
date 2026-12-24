@@ -69,7 +69,7 @@ final class BrokeredStore implements BackupStore
         return false;
     }
 
-    public function delete(string $key): void
+    public function delete(string $key, ?int $targetId = null): void
     {
         throw new S3Exception('This server cannot delete backups: retention runs on the control server');
     }

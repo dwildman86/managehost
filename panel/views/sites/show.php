@@ -1,4 +1,4 @@
-<?php /** @var array $autoscaleEvents @var int $poolServers @var array $placements @var ?array $recovery @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var array $downloads @var array $restoreTests @var bool $backupsEnabled @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
+<?php /** @var array $autoscaleEvents @var int $poolServers @var array $placements @var ?array $recovery @var array $candidateServers @var ?array $secret @var array $sshKeys @var string $sshHost @var int $sshPort @var array $backups @var array $downloads @var array $restoreTests @var bool $backupsEnabled @var array|null|false $backupTarget @var array $site @var ?array $zone @var array $nameServers @var array $databases @var array $jobs @var array $phpVersions @var string $home @var bool $busy @var array $user @var array $errors */
 $isAdmin = $user['role'] === 'admin';
 ?>
 <section class="site-head card">
@@ -186,15 +186,53 @@ $isAdmin = $user['role'] === 'admin';
       <dt>Port</dt><dd><?= $sshPort ?></dd>
       <dt>Username</dt><dd><code class="copyable" data-copy="<?= e($site['system_user']) ?>"><?= e($site['system_user']) ?></code></dd>
       <dt>Connect</dt><dd><code class="copyable small" data-copy="sftp -P <?= $sshPort ?> <?= e($site['system_user']) ?>@<?= e($sshHost) ?>">sftp -P <?= $sshPort ?> <?= e($site['system_user']) ?>@<?= e($sshHost) ?></code></dd>
-      <dt>Password</dt><dd><?= $site['ssh_password_set'] ? 'set' : '<span class="muted">keys only</span>' ?></dd>
+      <dt>Sign-in</dt><dd>SSH keys only</dd>
     </dl>
     <p class="hint"><?= $site['ssh_mode'] === 'sftp' ? 'SFTP sessions are locked to this site: upload into <code>/public</code>.' : 'Shell sessions run as the site user with its own permissions.' ?> Repeated failed logins are banned automatically.</p>
-    <div class="danger-row mt">
-      <form method="post" action="/sites/<?= (int) $site['id'] ?>/password" data-confirm="Generate a new SFTP password? Any previous password stops working."><?= csrf_field() ?><button class="btn btn-sm"><?= icon('key', 15) ?> <?= $site['ssh_password_set'] ? 'New password' : 'Set a password' ?></button></form>
-      <?php if ($site['ssh_password_set']): ?>
-        <form method="post" action="/sites/<?= (int) $site['id'] ?>/password/delete"><?= csrf_field() ?><button class="btn btn-sm">Use keys only</button></form>
+    <?php if ($sshAllow !== null):
+      $mine = null;
+      foreach ($sshAllow as $a) {
+          if (\ManageHost\Cloud\CloudNodes::sameAddress((string) $a['address'], $myIp)) {
+              $mine = $a;
+          }
+      }
+      $myV6 = str_contains($myIp, ':'); ?>
+    <div class="allow mt" id="ssh-allow">
+      <h4>Who can connect</h4>
+      <p class="hint">SSH and SFTP only answer the addresses on <?= $isAdmin && $site['user_id'] !== null ? 'this customer\'s' : 'your' ?> list. Add the address you connect from.</p>
+      <div class="allow-me">
+        <span><small class="muted">Your address now</small><code class="mono"><?= e($myIp) ?></code></span>
+        <?php if ($mine): ?>
+          <span class="chip <?= $mine['status'] === 'active' ? 'chip-ok' : '' ?>"><?= $mine['status'] === 'active' ? 'Allowed' : ($mine['status'] === 'failed' ? 'Couldn\'t add' : 'Adding…') ?></span>
+        <?php else: ?>
+          <form method="post" action="/sites/<?= (int) $site['id'] ?>/ssh-allow"><?= csrf_field() ?><input type="hidden" name="address" value="<?= e($myIp) ?>"><input type="hidden" name="label" value="Added from the panel"><button class="btn btn-sm btn-primary"><?= icon('plus', 15) ?> Allow this address</button></form>
+        <?php endif; ?>
+      </div>
+      <?php if ($myV6): ?><p class="hint">Your browser is using IPv6, but SSH connects over IPv4. Add your IPv4 address below as well (search “what is my IPv4”).</p><?php endif; ?>
+      <?php if ($sshAllow !== []): ?>
+        <ul class="list">
+          <?php foreach ($sshAllow as $a): ?>
+            <li class="list-row">
+              <span class="grow"><code class="mono"><?= e($a['address']) ?></code> <small class="muted"><?= e($a['label']) ?><?= $a['expires_at'] ? ' · until ' . e(gmdate('j M H:i', strtotime($a['expires_at'] . ' UTC'))) . ' UTC' : '' ?></small>
+                <?php if ($a['status'] === 'failed'): ?><small class="error block">Couldn't add it: <?= e((string) $a['error']) ?>. Trying again hourly.</small><?php elseif ($a['status'] === 'adding'): ?><small class="muted block">Adding: ready in a minute or two</small><?php endif; ?></span>
+              <form method="post" action="/sites/<?= (int) $site['id'] ?>/ssh-allow/<?= (int) $a['id'] ?>/delete" data-confirm="Stop <?= e($a['address']) ?> connecting? It's removed from every site of <?= $isAdmin && $site['user_id'] !== null ? 'this account' : 'yours' ?>."><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove address"><?= icon('trash', 16) ?></button></form>
+            </li>
+          <?php endforeach; ?>
+        </ul>
       <?php endif; ?>
+      <details class="mt">
+        <summary class="small">Add another address</summary>
+        <form method="post" action="/sites/<?= (int) $site['id'] ?>/ssh-allow" class="stack mt">
+          <?= csrf_field() ?>
+          <input name="address" placeholder="203.0.113.7 or 203.0.113.0/24" required spellcheck="false" inputmode="decimal">
+          <?= field_error($errors, 'address') ?>
+          <input name="label" placeholder="Name (e.g. office)" maxlength="100">
+          <select name="days"><?php foreach (\ManageHost\Security\SshAllowlist::DURATIONS as $d => $label): ?><option value="<?= $d ?>"><?= e($label) ?></option><?php endforeach; ?></select>
+          <div><button class="btn btn-sm"><?= icon('plus', 15) ?> Add address</button></div>
+        </form>
+      </details>
     </div>
+    <?php endif; ?>
   <?php endif; ?>
 </section>
 
@@ -210,7 +248,7 @@ $isAdmin = $user['role'] === 'admin';
       <?php endforeach; ?>
     </ul>
   <?php else: ?>
-    <p class="muted">No keys yet. Keys are safer than passwords.</p>
+    <p class="muted">No keys yet. SSH and SFTP sign in with keys only: add yours to connect.</p>
   <?php endif; ?>
   <form method="post" action="/sites/<?= (int) $site['id'] ?>/keys" class="stack mt">
     <?= csrf_field() ?>
@@ -321,6 +359,55 @@ $isAdmin = $user['role'] === 'admin';
         <button class="btn btn-sm">Save</button>
       </form>
     <?php endif; ?>
+  <?php endif; ?>
+  <?php if ($backupsEnabled && array_key_exists('backupTarget', get_defined_vars()) && $backupTarget !== false): $bt = $backupTarget; $btOff = \ManageHost\Core\Auth::viewOnly(); ?>
+  <div class="store-own" id="backup-storage">
+    <h3 class="small">Where backups are kept</h3>
+    <?php if ($bt === null): ?>
+      <p class="small muted">In WILDYE's storage. You can keep them in your own S3-compatible bucket instead (AWS S3, Backblaze B2, Wasabi, Cloudflare R2…). They're encrypted before they leave the server, so your bucket only ever holds encrypted files. This applies to all of this account's sites.</p>
+    <?php else: $live = $bt['status'] === 'ok' && (int) $bt['enabled'] === 1; ?>
+      <div class="store-own-now">
+        <div>
+          <strong><?= e($bt['bucket']) ?></strong><?= $bt['prefix'] !== '' ? '<span class="muted">/' . e($bt['prefix']) . '</span>' : '' ?>
+          <div class="small muted"><?= e((string) parse_url((string) $bt['endpoint'], PHP_URL_HOST)) ?> · <?= e($bt['region']) ?><?= $bt['checked_at'] ? ' · checked ' . e(time_ago((string) $bt['checked_at'])) : '' ?></div>
+        </div>
+        <span class="chip <?= $live ? 'chip-ok' : '' ?>"><?= $live ? 'In use' : ((int) $bt['enabled'] === 0 ? 'Paused' : ($bt['status'] === 'failed' ? 'Check failed' : 'Checking…')) ?></span>
+      </div>
+      <?php if ($bt['status'] === 'failed' && $bt['last_error']): ?><p class="field-error"><?= e((string) $bt['last_error']) ?></p><?php endif; ?>
+      <p class="small muted"><?= $live ? 'New backups of this account\'s sites go to this bucket.' : 'New backups go to WILDYE storage until this bucket is in use.' ?> Keep the bucket's own lifecycle rules off or longer than your retention: backups are deleted when they expire.</p>
+      <?php if (!$btOff): ?>
+      <div class="actions-row">
+        <form method="post" action="/sites/<?= (int) $site['id'] ?>/backup-storage/check"><?= csrf_field() ?><button class="btn btn-sm">Check again</button></form>
+        <form method="post" action="/sites/<?= (int) $site['id'] ?>/backup-storage/pause"><?= csrf_field() ?><button class="btn btn-sm"><?= (int) $bt['enabled'] ? 'Pause' : 'Resume' ?></button></form>
+        <form method="post" action="/sites/<?= (int) $site['id'] ?>/backup-storage/delete" data-confirm="Stop using <?= e($bt['bucket']) ?>? New backups go to WILDYE storage. You can only remove it once no kept backups are in it: pause it instead to let those expire." data-confirm-action="Remove"><?= csrf_field() ?><button class="btn btn-sm">Remove</button></form>
+      </div>
+      <?php endif; ?>
+    <?php endif; ?>
+    <?php if (!$btOff): ?>
+    <details class="mt" <?= isset($errors['endpoint']) || isset($errors['bucket']) || isset($errors['access_key']) || isset($errors['secret_key']) ? 'open' : '' ?>>
+      <summary class="small"><?= $bt === null ? 'Use my own storage' : 'Change details' ?></summary>
+      <form method="post" action="/sites/<?= (int) $site['id'] ?>/backup-storage" class="stack mt" data-confirm="Send this account's backups to the bucket you entered? A test file is written, read back and deleted first." data-confirm-action="Save and check">
+        <?= csrf_field() ?>
+        <label class="small">Endpoint<input name="endpoint" value="<?= e((string) ($bt['endpoint'] ?? '')) ?>" placeholder="https://s3.eu-west-2.amazonaws.com" required spellcheck="false" inputmode="url"></label>
+        <?= field_error($errors, 'endpoint') ?>
+        <div class="grid-2">
+          <label class="small">Bucket<input name="bucket" value="<?= e((string) ($bt['bucket'] ?? '')) ?>" required spellcheck="false"></label>
+          <label class="small">Region<input name="region" value="<?= e((string) ($bt['region'] ?? '')) ?>" placeholder="eu-west-2 (or auto)" spellcheck="false"></label>
+        </div>
+        <?= field_error($errors, 'bucket') ?><?= field_error($errors, 'region') ?>
+        <label class="small">Folder in the bucket (optional)<input name="prefix" value="<?= e((string) ($bt['prefix'] ?? '')) ?>" placeholder="backups" spellcheck="false"></label>
+        <?= field_error($errors, 'prefix') ?>
+        <label class="small">Access key ID<input name="access_key" value="<?= e((string) ($bt['access_key'] ?? '')) ?>" required spellcheck="false" autocomplete="off"></label>
+        <?= field_error($errors, 'access_key') ?>
+        <label class="small">Secret access key<input type="password" name="secret_key" <?= $bt === null ? 'required' : 'placeholder="Leave empty to keep the saved one"' ?> autocomplete="new-password" spellcheck="false"></label>
+        <?= field_error($errors, 'secret_key') ?>
+        <label class="small check"><input type="checkbox" name="path_style" value="1" <?= !empty($bt['path_style']) ? 'checked' : '' ?>> Path-style addresses (some providers, e.g. MinIO, need this)</label>
+        <p class="small muted">Give the key only what backups need on this bucket: list, read, write and delete objects. The secret is stored encrypted and never shown again.</p>
+        <div><button class="btn btn-sm btn-primary">Save and check</button></div>
+      </form>
+    </details>
+    <?php endif; ?>
+  </div>
   <?php endif; ?>
   <?php
     $openTest = null;

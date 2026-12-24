@@ -7,7 +7,7 @@ use ManageHost\Core\Access;
 use ManageHost\Core\Auth;
 use ManageHost\Core\Request;
 use ManageHost\Core\Response;
-use ManageHost\Core\Session;
+use ManageHost\Security\SshAllowlist;
 use ManageHost\Services\AccessService;
 
 final class AccessController extends Controller
@@ -47,20 +47,25 @@ final class AccessController extends Controller
         return $this->redirect("/sites/{$site['id']}#access", 'SSH key removed.');
     }
 
-    public function password(Request $request): Response
+    /** Allow an address to reach SSH/SFTP (the account's allowlist, kept on the Katapult list). */
+    public function allow(Request $request): Response
     {
         $site = Access::site((int) $request->param('id'));
-        $password = $this->service()->generatePassword($site, Auth::id());
-        Auth::audit('site.ssh_password', $site['domain']);
-        Session::put('_secret', ['title' => "SFTP password for {$site['system_user']}", 'user' => $site['system_user'], 'password' => $password]);
-        return $this->redirect("/sites/{$site['id']}#access");
+        $account = SiteController::sshAccount($site);
+        $address = $request->string('address') !== '' ? $request->string('address') : $request->ip();
+        (new SshAllowlist($this->db()))->add($account, $address, $request->string('label'), $request->int('days', 0), Auth::id());
+        Auth::audit('ssh.allow', "{$address} for account #{$account} (from {$site['domain']})");
+        \ManageHost\Security\AccountWatch::checkAddress("SSH address added from {$site['domain']}", (int) $site['id']);
+        return $this->redirect("/sites/{$site['id']}#access", 'Address added. It can connect within a minute or two.');
     }
 
-    public function removePassword(Request $request): Response
+    public function disallow(Request $request): Response
     {
         $site = Access::site((int) $request->param('id'));
-        $this->service()->removePassword($site, Auth::id());
-        Auth::audit('site.ssh_password_remove', $site['domain']);
-        return $this->redirect("/sites/{$site['id']}#access", 'Password login disabled. Key login still works.');
+        $account = SiteController::sshAccount($site);
+        if ((new SshAllowlist($this->db()))->remove((int) $request->param('entry'), Auth::isAdmin() ? null : $account)) {
+            Auth::audit('ssh.disallow', "entry #{$request->param('entry')} for account #{$account}");
+        }
+        return $this->redirect("/sites/{$site['id']}#access", 'Address removed. It stops connecting within a minute or two.');
     }
 }

@@ -21,7 +21,8 @@ interface BackupStore
     /** Whether this server may delete from storage (retention runs where this is true). */
     public function canDelete(): bool;
 
-    public function delete(string $key): void;
+    /** Delete a stored object, from the bucket it's in (null: the platform's, else a BackupTargets id). */
+    public function delete(string $key, ?int $targetId = null): void;
 
     /** Upload and read back a small object; returns a description of the target. */
     public function test(): string;

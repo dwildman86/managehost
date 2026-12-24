@@ -223,7 +223,7 @@ final class BackupManager
         $groups = [];
         // A backup counts as good only once the control server has seen it in storage (verified_at):
         // a server reporting its backups failed can't get good ones deleted.
-        foreach ($this->db->all("SELECT id, kind, scope, label, site_id, server_id, status, storage_key, started_at, verified_at FROM backups WHERE status IN ('done','failed') OR verified_at IS NOT NULL ORDER BY started_at DESC, id DESC") as $b) {
+        foreach ($this->db->all("SELECT id, kind, scope, label, site_id, server_id, status, storage_key, target_id, started_at, verified_at FROM backups WHERE status IN ('done','failed') OR verified_at IS NOT NULL ORDER BY started_at DESC, id DESC") as $b) {
             $b['status'] = $b['verified_at'] !== null ? 'done' : 'failed';
             $groups[$b['kind'] . '|' . $b['label']][] = $b;
         }
@@ -243,7 +243,7 @@ final class BackupManager
                 }
                 try {
                     if ($b['storage_key']) {
-                        $this->store->delete($b['storage_key']);
+                        $this->store->delete($b['storage_key'], $b['target_id'] !== null ? (int) $b['target_id'] : null);
                     }
                     $this->db->query('DELETE FROM backups WHERE id = ?', [$b['id']]);
                     $removed++;
@@ -468,7 +468,7 @@ final class BackupManager
         $checks = [];
         $stage = $this->stage("restore-test-{$testSiteId}");
         try {
-            $bundle = $this->fetch(['storage_key' => (string) $payload['storage_key'], 'encrypted' => (int) $payload['encrypted'], 'key_id' => $payload['key_id'] ?? null], $stage);
+            $bundle = $this->fetch(['id' => (int) ($payload['backup_id'] ?? 0), 'storage_key' => (string) $payload['storage_key'], 'target_id' => $payload['target_id'] ?? null, 'encrypted' => (int) $payload['encrypted'], 'key_id' => $payload['key_id'] ?? null], $stage);
             $checks[] = ['check' => 'backup', 'ok' => true, 'detail' => 'The backup was downloaded and ' . ((int) $payload['encrypted'] ? 'decrypted' : 'opened') . ' (' . self::bytes((int) filesize($bundle)) . ').'];
             $this->system->ensureDir("{$stage}/bundle", 0700, 'root', 'root');
             $this->system->run(['tar', '-xf', $bundle, '-C', "{$stage}/bundle", '--no-same-owner']);

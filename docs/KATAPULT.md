@@ -160,6 +160,32 @@ Point the security group's MySQL rules at the address list rather than at everyo
 
 **Order matters for a new server.** Its address goes on the list before it installs anything, so it can reach the control database by the time it enrols. If the token lacks the `address_lists` scope, or a list can't be found, the build fails with Katapult's message rather than leaving a server that can't connect.
 
+## SSH allowlist (since v0.75.0)
+
+Only addresses on one Katapult address list can reach SSH and SFTP on your servers. The list is set by `katapult.ssh_address_list` (default `adlst_Z2WOiHZHLfNH8DaK`).
+
+**How customers use it.** In the SSH section of a site's page, a customer sees the address they're browsing from and can allow it with one click. They can also add other addresses, such as an office network up to a /24, and choose how long each stays: until removed, 30 days or 24 hours.
+
+- The control worker adds each address to the list within a minute and removes it when it's deleted or expires.
+- Each account can have up to 10 addresses, and they apply to all of that account's sites.
+- Administrators see and manage the customer's list from the customer's site page.
+
+**What the worker changes at Katapult.** It only touches entries it created itself, named `ManageHost SSH #<id> (account <id>)`. Your own entries on the list are never changed: the team's addresses and the control server stay as they are. Once an hour it also removes any entries of its own that nothing asks for any more.
+
+**Getting past the firewall isn't getting in.** Since v0.75.0, site accounts sign in with SSH keys only; any passwords set before then are cleared automatically. A customer whose address is on the list still needs one of that site's own keys.
+
+**Setting it up at Katapult, once:**
+
+1. In the security group your servers use, add an inbound rule: TCP port 22 from address list `adlst_Z2WOiHZHLfNH8DaK`.
+2. Add your own addresses to the same list, by hand or from a site page. Do this before step 3, or you'll lock yourself out.
+3. Remove any rule that allows port 22 from anywhere (`0.0.0.0/0` or `::/0`).
+4. The API token needs permission to manage address lists. It already has this if new servers are being added to `katapult.address_lists`.
+
+**Things to know:**
+
+- SSH connects to each server's IPv4 address. A customer whose browser uses IPv6 is shown this and asked to add their IPv4 address.
+- The list is shared by every server in the security group. An allowed address can reach port 22 on all of them, but can only sign in to the sites whose keys it holds.
+
 ## Checks before production use
 
 The client follows Katapult's published Core API v1 documentation. These points could not be confirmed against the live API while building it:

@@ -48,8 +48,8 @@ final class App
         $r->post('/sites/{id}/access', [Controllers\AccessController::class, 'mode']);
         $r->post('/sites/{id}/keys', [Controllers\AccessController::class, 'addKey'], $confirm);
         $r->post('/sites/{id}/keys/{key}/delete', [Controllers\AccessController::class, 'removeKey']);
-        $r->post('/sites/{id}/password', [Controllers\AccessController::class, 'password'], $confirm);
-        $r->post('/sites/{id}/password/delete', [Controllers\AccessController::class, 'removePassword']);
+        $r->post('/sites/{id}/ssh-allow', [Controllers\AccessController::class, 'allow']);
+        $r->post('/sites/{id}/ssh-allow/{entry}/delete', [Controllers\AccessController::class, 'disallow']);
 
         $r->get('/databases', [Controllers\DatabaseController::class, 'index']);
         $r->post('/databases', [Controllers\DatabaseController::class, 'store']);
@@ -81,6 +81,10 @@ final class App
         $r->post('/databases/{id}/delete', [Controllers\DatabaseController::class, 'destroy'], $confirm);
 
         $r->post('/sites/{id}/backups', [Controllers\BackupController::class, 'backupSite']);
+        $r->post('/sites/{id}/backup-storage', [Controllers\BackupController::class, 'storageSave'], $confirm);
+        $r->post('/sites/{id}/backup-storage/check', [Controllers\BackupController::class, 'storageCheck']);
+        $r->post('/sites/{id}/backup-storage/pause', [Controllers\BackupController::class, 'storagePause']);
+        $r->post('/sites/{id}/backup-storage/delete', [Controllers\BackupController::class, 'storageRemove'], $confirm);
         $r->post('/sites/{id}/backup-schedule', [Controllers\BackupController::class, 'schedule'], $admin);
         $r->post('/backups/{id}/restore', [Controllers\BackupController::class, 'restore'], $confirm);
         $r->post('/backups/{id}/download', [Controllers\BackupController::class, 'requestDownload'], $confirm);
