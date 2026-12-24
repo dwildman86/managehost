@@ -214,7 +214,9 @@ final class RestoreTests
                 'site_id' => (int) $testSite['id'],
                 'test_id' => (int) $test['id'],
                 // A node can only read its own backups: what it needs to fetch this one is passed along.
+                'backup_id' => (int) $backup['id'],
                 'storage_key' => (string) $backup['storage_key'],
+                'target_id' => $backup['target_id'] ?? null,
                 'encrypted' => (int) $backup['encrypted'],
                 'key_id' => $backup['key_id'] ?? null,
                 'domain' => (string) $parent['domain'],

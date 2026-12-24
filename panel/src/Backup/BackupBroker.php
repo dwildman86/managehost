@@ -33,8 +33,17 @@ final class BackupBroker
     public const LINK_SECONDS = 12 * 3600;
     public const MAX_PARTS = 10000;
 
-    public function __construct(private readonly Database $db, private readonly S3Client $s3, private readonly int $partSize = S3Client::PART_SIZE)
+    private readonly BackupTargets $targets;
+
+    public function __construct(private readonly Database $db, private readonly S3Client $s3, private readonly int $partSize = S3Client::PART_SIZE, ?BackupTargets $targets = null)
     {
+        $this->targets = $targets ?? new BackupTargets($db);
+    }
+
+    /** The bucket a backup is in: the platform's, or its account's own (BackupTargets). */
+    private function s3For(mixed $targetId): S3Client
+    {
+        return $this->targets->client($targetId !== null ? (int) $targetId : null, $this->s3);
     }
 
     /** Answer every open request, then check finished uploads. Returns how many rows were handled. */
@@ -60,7 +69,7 @@ final class BackupBroker
         $stale = gmdate('Y-m-d H:i:s', $now - self::LINK_SECONDS - 3600);
         foreach ($this->db->all("SELECT * FROM backup_grants WHERE upload_id IS NOT NULL AND (status = 'failed' OR (status = 'ready' AND answered_at < ?))", [$stale]) as $g) {
             try {
-                $this->s3->abortMultipart((string) $g['object_key'], (string) $g['upload_id']);
+                $this->s3For($this->db->scalar('SELECT target_id FROM backups WHERE id = ?', [(int) $g['backup_id']]))->abortMultipart((string) $g['object_key'], (string) $g['upload_id']);
             } catch (S3Exception) {
                 // Already completed or gone.
             }
@@ -120,25 +129,29 @@ final class BackupBroker
             throw new Refused('size out of range');
         }
 
-        $key = BackupStores::keyFor($backup, $now);
+        // Which bucket: chosen here, never by the server. A site's account may have its own (BackupTargets).
+        $targetId = $backup['kind'] !== 'server' ? $this->targets->forSite((int) $backup['site_id']) : null;
+        $target = $targetId !== null ? $this->db->first('SELECT * FROM backup_targets WHERE id = ?', [$targetId]) : null;
+        $s3 = $this->s3For($targetId);
+        $key = BackupTargets::keyIn($target, BackupStores::keyFor($backup, $now));
         $answer = ['object_key' => $key];
         if ($size <= $this->partSize) {
-            $answer['urls'] = json_encode(['put' => $this->s3->presign('PUT', $key, self::LINK_SECONDS, [], $now)], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            $answer['urls'] = json_encode(['put' => $s3->presign('PUT', $key, self::LINK_SECONDS, [], $now)], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         } else {
-            $uploadId = $this->s3->createMultipart($key);
+            $uploadId = $s3->createMultipart($key);
             $parts = [];
             for ($n = 1, $count = (int) ceil($size / $this->partSize); $n <= $count; $n++) {
-                $parts[] = $this->s3->presign('PUT', $key, self::LINK_SECONDS, ['partNumber' => (string) $n, 'uploadId' => $uploadId], $now);
+                $parts[] = $s3->presign('PUT', $key, self::LINK_SECONDS, ['partNumber' => (string) $n, 'uploadId' => $uploadId], $now);
             }
             $answer['upload_id'] = $uploadId;
             $answer['urls'] = json_encode([
                 'part_size' => $this->partSize,
                 'parts' => $parts,
-                'complete' => $this->s3->presign('POST', $key, self::LINK_SECONDS, ['uploadId' => $uploadId], $now),
+                'complete' => $s3->presign('POST', $key, self::LINK_SECONDS, ['uploadId' => $uploadId], $now),
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         }
         // Recorded here, where the server can't change it: retention only ever deletes objects we named.
-        $this->db->update('backups', ['storage_key' => $key], 'id = ?', [$backup['id']]);
+        $this->db->update('backups', ['storage_key' => $key, 'target_id' => $targetId], 'id = ?', [$backup['id']]);
         return $answer;
     }
 
@@ -160,7 +173,7 @@ final class BackupBroker
         }
         return [
             'object_key' => $backup['storage_key'],
-            'urls' => json_encode(['get' => $this->s3->presign('GET', (string) $backup['storage_key'], self::LINK_SECONDS, [], $now)], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+            'urls' => json_encode(['get' => $this->s3For($backup['target_id'] ?? null)->presign('GET', (string) $backup['storage_key'], self::LINK_SECONDS, [], $now)], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
         ];
     }
 
@@ -184,7 +197,7 @@ final class BackupBroker
             return;
         }
         try {
-            $size = $this->s3->head((string) $grant['object_key']);
+            $size = $this->s3For($backup['target_id'] ?? null)->head((string) $grant['object_key']);
         } catch (\Throwable $e) {
             $this->db->update('backup_grants', ['checked_at' => null], 'id = ?', [$grant['id']]); // try again next round
             return;

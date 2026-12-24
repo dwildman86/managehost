@@ -886,6 +886,14 @@ final class Worker
                     fwrite(STDERR, "attack mode: {$e->getMessage()}\n");
                 }
             }
+            if (\ManageHost\Backup\BackupTargets::allowed()) {
+                try {
+                    // Customers' own backup storage saved without a fresh secret: check it (needs the vault key).
+                    (new \ManageHost\Backup\BackupTargets($this->db))->checkPending();
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "backup storage: {$e->getMessage()}\n");
+                }
+            }
             if (\ManageHost\Security\SshAllowlist::enabled()) {
                 try {
                     // Customers' SSH addresses onto the Katapult list (and off it); a full check hourly.

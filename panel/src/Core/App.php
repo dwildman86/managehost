@@ -81,6 +81,10 @@ final class App
         $r->post('/databases/{id}/delete', [Controllers\DatabaseController::class, 'destroy'], $confirm);
 
         $r->post('/sites/{id}/backups', [Controllers\BackupController::class, 'backupSite']);
+        $r->post('/sites/{id}/backup-storage', [Controllers\BackupController::class, 'storageSave'], $confirm);
+        $r->post('/sites/{id}/backup-storage/check', [Controllers\BackupController::class, 'storageCheck']);
+        $r->post('/sites/{id}/backup-storage/pause', [Controllers\BackupController::class, 'storagePause']);
+        $r->post('/sites/{id}/backup-storage/delete', [Controllers\BackupController::class, 'storageRemove'], $confirm);
         $r->post('/sites/{id}/backup-schedule', [Controllers\BackupController::class, 'schedule'], $admin);
         $r->post('/backups/{id}/restore', [Controllers\BackupController::class, 'restore'], $confirm);
         $r->post('/backups/{id}/download', [Controllers\BackupController::class, 'requestDownload'], $confirm);

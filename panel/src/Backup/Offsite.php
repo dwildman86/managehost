@@ -203,7 +203,7 @@ final class Offsite
         return $db->all(
             "SELECT b.id, b.kind, b.label, b.finished_at, b.storage_key, c.error, c.attempts FROM backups b
                LEFT JOIN offsite_copies c ON c.object_key = b.storage_key
-              WHERE b.status = 'done' AND b.storage_key IS NOT NULL
+              WHERE b.status = 'done' AND b.storage_key IS NOT NULL AND b.target_id IS NULL
                 AND b.finished_at < ? AND b.finished_at > ?
                 AND (c.id IS NULL OR c.status <> 'copied')
               ORDER BY b.id LIMIT 50",

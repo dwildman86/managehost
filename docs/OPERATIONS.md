@@ -266,6 +266,24 @@ mh backup offsite run --minutes=45 # copy now instead of waiting for the hour
 
 **COMPLIANCE or GOVERNANCE.** In COMPLIANCE mode, nobody can shorten the retention, including the provider's account owner. That is the point, but a mistaken huge upload is also stuck until it expires. GOVERNANCE mode lets a specially allowed key remove it. Keep that key offline, never on a server.
 
+### Customers' own backup storage (since v0.75.0)
+
+A customer can keep their backups in their own S3-compatible bucket, such as AWS S3, Backblaze B2, Wasabi, Cloudflare R2 or MinIO. They set this up in the **Backups** card of any of their sites, under *Use my own storage*. The setting covers every site on the account. Administrators can set it up for a customer from the same card.
+
+**How it works:**
+
+- **The panel checks the bucket before using it.** It writes a small file, reads it back and deletes it. The bucket is only used once that check passes. Until then, and whenever it's paused, new backups go to the platform bucket as usual.
+- **Saving details without a new secret.** The secret key is sealed to the control vault, and the panel can't open it. So the control worker re-checks the bucket within a minute. *Check again* also asks the worker to check.
+- **The control server picks the bucket.** The broker and the control server's own store choose it when they name each backup, and record it in `backups.target_id`. Servers still hold no storage credentials. They only get presigned links for that one object.
+- **Backups are still encrypted** with the account's key before they leave the server, so the customer's bucket only ever holds ciphertext.
+- **Everything else works as before:** retention deletes, restores, restore tests and downloads all use whichever bucket each backup is in.
+- **Removing the storage.** It can't be removed while kept backups are still in it, because those need the credentials. *Pause* sends new backups back to the platform bucket and lets the old ones expire.
+- **Not in the locked off-site copy.** Backups in a customer's own bucket aren't copied there, and don't count as *late* for it. They're the customer's to protect, for example with versioning or Object Lock on their bucket.
+- **Endpoints must be public HTTPS addresses.** Private, reserved and metadata addresses are refused, as are the platform's own servers. This is checked on every use, not only when saved.
+- **Notices and audit log.** The account holder gets an email when the storage changes, is paused or is removed. Each change is recorded in the audit log as `backup.storage_*`.
+
+To turn the feature off for everyone, set `backups.customer_storage` to `false`.
+
 ### Downloading a backup
 
 On a site's page, **Backups → Download** next to a finished backup prepares a copy someone can keep.

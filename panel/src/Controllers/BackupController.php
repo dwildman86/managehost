@@ -52,6 +52,82 @@ final class BackupController extends Controller
         return $this->redirect("/sites/{$site['id']}#backups", 'Backup schedule saved.');
     }
 
+    /** The account's own S3 bucket: save (and check), check again, pause/resume, remove. */
+    public function storageSave(Request $request): Response
+    {
+        [$site, $account, $targets] = $this->storageContext($request);
+        $fields = [];
+        foreach (['endpoint', 'region', 'bucket', 'prefix', 'access_key'] as $f) {
+            $fields[$f] = $request->string($f);
+        }
+        $fields['secret_key'] = trim((string) ($request->post['secret_key'] ?? ''));
+        $fields['path_style'] = $request->string('path_style') === '1' ? '1' : '';
+        try {
+            $message = $targets->save($account, $fields, Auth::id());
+        } finally {
+            $t = $targets->forAccount($account);
+            if ($t !== null) {
+                Auth::audit('backup.storage_save', "account #{$account} {$t['bucket']} at {$t['endpoint']} ({$t['status']})");
+            }
+        }
+        $this->tellHolder($account, 'Your backup storage was changed', "Backups of your sites are set to go to the bucket {$fields['bucket']} at {$fields['endpoint']} once it passes its check. Changed by " . \ManageHost\Security\AccountWatch::actor() . '.');
+        return $this->redirect("/sites/{$site['id']}#backup-storage", $message);
+    }
+
+    public function storageCheck(Request $request): Response
+    {
+        [$site, $account, $targets] = $this->storageContext($request);
+        $t = $targets->forAccount($account) ?? throw new HttpException(404);
+        $targets->recheck((int) $t['id']);
+        return $this->redirect("/sites/{$site['id']}#backup-storage", 'Checking: this takes about a minute.');
+    }
+
+    public function storagePause(Request $request): Response
+    {
+        [$site, $account, $targets] = $this->storageContext($request);
+        $t = $targets->forAccount($account) ?? throw new HttpException(404);
+        $on = !(int) $t['enabled'];
+        $targets->setEnabled($account, $on);
+        Auth::audit('backup.storage_' . ($on ? 'resume' : 'pause'), "account #{$account} {$t['bucket']}");
+        if (!$on) {
+            $this->tellHolder($account, 'Backups are back on WILDYE storage', "New backups of your sites go to WILDYE's storage again instead of {$t['bucket']}. Changed by " . \ManageHost\Security\AccountWatch::actor() . '.');
+        }
+        return $this->redirect("/sites/{$site['id']}#backup-storage", $on ? 'New backups go to your bucket again.' : 'Paused: new backups go to WILDYE storage. Backups already in your bucket are kept and can still be restored.');
+    }
+
+    public function storageRemove(Request $request): Response
+    {
+        [$site, $account, $targets] = $this->storageContext($request);
+        $t = $targets->forAccount($account) ?? throw new HttpException(404);
+        $targets->remove($account);
+        Auth::audit('backup.storage_remove', "account #{$account} {$t['bucket']}");
+        $this->tellHolder($account, 'Your own backup storage was removed', "{$t['bucket']} is no longer used for backups; new backups go to WILDYE's storage. Changed by " . \ManageHost\Security\AccountWatch::actor() . '.');
+        return $this->redirect("/sites/{$site['id']}#backup-storage", 'Removed. New backups go to WILDYE storage.');
+    }
+
+    /** @return array{0: array<string, mixed>, 1: int, 2: \ManageHost\Backup\BackupTargets} */
+    private function storageContext(Request $request): array
+    {
+        $site = Access::site((int) $request->param('id'));
+        $this->requireEnabled();
+        if (!\ManageHost\Backup\BackupTargets::allowed()) {
+            throw new HttpException(404);
+        }
+        $account = SiteController::sshAccount($site);
+        if ($account < 1) {
+            throw new ValidationException(['endpoint' => 'This site has no account to keep storage for.']);
+        }
+        return [$site, $account, new \ManageHost\Backup\BackupTargets($this->db())];
+    }
+
+    private function tellHolder(int $account, string $subject, string $body): void
+    {
+        $holder = (new \ManageHost\Security\AccountNotices($this->db()))->holder($account);
+        if ($holder !== null) {
+            \ManageHost\Security\AccountNotices::tell((int) $holder['id'], 'backup_storage', $subject, $body);
+        }
+    }
+
     public function restore(Request $request): Response
     {
         $this->requireEnabled();

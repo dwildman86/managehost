@@ -176,6 +176,8 @@ return [
         'allowlist' => [],
     ],
     'backups' => [
+        // Customers may keep their backups in their own S3-compatible bucket (Backup\BackupTargets).
+        'customer_storage' => true,
         'enabled' => false,
         'schedule' => '*-*-* 03:30:00',
         'retention_days' => 14,
