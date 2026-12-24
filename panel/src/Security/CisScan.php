@@ -49,7 +49,39 @@ final class CisScan
         'kernel_module_squashfs_disabled' => 'Only where snaps are used',
         'service_rpcbind_disabled' => 'Only where NFS storage is used',
         'package_rpcbind_removed' => 'Only where NFS storage is used',
+        // The benchmark offers alternatives; the profile checks all of them.
+        'package_timesyncd_installed' => 'Time is kept by chrony, which CIS accepts instead of timesyncd',
+        'service_chronyd_disabled' => 'Time is kept by chrony, which CIS accepts instead of timesyncd',
+        'package_ufw_removed' => 'ufw is the host firewall (CIS accepts ufw or nftables)',
+        'service_nftables_enabled' => 'ufw is the host firewall (CIS accepts ufw or nftables)',
+        'package_rsync_removed' => 'Deploys, backups and migrations use rsync (the rsync daemon stays off)',
+        'service_nginx_disabled' => 'Web servers and the control panel run on nginx',
     ];
+
+    /** Rules to check or decide before anything is changed. */
+    public const DECISIONS = [
+        'aide_build_database' => 'AIDE already runs daily with our own config and database path: move to Ubuntu\'s defaults or record an exception',
+        'aide_periodic_checking_systemd_timer' => 'AIDE already runs daily from our own schedule: move to Ubuntu\'s timer or record an exception',
+        'no_empty_passwords_unix' => 'Most likely Ubuntu\'s default nullok in PAM rather than an account without a password: confirm, then remove nullok (Phase D)',
+        'grub2_password' => 'Not in the plan yet: a GRUB password with unattended boot (--unrestricted) only guards editing boot entries',
+        'grub2_uefi_password' => 'Not in the plan yet: a GRUB password with unattended boot (--unrestricted) only guards editing boot entries',
+        'set_ufw_' => 'Check ufw status verbose first: likely a real gap in the ufw rules',
+        'ufw_rules_for_open_ports' => 'Check ufw status verbose first: every listening port should have a rule',
+        'sysctl_net_ipv4_ip_forward' => 'Check no server routes traffic before turning forwarding off',
+        'sysctl_net_ipv6_conf_all_forwarding' => 'Check no server routes traffic before turning forwarding off',
+        'sysctl_net_ipv6_conf_all_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
+        'sysctl_net_ipv6_conf_default_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
+    ];
+
+    public static function decision(string $rule): ?string
+    {
+        foreach (self::DECISIONS as $prefix => $what) {
+            if (str_starts_with($rule, $prefix)) {
+                return $what;
+            }
+        }
+        return null;
+    }
 
     public static function exception(string $rule): ?string
     {
@@ -165,7 +197,7 @@ final class CisScan
     /**
      * The working list: each failing rule once, with the servers it fails on
      * and the phase of the plan that fixes it.
-     * @return list<array{rule: string, title: string, severity: string, cis_ref: ?string, result: string, phase: string, exception: ?string, servers: list<string>}>
+     * @return list<array{rule: string, title: string, severity: string, cis_ref: ?string, result: string, phase: string, exception: ?string, decision: ?string, servers: list<string>}>
      */
     public static function workingList(Database $db, int $scanId): array
     {
@@ -175,7 +207,7 @@ final class CisScan
             [$scanId],
         ) as $f) {
             $r = &$rules[$f['rule']];
-            $r ??= ['rule' => $f['rule'], 'title' => $f['title'], 'severity' => $f['severity'], 'cis_ref' => $f['cis_ref'], 'result' => $f['result'], 'phase' => self::phase($f['rule']), 'exception' => self::exception($f['rule']), 'servers' => []];
+            $r ??= ['rule' => $f['rule'], 'title' => $f['title'], 'severity' => $f['severity'], 'cis_ref' => $f['cis_ref'], 'result' => $f['result'], 'phase' => self::phase($f['rule']), 'exception' => self::exception($f['rule']), 'decision' => self::decision($f['rule']), 'servers' => []];
             $r['servers'][] = $f['name'];
             unset($r);
         }
@@ -194,10 +226,11 @@ final class CisScan
     public static function phase(string $rule): string
     {
         return match (true) {
-            str_contains($rule, 'sshd_') || str_contains($rule, 'ssh_') => 'B',
+            str_contains($rule, 'sshd_') || str_contains($rule, 'ssh_') || $rule === 'disable_host_auth' => 'B',
+            str_starts_with($rule, 'grub2_') => 'A',
             (bool) preg_match('/^(mount_option_|partition_for_)/', $rule) => 'C',
             (bool) preg_match('/(audit|journald|rsyslog|aide_|logrotate|var_log|syslog)/', $rule) => 'E',
-            (bool) preg_match('/(^accounts_|pam|passw|sudo|faillock|pwquality|login_defs|umask|shadow|_su_|use_pam_wheel|no_empty_passwords|root_path|tmout|shells)/', $rule) => 'D',
+            (bool) preg_match('/(^accounts?_|pam|passw|sudo|faillock|pwquality|login_defs|umask|shadow|_su_|use_pam_wheel|no_empty_passwords|root_path|tmout|shells)/', $rule) => 'D',
             default => 'A',
         };
     }

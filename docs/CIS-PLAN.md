@@ -56,6 +56,15 @@ Many controls already exist in the installer (`installer/lib.sh`, `install.sh`) 
 - **Phase D:** pam_pwquality, `pam_wheel` for `su`, umask.
 - **Phase E:** `/var/log` permissions.
 
+**First scan of the control server (24 Dec):** 109 failing rules. v0.78.1 records 12 as expected exceptions (above), fixes the phase of three rules, and marks 12 as **check or decide first**:
+- AIDE's database path and timer (ours differ from Ubuntu's defaults);
+- the "empty passwords" rule, most likely Ubuntu's `nullok` in PAM;
+- a GRUB password (not in the plan yet);
+- the ufw rules: default deny, loopback, a rule for every open port. Check `ufw status verbose` first;
+- IP forwarding and IPv6 router advertisements.
+
+That leaves 85 to fix: A 39, B 18, C 4, D 21, E 3.
+
 Real servers will check more rules. **Next:** run *Scan now* on production, download the working list, and fill in *Fix* and *Risk*.
 
 ---
@@ -170,6 +179,10 @@ These are recorded with their reason and reviewed every six months.
 | `/tmp` `noexec` | Only if a customer build step can't be moved off `/tmp` | Per-site `TMPDIR`; AIDE and ClamAV on `/tmp` |
 | Separate partitions (`/var` etc.) | Level 2 in the 24.04 benchmark; single-disk VMs | Disk-usage alerts; logs off-server |
 | `squashfs` / `rpcbind` | Snaps / NFS for network storage | Only where used |
+| timesyncd installed, chrony disabled (2.3.1.1) | The benchmark accepts chrony *or* timesyncd; the profile checks both | chrony, already configured and monitored |
+| ufw removed, nftables enabled (4.3.2, 4.3.9) | The benchmark accepts ufw *or* nftables; the profile checks both | ufw's own rules are checked (4.2.x) |
+| rsync removed (2.1.13) | Deploys, backups and migrations use rsync | The rsync daemon stays disabled |
+| nginx installed and running (2.1.18) | Web servers and the control panel serve with it | WAF, TLS 1.3, egress lock |
 
 ---
 
