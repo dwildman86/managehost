@@ -184,6 +184,7 @@ guide("deploying", "Deploying from git", "Releases, deploy on push, rolling back
   <li>open redirects.</li>
 </ul>
 <p>The scan only reports. Findings are graded high, medium or low and listed on the <strong>Deployments</strong> tab, each with its file, line and how to fix it. To silence one you've checked, end that line with a <code>// mh-ignore</code> comment.</p>
+<figure class="shot shot-doc"><a href="assets/panel/findings.webp" title="Open full size"><img src="assets/panel/findings.webp" width="1920" height="1444" loading="lazy" decoding="async" alt="A code check for tester.com that stopped the deploy: a syntax error and a committed Stripe key stop it, and the scan lists high-risk mistakes such as cross-site scripting and an md5 password hash, each with its file, line and fix."></a><figcaption>A real scan of a sample app with planted mistakes. The syntax error and the committed key stop the deploy; the rest are reported with the file, the line and the fix.</figcaption></figure>
 <p>A secret that reached git stays in its history: remove the file, <strong>replace the key</strong> with whoever issued it, and set the new one on the <a href="docs-environment.html">Environment</a> tab.</p>
 <p><strong>Live code.</strong> Every hour, each server checks that your live code is still exactly what was deployed. A PHP file added or changed outside a deploy, the usual sign of a backdoor, alerts our engineers at once. Uploads and storage aren't included, because they're meant to change.</p>
 """),
