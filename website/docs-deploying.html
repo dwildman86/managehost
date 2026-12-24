@@ -64,7 +64,7 @@
   <div class="wrap docs">
     <nav class="docs-nav" aria-label="Guides"><a class="docs-home" href="docs.html">All guides</a><p class="docs-group">Start here</p><ul><li><a href="docs-getting-started.html">Getting started</a></li><li><a href="docs-panel-tour.html">Finding your way around</a></li></ul><p class="docs-group">Sites</p><ul><li><a href="docs-sites.html">Sites and domains</a></li><li><a href="docs-deploying.html" aria-current="page">Deploying from git</a></li><li><a href="docs-environment.html">Environment variables, workers and staging</a></li><li><a href="docs-sftp.html">SFTP access</a></li><li><a href="docs-databases.html">Databases</a></li><li><a href="docs-backups.html">Backups and restores</a></li><li><a href="docs-dns.html">DNS and Cloudflare</a></li><li><a href="docs-wordpress.html">WordPress</a></li></ul><p class="docs-group">Email</p><ul><li><a href="docs-email.html">Sending email</a></li></ul><p class="docs-group">Watching your sites</p><ul><li><a href="docs-monitoring.html">Metrics, logs, errors and traces</a></li><li><a href="docs-security.html">Security</a></li><li><a href="docs-reports.html">Monthly reports</a></li></ul><p class="docs-group">Account and billing</p><ul><li><a href="docs-account.html">Your account and sign-in</a></li><li><a href="docs-billing.html">Billing and add-ons</a></li></ul></nav>
     <article class="prose doc">
-      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#setup">Connecting a repository</a></li><li><a href="#deploy">How a deploy works</a></li><li><a href="#rollback">Rolling back</a></li><li><a href="#guard">Deploy guard</a></li><li><a href="#shared">Files that survive deploys</a></li></ol></nav>
+      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#setup">Connecting a repository</a></li><li><a href="#deploy">How a deploy works</a></li><li><a href="#checks">Code checks</a></li><li><a href="#rollback">Rolling back</a></li><li><a href="#guard">Deploy guard</a></li><li><a href="#shared">Files that survive deploys</a></li></ol></nav>
 
       <h2 id="setup">Connecting a repository</h2>
 <p>Tell us the repository, the branch to deploy, and your build and release commands (for example <code>composer install --no-dev</code> and <code>php artisan migrate --force</code>). We set it up and check the first deploy with you.</p>
@@ -78,11 +78,34 @@
 <p>A push to your branch, or <strong>Deploy</strong> on the Deployments tab, starts a deploy:</p>
 <ol>
   <li>The commit is fixed once, so every server builds exactly the same code.</li>
+  <li>The code is checked before any of it runs (see <a href="#checks">Code checks</a>).</li>
   <li>A new release is built alongside the live one, on every server, while your site keeps serving.</li>
   <li>Your release commands (typically database migrations) run once.</li>
   <li>Every server switches to the new release at the same moment, and queue workers restart gracefully.</li>
 </ol>
 <p>If the build fails anywhere, nothing goes live and the live site isn't touched. Each deploy's page shows every server's build log.</p>
+
+      <h2 id="checks">Code checks</h2>
+<p>Before your build or release commands run, the commit is checked:</p>
+<ul>
+  <li><strong>Syntax.</strong> Every PHP file of your own code is checked with your site's PHP version.</li>
+  <li><strong>Composer.</strong> <code>composer.json</code> and <code>composer.lock</code> must be valid. We also tell you when the lock file is out of date.</li>
+  <li><strong>Secrets in git.</strong> Private keys, API keys and tokens (Stripe, AWS, GitHub and others), and <code>.env</code> files committed by mistake.</li>
+</ul>
+<p>A syntax error, a broken <code>composer.json</code> or a committed secret <strong>stops the deploy</strong>: nothing runs, migrations included, and your live site isn't touched. The deploy's page says which file and line to fix. Anything found in your <code>tests/</code> folder is reported but never stops a deploy. If you'd rather deploy anyway and fix it afterwards, ask us to set your site to <em>report only</em>.</p>
+<p>Each deploy is also scanned for common security mistakes, in line with the <strong>OWASP Top 10</strong>:</p>
+<ul>
+  <li>SQL built by joining in values instead of using placeholders, and database code that doesn't use PDO;</li>
+  <li><code>eval</code> and shell commands;</li>
+  <li>output that isn't escaped;</li>
+  <li>unsafe <code>unserialize</code>;</li>
+  <li>request data used as a file path or URL;</li>
+  <li>weak password hashing;</li>
+  <li>open redirects.</li>
+</ul>
+<p>The scan only reports. Findings are graded high, medium or low and listed on the <strong>Deployments</strong> tab, each with its file, line and how to fix it. To silence one you've checked, end that line with a <code>// mh-ignore</code> comment.</p>
+<p>A secret that reached git stays in its history: remove the file, <strong>replace the key</strong> with whoever issued it, and set the new one on the <a href="docs-environment.html">Environment</a> tab.</p>
+<p><strong>Live code.</strong> Every hour, each server checks that your live code is still exactly what was deployed. A PHP file added or changed outside a deploy, the usual sign of a backdoor, alerts our engineers at once. Uploads and storage aren't included, because they're meant to change.</p>
 
       <h2 id="rollback">Rolling back</h2>
 <p>The Deployments tab lists recent releases. Choose <strong>Roll back</strong> next to a previous one and every server switches to it at once, with no rebuild. Database migrations are not reversed: if a release changed tables, roll back with a new commit or ask us.</p>
