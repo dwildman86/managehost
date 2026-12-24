@@ -33,6 +33,7 @@ attack-stats.php      Attacks stopped in the last 7 days, from the panel (PANEL_
 assets/               site.css, site.js, favicons, og-image.png (social card), brand/ (logo SVGs), fonts/ (SIL OFL)
 tools/build-pages.py  Generates the inner pages, sitemap and robots.txt from index.html's header and footer
 tools/docs.py         The customer guides' content (run by build-pages.py)
+tools/stamp-assets.sh Stamps site.js/site.css links with a content fingerprint (?v=); run after editing either
 tools/partials/       Shared pieces (the Desk illustration, copied into index.html and email.html)
 tools/email-pages.py  The sending and phone pages, and redirects for the ended ones (run by build-pages.py)
 tools/ghostparse.py   Brings in GhostParse's API reference (ghostparse/) from the GhostParse server
