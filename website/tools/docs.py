@@ -158,11 +158,34 @@ guide("deploying", "Deploying from git", "Releases, deploy on push, rolling back
 <p>A push to your branch, or <strong>Deploy</strong> on the Deployments tab, starts a deploy:</p>
 <ol>
   <li>The commit is fixed once, so every server builds exactly the same code.</li>
+  <li>The code is checked before any of it runs (see <a href="#checks">Code checks</a>).</li>
   <li>A new release is built alongside the live one, on every server, while your site keeps serving.</li>
   <li>Your release commands (typically database migrations) run once.</li>
   <li>Every server switches to the new release at the same moment, and queue workers restart gracefully.</li>
 </ol>
 <p>If the build fails anywhere, nothing goes live and the live site isn't touched. Each deploy's page shows every server's build log.</p>
+"""),
+    ("checks", "Code checks", """
+<p>Before your build or release commands run, the commit is checked:</p>
+<ul>
+  <li><strong>Syntax.</strong> Every PHP file of your own code is checked with your site's PHP version.</li>
+  <li><strong>Composer.</strong> <code>composer.json</code> and <code>composer.lock</code> must be valid. We also tell you when the lock file is out of date.</li>
+  <li><strong>Secrets in git.</strong> Private keys, API keys and tokens (Stripe, AWS, GitHub and others), and <code>.env</code> files committed by mistake.</li>
+</ul>
+<p>A syntax error, a broken <code>composer.json</code> or a committed secret <strong>stops the deploy</strong>: nothing runs, migrations included, and your live site isn't touched. The deploy's page says which file and line to fix. Anything found in your <code>tests/</code> folder is reported but never stops a deploy. If you'd rather deploy anyway and fix it afterwards, ask us to set your site to <em>report only</em>.</p>
+<p>Each deploy is also scanned for common security mistakes, in line with the <strong>OWASP Top 10</strong>:</p>
+<ul>
+  <li>SQL built by joining in values instead of using placeholders, and database code that doesn't use PDO;</li>
+  <li><code>eval</code> and shell commands;</li>
+  <li>output that isn't escaped;</li>
+  <li>unsafe <code>unserialize</code>;</li>
+  <li>request data used as a file path or URL;</li>
+  <li>weak password hashing;</li>
+  <li>open redirects.</li>
+</ul>
+<p>The scan only reports. Findings are graded high, medium or low and listed on the <strong>Deployments</strong> tab, each with its file, line and how to fix it. To silence one you've checked, end that line with a <code>// mh-ignore</code> comment.</p>
+<p>A secret that reached git stays in its history: remove the file, <strong>replace the key</strong> with whoever issued it, and set the new one on the <a href="docs-environment.html">Environment</a> tab.</p>
+<p><strong>Live code.</strong> Every hour, each server checks that your live code is still exactly what was deployed. A PHP file added or changed outside a deploy, the usual sign of a backdoor, alerts our engineers at once. Uploads and storage aren't included, because they're meant to change.</p>
 """),
     ("rollback", "Rolling back", """
 <p>The Deployments tab lists recent releases. Choose <strong>Roll back</strong> next to a previous one and every server switches to it at once, with no rebuild. Database migrations are not reversed: if a release changed tables, roll back with a new commit or ask us.</p>
@@ -541,6 +564,8 @@ guide("security", "Security", "The firewall and the other protections on every s
 <tr><td>AI probe monitor</td><td>Spots automated probing (many endpoints quickly, mutating parameters, rotating user agents) and slows or bans the address.</td></tr>
 <tr><td>PHP lock</td><td>Only the PHP files your site shipped with can run. A file planted later gets a 404.</td></tr>
 <tr><td>Code lock</td><td>Each release is read-only once built, so an exploit can't change your code or hide a backdoor in it.</td></tr>
+<tr><td>Code checks</td><td>Each deploy is checked before it runs: syntax errors and secrets committed to git stop it, and a scan reports common security mistakes (OWASP Top 10). See <a href="docs-deploying.html#checks">Code checks</a>.</td></tr>
+<tr><td>Live code check</td><td>Every hour each server checks your live code is exactly what was deployed. A PHP file changed outside a deploy alerts our engineers at once.</td></tr>
 <tr><td>Source maps</td><td>Not served unless you choose, so your JavaScript's original source stays private.</td></tr>
 <tr><td>Outbound connections</td><td>Your site can reach only the outside services you list, so stolen data can't be sent elsewhere.</td></tr>
 </tbody></table>

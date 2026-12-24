@@ -77,6 +77,8 @@
 <tr><td>AI probe monitor</td><td>Spots automated probing (many endpoints quickly, mutating parameters, rotating user agents) and slows or bans the address.</td></tr>
 <tr><td>PHP lock</td><td>Only the PHP files your site shipped with can run. A file planted later gets a 404.</td></tr>
 <tr><td>Code lock</td><td>Each release is read-only once built, so an exploit can't change your code or hide a backdoor in it.</td></tr>
+<tr><td>Code checks</td><td>Each deploy is checked before it runs: syntax errors and secrets committed to git stop it, and a scan reports common security mistakes (OWASP Top 10). See <a href="docs-deploying.html#checks">Code checks</a>.</td></tr>
+<tr><td>Live code check</td><td>Every hour each server checks your live code is exactly what was deployed. A PHP file changed outside a deploy alerts our engineers at once.</td></tr>
 <tr><td>Source maps</td><td>Not served unless you choose, so your JavaScript's original source stays private.</td></tr>
 <tr><td>Outbound connections</td><td>Your site can reach only the outside services you list, so stolen data can't be sent elsewhere.</td></tr>
 </tbody></table>
