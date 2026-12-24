@@ -120,7 +120,7 @@ final class SiteController extends Controller
                 [$site['id']],
             ),
             'candidateServers' => Auth::isAdmin() ? $this->db()->all(
-                "SELECT id, name FROM servers WHERE status = 'active' AND public_key IS NOT NULL AND (user_id IS NULL OR user_id = ?)
+                "SELECT id, name FROM servers WHERE status = 'active' AND public_key IS NOT NULL AND kind <> 'email' AND (user_id IS NULL OR user_id = ?)
                    AND id NOT IN (SELECT server_id FROM site_placements WHERE site_id = ?) ORDER BY id",
                 [$site['user_id'], $site['id']],
             ) : [],

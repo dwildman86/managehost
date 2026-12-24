@@ -79,6 +79,13 @@ final class ServerController extends Controller
             ),
             'runs' => $this->db()->all('SELECT r.*, u.name AS user_name FROM patch_runs r LEFT JOIN users u ON u.id = r.created_by WHERE r.server_id = ? ORDER BY r.id DESC LIMIT 10', [$server['id']]),
             'customers' => $this->db()->all("SELECT id, name, company FROM users WHERE role = 'customer' AND is_active = 1 ORDER BY COALESCE(company, name)"),
+            'email' => ($server['kind'] ?? 'web') === 'email' ? [
+                'status' => \ManageHost\Email\EmailServers::status($server),
+                'releases' => ($es = new \ManageHost\Email\EmailServers($this->db(), $this->jobs()))->releases(),
+                'runs' => $es->runs((int) $server['id']),
+                'busy' => $es->busy((int) $server['id']),
+                'jobs' => $this->db()->all("SELECT id, type, status, payload, created_at FROM jobs WHERE server_id = ? AND type IN ('email.restart','email.nginx_reload') ORDER BY id DESC LIMIT 5", [$server['id']]),
+            ] : null,
             'busy' => (bool) $this->db()->scalar("SELECT 1 FROM patch_runs WHERE status IN ('queued','draining','running','waiting') LIMIT 1")
                 || (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE type IN ('server.patch_rolling','server.patch','server.patch_check','server.patch_finish') AND status IN ('queued','running') AND (server_id = ? OR server_id IS NULL) LIMIT 1", [$server['id']]),
         ]);
@@ -118,8 +125,8 @@ final class ServerController extends Controller
             throw new ValidationException(['shared_storage_path' => 'Sites on this server keep their shared files on network storage.']);
         }
         $this->db()->update('servers', ['shared_storage_path' => $storage !== '' ? rtrim($storage, '/') : null], 'id = ?', [$server['id']]);
-        $this->db()->update('servers', ['auto_patch' => $mode, 'patch_day' => $day, 'patch_hour' => $hour, 'auto_reboot' => $request->bool('auto_reboot') ? 1 : 0, 'user_id' => $userId, 'autoscale_pool' => $server['role'] === 'node' && $request->bool('autoscale_pool') ? 1 : 0,
-            'shared_host' => $userId === null && $request->bool('shared_host') ? 1 : 0], 'id = ?', [$server['id']]);
+        $this->db()->update('servers', ['auto_patch' => $mode, 'patch_day' => $day, 'patch_hour' => $hour, 'auto_reboot' => $request->bool('auto_reboot') ? 1 : 0, 'user_id' => $userId, 'autoscale_pool' => $server['role'] === 'node' && ($server['kind'] ?? 'web') !== 'email' && $request->bool('autoscale_pool') ? 1 : 0,
+            'shared_host' => $userId === null && ($server['kind'] ?? 'web') !== 'email' && $request->bool('shared_host') ? 1 : 0], 'id = ?', [$server['id']]);
         Auth::audit('server.settings', "{$server['name']} patch={$mode} day={$day} hour={$hour}" . ($userId ? " dedicated={$userId}" : ''));
         return $this->redirect("/servers/{$server['id']}", 'Saved.');
     }
@@ -170,7 +177,7 @@ final class ServerController extends Controller
         return $this->view('servers/create', [
             'title' => 'Add a server',
             'customers' => $this->db()->all("SELECT id, name, company, email FROM users WHERE role = 'customer' AND is_active = 1 ORDER BY COALESCE(company, name)"),
-            'q' => array_map('strval', array_intersect_key($request->query, array_flip(['name', 'ipv4', 'ipv6', 'private_ip', 'customer']))),
+            'q' => array_map('strval', array_intersect_key($request->query, array_flip(['name', 'ipv4', 'ipv6', 'private_ip', 'customer', 'kind']))),
         ]);
     }
 

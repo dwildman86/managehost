@@ -56,7 +56,7 @@ final class NodeAccess
         $siteCols = implode(', ', array_map(fn ($c) => $this->q($c), array_diff($this->columns('sites'), self::SITE_HIDDEN)));
         $heartbeat = 'status, agent_version, os_release, kernel, load1, cpu_count, mem_used_mb, mem_total_mb, disk_used_gb, disk_total_gb, '
             . 'pending_updates, security_updates, reboot_required, updates_checked_at, last_patched_at, last_seen_at, booted_at, '
-            . 'db_healthy, db_unhealthy_since, db_read_only, db_replica_io, db_replica_sql, db_lag_seconds, db_last_error, db_gtid_executed, db_fenced, db_checked_at, shared_storage_ok, waf_available, host_checks, host_checked_at, binlog_round_at, binlog_errors, resources';
+            . 'db_healthy, db_unhealthy_since, db_read_only, db_replica_io, db_replica_sql, db_lag_seconds, db_last_error, db_gtid_executed, db_fenced, db_checked_at, shared_storage_ok, waf_available, host_checks, host_checked_at, binlog_round_at, binlog_errors, resources, email_status, email_status_at';
 
         return [
             'jobs' => ["SELECT * FROM {$m}.`jobs` WHERE server_id = {$n}", 'SELECT, UPDATE (status, attempts, started_at, finished_at, log, payload, run_after)'],
@@ -128,6 +128,10 @@ final class NodeAccess
             'db_requests' => ["SELECT * FROM {$m}.`db_requests` WHERE server_id = {$n}", 'SELECT, UPDATE (status, result, rows_returned, affected, duration_ms, error, started_at, finished_at)'],
             'db_exports' => ["SELECT * FROM {$m}.`db_exports` WHERE server_id = {$n}", 'SELECT, UPDATE (status, size_bytes, rows_written, error, finished_at)'],
             'db_imports' => ["SELECT * FROM {$m}.`db_imports` WHERE server_id = {$n}", 'SELECT, UPDATE (status, processed_bytes, statements, error, started_at, finished_at, updated_at)'],
+            // API email servers (EmailAgent): their own release installs, and only the packages those name.
+            'email_update_runs' => ["SELECT * FROM {$m}.`email_update_runs` WHERE server_id = {$n}", 'SELECT, UPDATE (status, from_version, to_version, output, started_at, finished_at)'],
+            'email_releases' => ["SELECT * FROM {$m}.`email_releases` WHERE id IN (SELECT release_id FROM {$m}.`email_update_runs` WHERE server_id = {$n})", 'SELECT'],
+            'email_release_chunks' => ["SELECT * FROM {$m}.`email_release_chunks` WHERE release_id IN (SELECT release_id FROM {$m}.`email_update_runs` WHERE server_id = {$n} AND status IN ('queued','running'))", 'SELECT'],
             'patch_runs' => ["SELECT * FROM {$m}.`patch_runs` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],
             // Vulnerability scans: its own results, for its own sites only.
             'vuln_scan_hosts' => ["SELECT * FROM {$m}.`vuln_scan_hosts` WHERE server_id = {$n}", 'SELECT, UPDATE (status, advisories, detail, finished_at)'],

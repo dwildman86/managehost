@@ -354,6 +354,14 @@ final class App
         $r->post('/servers/{id}/check', [Controllers\ServerController::class, 'check'], $admin);
         $r->post('/servers/{id}/patch', [Controllers\ServerController::class, 'patch'], $admin);
         $r->post('/servers/{id}/approve', [Controllers\ServerController::class, 'approve'], $admin);
+        $r->get('/servers/{id}/logs', [Controllers\EmailServerController::class, 'logs'], $admin);
+        $r->post('/servers/{id}/email/install', [Controllers\EmailServerController::class, 'install'], $admin);
+        $r->post('/servers/{id}/email/restart', [Controllers\EmailServerController::class, 'restart'], $admin);
+        $r->post('/servers/{id}/email/nginx-reload', [Controllers\EmailServerController::class, 'nginxReload'], $admin);
+        $r->post('/servers/{id}/email/check', [Controllers\EmailServerController::class, 'check'], $admin);
+        $r->post('/email-releases', [Controllers\EmailServerController::class, 'releaseStart'], $admin);
+        $r->post('/email-releases/{id}/chunk', [Controllers\EmailServerController::class, 'releaseChunk'], $admin);
+        $r->post('/email-releases/{id}/complete', [Controllers\EmailServerController::class, 'releaseComplete'], $admin);
         $r->post('/servers/{id}/isolate', [Controllers\ContainmentController::class, 'isolate'], $admin);
         $r->post('/servers/{id}/release', [Controllers\ContainmentController::class, 'release'], $adminConfirm);
         $r->post('/sites/{id}/servers', [Controllers\ServerController::class, 'addToSite'], $admin);
