@@ -69,11 +69,10 @@ PHP, $dbName, $dbUser, $dbPassword));
 file_put_contents("{$home}/public/uploads.txt", "a file the customer uploaded\n");
 exec("chown {$shop['system_user']}:www-data {$home}/public/index.php {$home}/public/uploads.txt");
 
-// blog.example: SFTP with a password, a scheduler (cron) and a queue worker (Supervisor).
+// blog.example: SFTP, a scheduler (cron) and a queue worker (Supervisor).
 $blog = $site('blog.example');
 $access = new AccessService($db, $jobs);
 $access->setMode($blog, 'sftp', true, (int) $admin['id']);
-$access->generatePassword($blog, (int) $admin['id']);
 $app = new AppConfigService($db, $jobs);
 $app->saveWorker($blog, 'queue', 'php -r "while (true) { sleep(5); }"', 1, (int) $admin['id']);
 $app->setScheduler($site('blog.example'), 'php -r "file_put_contents(\'tick\', date(\'c\'));"', (int) $admin['id']);

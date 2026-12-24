@@ -88,6 +88,8 @@ final class SiteController extends Controller
             'sshKeys' => $this->db()->all('SELECT * FROM ssh_keys WHERE site_id = ? ORDER BY id', [$site['id']]),
             'sshHost' => (string) (config('server.ssh_host') ?: config('server.ipv4', '')),
             'sshPort' => (int) config('server.ssh_port', 22),
+            'sshAllow' => \ManageHost\Security\SshAllowlist::enabled() ? (new \ManageHost\Security\SshAllowlist($this->db()))->forAccount(self::sshAccount($site)) : null,
+            'myIp' => $request->ip(),
             'backups' => $this->db()->all("SELECT * FROM backups WHERE site_id = ? AND kind <> 'binlog' ORDER BY id DESC LIMIT 10", [$site['id']]),
             'downloads' => $this->db()->all("SELECT d.*, u.name AS requested_name FROM backup_downloads d LEFT JOIN users u ON u.id = d.requested_by WHERE d.site_id = ? AND (d.status IN ('preparing','ready') OR d.created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) ORDER BY d.id DESC LIMIT 10", [$site['id']]),
             'backupsEnabled' => (bool) config('backups.enabled', false),
@@ -229,5 +231,11 @@ final class SiteController extends Controller
             . ($r['databases'] ? ", {$r['databases']} database(s)" : '')
             . ($r['zones'] ? ' and the DNS zone' : '') . '. ' . implode(' ', [...$r['notes'], ...$warn]);
         return $this->redirect("/sites/{$site['id']}", trim($msg), $r['notes'] || $warn ? 'warning' : 'success');
+    }
+
+    /** Whose SSH allowlist a site's page shows: the site's customer, or the signed-in admin's own for platform sites. @param array<string, mixed> $site */
+    public static function sshAccount(array $site): int
+    {
+        return $site['user_id'] !== null ? (int) $site['user_id'] : Auth::accountId();
     }
 }

@@ -75,25 +75,24 @@ final class AccessService
     }
 
     /**
-     * Generate a password, hash it here (SHA-512 crypt) and send only the hash
-     * to the worker. Returns the plaintext to show once.
+     * Sign-in is keys only (v0.75.0): take away a password set before then.
      * @param array<string, mixed> $site
      */
-    public function generatePassword(array $site, int $actorId): string
-    {
-        $password = random_password(20);
-        $salt = substr(strtr(base64_encode(random_bytes(12)), '+', '.'), 0, 16);
-        $hash = crypt($password, '$6$rounds=100000$' . $salt . '$');
-        $this->db->update('sites', ['ssh_password_set' => 1], 'id = ?', [$site['id']]);
-        (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.ssh_password', ['hash' => $hash], $actorId);
-        return $password;
-    }
-
-    /** @param array<string, mixed> $site */
     public function removePassword(array $site, int $actorId): void
     {
         $this->db->update('sites', ['ssh_password_set' => 0], 'id = ?', [$site['id']]);
         (new Placements($this->db))->fanOut($this->jobs, (int) $site['id'], 'site.ssh_password', ['hash' => null], $actorId);
+    }
+
+    /** Clear the passwords sites still have from before keys-only. Returns how many. */
+    public function clearOldPasswords(): int
+    {
+        $n = 0;
+        foreach ($this->db->all('SELECT * FROM sites WHERE ssh_password_set = 1 LIMIT 20') as $site) {
+            $this->removePassword($site, 0);
+            $n++;
+        }
+        return $n;
     }
 
     /** @param array<string, mixed> $site */

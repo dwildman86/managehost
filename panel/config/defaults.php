@@ -286,6 +286,9 @@ return [
         'storage_path' => '/mnt/managehost-files',
         'manage_firewall' => true,         // open/close the control database port to each server (ufw)
         'source_dir' => '',                // where installer/ and panel/ are; empty = the checkout updates run from
+        // The address list the servers' SSH rule allows (docs/KATAPULT.md, SSH allowlist). Customers add their
+        // addresses from a site's SSH section; the control worker keeps them on it. Empty: no allowlist.
+        'ssh_address_list' => 'adlst_Z2WOiHZHLfNH8DaK',
     ],
     // Shared hosting that grows (docs/KATAPULT.md, Shared hosting that grows). Customers without a server of their
     // own share the "host" servers; a new site goes to the one with the most room.

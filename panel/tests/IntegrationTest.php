@@ -698,7 +698,7 @@ test('integration: suspend, restore and reissue certificate', function () {
     assert_same(true, Itest::$cf->certificates[$old]['revoked']);
 });
 
-test('integration: SFTP chroot, SSH keys, passwords and shell access via a real sshd', function () {
+test('integration: SFTP chroot, SSH keys (no passwords) and shell access via a real sshd', function () {
     if (!is_executable('/usr/sbin/sshd') || !is_executable('/usr/bin/sftp')) {
         echo "    (skipped: openssh-server/client not installed)\n";
         return;
@@ -769,15 +769,11 @@ test('integration: SFTP chroot, SSH keys, passwords and shell access via a real 
     [$code, $out] = $ssh('id');
     assert_true(!str_contains($out, 'uid='), 'no shell in SFTP mode: ' . $out);
 
-    // Password login: plaintext never reaches the worker or the database.
-    $password = $access->generatePassword($site, 2);
-    $job = Itest::work();
-    assert_same('done', $job['status'], $job['log']);
-    assert_true(str_contains($job['payload'], '[scrubbed]') && !str_contains($job['payload'], $password));
+    // Keys only: even a password left on the account from before v0.75.0 doesn't get anyone in.
+    $password = 'old-password-123';
+    exec('usermod -p ' . escapeshellarg(crypt($password, '$6$rounds=5000$abcdefghijklmnop$')) . ' ' . escapeshellarg($user));
     [$code, $out] = $sftp("pwd\n", true, $password);
-    assert_same(0, $code, 'password login: ' . $out);
-    [$code] = $sftp("pwd\n", true, 'wrong-password-123');
-    assert_true($code !== 0, 'wrong password refused');
+    assert_true($code !== 0, 'password login refused: ' . $out);
 
     // Shell access (admin only), still unable to read other sites.
     $access->setMode($site, 'ssh', true, 1);

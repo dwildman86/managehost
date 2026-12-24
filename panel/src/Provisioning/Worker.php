@@ -854,19 +854,6 @@ final class Worker
                         fwrite(STDERR, "custom hostnames: {$e->getMessage()}\n");
                     }
                 }
-                if (\ManageHost\Security\LogReview::enabled()) {
-                    try {
-                        // The daily log review: read what arrived (the backup broker does too, before
-                        // archiving), and once a day review the day before and email it.
-                        $review = new \ManageHost\Security\LogReview($this->db);
-                        $review->tally(null, 10);
-                        if ((int) gmdate('i') % 10 === 7 && ($id = $review->run()) !== null) {
-                            fwrite(STDOUT, "log review: reviewed the day before (#{$id})\n");
-                        }
-                    } catch (\Throwable $e) {
-                        fwrite(STDERR, "log review: {$e->getMessage()}\n");
-                    }
-                }
                 if (\ManageHost\Security\DomainWatch::enabled()) {
                     try {
                         // Domain registrations (expiry, nameservers, registrar) daily, a few an hour;
@@ -897,6 +884,37 @@ final class Worker
                     }
                 } catch (\Throwable $e) {
                     fwrite(STDERR, "attack mode: {$e->getMessage()}\n");
+                }
+            }
+            if (\ManageHost\Security\SshAllowlist::enabled()) {
+                try {
+                    // Customers' SSH addresses onto the Katapult list (and off it); a full check hourly.
+                    foreach ((new \ManageHost\Security\SshAllowlist($this->db))->sync((int) gmdate('i') === 29) as $line) {
+                        fwrite(STDOUT, "ssh allowlist: {$line}\n");
+                    }
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "ssh allowlist: {$e->getMessage()}\n");
+                }
+            }
+            try {
+                // Keys only since v0.75.0: passwords set before then are taken off the servers.
+                if (($n = (new \ManageHost\Services\AccessService($this->db, $this->queue))->clearOldPasswords()) > 0) {
+                    fwrite(STDOUT, "ssh: cleared {$n} old site password(s)\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "ssh passwords: {$e->getMessage()}\n");
+            }
+            if (\ManageHost\Security\LogReview::enabled()) {
+                try {
+                    // The daily log review: read what arrived (the backup broker does too, before
+                    // archiving), and once a day review the day before and email it.
+                    $review = new \ManageHost\Security\LogReview($this->db);
+                    $review->tally(null, 10);
+                    if ((int) gmdate('i') % 10 === 7 && ($id = $review->run()) !== null) {
+                        fwrite(STDOUT, "log review: reviewed the day before (#{$id})\n");
+                    }
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "log review: {$e->getMessage()}\n");
                 }
             }
             try {

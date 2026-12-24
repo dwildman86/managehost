@@ -186,15 +186,53 @@ $isAdmin = $user['role'] === 'admin';
       <dt>Port</dt><dd><?= $sshPort ?></dd>
       <dt>Username</dt><dd><code class="copyable" data-copy="<?= e($site['system_user']) ?>"><?= e($site['system_user']) ?></code></dd>
       <dt>Connect</dt><dd><code class="copyable small" data-copy="sftp -P <?= $sshPort ?> <?= e($site['system_user']) ?>@<?= e($sshHost) ?>">sftp -P <?= $sshPort ?> <?= e($site['system_user']) ?>@<?= e($sshHost) ?></code></dd>
-      <dt>Password</dt><dd><?= $site['ssh_password_set'] ? 'set' : '<span class="muted">keys only</span>' ?></dd>
+      <dt>Sign-in</dt><dd>SSH keys only</dd>
     </dl>
     <p class="hint"><?= $site['ssh_mode'] === 'sftp' ? 'SFTP sessions are locked to this site: upload into <code>/public</code>.' : 'Shell sessions run as the site user with its own permissions.' ?> Repeated failed logins are banned automatically.</p>
-    <div class="danger-row mt">
-      <form method="post" action="/sites/<?= (int) $site['id'] ?>/password" data-confirm="Generate a new SFTP password? Any previous password stops working."><?= csrf_field() ?><button class="btn btn-sm"><?= icon('key', 15) ?> <?= $site['ssh_password_set'] ? 'New password' : 'Set a password' ?></button></form>
-      <?php if ($site['ssh_password_set']): ?>
-        <form method="post" action="/sites/<?= (int) $site['id'] ?>/password/delete"><?= csrf_field() ?><button class="btn btn-sm">Use keys only</button></form>
+    <?php if ($sshAllow !== null):
+      $mine = null;
+      foreach ($sshAllow as $a) {
+          if (\ManageHost\Cloud\CloudNodes::sameAddress((string) $a['address'], $myIp)) {
+              $mine = $a;
+          }
+      }
+      $myV6 = str_contains($myIp, ':'); ?>
+    <div class="allow mt" id="ssh-allow">
+      <h4>Who can connect</h4>
+      <p class="hint">SSH and SFTP only answer the addresses on <?= $isAdmin && $site['user_id'] !== null ? 'this customer\'s' : 'your' ?> list. Add the address you connect from.</p>
+      <div class="allow-me">
+        <span><small class="muted">Your address now</small><code class="mono"><?= e($myIp) ?></code></span>
+        <?php if ($mine): ?>
+          <span class="chip <?= $mine['status'] === 'active' ? 'chip-ok' : '' ?>"><?= $mine['status'] === 'active' ? 'Allowed' : ($mine['status'] === 'failed' ? 'Couldn\'t add' : 'Adding…') ?></span>
+        <?php else: ?>
+          <form method="post" action="/sites/<?= (int) $site['id'] ?>/ssh-allow"><?= csrf_field() ?><input type="hidden" name="address" value="<?= e($myIp) ?>"><input type="hidden" name="label" value="Added from the panel"><button class="btn btn-sm btn-primary"><?= icon('plus', 15) ?> Allow this address</button></form>
+        <?php endif; ?>
+      </div>
+      <?php if ($myV6): ?><p class="hint">Your browser is using IPv6, but SSH connects over IPv4. Add your IPv4 address below as well (search “what is my IPv4”).</p><?php endif; ?>
+      <?php if ($sshAllow !== []): ?>
+        <ul class="list">
+          <?php foreach ($sshAllow as $a): ?>
+            <li class="list-row">
+              <span class="grow"><code class="mono"><?= e($a['address']) ?></code> <small class="muted"><?= e($a['label']) ?><?= $a['expires_at'] ? ' · until ' . e(gmdate('j M H:i', strtotime($a['expires_at'] . ' UTC'))) . ' UTC' : '' ?></small>
+                <?php if ($a['status'] === 'failed'): ?><small class="error block">Couldn't add it: <?= e((string) $a['error']) ?>. Trying again hourly.</small><?php elseif ($a['status'] === 'adding'): ?><small class="muted block">Adding: ready in a minute or two</small><?php endif; ?></span>
+              <form method="post" action="/sites/<?= (int) $site['id'] ?>/ssh-allow/<?= (int) $a['id'] ?>/delete" data-confirm="Stop <?= e($a['address']) ?> connecting? It's removed from every site of <?= $isAdmin && $site['user_id'] !== null ? 'this account' : 'yours' ?>."><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove address"><?= icon('trash', 16) ?></button></form>
+            </li>
+          <?php endforeach; ?>
+        </ul>
       <?php endif; ?>
+      <details class="mt">
+        <summary class="small">Add another address</summary>
+        <form method="post" action="/sites/<?= (int) $site['id'] ?>/ssh-allow" class="stack mt">
+          <?= csrf_field() ?>
+          <input name="address" placeholder="203.0.113.7 or 203.0.113.0/24" required spellcheck="false" inputmode="decimal">
+          <?= field_error($errors, 'address') ?>
+          <input name="label" placeholder="Name (e.g. office)" maxlength="100">
+          <select name="days"><?php foreach (\ManageHost\Security\SshAllowlist::DURATIONS as $d => $label): ?><option value="<?= $d ?>"><?= e($label) ?></option><?php endforeach; ?></select>
+          <div><button class="btn btn-sm"><?= icon('plus', 15) ?> Add address</button></div>
+        </form>
+      </details>
     </div>
+    <?php endif; ?>
   <?php endif; ?>
 </section>
 
@@ -210,7 +248,7 @@ $isAdmin = $user['role'] === 'admin';
       <?php endforeach; ?>
     </ul>
   <?php else: ?>
-    <p class="muted">No keys yet. Keys are safer than passwords.</p>
+    <p class="muted">No keys yet. SSH and SFTP sign in with keys only: add yours to connect.</p>
   <?php endif; ?>
   <form method="post" action="/sites/<?= (int) $site['id'] ?>/keys" class="stack mt">
     <?= csrf_field() ?>
