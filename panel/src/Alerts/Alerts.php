@@ -373,7 +373,26 @@ final class Alerts
         if ($stuck !== null && (int) $stuck['n'] > 0) {
             $add('queue.stuck', 'jobs', 'warning', "{$stuck['n']} job(s) waiting for over 15 minutes", "Oldest since {$stuck['since']} UTC ({$stuck['type']}). The server they're for may be offline, or its worker stopped.", '/jobs');
         }
+        $this->codeDrift($add);
         return $out;
+    }
+
+    /** Live code that isn't what was deployed (CodeDrift). A PHP file added or changed is how a web shell looks. */
+    public function codeDrift(\Closure $add): void
+    {
+        try {
+            foreach ($this->db->all("SELECT d.*, st.domain, sv.name AS server_name FROM code_drift d JOIN sites st ON st.id = d.site_id JOIN servers sv ON sv.id = d.server_id WHERE d.status = 'changed'") as $d) {
+                $files = array_slice(array_column((array) json_decode((string) $d['findings'], true), 'file'), 0, 5);
+                $php = (int) $d['php_changes'] > 0;
+                $add("code.drift:{$d['site_id']}:{$d['server_id']}", 'security', $php ? 'critical' : 'warning',
+                    $php ? "PHP code changed outside a deploy on {$d['domain']}" : "Files changed outside a deploy on {$d['domain']}",
+                    "On {$d['server_name']}: {$d['added']} added, {$d['changed']} changed, {$d['removed']} removed since release {$d['release_id']} (" . implode(', ', $files) . ').'
+                    . ($php ? ' A PHP file nobody deployed is how a web shell looks: freeze the site and look at it before anything else. If the change was yours, accept it on the site page.' : ' Accept it on the site page if it was meant.'),
+                    "/sites/{$d['site_id']}/deploy#code");
+            }
+        } catch (\Throwable) {
+            // before migration 077
+        }
     }
 
     /**

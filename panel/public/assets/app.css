@@ -911,3 +911,17 @@ a.kpi:active { transform: scale(.985); }
 .store-own label { display: grid; gap: 4px; }
 .store-own label.check { display: flex; }
 .store-own-now .chip { white-space: nowrap; flex: none; }
+
+/* Code checks: a compact tally of the latest check */
+.tally { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.tally-item { display: grid; gap: 2px; min-width: 96px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.tally-item > span { font-size: 12px; }
+.tally-item b { font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.tally-item small { color: var(--muted); font-size: 12px; }
+.drift-files { margin-top: 6px; }
+.drift-files ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.finding { padding: 14px 0; border-top: 1px solid var(--border); display: grid; gap: 6px; }
+.finding:first-child { border-top: 0; }
+.finding-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.finding-file { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; overflow-wrap: anywhere; }
+.finding pre { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.08)); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }

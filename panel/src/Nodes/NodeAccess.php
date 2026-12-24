@@ -79,6 +79,9 @@ final class NodeAccess
             // The backup keys of the accounts it hosts, sealed to its own key (BackupKeys).
             'node_backup_keys' => ["SELECT * FROM {$m}.`node_backup_keys` WHERE server_id = {$n}", 'SELECT'],
             'deployments' => ["SELECT * FROM {$m}.`deployments` WHERE site_id IN ({$placed})", 'SELECT'],
+            // Source code validation: the first server writes each deploy's checks; every server its drift.
+            'code_checks' => ["SELECT * FROM {$m}.`code_checks` WHERE site_id IN ({$placed})", 'SELECT, INSERT (site_id, deployment_id, commit_sha, status, blocked, files, summary, findings, created_at)'],
+            'code_drift' => ["SELECT * FROM {$m}.`code_drift` WHERE server_id = {$n}", 'SELECT, INSERT (site_id, server_id, release_id, status, added, changed, removed, php_changes, findings, checked_at), UPDATE (release_id, status, added, changed, removed, php_changes, findings, checked_at)'],
             'deployment_nodes' => ["SELECT * FROM {$m}.`deployment_nodes` WHERE server_id = {$n}", 'SELECT, UPDATE (status, log, started_at, finished_at)'],
             'site_workers' => ["SELECT * FROM {$m}.`site_workers` WHERE site_id IN ({$placed})", 'SELECT'],
             'site_metrics' => ["SELECT * FROM {$m}.`site_metrics` WHERE server_id = {$n}", 'SELECT, INSERT, UPDATE'],

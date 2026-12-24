@@ -34,6 +34,8 @@ final class DeployController extends Controller
             'webhookUrl' => $panel !== '' ? "https://{$panel}/hooks/deploy/{$site['id']}" : "/hooks/deploy/{$site['id']}",
             'inProgress' => (bool) array_filter($deployments, static fn ($d) => in_array($d['status'], ['queued', 'building', 'built'], true)),
             'servers' => $this->db()->all('SELECT s.name, p.release_id FROM site_placements p JOIN servers s ON s.id = p.server_id WHERE p.site_id = ? ORDER BY p.id', [$site['id']]),
+            'checks' => self::checksBy($this->db(), (int) $site['id']),
+            'drift' => self::driftRows($this->db(), (int) $site['id']),
         ]);
     }
 
@@ -45,6 +47,73 @@ final class DeployController extends Controller
         ]))));
         Auth::audit('site.deploy_settings', $site['domain']);
         return $this->redirect("/sites/{$site['id']}/deploy", 'Deployment settings saved.');
+    }
+
+    /** The latest code check of each deployment, by deployment id. @return array<int, array<string, mixed>> */
+    public static function checksBy(\ManageHost\Core\Database $db, int $siteId): array
+    {
+        $out = [];
+        try {
+            foreach ($db->all('SELECT * FROM code_checks WHERE site_id = ? ORDER BY id DESC LIMIT 25', [$siteId]) as $c) {
+                $out[(int) $c['deployment_id']] ??= $c;
+            }
+        } catch (\Throwable) {
+        }
+        return $out;
+    }
+
+    /** @return list<array<string, mixed>> */
+    public static function driftRows(\ManageHost\Core\Database $db, int $siteId): array
+    {
+        try {
+            return $db->all('SELECT d.*, s.name AS server_name FROM code_drift d JOIN servers s ON s.id = d.server_id WHERE d.site_id = ? ORDER BY s.name', [$siteId]);
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /** One deployment's code check: every finding. */
+    public function check(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $check = $this->db()->first('SELECT * FROM code_checks WHERE id = ? AND site_id = ?', [(int) $request->param('check'), $site['id']])
+            ?? throw new \ManageHost\Core\HttpException(404, 'Not found');
+        $findings = (array) json_decode((string) $check['findings'], true);
+        $filter = $request->string('severity');
+        if (in_array($filter, ['high', 'medium', 'low'], true)) {
+            $findings = array_values(array_filter($findings, static fn ($f) => ($f['severity'] ?? '') === $filter || !empty($f['blocking'])));
+        }
+        return $this->view('sites/code-check', [
+            'title' => "{$site['domain']} · Code check",
+            'site' => $site, 'check' => $check, 'findings' => $findings, 'filter' => $filter,
+            'deployment' => $this->db()->first('SELECT id, release_id, commit_sha, commit_message, status FROM deployments WHERE id = ?', [(int) $check['deployment_id']]),
+        ]);
+    }
+
+    public function codeChecks(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $mode = $request->string('code_checks');
+        if (!in_array($mode, ['block', 'warn', 'off'], true)) {
+            throw new \ManageHost\Core\HttpException(400, 'Unknown setting');
+        }
+        $this->db()->update('sites', ['code_checks' => $mode], 'id = ?', [$site['id']]);
+        Auth::audit('site.code_checks', "{$site['domain']}: {$mode}");
+        return $this->redirect("/sites/{$site['id']}/deploy#code", match ($mode) {
+            'block' => 'Syntax errors, broken composer.json and committed secrets now stop a deploy.',
+            'warn' => 'Code checks now report problems without stopping deploys.',
+            default => 'Code checks are off.',
+        });
+    }
+
+    /** Compare the live code with its deploy now, or accept what's there as the reference. */
+    public function driftCheck(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $accept = $request->string('accept') === '1';
+        (new \ManageHost\Services\Placements($this->db()))->fanOut($this->jobs(), (int) $site['id'], 'site.drift_check', ['accept' => $accept], Auth::id());
+        Auth::audit($accept ? 'site.drift_accept' : 'site.drift_check', $site['domain']);
+        return $this->redirect("/sites/{$site['id']}/deploy#code", $accept ? 'The live files are being recorded as the reference on each server.' : 'Checking the live code on each server. Refresh in a minute.');
     }
 
     public function guard(Request $request): Response

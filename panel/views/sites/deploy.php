@@ -1,4 +1,4 @@
-<?php /** @var array $site @var array $deployments @var array $available @var string $webhookUrl @var bool $inProgress @var array $servers @var array $user @var array $errors @var array $old */
+<?php /** @var array $site @var array $deployments @var array $available @var string $webhookUrl @var bool $inProgress @var array $servers @var array $user @var array $errors @var array $old @var array $checks @var array $drift */
 $isAdmin = $user['role'] === 'admin';
 $id = (int) $site['id'];
 $v = static fn (string $k, mixed $default = '') => $old[$k] ?? ($site[$k] ?? $default);
@@ -33,7 +33,7 @@ $v = static fn (string $k, mixed $default = '') => $old[$k] ?? ($site[$k] ?? $de
     <p class="muted"><?= $site['deploy_repo'] ? 'No deployments yet. The first deploy moves the document root to the release’s ' . e($site['docroot']) . '/ folder.' : 'Connect a repository below to deploy with git: every deploy builds a fresh release, switches all servers at once, and keeps earlier releases for instant rollback.' ?></p>
   <?php else: ?>
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>Release</th><th>Commit</th><th>Started</th><th>By</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Release</th><th>Commit</th><th>Started</th><th>By</th><th>Status</th><th>Checks</th><th></th></tr></thead>
       <tbody>
       <?php
       $live = null;
@@ -58,6 +58,7 @@ $v = static fn (string $k, mixed $default = '') => $old[$k] ?? ($site[$k] ?? $de
               'regressed' => ' ' . status_badge('degraded', 'made things worse'),
               default => '',
           } ?></td>
+          <td><?php $c = $checks[(int) $d['id']] ?? null; if ($c): ?><a href="/sites/<?= $id ?>/code-checks/<?= (int) $c['id'] ?>" title="<?= e($c['summary']) ?>"><?= status_badge(match ($c['status']) { 'passed' => 'active', 'warnings' => 'degraded', default => 'error' }, match (true) { (bool) $c['blocked'] => 'blocked', $c['status'] === 'passed' => 'passed', $c['status'] === 'warnings' => 'findings', default => 'problems' }) ?></a><?php else: ?><span class="muted">—</span><?php endif; ?></td>
           <td class="right">
             <?php if (in_array($d['status'], ['superseded', 'active'], true) && $d['release_id'] !== $site['current_release'] && in_array($d['release_id'], $available, true)): ?>
               <form method="post" action="/sites/<?= $id ?>/deploy/<?= (int) $d['id'] ?>/rollback" data-confirm="Roll back to <?= e($relLine($d)) ?>? Every server switches to this release. It's still on disk, so it takes seconds. Database changes made since aren't undone." data-confirm-action="Roll back now"><?= csrf_field() ?>
@@ -96,6 +97,72 @@ $v = static fn (string $k, mixed $default = '') => $old[$k] ?? ($site[$k] ?? $de
     <p class="hint">A rollback switches the code only. If a release ran database migrations that the previous code can't work with, choose <em>Alert only</em>.</p>
   <?php endif; ?>
 </section>
+<?php $mode = (string) ($site['code_checks'] ?? 'block'); $lastCheck = $checks ? reset($checks) : null; ?>
+<section class="card" id="code">
+  <header class="card-head"><h3><?= icon('file') ?> Code checks</h3>
+    <?= $mode === 'off' ? status_badge('off', 'Off') : status_badge('active', $mode === 'block' ? 'Blocks deploys' : 'Reports only') ?>
+  </header>
+  <p class="muted">Before each deploy runs anything, the commit is checked: every PHP file for syntax errors with PHP <?= e($site['php_version']) ?>, <code>composer.json</code> and its lock, and committed secrets (private keys, API keys, <code>.env</code> files). Then a security scan reads the code for OWASP Top 10 problems: SQL built from variables, shell calls, <code>eval</code>, database access without PDO, unsafe <code>unserialize</code>, request data reaching files or URLs, weak password hashing. The scan only reports.</p>
+  <?php if ($lastCheck): $f = (array) json_decode((string) $lastCheck['findings'], true); $sev = array_count_values(array_map(static fn ($x) => !empty($x['blocking']) ? 'blocking' : (string) ($x['severity'] ?? ''), $f)); ?>
+    <div class="tally">
+      <div class="tally-item"><span class="muted">Latest check</span><b><a class="link" href="/sites/<?= $id ?>/code-checks/<?= (int) $lastCheck['id'] ?>"><?= e($lastCheck['commit_sha'] ? substr((string) $lastCheck['commit_sha'], 0, 7) : '#' . $lastCheck['id']) ?></a></b><small><?= e(time_ago($lastCheck['created_at'])) ?></small></div>
+      <div class="tally-item"><span class="muted">Stops a deploy</span><b class="<?= !empty($sev['blocking']) ? 'text-danger' : '' ?>"><?= (int) ($sev['blocking'] ?? 0) ?></b></div>
+      <div class="tally-item"><span class="muted">High</span><b class="<?= !empty($sev['high']) ? 'text-danger' : '' ?>"><?= (int) ($sev['high'] ?? 0) ?></b></div>
+      <div class="tally-item"><span class="muted">Medium</span><b><?= (int) ($sev['medium'] ?? 0) ?></b></div>
+      <div class="tally-item"><span class="muted">Low</span><b><?= (int) ($sev['low'] ?? 0) ?></b></div>
+    </div>
+  <?php elseif ($mode !== 'off'): ?>
+    <p class="hint">The next deploy is the first to be checked.</p>
+  <?php endif; ?>
+  <?php if ($isAdmin): ?>
+    <form method="post" action="/sites/<?= $id ?>/deploy/code-checks" class="actions actions-start">
+      <?= csrf_field() ?>
+      <select name="code_checks" aria-label="Code checks">
+        <option value="block"<?= $mode === 'block' ? ' selected' : '' ?>>Stop the deploy on errors and secrets</option>
+        <option value="warn"<?= $mode === 'warn' ? ' selected' : '' ?>>Report only</option>
+        <option value="off"<?= $mode === 'off' ? ' selected' : '' ?>>Off</option>
+      </select>
+      <button class="btn btn-sm">Save</button>
+    </form>
+    <p class="hint">Found under <code>tests/</code> or <code>fixtures/</code>, nothing stops a deploy. To silence one security finding that you've checked, end its line with a <code>// mh-ignore</code> comment.</p>
+  <?php endif; ?>
+
+  <h4 class="mt">Live code</h4>
+  <p class="muted">Every hour each server compares the live release with what was deployed. A PHP file added or changed outside a deploy, the usual sign of a web shell, is a critical alert. Uploads and storage aren't included: they're meant to change.</p>
+  <?php if ($drift): ?>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Server</th><th>Release</th><th>Live code</th><th>Checked</th></tr></thead>
+      <tbody>
+      <?php foreach ($drift as $dr): $files = (array) json_decode((string) $dr['findings'], true); ?>
+        <tr>
+          <td><?= e($dr['server_name']) ?></td>
+          <td class="mono"><?= e($dr['release_id']) ?></td>
+          <td><?php if ($dr['status'] === 'clean'): ?><?= status_badge('active', 'As deployed') ?>
+            <?php else: ?><?= status_badge((int) $dr['php_changes'] > 0 ? 'error' : 'degraded', (int) $dr['php_changes'] > 0 ? 'PHP changed' : 'Changed') ?>
+              <small class="muted"><?= (int) $dr['added'] ?> added · <?= (int) $dr['changed'] ?> changed · <?= (int) $dr['removed'] ?> removed</small>
+              <?php if ($files): ?><details class="drift-files"><summary>Files</summary><ul class="mono small">
+                <?php foreach (array_slice($files, 0, 50) as $df): ?><li><span class="chip<?= !empty($df['php']) ? ' chip-danger' : '' ?>"><?= e($df['what']) ?></span> <?= e($df['file']) ?></li><?php endforeach; ?>
+                <?php if (count($files) > 50): ?><li class="muted">and <?= count($files) - 50 ?> more</li><?php endif; ?>
+              </ul></details><?php endif; ?>
+            <?php endif; ?></td>
+          <td title="<?= e($dr['checked_at']) ?> UTC"><?= e(time_ago($dr['checked_at'])) ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table></div>
+  <?php else: ?>
+    <p class="hint">Not checked yet: the first check runs within the hour after the next deploy (or press Check now).</p>
+  <?php endif; ?>
+  <?php if ($isAdmin): ?>
+    <div class="actions actions-start">
+      <form method="post" action="/sites/<?= $id ?>/deploy/drift"><?= csrf_field() ?><button class="btn btn-sm"><?= icon('refresh', 15) ?> Check now</button></form>
+      <?php if (array_filter($drift, static fn ($x) => $x['status'] === 'changed')): ?>
+        <form method="post" action="/sites/<?= $id ?>/deploy/drift" data-confirm="Accept the live files as they are now? Future checks compare with them. Only do this once you know who changed them and why." data-confirm-action="Accept changes" data-confirm-tone="danger"><?= csrf_field() ?><input type="hidden" name="accept" value="1"><button class="btn btn-sm">Accept changes</button></form>
+      <?php endif; ?>
+    </div>
+  <?php endif; ?>
+</section>
+
 <div class="grid-2">
   <section class="card">
     <header class="card-head"><h3><?= icon('key') ?> Deploy key</h3>

@@ -1635,6 +1635,46 @@ test('integration: git deploys build atomic releases, keep shared paths, refuse 
     assert_same(202, $deploys->webhook($id, ['x-gitlab-token' => $site['webhook_secret'], 'x-gitlab-event' => 'Push Hook'], $gitlab)[0]);
     Itest::work();
     assert_true(str_contains((string) $db->scalar("SELECT error FROM deployments WHERE trigger_type = 'webhook' ORDER BY id DESC LIMIT 1"), 'not found'), 'unknown commits are refused');
+    // Code checks: each deploy is checked; a syntax error stops it before any command runs.
+    assert_same('passed', $db->scalar('SELECT status FROM code_checks WHERE deployment_id = ?', [$d2]), 'clean commit passes');
+    $before = readlink("{$home}/current");
+    $db->update('sites', ['release_commands' => "echo ran >> ../../shared/storage/blocked.log"], 'id = ?', [$id]);
+    itest_repo_commit('Typo', ['public/typo.php' => "<?php
+function ( {
+"]);
+    $d4 = $deploys->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$id]), null);
+    Itest::work();
+    $dep = $db->first('SELECT * FROM deployments WHERE id = ?', [$d4]);
+    assert_same('failed', $dep['status']);
+    assert_true(str_contains((string) $dep['error'], 'public/typo.php:2'), (string) $dep['error']);
+    assert_true(!is_file("{$home}/shared/storage/blocked.log"), 'release commands never ran');
+    $check = $db->first('SELECT * FROM code_checks WHERE deployment_id = ?', [$d4]);
+    assert_true($check['status'] === 'failed' && (int) $check['blocked'] === 1, json_encode($check));
+    assert_same($before, readlink("{$home}/current"));
+    // In "warn" mode the same commit deploys, with the problem reported.
+    $db->update('sites', ['code_checks' => 'warn', 'release_commands' => "echo migrated >> ../../shared/storage/migrations.log"], 'id = ?', [$id]);
+    $d5 = $deploys->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$id]), null);
+    Itest::work();
+    assert_same('active', $db->scalar('SELECT status FROM deployments WHERE id = ?', [$d5]));
+    assert_same(0, (int) $db->scalar('SELECT blocked FROM code_checks WHERE deployment_id = ?', [$d5]));
+    itest_repo_commit('Fix typo', ['public/typo.php' => "<?php
+"]);
+    $db->update('sites', ['code_checks' => 'block'], 'id = ?', [$id]);
+    $d6 = $deploys->deploy($db->first('SELECT * FROM sites WHERE id = ?', [$id]), null);
+    Itest::work();
+    assert_same('active', $db->scalar('SELECT status FROM deployments WHERE id = ?', [$d6]));
+
+    // Live code: a file dropped into the release is found; accepting makes it the reference.
+    $drift = new \ManageHost\Security\CodeDrift($db);
+    $siteRow = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    assert_same('clean', $drift->check($siteRow, 1, $home)['status']);
+    file_put_contents("{$home}/current/public/x.php", '<?php system($_GET["c"]);');
+    $row = $drift->check($siteRow, 1, $home);
+    assert_same(['changed', 1], [$row['status'], $row['php_changes']]);
+    assert_same('clean', $drift->check($siteRow, 1, $home, true)['status']);
+    unlink("{$home}/current/public/x.php");
+    $drift->check($siteRow, 1, $home, true);
+
 });
 
 test('integration: a multi-server deploy goes live only when every server has built it', function () {
