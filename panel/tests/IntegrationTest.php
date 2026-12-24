@@ -1170,7 +1170,7 @@ test('integration: a second node joins with least-privilege TLS database access 
     assert_same(2, $added['server_id']);
     $joined = \ManageHost\Nodes\NodeManager::configFromBundle($added['bundle'], '/srv/mh-test/keys/control-ca.pem', '/srv/mh-test/keys/node2.key');
     $nodeConfig = eval('?>' . $joined['config']);
-    assert_same(['server_id' => 2, 'role' => 'node', 'name' => 'web2'], $nodeConfig['node']);
+    assert_same(['server_id' => 2, 'role' => 'node', 'name' => 'web2', 'kind' => 'web'], $nodeConfig['node']);
     assert_true(!isset($nodeConfig['cloudflare']), 'nodes never receive Cloudflare credentials');
     assert_true(!isset($nodeConfig['backups']['encryption_key']), 'nodes never receive the platform backup key');
     assert_true(str_contains($joined['ca'], 'BEGIN CERTIFICATE'), 'bundle carries the control database CA');
