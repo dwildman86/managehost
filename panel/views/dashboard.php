@@ -124,7 +124,7 @@ $update = $admin ? update_status() : null;
         <?php foreach ($feed as $f): ?>
           <li><a href="<?= e($f['url']) ?>">
             <span class="feed-ic tone-<?= e($f['tone']) ?>"><?= icon($feedIcon[$f['kind']] ?? 'activity', 14) ?></span>
-            <span class="grow"><?= e($f['title']) ?><?php if ($f['target'] !== ''): ?> <strong><?= e($f['target']) ?></strong><?php endif; ?>
+            <span class="grow"><?= e($f['title']) ?><?php if ($f['target'] !== ''): ?> <strong><?= str_replace('.', '.<wbr>', e($f['target'])) ?></strong><?php endif; ?>
               <?php if ($f['detail'] !== ''): ?><small class="muted"><?= e($f['detail']) ?></small><?php endif; ?></span>
             <time class="muted small" datetime="<?= e(str_replace(' ', 'T', $f['at'])) ?>Z"><?= e(time_ago($f['at'])) ?></time>
           </a></li>
