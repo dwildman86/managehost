@@ -114,7 +114,7 @@ test('ssh allowlist: added addresses go on the Katapult list, and only our entri
     });
 });
 
-test('ssh allowlist: a refusal is kept and shown, and retried hourly', function () {
+test('ssh allowlist: a refusal is kept and shown, and not retried every minute', function () {
     ssh_with_config(function () {
         $db = ssh_db();
         $fail = true;
@@ -159,4 +159,38 @@ test('ssh allowlist: on without the token (the web process cannot read secrets.p
     } finally {
         Config::set($old);
     }
+});
+
+test('ssh allowlist: when the Katapult list cannot be read, waiting addresses say why and are tried again after 10 minutes', function () {
+    ssh_with_config(function () {
+        $db = ssh_db();
+        $down = true;
+        $entries = [];
+        $calls = [];
+        $client = static function () use (&$down, &$entries, &$calls): KatapultClient {
+            return $down
+                ? new KatapultClient('t', 'https://api.test/core/v1', static fn () => [404, json_encode(['error' => ['code' => 'address_list_not_found', 'description' => 'No address list was found matching any of the criteria provided in the arguments']])])
+                : ssh_fake_katapult($entries, $calls);
+        };
+        $list = new SshAllowlist($db, $client);
+        $now = strtotime('2026-12-24 10:00:00 UTC');
+        $list->add(5, '203.0.113.9', '', 0, 5, $now);
+
+        $out = $list->sync(false, $now);
+        $row = $db->first('SELECT status, error FROM ssh_allowed_addresses');
+        assert_same('failed', $row['status'], 'not left on "Adding…"');
+        assert_true(str_starts_with((string) $row['error'], 'Katapult: '), 'the reason is on the address: ' . $row['error']);
+        assert_true(str_contains($out[0] ?? '', 'could not read the Katapult list'), 'and in the worker log');
+
+        $down = false;
+        assert_true(!$list->pending($now + 300), 'not tried again within 10 minutes');
+        $list->sync(false, $now + 300);
+        assert_same('failed', $db->scalar('SELECT status FROM ssh_allowed_addresses'));
+        assert_true($list->pending($now + 601), 'due after 10 minutes');
+        $list->sync(false, $now + 601);
+        $row = $db->first('SELECT status, error FROM ssh_allowed_addresses');
+        assert_same('active', $row['status']);
+        assert_same(null, $row['error']);
+        assert_same(1, count($entries));
+    });
 });

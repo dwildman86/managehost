@@ -167,6 +167,7 @@ Only addresses on one Katapult address list can reach SSH and SFTP on your serve
 **How customers use it.** In the SSH section of a site's page, a customer sees the address they're browsing from and can allow it with one click. They can also add other addresses, such as an office network up to a /24, and choose how long each stays: until removed, 30 days or 24 hours.
 
 - The control worker adds each address to the list within a minute and removes it when it's deleted or expires.
+- If Katapult refuses an address, or the list can't be read (Katapult unreachable, the token refused, the list not found), the address shows **Couldn't add it** with Katapult's reason on the site page, and is tried again every 10 minutes.
 - Each account can have up to 10 addresses, and they apply to all of that account's sites.
 - Administrators see and manage the customer's list from the customer's site page.
 
