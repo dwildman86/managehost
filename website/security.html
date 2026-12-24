@@ -29,7 +29,7 @@
 <link rel="manifest" href="site.webmanifest">
 <link rel="preload" href="assets/fonts/space-grotesk-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/site.css?v=a8f8e854">
+<link rel="stylesheet" href="assets/site.css?v=c5d2d2cf">
 <script src="assets/site.js?v=7d74e88d" defer></script>
 </head>
 <body>
@@ -192,6 +192,7 @@
         <li class="reveal"><span class="when">Ongoing</span><h3>Leave less to find</h3><p>We check every deploy for syntax errors, committed secrets and common security mistakes before it runs, check live sites for debug output and published source maps, scan your Composer dependencies and every server for known vulnerabilities, and tell you what needs updating. Your team uses SSH keys, not passwords, and secrets are sealed so they can't be read back.</p></li>
         <li class="reveal"><span class="when">Regularly</span><h3>Prove the way back</h3><p>We restore a backup into a private, password-protected copy of your site and check it works, without touching the live one. On Critical plans, we rehearse a full disaster recovery with you every quarter.</p></li>
       </ol>
+      <figure class="shot reveal"><a href="assets/panel/findings.webp" title="Open full size"><img src="assets/panel/findings.webp" width="1920" height="1444" loading="lazy" decoding="async" alt="A code check for tester.com that stopped the deploy: a syntax error and a committed Stripe key stop it, and the scan lists high-risk mistakes such as cross-site scripting and an md5 password hash, each with its file, line and fix."></a><figcaption>A real scan of a sample app with planted mistakes. The syntax error and the committed key stop the deploy; the rest are reported with the file, the line and the fix.</figcaption></figure>
     </div>
   </section>
 

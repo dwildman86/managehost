@@ -125,6 +125,8 @@ page("platform.html",
   </section>
 
   <div class="wrap">
+    <figure class="shot shot-wide reveal"><a href="assets/panel/dashboard.webp" title="Open full size"><img src="assets/panel/dashboard.webp" width="1920" height="1452" loading="lazy" decoding="async" alt="The WILDYE panel dashboard for a sample customer, tester.com: one thing to look at, attacks stopped, requests served without errors, backups, four sites and recent activity."></a><figcaption>The dashboard, for a sample customer, tester.com: what needs you, attacks stopped, errors, backups, your sites and what happened recently.</figcaption></figure>
+
     <section class="detail" aria-labelledby="path-title">
       <div>
         <p class="label"><span class="no">01</span>Request path</p>
@@ -175,6 +177,7 @@ page("platform.html",
           <li>Rollback switches back to a release that's still on disk, so it takes a second.</li>
           <li>Queue workers restart gracefully after each switch. The scheduler runs on one server only.</li>
         </ul>
+        <figure class="shot"><a href="assets/panel/deploy.webp" title="Open full size"><img src="assets/panel/deploy.webp" width="1920" height="1751" loading="lazy" decoding="async" alt="The Deployments page for tester.com: a release stopped by code checks, the live release with findings, the deploy guard, and the code checks card showing which servers still run exactly what was deployed."></a><figcaption>A deploy stopped by code checks. The live release keeps serving, and each server reports whether its code is still exactly what was deployed.</figcaption></figure>
       </div>
     </section>
 
@@ -501,6 +504,7 @@ page("security.html",
         <li class="reveal"><span class="when">Ongoing</span><h3>Leave less to find</h3><p>We check every deploy for syntax errors, committed secrets and common security mistakes before it runs, check live sites for debug output and published source maps, scan your Composer dependencies and every server for known vulnerabilities, and tell you what needs updating. Your team uses SSH keys, not passwords, and secrets are sealed so they can't be read back.</p></li>
         <li class="reveal"><span class="when">Regularly</span><h3>Prove the way back</h3><p>We restore a backup into a private, password-protected copy of your site and check it works, without touching the live one. On Critical plans, we rehearse a full disaster recovery with you every quarter.</p></li>
       </ol>
+      <figure class="shot reveal"><a href="assets/panel/findings.webp" title="Open full size"><img src="assets/panel/findings.webp" width="1920" height="1444" loading="lazy" decoding="async" alt="A code check for tester.com that stopped the deploy: a syntax error and a committed Stripe key stop it, and the scan lists high-risk mistakes such as cross-site scripting and an md5 password hash, each with its file, line and fix."></a><figcaption>A real scan of a sample app with planted mistakes. The syntax error and the committed key stop the deploy; the rest are reported with the file, the line and the fix.</figcaption></figure>
     </div>
   </section>
 
