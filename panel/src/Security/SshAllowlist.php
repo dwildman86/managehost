@@ -43,10 +43,15 @@ final class SshAllowlist
         return trim((string) Config::get('katapult.ssh_address_list', ''));
     }
 
-    /** Whether the allowlist is in use: a list to keep and a Katapult token to keep it with. */
+    /**
+     * Whether the allowlist is in use: a list is configured. Only the list is checked: the
+     * Katapult token lives in secrets.php, which the panel's web process can't read, so
+     * requiring it here hid the allowlist from every site page. The worker (root) needs it
+     * to sync, and says so on each address if it's missing.
+     */
     public static function enabled(): bool
     {
-        return self::listId() !== '' && (string) Config::get('katapult.api_token', '') !== '';
+        return self::listId() !== '';
     }
 
     /** @return list<array<string, mixed>> */
@@ -163,6 +168,11 @@ final class SshAllowlist
         $at = gmdate('Y-m-d H:i:s', $now);
         $this->db->query("UPDATE ssh_allowed_addresses SET status = 'removing' WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?", [$at]);
         if (!$reconcile && !$this->pending($now)) {
+            return [];
+        }
+        if ($this->client === null && (string) Config::get('katapult.api_token', '') === '') {
+            $this->db->query("UPDATE ssh_allowed_addresses SET status = 'failed', error = ? WHERE status = 'adding'",
+                ['the Katapult API token isn\'t set on the control server (secrets.php)']);
             return [];
         }
         $api = $this->client !== null ? ($this->client)() : KatapultClient::fromConfig();
