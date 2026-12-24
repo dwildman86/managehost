@@ -136,3 +136,27 @@ test('ssh allowlist: a refusal is kept and shown, and retried hourly', function 
         assert_same('active', $db->scalar('SELECT status FROM ssh_allowed_addresses'));
     });
 });
+
+test('ssh allowlist: on without the token (the web process cannot read secrets.php); the worker says what is missing', function () {
+    $old = Config::all();
+    $katapult = $old['katapult'] ?? [];
+    unset($katapult['api_token']);
+    $cfg = $old;
+    $cfg['katapult'] = array_merge($katapult, ['ssh_address_list' => 'adlst_test']);
+    Config::set($cfg);
+    try {
+        assert_true(SshAllowlist::enabled(), 'a configured list turns it on, token or not');
+        $db = ssh_db();
+        $list = new SshAllowlist($db);
+        $id = $list->add(7, '203.0.113.9', 'office', 0, 7);
+        assert_same([], $list->sync());
+        $row = $db->first('SELECT status, error FROM ssh_allowed_addresses WHERE id = ?', [$id]);
+        assert_same('failed', $row['status']);
+        assert_true(str_contains((string) $row['error'], 'API token'), 'the address says the token is missing');
+        $cfg['katapult']['ssh_address_list'] = '';
+        Config::set($cfg);
+        assert_true(!SshAllowlist::enabled(), 'no list, no allowlist');
+    } finally {
+        Config::set($old);
+    }
+});
