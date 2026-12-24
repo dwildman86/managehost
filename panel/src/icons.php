@@ -127,6 +127,8 @@ function job_label(string $type): string
         'node.db_tls' => 'Verify the control database certificate',
         'vulnscan.host' => 'Vulnerability scan of a server',
         'vulnscan.finish' => 'Network scan and scan results',
+        'cisscan.host' => 'CIS benchmark scan of a server',
+        'cisscan.finish' => 'CIS benchmark results',
         'checkout.check' => 'Check checkout page',
         'database.allow_hosts' => 'Allow app servers to the database',
         'site.app_sync' => 'Plan workers, scheduler and Redis',

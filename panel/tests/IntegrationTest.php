@@ -1170,7 +1170,7 @@ test('integration: a second node joins with least-privilege TLS database access 
     assert_same(2, $added['server_id']);
     $joined = \ManageHost\Nodes\NodeManager::configFromBundle($added['bundle'], '/srv/mh-test/keys/control-ca.pem', '/srv/mh-test/keys/node2.key');
     $nodeConfig = eval('?>' . $joined['config']);
-    assert_same(['server_id' => 2, 'role' => 'node', 'name' => 'web2'], $nodeConfig['node']);
+    assert_same(['server_id' => 2, 'role' => 'node', 'name' => 'web2', 'kind' => 'web'], $nodeConfig['node']);
     assert_true(!isset($nodeConfig['cloudflare']), 'nodes never receive Cloudflare credentials');
     assert_true(!isset($nodeConfig['backups']['encryption_key']), 'nodes never receive the platform backup key');
     assert_true(str_contains($joined['ca'], 'BEGIN CERTIFICATE'), 'bundle carries the control database CA');
@@ -2582,6 +2582,69 @@ test('integration: a vulnerability scan checks every server\'s packages, the sit
             @unlink("{$dir}/composer.json");
             @unlink("{$dir}/composer.lock");
         }
+        Config::set($saved);
+        exec('rm -rf ' . escapeshellarg($base));
+    }
+});
+
+test('integration: a CIS scan measures every server read-only and spots rules that start failing', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    $base = '/srv/mh-test/cis-' . bin2hex(random_bytes(3));
+    Config::set(Config::merge($saved, ['paths' => ['cis' => $base]]));
+    $sshd = hash_file('sha256', '/etc/ssh/sshd_config');
+    try {
+        [$nodeDb, $agent] = itest_agent();
+        $control = new \ManageHost\Provisioning\Worker($db, Itest::$queue, new AptTestSystem(), Itest::$cf->client(), Itest::$root, 1, true);
+        $id = \ManageHost\Security\CisScan::start($db, Itest::$queue, 'manual', (int) Itest::$admin['id']);
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Security\CisScan::start($db, Itest::$queue, 'manual', null), 'one scan at a time');
+        $servers = array_map('intval', array_column($db->all('SELECT server_id FROM cis_scan_hosts WHERE scan_id = ? ORDER BY server_id', [$id]), 'server_id'));
+        assert_true(in_array(1, $servers, true) && in_array(2, $servers, true), 'every server is measured');
+
+        // A node writes only its own results.
+        assert_throws(PDOException::class, fn () => $nodeDb->insert('cis_failures', ['scan_id' => $id, 'server_id' => 1, 'rule' => 'x', 'title' => 'x']), 'not another server\'s');
+        assert_throws(PDOException::class, fn () => $nodeDb->query("UPDATE cis_scan_hosts SET new_failures = 0 WHERE scan_id = {$id}"), 'nor the comparison');
+        assert_throws(PDOException::class, fn () => $nodeDb->query("UPDATE cis_scans SET status = 'done' WHERE id = {$id}"), 'nor the scan');
+
+        itest_cluster_work($agent, $control);
+        $scan = $db->first('SELECT * FROM cis_scans WHERE id = ?', [$id]);
+        assert_same('done', $scan['status'], (string) $scan['error']);
+        foreach ($db->all('SELECT * FROM cis_scan_hosts WHERE scan_id = ?', [$id]) as $h) {
+            assert_same('done', $h['status'], "server {$h['server_id']}: {$h['detail']}");
+            assert_true((int) $h['passed'] > 50 && $h['score'] !== null, "server {$h['server_id']} has a score: {$h['detail']}");
+            assert_same((int) $h['failed'], (int) $db->scalar("SELECT COUNT(*) FROM cis_failures WHERE scan_id = ? AND server_id = ? AND result = 'fail'", [$id, $h['server_id']]), 'every failure is listed');
+            assert_same(null, $h['new_failures'], 'the first scan is the baseline');
+        }
+        assert_same($sshd, hash_file('sha256', '/etc/ssh/sshd_config'), 'nothing was changed');
+        $list = \ManageHost\Security\CisScan::workingList($db, $id);
+        assert_true($list !== [] && isset(\ManageHost\Security\CisScan::PHASES[$list[0]['phase']]));
+
+        // The next scan: one rule fixed, one newly failing.
+        $next = $db->insert('cis_scans', ['status' => 'running', 'trigger_type' => 'manual', 'started_at' => gmdate('Y-m-d H:i:s')]);
+        $h = $db->first('SELECT * FROM cis_scan_hosts WHERE scan_id = ? AND server_id = 2', [$id]);
+        $db->insert('cis_scan_hosts', ['scan_id' => $next, 'server_id' => 2] + array_intersect_key($h, array_flip(['status', 'os', 'passed', 'failed', 'other', 'score', 'detail', 'finished_at'])));
+        $fails = $db->all("SELECT rule, result, severity, cis_ref, title FROM cis_failures WHERE scan_id = ? AND server_id = 2 AND result = 'fail' ORDER BY rule", [$id]);
+        assert_true(count($fails) > 1);
+        array_shift($fails);
+        $fails[] = ['rule' => 'sshd_set_max_auth_tries', 'result' => 'fail', 'severity' => 'medium', 'cis_ref' => '5.1.16', 'title' => 'Set SSH authentication attempt limit'];
+        foreach ($fails as $f) {
+            $db->insert('cis_failures', ['scan_id' => $next, 'server_id' => 2] + $f);
+        }
+        (new \ManageHost\Security\CisScan($db, new TestSystem()))->finish($next);
+        $h = $db->first('SELECT * FROM cis_scan_hosts WHERE scan_id = ? AND server_id = 2', [$next]);
+        assert_same([1, 1], [(int) $h['new_failures'], (int) $h['fixed']]);
+        $alerts = (new \ManageHost\Alerts\Alerts($db))->events(time());
+        assert_true((bool) array_filter($alerts, static fn ($a) => str_starts_with((string) $a['key'], "cisscan:{$next}:2")), 'a rule that starts failing is raised');
+
+        // The schedule.
+        assert_same(null, \ManageHost\Security\CisScan::startIfDue($db, Itest::$queue), 'not due again for a week');
+        $db->query('UPDATE cis_scans SET started_at = started_at - INTERVAL 8 DAY');
+        $due = \ManageHost\Security\CisScan::startIfDue($db, Itest::$queue);
+        assert_true($due !== null, 'due after 7 days');
+        assert_same('schedule', $db->scalar('SELECT trigger_type FROM cis_scans WHERE id = ?', [$due]));
+        $db->query("DELETE FROM jobs WHERE type LIKE 'cisscan.%' AND status = 'queued'");
+    } finally {
+        $db->query('DELETE FROM cis_scans'); // later tests expect no open security alerts
         Config::set($saved);
         exec('rm -rf ' . escapeshellarg($base));
     }

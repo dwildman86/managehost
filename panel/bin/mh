@@ -52,6 +52,7 @@ declare(strict_types=1);
  *   mh logs archive [--force] | prune  Pack waiting logs into the backup bucket now / remove those past retention (control)
  *   mh logs review [--day=YYYY-MM-DD] [--email]  Run the daily log review now and print it (control)
  *   mh vulnscan run | list | show <id> Internal vulnerability scans: packages, dependencies, network (control)
+ *   mh security cis-scan [run|list|show <id>|here]  CIS Level 1 benchmark, read-only (control; 'here' scans this server)
  *   mh db-grants                      Re-apply app database users' rights (table changes only in deploy windows) (root)
  *   mh db-tls status | setup [--renew] The control database's certificate from the platform CA; nodes verify it (root)
  *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
@@ -1302,8 +1303,50 @@ try {
             exit($failed > 0 ? 2 : 0);
 
         case 'security':
+            if (($args[0] ?? '') === 'cis-scan') {
+                // Read-only CIS Level 1 measurement (docs/CIS-PLAN.md §2).
+                $sub = $args[1] ?? 'run';
+                if ($sub === 'here') {
+                    requireRoot();
+                    $r = (new \ManageHost\Security\CisScan(new Database(new \PDO('sqlite::memory:')), new System(static fn () => null)))->scan(); // no database needed
+                    out($r['summary']);
+                    foreach ($r['failures'] as $f) {
+                        $x = \ManageHost\Security\CisScan::exception($f['rule']);
+                        out(sprintf('  %-9s %-8s %-8s %s [%s]%s', $f['cis_ref'] ?? '-', $f['result'], $f['severity'], $f['title'], $f['rule'], $x ? ' (expected exception)' : ''));
+                    }
+                    break;
+                }
+                requireConfig();
+                requireControl();
+                $db = Database::connection();
+                if ($sub === 'run') {
+                    try {
+                        $id = \ManageHost\Security\CisScan::start($db, new JobQueue($db), 'manual', null);
+                    } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+                        fail($e->getMessage());
+                    }
+                    $db->insert('audit_log', ['user_id' => null, 'action' => 'cisscan.start', 'details' => "CIS scan #{$id}", 'ip' => 'cli', 'created_at' => gmdate('Y-m-d H:i:s')]);
+                    out("CIS scan #{$id} started; each server measures itself and changes nothing. Follow it with: mh security cis-scan show {$id}");
+                } elseif ($sub === 'list') {
+                    foreach ($db->all('SELECT * FROM cis_scans ORDER BY id DESC LIMIT 20') as $c) {
+                        out(sprintf('#%-5d %s  %-8s %s', $c['id'], $c['started_at'], $c['trigger_type'], $c['status']));
+                    }
+                } elseif ($sub === 'show') {
+                    $scan = $db->first('SELECT * FROM cis_scans WHERE id = ?', [(int) ($args[2] ?? 0)]) ?? fail('usage: mh security cis-scan show <id>');
+                    out("CIS scan #{$scan['id']}: {$scan['status']}, started {$scan['started_at']}" . ($scan['error'] ? " ({$scan['error']})" : ''));
+                    foreach ($db->all('SELECT h.*, s.name FROM cis_scan_hosts h JOIN servers s ON s.id = h.server_id WHERE h.scan_id = ? ORDER BY s.name', [$scan['id']]) as $h) {
+                        out("  {$h['name']}: {$h['status']}" . ($h['detail'] ? " - {$h['detail']}" : '') . ($h['new_failures'] !== null ? " ({$h['new_failures']} new, {$h['fixed']} fixed)" : ''));
+                    }
+                    foreach (\ManageHost\Security\CisScan::workingList($db, (int) $scan['id']) as $r) {
+                        out(sprintf('  %s %-9s %-8s %s [%s] on %s%s', $r['phase'], $r['cis_ref'] ?? '-', $r['severity'], $r['title'], $r['rule'], implode(', ', $r['servers']), $r['exception'] ? ' (expected exception)' : ''));
+                    }
+                } else {
+                    fail('usage: mh security cis-scan [run | list | show <id> | here]');
+                }
+                break;
+            }
             requireConfig();
-            ($args[0] ?? '') === 'sync' || fail('usage: mh security sync [--all | <zone>]');
+            ($args[0] ?? '') === 'sync' || fail('usage: mh security sync [--all | <zone>] | cis-scan [run | list | show <id> | here]');
             $db = Database::connection();
             // --all leaves out zones an admin chose to keep as they were.
             $zones = isset($opts['all']) ? $db->all('SELECT * FROM zones WHERE managed_settings = 1') : $db->all('SELECT * FROM zones WHERE name = ?', [(string) ($args[1] ?? '')]);

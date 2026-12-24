@@ -42,6 +42,8 @@ return [
         // before they can use the panel. Customers can opt in.
         'require_2fa_for_admins' => true,
         'require_2fa_for_customers' => false,
+        // CIS Ubuntu Level 1 benchmark: every server measured (read-only) this often; 0 turns it off.
+        'cis_scan_days' => 7,
         // Passkeys: defaults to the panel domain / https://<panel domain>.
         'webauthn_rp_id' => null,
         'webauthn_origins' => [],
@@ -240,6 +242,7 @@ return [
         'delete_archive_days' => 30,   // encrypted archives of deleted sites are removed after this (0: keep)
     ],
     'paths' => [
+        'cis' => '/var/lib/managehost-state/cis',                 // CIS benchmark content and rule index, on every server
         'sites_root' => '/home/sites',
         'nginx_sites' => '/etc/nginx/managehost/sites',
         'ssl' => '/etc/managehost/ssl',

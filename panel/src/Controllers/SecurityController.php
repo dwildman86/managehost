@@ -9,6 +9,7 @@ use ManageHost\Core\Request;
 use ManageHost\Core\Response;
 use ManageHost\Provisioning\ProvisioningException;
 use ManageHost\Security\Checkup;
+use ManageHost\Security\CisScan;
 use ManageHost\Security\EdgeAnalytics;
 use ManageHost\Security\VulnScan;
 
@@ -19,6 +20,7 @@ final class SecurityController extends Controller
         $db = $this->db();
         return $this->view('security', ['title' => 'Security checkup'] + (new Checkup($db))->run() + [
             'scans' => $db->all('SELECT * FROM vuln_scans ORDER BY id DESC LIMIT 8'),
+            'cis' => self::cisLatest($db),
         ]);
     }
 
@@ -93,5 +95,66 @@ final class SecurityController extends Controller
             );
         }
         return $this->view('security-scan', ['title' => "Vulnerability scan #{$scan['id']}", 'scan' => $scan, 'findings' => $findings, 'hosts' => $hosts, 'fixed' => $fixed, 'previous' => $previous]);
+    }
+
+    /** The newest CIS scan and each server's latest result. @return array{scans: list<array>, hosts: list<array>} */
+    private static function cisLatest(\ManageHost\Core\Database $db): array
+    {
+        try {
+            $scans = $db->all('SELECT * FROM cis_scans ORDER BY id DESC LIMIT 6');
+            $hosts = $db->all(
+                "SELECT h.*, s.name FROM cis_scan_hosts h JOIN servers s ON s.id = h.server_id
+                  WHERE h.scan_id = (SELECT MAX(x.scan_id) FROM cis_scan_hosts x WHERE x.server_id = h.server_id AND x.status <> 'queued')
+                  ORDER BY s.name",
+            );
+        } catch (\PDOException) {
+            return ['scans' => [], 'hosts' => []]; // not migrated yet
+        }
+        return ['scans' => $scans, 'hosts' => $hosts];
+    }
+
+    public function cisScan(Request $request): Response
+    {
+        try {
+            $id = CisScan::start($this->db(), $this->jobs(), 'manual', (int) $this->user()['id']);
+        } catch (ProvisioningException $e) {
+            return $this->redirect('/security#cis', $e->getMessage(), 'error');
+        }
+        Auth::audit('cisscan.start', "CIS scan #{$id}");
+        return $this->redirect("/security/cis/{$id}", 'CIS scan started. Each server checks itself at idle priority and changes nothing: allow a few minutes.');
+    }
+
+    public function showCis(Request $request): Response
+    {
+        $db = $this->db();
+        $scan = $db->first('SELECT c.*, u.name AS started_by FROM cis_scans c LEFT JOIN users u ON u.id = c.created_by WHERE c.id = ?', [(int) $request->param('id')]) ?? throw new HttpException(404);
+        return $this->view('security-cis', [
+            'title' => "CIS benchmark scan #{$scan['id']}",
+            'scan' => $scan,
+            'hosts' => $db->all('SELECT h.*, s.name FROM cis_scan_hosts h JOIN servers s ON s.id = h.server_id WHERE h.scan_id = ? ORDER BY s.name', [$scan['id']]),
+            'rules' => CisScan::workingList($db, (int) $scan['id']),
+        ]);
+    }
+
+    /** The working list as a spreadsheet: one row per failing rule. */
+    public function cisCsv(Request $request): Response
+    {
+        $db = $this->db();
+        $id = (int) $request->param('id');
+        $db->scalar('SELECT id FROM cis_scans WHERE id = ?', [$id]) ?? throw new HttpException(404);
+        $out = fopen('php://temp', 'w+');
+        fputcsv($out, ['CIS section', 'Rule', 'Title', 'Severity', 'Result', 'Servers', 'Server count', 'Phase', 'Expected exception', 'Fix', 'Risk to customers'], ',', '"', '');
+        foreach (CisScan::workingList($db, $id) as $r) {
+            fputcsv($out, [$r['cis_ref'] ?? '', $r['rule'], $r['title'], $r['severity'], $r['result'], implode(', ', $r['servers']), count($r['servers']),
+                CisScan::PHASES[$r['phase']], $r['exception'] ?? '', '', ''], ',', '"', '');
+        }
+        rewind($out);
+        $csv = (string) stream_get_contents($out);
+        Auth::audit('cisscan.export', "CIS scan #{$id} working list");
+        return new Response($csv, 200, [
+            'Content-Type' => 'text/csv; charset=utf-8',
+            'Content-Disposition' => "attachment; filename=\"cis-scan-{$id}.csv\"",
+            'Cache-Control' => 'no-store',
+        ]);
     }
 }

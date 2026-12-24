@@ -79,3 +79,40 @@ $sevBadge = static function (int $n, string $sev): string {
   </table>
   </div>
 </section>
+
+<?php $cisScans = $cis['scans'] ?? []; $cisHosts = $cis['hosts'] ?? []; ?>
+<section class="card flush mt" id="cis">
+  <div class="toolbar pad">
+    <div class="grow">
+      <h3>CIS benchmark</h3>
+      <small class="muted">Each server against the <?= e(\ManageHost\Security\CisScan::BENCHMARK) ?>. Read-only: it measures and changes nothing. Runs every <?= (int) config('security.cis_scan_days', 7) ?> days; a rule that starts failing shows in the log review.</small>
+    </div>
+    <form method="post" action="/security/cis" data-confirm="Measure every server against the CIS benchmark now? It runs at idle priority and changes nothing."><?= csrf_field() ?><button class="btn btn-primary"><?= icon('shield') ?> Scan now</button></form>
+  </div>
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Server</th><th>Score</th><th>Failing</th><th>Since the scan before</th><th>Measured</th></tr></thead>
+    <tbody>
+    <?php foreach ($cisHosts as $h): ?>
+      <tr>
+        <td><?= e($h['name']) ?><?= $h['os'] ? '<small class="muted block">' . e($h['os']) . '</small>' : '' ?></td>
+        <?php if ($h['status'] === 'done'): ?>
+          <td><strong><?= $h['score'] !== null ? e(rtrim(rtrim(number_format((float) $h['score'], 1), '0'), '.')) . '%' : '–' ?></strong><small class="muted block"><?= (int) $h['passed'] ?> of <?= (int) $h['passed'] + (int) $h['failed'] ?> pass</small></td>
+          <td><?= (int) $h['failed'] ?></td>
+          <td class="small"><?php if ($h['new_failures'] === null): ?><span class="muted">baseline</span><?php else: ?>
+            <?= (int) $h['new_failures'] ? '<span class="badge badge-warning">' . (int) $h['new_failures'] . ' new</span> ' : '' ?><?= (int) $h['fixed'] ? '<span class="badge badge-success">' . (int) $h['fixed'] . ' fixed</span>' : '' ?><?= !(int) $h['new_failures'] && !(int) $h['fixed'] ? '<span class="muted">no change</span>' : '' ?>
+          <?php endif; ?></td>
+        <?php else: ?>
+          <td colspan="3"><?= status_badge($h['status']) ?><?= $h['detail'] ? '<small class="text-warning block truncate" title="' . e($h['detail']) . '">' . e($h['detail']) . '</small>' : '' ?></td>
+        <?php endif; ?>
+        <td class="small"><a class="link" href="/security/cis/<?= (int) $h['scan_id'] ?>">#<?= (int) $h['scan_id'] ?></a> <span class="muted" title="<?= e((string) $h['finished_at']) ?> UTC"><?= $h['finished_at'] ? e(time_ago($h['finished_at'])) : '' ?></span></td>
+      </tr>
+    <?php endforeach; ?>
+    <?php if (!$cisHosts): ?><tr><td colspan="5" class="center muted">Not measured yet. Scan now for the baseline.</td></tr><?php endif; ?>
+    </tbody>
+  </table>
+  </div>
+  <?php if ($cisScans): ?>
+  <div class="toolbar pad"><small class="muted">Scans: <?php foreach ($cisScans as $c): ?><a class="link" href="/security/cis/<?= (int) $c['id'] ?>">#<?= (int) $c['id'] ?></a> <?= e(time_ago($c['started_at'])) ?><?= $c['status'] === 'running' ? ' (running)' : '' ?>&nbsp; <?php endforeach; ?></small></div>
+  <?php endif; ?>
+</section>
