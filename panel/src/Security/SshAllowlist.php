@@ -28,6 +28,8 @@ final class SshAllowlist
     public const NAME_PREFIX = 'ManageHost SSH';
     /** Choices offered for how long an address stays (days; 0 = until removed). */
     public const DURATIONS = [0 => 'Until I remove it', 30 => '30 days', 1 => '24 hours'];
+    /** How long an address that couldn't be added waits before it's tried again (seconds). */
+    public const RETRY_AFTER = 600;
 
     /** @var (callable(): KatapultClient)|null */
     private $client;
@@ -148,8 +150,9 @@ final class SshAllowlist
     public function pending(?int $now = null): bool
     {
         return (bool) $this->db->scalar(
-            "SELECT 1 FROM ssh_allowed_addresses WHERE status IN ('adding','removing') OR (status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?) LIMIT 1",
-            [gmdate('Y-m-d H:i:s', $now ?? time())],
+            "SELECT 1 FROM ssh_allowed_addresses WHERE status IN ('adding','removing') OR (status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?)"
+            . " OR (status = 'failed' AND (synced_at IS NULL OR synced_at <= ?)) LIMIT 1",
+            [gmdate('Y-m-d H:i:s', $now ?? time()), gmdate('Y-m-d H:i:s', ($now ?? time()) - self::RETRY_AFTER)],
         );
     }
 
@@ -171,14 +174,26 @@ final class SshAllowlist
             return [];
         }
         if ($this->client === null && (string) Config::get('katapult.api_token', '') === '') {
-            $this->db->query("UPDATE ssh_allowed_addresses SET status = 'failed', error = ? WHERE status = 'adding'",
-                ['the Katapult API token isn\'t set on the control server (secrets.php)']);
+            $this->db->query("UPDATE ssh_allowed_addresses SET status = 'failed', error = ?, synced_at = ? WHERE status = 'adding' OR (status = 'failed' AND (synced_at IS NULL OR synced_at <= ?))",
+                ['the Katapult API token isn\'t set on the control server (secrets.php)', $at, gmdate('Y-m-d H:i:s', $now - self::RETRY_AFTER)]);
             return [];
         }
-        $api = $this->client !== null ? ($this->client)() : KatapultClient::fromConfig();
         $list = self::listId();
         $out = [];
-        $entries = $api->addressListEntries($list);
+        $retryBefore = gmdate('Y-m-d H:i:s', $now - self::RETRY_AFTER);
+        try {
+            $api = $this->client !== null ? ($this->client)() : KatapultClient::fromConfig();
+            $entries = $api->addressListEntries($list);
+        } catch (\Throwable $ex) {
+            // Katapult unreachable, the token refused or the list not found: say so on each
+            // address waiting to go on, instead of leaving it "Adding…" with the reason only in
+            // the worker's log. They're tried again in RETRY_AFTER.
+            $this->db->query(
+                "UPDATE ssh_allowed_addresses SET status = 'failed', error = ?, synced_at = ? WHERE status = 'adding' OR (status = 'failed' AND (synced_at IS NULL OR synced_at <= ?))",
+                [mb_substr('Katapult: ' . $ex->getMessage(), 0, 255), $at, $retryBefore],
+            );
+            return ["could not read the Katapult list: {$ex->getMessage()}"];
+        }
         $ours = static fn (array $e): bool => str_starts_with((string) ($e['name'] ?? ''), self::NAME_PREFIX);
         $find = static function (string $address) use (&$entries): ?array {
             foreach ($entries as $e) {
@@ -205,8 +220,8 @@ final class SshAllowlist
         }
 
         foreach ($this->db->all("SELECT * FROM ssh_allowed_addresses WHERE status IN ('adding','failed') ORDER BY id") as $r) {
-            if ($r['status'] === 'failed' && !$reconcile) {
-                continue; // retried hourly
+            if ($r['status'] === 'failed' && !$reconcile && $r['synced_at'] !== null && (string) $r['synced_at'] > $retryBefore) {
+                continue; // tried again after RETRY_AFTER (and at every hourly check)
             }
             try {
                 $e = $find((string) $r['address']);

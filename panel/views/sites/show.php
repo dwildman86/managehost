@@ -214,7 +214,7 @@ $isAdmin = $user['role'] === 'admin';
           <?php foreach ($sshAllow as $a): ?>
             <li class="list-row">
               <span class="grow"><code class="mono"><?= e($a['address']) ?></code> <small class="muted"><?= e($a['label']) ?><?= $a['expires_at'] ? ' · until ' . e(gmdate('j M H:i', strtotime($a['expires_at'] . ' UTC'))) . ' UTC' : '' ?></small>
-                <?php if ($a['status'] === 'failed'): ?><small class="error block">Couldn't add it: <?= e((string) $a['error']) ?>. Trying again hourly.</small><?php elseif ($a['status'] === 'adding'): ?><small class="muted block">Adding: ready in a minute or two</small><?php endif; ?></span>
+                <?php if ($a['status'] === 'failed'): ?><small class="error block">Couldn't add it: <?= e((string) $a['error']) ?>. Trying again every 10 minutes.</small><?php elseif ($a['status'] === 'adding'): ?><small class="muted block">Adding: ready in a minute or two</small><?php endif; ?></span>
               <form method="post" action="/sites/<?= (int) $site['id'] ?>/ssh-allow/<?= (int) $a['id'] ?>/delete" data-confirm="Stop <?= e($a['address']) ?> connecting? It's removed from every site of <?= $isAdmin && $site['user_id'] !== null ? 'this account' : 'yours' ?>."><?= csrf_field() ?><button class="icon-btn danger" aria-label="Remove address"><?= icon('trash', 16) ?></button></form>
             </li>
           <?php endforeach; ?>
