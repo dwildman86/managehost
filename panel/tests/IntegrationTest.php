@@ -7227,3 +7227,127 @@ test('integration: the heads-up display reads every part from MySQL', function (
         $db->query('DELETE FROM users WHERE id = ?', [$customer]);
     }
 });
+
+test('integration: a site moves to the WILDYE firewall, then direct, then back to Cloudflare, with DNS changed last and the old way in closed after', function () {
+    $db = Itest::$db;
+    $saved = \ManageHost\Core\Config::all();
+    // Let's Encrypt's test server (Pebble) when it is running: MH_TEST_PEBBLE_CA=its minica.pem.
+    $pebbleCa = (string) getenv('MH_TEST_PEBBLE_CA');
+    $pebble = $pebbleCa !== '' && is_file($pebbleCa);
+    \ManageHost\Core\Config::set(array_replace_recursive($saved, ['edge_firewall' => [
+        'acme_email' => 'ops@example.test', 'acme_directory' => 'https://localhost:14000/dir', 'acme_ca_file' => $pebbleCa, 'acme_dns_wait' => 0, 'ttl' => 120,
+    ], 'paths' => ['acme_key' => '/srv/mh-test/keys/acme-account.key']]));
+    $switch = new \ManageHost\Edge\EdgeSwitch($db, Itest::$queue, new TestSystem());
+    $drain = function () use ($db): void {
+        for ($i = 0; $i < 30 && $db->scalar("SELECT 1 FROM jobs WHERE status = 'queued' LIMIT 1"); $i++) {
+            $db->query("UPDATE jobs SET run_after = NULL WHERE status = 'queued'");
+            $job = Itest::work();
+            assert_true($job['status'] !== 'failed', "{$job['type']} failed:\n{$job['log']}");
+        }
+    };
+    $records = function (int $zoneId): array {
+        $tag = (string) Itest::$db->scalar('SELECT cf_zone_id FROM zones WHERE id = ?', [$zoneId]);
+        $out = [];
+        foreach (Itest::$cf->records[$tag] ?? [] as $r) {
+            if ($r['name'] === 'edge-shop.test' && in_array($r['type'], ['A', 'AAAA'], true)) {
+                $out[] = "{$r['type']} {$r['content']} " . (!empty($r['proxied']) ? 'proxied' : 'dns-only ttl=' . $r['ttl']);
+            }
+        }
+        sort($out);
+        return $out;
+    };
+    $ip = trim((string) shell_exec("hostname -I 2>/dev/null | awk '{print \$1}'"));
+    $get = function (array $headers = []) use ($ip): int {
+        exec('(pgrep -x nginx >/dev/null && nginx -s reload || nginx) 2>&1');
+        usleep(500000);
+        $ch = curl_init('https://edge-shop.test/');
+        curl_setopt_array($ch, [CURLOPT_RESOLVE => ["edge-shop.test:443:{$ip}"], CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0, CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => $headers, CURLOPT_PROXY => '', CURLOPT_NOPROXY => '*', CURLOPT_TIMEOUT => 10]);
+        curl_exec($ch);
+        return (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    };
+    try {
+        $db->query("UPDATE servers SET public_ipv4 = COALESCE(public_ipv4, '192.0.2.10'), public_ipv6 = COALESCE(public_ipv6, '2001:db8::10') WHERE id = 1");
+        $id = Itest::sites()->create(Itest::$alice, 'edge-shop.test', Itest::$php, true, (int) Itest::$alice['id']);
+        $drain();
+        $db->update('sites', ['dns_state' => 'live'], 'id = ?', [$id]);
+        $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+        assert_same('cloudflare', $site['edge']);
+        assert_same(['A 192.0.2.10 proxied', 'AAAA 2001:db8::10 proxied'], $records((int) $site['zone_id']));
+
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $switch->request($site, 'wildye', null), 'no edge server in service yet');
+        [$node, $key] = (new \ManageHost\Edge\EdgeNodes($db))->add('edge-lon-1', '203.0.113.10');
+        $db->update('edge_nodes', ['status' => 'active'], 'id = ?', [$node['id']]);
+        $switch->edgesChanged(null);
+        $drain();
+        assert_same('0600', substr(sprintf('%o', fileperms(\ManageHost\Edge\EdgeTrust::keyConf())), -4), 'the key file is root-only');
+        $realip = (string) file_get_contents(\ManageHost\Edge\EdgeTrust::realipConf());
+        assert_true(str_contains($realip, 'set_real_ip_from 203.0.113.10;') && str_contains($realip, 'set_real_ip_from 173.245.48.0/20;'), 'Cloudflare\'s ranges are kept, the edge is added');
+
+        // To the WILDYE firewall.
+        if (!$pebble) {
+            $db->update('sites', ['cert_issuer' => 'letsencrypt'], 'id = ?', [$id]);
+            echo "    (Pebble not set up: MH_TEST_PEBBLE_CA; the certificate step is skipped)\n";
+        }
+        $switch->request($db->first('SELECT * FROM sites WHERE id = ?', [$id]), 'wildye', (int) Itest::$admin['id']);
+        assert_true(\ManageHost\Edge\EdgeTrust::needsOpen($db) === false);
+        // The edge loads the site and reports it (the switch waits for that before DNS).
+        for ($i = 0; $i < 30 && $db->scalar("SELECT 1 FROM jobs WHERE status = 'queued' LIMIT 1"); $i++) {
+            $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+            if ($site['edge'] === 'cloudflare' && $records((int) $site['zone_id']) !== ['A 192.0.2.10 proxied', 'AAAA 2001:db8::10 proxied']) {
+                throw new TestFailure('DNS changed before the switch reached its last step');
+            }
+            $cfg = (new \ManageHost\Edge\EdgeConfig($db))->build($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']]));
+            $loaded = in_array($id, array_column($cfg['sites'], 'id'), true) ? [['id' => $id]] : [];
+            (new \ManageHost\Edge\EdgeReports($db))->receive($node, ['version' => '0.1.0', 'sites' => $loaded]);
+            $db->query("UPDATE jobs SET run_after = NULL WHERE status = 'queued'");
+            $job = Itest::work();
+            assert_true($job['status'] !== 'failed', "{$job['type']} failed:\n{$job['log']}");
+        }
+        $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+        assert_same(['wildye', null], [$site['edge'], $site['edge_target']], (string) $site['edge_message']);
+        assert_same('letsencrypt', $site['cert_issuer']);
+        assert_same(['A 203.0.113.10 dns-only ttl=120'], $records((int) $site['zone_id']), 'visitors go to the edge, not to the server');
+        $vhost = (string) file_get_contents(\ManageHost\Provisioning\Paths::nginxSite((string) $site['domain']));
+        assert_true(str_contains($vhost, 'if ($mh_edge_ok = 0) { return 403; }'), 'settled: only the edge gets in');
+        assert_true(!str_contains($vhost, 'ssl_verify_client on'), 'Cloudflare\'s client certificate isn\'t asked for');
+        if ($pebble) {
+            $pem = (string) file_get_contents(\ManageHost\Provisioning\Paths::certificate((string) $site['domain']));
+            assert_true(str_contains((string) openssl_x509_parse($pem)['issuer']['CN'], 'Pebble'), 'the servers have a Let\'s Encrypt (Pebble) certificate');
+        }
+        if ($ip !== '') {
+            assert_same(403, $get(), 'going round the edge is refused');
+            // Past nginx's check (502: this test doesn't start the site's PHP pool).
+            $code = $get(['X-WFW-Key: ' . (new \ManageHost\Edge\EdgeNodes($db))->settings()['origin_key']]);
+            assert_true($code > 0 && $code !== 403, "the edge (with its key) gets in: {$code}");
+            assert_same(403, $get(['X-WFW-Key: ' . str_repeat('0', 64)]), 'a wrong key is refused');
+        }
+
+        // Direct: no proxy at all.
+        $switch->request($site, 'direct', null);
+        assert_true(\ManageHost\Edge\EdgeTrust::needsOpen($db), 'the firewall opens 80/443 while a site is direct');
+        $drain();
+        $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+        assert_same(['direct', null], [$site['edge'], $site['edge_target']]);
+        assert_same(['A 192.0.2.10 dns-only ttl=120', 'AAAA 2001:db8::10 dns-only ttl=120'], $records((int) $site['zone_id']));
+        $vhost = (string) file_get_contents(\ManageHost\Provisioning\Paths::nginxSite((string) $site['domain']));
+        assert_true(!str_contains($vhost, '$mh_edge_ok') && !str_contains($vhost, 'ssl_verify_client on'), 'anyone may connect');
+        if ($ip !== '') {
+            $code = $get();
+            assert_true($code > 0 && $code !== 403, "visitors reach the server directly: {$code}");
+        }
+        assert_same([], (new \ManageHost\Edge\EdgeConfig($db))->build($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']]))['sites'], 'the edge drops the site');
+
+        // And back to Cloudflare.
+        $switch->request($site, 'cloudflare', null);
+        $drain();
+        $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+        assert_same(['cloudflare', null], [$site['edge'], $site['edge_target']]);
+        assert_same(['A 192.0.2.10 proxied', 'AAAA 2001:db8::10 proxied'], $records((int) $site['zone_id']));
+        $vhost = (string) file_get_contents(\ManageHost\Provisioning\Paths::nginxSite((string) $site['domain']));
+        assert_true(str_contains($vhost, 'ssl_verify_client on'), 'Cloudflare\'s client certificate is required again');
+        assert_true(\ManageHost\Edge\EdgeTrust::needsOpen($db) === false);
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+        $db->query("UPDATE edge_nodes SET status = 'retired'");
+    }
+});

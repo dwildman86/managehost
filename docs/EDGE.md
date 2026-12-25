@@ -1,0 +1,72 @@
+# What stands in front of a site: Cloudflare, the WILDYE firewall, or direct
+
+Each site chooses one of three, on its **Edge** page (*Protect → Edge*, administrators only):
+
+| Choice | Visitors connect to | Firewall in front | Servers' addresses |
+| --- | --- | --- | --- |
+| **Cloudflare** (default) | Cloudflare | Cloudflare's rules, Under Attack mode, Bot Fight Mode ([CLOUDFLARE.md](CLOUDFLARE.md)) | Hidden |
+| **WILDYE firewall** | Our own edge servers (the `wildye-firewall` repository) | Our rule set, the site's own rules, rate limits, bans shared across the platform, our Under Attack check | Hidden |
+| **Direct** | The site's servers | ModSecurity on the servers ([WAF.md](WAF.md)), the probe monitor and bans | Public |
+
+On every choice the site's servers keep ModSecurity, the PHP and code locks, the outbound allowlist and the rest. DNS stays in the site's Cloudflare zone; only the records change. Records that don't go through Cloudflare's proxy last `edge_firewall.ttl` seconds (120 by default), so a site can be moved back quickly.
+
+Desk cloud sites (wildcard or customers' own domains) stay on Cloudflare: they rely on Cloudflare for SaaS.
+
+## Edge servers
+
+*Platform → Edge servers* lists them. To add one:
+
+1. Build a small Ubuntu server (Katapult, 2 cores and 2 GB to start). Run at least two, in different zones: browsers try the next address when one doesn't answer.
+2. *Add an edge server* with its name and public addresses. The page shows its key **once**, with the commands to run on it (build and install `wildye-firewall`, save the key, point it at the panel).
+3. It connects within 30 seconds and shows as *Connected, not in service*. **Put in service** when it is: sites on the WILDYE firewall then point at it too, and every site server is told to trust it.
+
+*Take out of service* removes it from DNS (resolvers let go within `ttl` seconds); the last one in service can't be taken out while sites use the WILDYE firewall. *New key* stops the old key at once. *Retire* removes it for good.
+
+Each edge:
+
+- fetches `https://{panel}/edge/v1/config` every `interval_seconds`. The request and the answer are signed (HMAC-SHA256 with its own key, over the method, path, time and body; 5 minutes of clock difference at most). It keeps the last good config on disk and carries on with it if the panel can't be reached;
+- posts `…/edge/v1/report` with what it stopped, what it banned, Under Attack switching on and off, and each site's origins as it sees them;
+- gets its own certificates from Let's Encrypt on a site's first visit, and shares the answers with the other edges, so any of them can answer a check.
+
+What the edges stop goes into **Edge security**, the **threat map** and the **HUD** alongside Cloudflare's (as source `wildye`). Addresses an edge bans are banned platform-wide, at Cloudflare too. Bans made anywhere else are sent to every edge.
+
+## Switching a site
+
+Choose on the site's Edge page. Visitors keep getting through throughout. The steps, shown on the page as they happen:
+
+1. **Certificate.** Moving off Cloudflare, the site's servers get a Let's Encrypt certificate (Cloudflare's Origin CA is trusted by Cloudflare only). The control server proves the names through the site's Cloudflare zone (DNS-01), so nothing needs to reach the servers. Certificates renew 30 days before they expire; a failed renewal raises an alert.
+2. **Let the new way in.** Each server trusts the edges' addresses for the visitor's address (`CF-Connecting-IP`, which the edge always sets itself) and keeps accepting the old way in. Cloudflare's client certificate is no longer required while the site moves.
+3. **Edges load the site** (WILDYE only). The switch waits until every edge in service reports the site loaded; after 10 minutes it stops with DNS unchanged.
+4. **DNS.** New records are created before the old ones are removed, so the name always resolves.
+5. **Close the old way in**, once resolvers have let go of the old records (the TTL plus a minute, at least 6 minutes when leaving Cloudflare). On the WILDYE firewall the servers then answer only requests that carry the edge key (`X-WFW-Key`): anyone going round the edge to the servers' addresses gets a 403. Back on Cloudflare, Cloudflare's client certificate is required again.
+
+A switch can be cancelled until DNS changes; the site stays where it was.
+
+The servers' own firewall (when installed with `--firewall`) lets in Cloudflare's ranges and the edges only, or everyone while a site on that server is direct.
+
+## The WILDYE firewall settings of a site
+
+- **Mode:** *Normal* (blocks), *Monitor* (logs what would be blocked, blocks nothing: start here), *Under Attack* (every visitor passes a browser check first) or *Off*. Under Attack also switches itself on when the site is flooded (`edge_firewall.attack_rps`) and off 15 minutes after. APIs are never asked for a browser check.
+- **Rule set strictness** (1–3), and **requests a second per address** (0 for the edge's default of 100, bursts of 400).
+- **The site's rules**, checked in order before the rule set; the first that matches decides. Each can match path prefixes, addresses or ranges, methods and a User-Agent pattern (RE2, no look-arounds), and *Block*, ask for a *Browser check*, *Rate limit*, *Allow* (skip the firewall) or *Log*. Everything filled in must match. For example, to keep `/wp-login.php` to the office: an *Allow* rule for the office's range, then a *Block* rule for the path.
+
+Changes reach the edges within `interval_seconds`.
+
+## Settings
+
+```php
+'edge_firewall' => [
+    'acme_email' => 'ops@example.com',  // Let's Encrypt's contact address
+    'interval_seconds' => 30,          // how often edges fetch their config
+    'ttl' => 120,                      // seconds for records not proxied by Cloudflare
+    'attack_rps' => 400,               // requests a second to one site that switch on Under Attack
+    // 'control_url' => 'https://panel.example.com/edge/v1', // when not https://{app.panel_domain}/edge/v1
+],
+```
+
+The Let's Encrypt account key is kept at `paths.acme_key` (`/etc/managehost/acme-account.key`, root only).
+
+## Alerts
+
+- *Edge server … isn't checking in*: an edge in service hasn't fetched its config for 5 minutes.
+- *…: certificate expires …*: a Let's Encrypt certificate on a site's servers is within 14 days of expiring (critical within 3).

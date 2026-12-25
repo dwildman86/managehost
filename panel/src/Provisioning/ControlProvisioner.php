@@ -116,15 +116,16 @@ final class ControlProvisioner
         return true;
     }
 
-    public function reissueCertificate(int $siteId, ?int $actor): void
+    /** @param list<array<string, mixed>> $then jobs once every server has the new certificate */
+    public function reissueCertificate(int $siteId, ?int $actor, array $then = []): void
     {
         $site = $this->load($siteId);
         $old = $site['cf_cert_id'];
         $material = $this->issueCertificate($site);
         // Only revoke the old certificate once every node has the new one.
-        $this->fanOutCertificate($siteId, $material, 'site.install_certificate', $actor, $old ? [
+        $this->fanOutCertificate($siteId, $material, 'site.install_certificate', $actor, [...($old ? [
             ['type' => 'certificate.revoke', 'payload' => ['cert_id' => $old], 'site_id' => $siteId],
-        ] : []);
+        ] : []), ...$then]);
     }
 
     /**
@@ -197,7 +198,11 @@ final class ControlProvisioner
         $lb = new LoadBalancer($this->db, $this->cf, $this->system);
         $comment = 'Managed by ManageHost';
         $ids = [];
-        if (count($this->placements->forSite($siteId)) > 1 && $lb->sync($site, $zone, $placements)) {
+        $edge = (string) ($site['edge'] ?? 'cloudflare');
+        $proxied = $edge === 'cloudflare';
+        // Not through Cloudflare: short-lived records, so a switch back takes effect quickly.
+        $ttl = $proxied ? 1 : max(60, (int) \ManageHost\Edge\EdgeNodes::config()['ttl']);
+        if ($proxied && count($this->placements->forSite($siteId)) > 1 && $lb->sync($site, $zone, $placements)) {
             // Load balancer owns the hostname; remove plain records that would shadow it.
             foreach (json_decode((string) $site['dns_record_ids'], true) ?: [] as $recordId) {
                 try {
@@ -208,7 +213,11 @@ final class ControlProvisioner
         } else {
             $lb->remove($site);
             $want = [];
-            foreach ($placements as $p) {
+            $targets = $edge === 'wildye' ? array_map(static fn ($n) => ['public_ipv4' => $n['ipv4'], 'public_ipv6' => $n['ipv6']], (new \ManageHost\Edge\EdgeNodes($this->db))->inService()) : $placements;
+            if ($edge === 'wildye' && $targets === []) {
+                throw new ProvisioningException('No WILDYE edge server is in service: add one (Edge servers) before pointing this site at the edge');
+            }
+            foreach ($targets as $p) {
                 $addr = Placements::addresses($p);
                 if ($addr['ipv4']) {
                     $want[] = ['type' => 'A', 'content' => $addr['ipv4']];
@@ -226,22 +235,31 @@ final class ControlProvisioner
             foreach (['A', 'AAAA'] as $type) {
                 $existing = $this->cf->listDnsRecords($zone['cf_zone_id'], ['name' => $site['domain'], 'type' => $type]);
                 $wantContents = array_column(array_filter($want, static fn ($r) => $r['type'] === $type), 'content');
+                $stale = [];
                 foreach ($existing as $rec) {
                     if (in_array($rec['content'], $wantContents, true)) {
+                        if ((bool) ($rec['proxied'] ?? false) !== $proxied) {
+                            // Same address, other side of Cloudflare: switch it in place (no gap).
+                            $this->cf->updateDnsRecord($zone['cf_zone_id'], (string) $rec['id'], ['type' => $type, 'name' => $site['domain'], 'content' => $rec['content'], 'proxied' => $proxied, 'ttl' => $ttl, 'comment' => $comment]);
+                        }
                         $ids[] = (string) $rec['id'];
                         $wantContents = array_values(array_diff($wantContents, [$rec['content']]));
                     } else {
-                        $this->cf->deleteDnsRecord($zone['cf_zone_id'], (string) $rec['id']);
+                        $stale[] = (string) $rec['id'];
                     }
                 }
+                // New records first, then the old ones go, so the name always has an address.
                 foreach ($wantContents as $content) {
-                    $ids[] = (string) $this->cf->createDnsRecord($zone['cf_zone_id'], ['type' => $type, 'name' => $site['domain'], 'content' => $content, 'proxied' => true, 'ttl' => 1, 'comment' => $comment])['id'];
+                    $ids[] = (string) $this->cf->createDnsRecord($zone['cf_zone_id'], ['type' => $type, 'name' => $site['domain'], 'content' => $content, 'proxied' => $proxied, 'ttl' => $ttl, 'comment' => $comment])['id'];
+                }
+                foreach ($stale as $id) {
+                    $this->cf->deleteDnsRecord($zone['cf_zone_id'], $id);
                 }
             }
         }
         if ((int) $site['include_www']) {
             $this->clearForeign($site, $zone, 'www.' . $site['domain'], ['A' => [], 'AAAA' => [], 'CNAME' => [$site['domain']]]);
-            $ids[] = $this->cf->upsertDnsRecord($zone['cf_zone_id'], ['type' => 'CNAME', 'name' => 'www.' . $site['domain'], 'content' => $site['domain'], 'proxied' => true, 'ttl' => 1, 'comment' => $comment]);
+            $ids[] = $this->cf->upsertDnsRecord($zone['cf_zone_id'], ['type' => 'CNAME', 'name' => 'www.' . $site['domain'], 'content' => $site['domain'], 'proxied' => $proxied, 'ttl' => $ttl, 'comment' => $comment]);
         }
         foreach (AppPresets::extraDnsNames($site) as $wild) {
             // Desk cloud: every organisation's address ({slug}.{domain}), and customers.{domain}, where
@@ -250,7 +268,11 @@ final class ControlProvisioner
             $ids[] = $this->cf->upsertDnsRecord($zone['cf_zone_id'], ['type' => 'CNAME', 'name' => $wild, 'content' => $site['domain'], 'proxied' => true, 'ttl' => 1, 'comment' => $comment]);
         }
         $this->db->update('sites', ['dns_record_ids' => json_encode(array_values(array_unique($ids)))], 'id = ?', [$siteId]);
-        $this->system->log('DNS points at ' . count($placements) . ' node(s), proxied through Cloudflare');
+        $this->system->log(match ($edge) {
+            'wildye' => 'DNS points at the WILDYE edge servers, which send visitors on to ' . count($placements) . ' server(s)',
+            'direct' => 'DNS points straight at ' . count($placements) . ' server(s), without a proxy',
+            default => 'DNS points at ' . count($placements) . ' node(s), proxied through Cloudflare',
+        });
     }
 
     // ------------------------------------------------------------------ helpers
@@ -291,6 +313,19 @@ final class ControlProvisioner
         $this->system->log("replaced existing DNS records at {$name} (as chosen): {$describe}");
     }
 
+    /**
+     * Let's Encrypt rather than Cloudflare's Origin CA: once a site is (or is
+     * going) anywhere but Cloudflare's proxy. It keeps Let's Encrypt if it goes
+     * back, since Cloudflare trusts those too, so a later switch is quick.
+     * @param array<string, mixed> $site
+     */
+    public static function wantsLetsEncrypt(array $site): bool
+    {
+        return ($site['cert_issuer'] ?? 'cloudflare') === 'letsencrypt'
+            || ($site['edge'] ?? 'cloudflare') !== 'cloudflare'
+            || !in_array($site['edge_target'] ?? null, [null, 'cloudflare'], true);
+    }
+
     /** @return array{id: string, expires_on: string, certificate: string, private_key: string} */
     private function issueCertificate(array $site): array
     {
@@ -300,10 +335,18 @@ final class ControlProvisioner
         }
         // Desk cloud: one certificate covers every organisation's address (custom domains are Cloudflare's).
         $hostnames = [...$hostnames, ...AppPresets::wildcardNames($site)];
-        $m = $this->certs->issueMaterial($hostnames);
+        if (self::wantsLetsEncrypt($site)) {
+            // Reached without Cloudflare (WILDYE firewall, direct): a certificate everyone trusts.
+            $zone = $this->zoneFor($site) ?? throw new ProvisioningException('A Let\'s Encrypt certificate needs the site\'s DNS zone, and it has none yet');
+            $m = (new \ManageHost\Edge\LetsEncrypt($this->cf, $this->system))->issueMaterial($hostnames, (string) $zone['cf_zone_id']);
+        } else {
+            $m = $this->certs->issueMaterial($hostnames);
+        }
         $this->db->update('sites', [
-            'cf_cert_id' => $m['id'],
+            'cf_cert_id' => $m['id'] !== '' ? $m['id'] : null,
+            'cert_issuer' => $m['id'] !== '' ? 'cloudflare' : 'letsencrypt',
             'cert_expires_at' => $m['expires_on'] !== '' ? gmdate('Y-m-d H:i:s', strtotime($m['expires_on'])) : null,
+            'cert_renew_error' => null,
         ], 'id = ?', [$site['id']]);
         return $m;
     }

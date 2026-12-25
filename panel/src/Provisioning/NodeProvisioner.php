@@ -50,7 +50,7 @@ final class NodeProvisioner
         $site = $this->load($siteId);
         $this->writeCertificate($site, $sealedCertificate);
         $this->testAndReloadNginx();
-        $this->system->log('new Origin CA certificate installed');
+        $this->system->log('new certificate installed');
     }
 
     /**
@@ -754,7 +754,13 @@ final class NodeProvisioner
         // Desk cloud: every organisation's address, and organisations' own domains once Cloudflare has them live.
         $names = [...$names, ...AppPresets::wildcardNames($site), ...self::liveHostnames($this->db, $site)];
         $zone = $site['zone_id'] ? $this->db->first('SELECT aop_enabled FROM zones WHERE id = ?', [$site['zone_id']]) : null;
-        $originPulls = $zone !== null && (int) $zone['aop_enabled'] === 1 && is_file(Paths::originPullCa());
+        // Cloudflare's client certificate only once a site is settled on Cloudflare, and the edge's
+        // key only once it is settled on the WILDYE edge: while a switch is under way (and visitors'
+        // resolvers still hold the old addresses) both ways in keep working.
+        $edge = (string) ($site['edge'] ?? 'cloudflare');
+        $settled = empty($site['edge_target']);
+        $originPulls = $edge === 'cloudflare' && $settled && $zone !== null && (int) $zone['aop_enabled'] === 1 && is_file(Paths::originPullCa());
+        $edgeOnly = $edge === 'wildye' && $settled && is_file(\ManageHost\Edge\EdgeTrust::keyConf());
         $htpasswd = Paths::htpasswd($site['domain']);
         // Password protection (staging sites, or on request) comes from the site record.
         $this->writeHtpasswd($site, $site['basic_auth_user'] && $site['basic_auth_hash'] ? "{$site['basic_auth_user']}:{$site['basic_auth_hash']}" : '');
@@ -787,6 +793,7 @@ final class NodeProvisioner
             'privateKey' => Paths::privateKey($site['domain']),
             'logDir' => "{$home}/logs",
             'originPulls' => $originPulls,
+            'edgeOnly' => $edgeOnly,
             'originPullCa' => Paths::originPullCa(),
             'suspended' => $suspended,
             'http2Directive' => $this->system->nginxHasHttp2Directive(),

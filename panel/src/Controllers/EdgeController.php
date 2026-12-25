@@ -1,0 +1,213 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Controllers;
+
+use ManageHost\Core\Access;
+use ManageHost\Core\Auth;
+use ManageHost\Core\Request;
+use ManageHost\Core\Response;
+use ManageHost\Core\ValidationException;
+use ManageHost\Edge\EdgeApi;
+use ManageHost\Edge\EdgeNodes;
+use ManageHost\Edge\EdgeRules;
+use ManageHost\Edge\EdgeSwitch;
+use ManageHost\Provisioning\System;
+
+/**
+ * The WILDYE firewall in the panel: its edge servers (admins), each site's
+ * choice of Cloudflare, WILDYE or direct with its edge rules, and the signed
+ * endpoints the edge servers call.
+ */
+final class EdgeController extends Controller
+{
+    // ------------------------------------------------------------ edge servers
+
+    public function index(Request $request): Response
+    {
+        return $this->servers();
+    }
+
+    public function add(Request $request): Response
+    {
+        [$node, $key] = (new EdgeNodes($this->db()))->add($request->string('name'), $request->string('ipv4'), $request->string('ipv6'));
+        Auth::audit('edge.add', "{$node['name']} {$node['ipv4']}");
+        return $this->servers($node, $key);
+    }
+
+    public function rotate(Request $request): Response
+    {
+        $node = $this->node($request);
+        $key = (new EdgeNodes($this->db()))->rotateKey((int) $node['id']);
+        Auth::audit('edge.rotate_key', (string) $node['name']);
+        return $this->servers($node, $key);
+    }
+
+    public function status(Request $request): Response
+    {
+        $node = $this->node($request);
+        $status = $request->string('status');
+        (new EdgeNodes($this->db()))->setStatus((int) $node['id'], $status);
+        Auth::audit('edge.status', "{$node['name']} {$status}");
+        $this->switcher()->edgesChanged(Auth::id());
+        return $this->redirect('/edge', match ($status) {
+            'active' => "{$node['name']} is in service: sites on the WILDYE firewall now point at it too.",
+            'paused' => "{$node['name']} is out of service: DNS no longer points at it (resolvers let go within a few minutes).",
+            default => "{$node['name']} was retired.",
+        });
+    }
+
+    // ------------------------------------------------------------ a site
+
+    public function site(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $db = $this->db();
+        $nodes = [];
+        foreach ((new EdgeNodes($db))->inService() as $n) {
+            $report = json_decode((string) $n['report'], true) ?: [];
+            $mine = null;
+            foreach ((array) ($report['sites'] ?? []) as $s) {
+                if ((int) ($s['id'] ?? 0) === (int) $site['id']) {
+                    $mine = $s;
+                }
+            }
+            $nodes[] = ['node' => $n, 'online' => EdgeNodes::online($n), 'site' => $mine];
+        }
+        $hosts = [$site['domain'], 'www.' . $site['domain']];
+        $recent = $db->all(
+            "SELECT occurred_at, verdict, rule, reason, client_ip, method, uri FROM edge_pending WHERE site_id = ? AND verdict <> 'ban' ORDER BY occurred_at DESC LIMIT 30",
+            [$site['id']],
+        );
+        $older = $site['zone_id'] ? $db->all(
+            "SELECT occurred_at, action, rule, client_ip, method, path FROM edge_events WHERE zone_id = ? AND source = 'wildye' AND host IN (?, ?) AND occurred_at >= ? ORDER BY occurred_at DESC LIMIT 30",
+            [$site['zone_id'], $hosts[0], $hosts[1], gmdate('Y-m-d H:i:s', time() - 7 * 86400)],
+        ) : [];
+        return $this->view('sites/edge', [
+            'title' => "{$site['domain']} · Edge",
+            'site' => $site,
+            'nodes' => $nodes,
+            'anyNodes' => (bool) $db->scalar("SELECT 1 FROM edge_nodes WHERE status = 'active' LIMIT 1"),
+            'rules' => (new EdgeRules($db))->forSite((int) $site['id']),
+            'recent' => $recent,
+            'older' => $older,
+            'unsupported' => \ManageHost\Edge\EdgeConfig::unsupported($site, 'wildye'),
+            'pending' => (bool) $db->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type IN ('site.edge_switch','site.edge_settle','site.reissue_certificate') AND status IN ('queued','running') LIMIT 1", [$site['id']]),
+        ]);
+    }
+
+    public function switch(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $to = $request->string('edge');
+        $this->switcher()->request($site, $to, Auth::id());
+        Auth::audit('site.edge_switch', "{$site['domain']} {$site['edge']} → {$to}");
+        return $this->redirect("/sites/{$site['id']}/edge", 'Moving the site to ' . EdgeSwitch::label($to) . '. Each step is below; visitors keep getting through throughout.');
+    }
+
+    public function cancel(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $this->switcher()->cancel($site, Auth::id());
+        Auth::audit('site.edge_cancel', (string) $site['domain']);
+        return $this->redirect("/sites/{$site['id']}/edge", 'Switch cancelled. The site stays on ' . EdgeSwitch::label((string) $site['edge']) . '.');
+    }
+
+    public function settings(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $mode = $request->string('edge_mode');
+        $paranoia = $request->int('edge_paranoia', 1);
+        $rps = $request->int('edge_rps', 0);
+        $errors = [];
+        if (!in_array($mode, ['normal', 'monitor', 'under_attack', 'off'], true)) {
+            $errors['edge_mode'] = 'Choose a mode.';
+        }
+        if ($paranoia < 1 || $paranoia > 3) {
+            $errors['edge_paranoia'] = 'Choose 1, 2 or 3.';
+        }
+        if ($rps < 0 || $rps > 10000) {
+            $errors['edge_rps'] = 'Up to 10,000 a second, or 0 for the edge\'s default.';
+        }
+        if ($errors !== []) {
+            throw new ValidationException($errors);
+        }
+        $this->db()->update('sites', ['edge_mode' => $mode, 'edge_paranoia' => $paranoia, 'edge_rps' => $rps ?: null], 'id = ?', [$site['id']]);
+        Auth::audit('site.edge_settings', "{$site['domain']} {$mode} PL{$paranoia}" . ($rps ? " {$rps}/s" : ''));
+        return $this->redirect("/sites/{$site['id']}/edge", 'Saved. The edge servers pick it up within ' . (int) EdgeNodes::config()['interval_seconds'] . ' seconds.');
+    }
+
+    public function addRule(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        (new EdgeRules($this->db()))->add((int) $site['id'], $request->post, Auth::id());
+        Auth::audit('site.edge_rule_add', "{$site['domain']} {$request->string('action')}: {$request->string('description')}");
+        return $this->redirect("/sites/{$site['id']}/edge#rules", 'Rule added. The edge servers pick it up within ' . (int) EdgeNodes::config()['interval_seconds'] . ' seconds.');
+    }
+
+    public function deleteRule(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        (new EdgeRules($this->db()))->delete((int) $site['id'], (int) $request->param('rule'));
+        Auth::audit('site.edge_rule_delete', "{$site['domain']} #{$request->param('rule')}");
+        return $this->redirect("/sites/{$site['id']}/edge#rules", 'Rule removed.');
+    }
+
+    public function moveRule(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        (new EdgeRules($this->db()))->move((int) $site['id'], (int) $request->param('rule'), $request->string('dir') === 'up' ? -1 : 1);
+        return $this->redirect("/sites/{$site['id']}/edge#rules");
+    }
+
+    // ------------------------------------------------------------ the edges' own calls
+
+    public function api(Request $request): Response
+    {
+        $body = '';
+        if ($request->method === 'POST') {
+            $body = (string) file_get_contents('php://input', false, null, 0, EdgeApi::MAX_BODY + 1);
+            if (strlen($body) > EdgeApi::MAX_BODY) {
+                return Response::json(['error' => 'too large'], 413);
+            }
+        }
+        $headers = [];
+        foreach (['X-WFW-Node', 'X-WFW-Time', 'X-WFW-Signature', 'If-None-Match'] as $h) {
+            $headers[strtolower($h)] = (string) ($request->server['HTTP_' . strtoupper(str_replace('-', '_', $h))] ?? '');
+        }
+        return (new EdgeApi($this->db()))->handle($request->method, $request->path, $headers, $body);
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    /** @param array<string, mixed>|null $shown @param string|null $key shown once */
+    private function servers(?array $shown = null, ?string $key = null): Response
+    {
+        $db = $this->db();
+        $nodes = (new EdgeNodes($db))->all();
+        return $this->view('edge', [
+            'title' => 'Edge servers',
+            'nodes' => $nodes,
+            'shown' => $shown,
+            'key' => $key,
+            'controlUrl' => EdgeNodes::controlUrl(),
+            'config' => EdgeNodes::config(),
+            'sites' => $db->all("SELECT id, domain, edge, edge_target, edge_mode FROM sites WHERE edge <> 'cloudflare' OR edge_target IS NOT NULL ORDER BY domain"),
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function node(Request $request): array
+    {
+        $node = $this->db()->first("SELECT * FROM edge_nodes WHERE id = ? AND status <> 'retired'", [(int) $request->param('id')]);
+        if ($node === null) {
+            throw new \ManageHost\Core\HttpException(404, 'No such edge server');
+        }
+        return $node;
+    }
+
+    private function switcher(): EdgeSwitch
+    {
+        return new EdgeSwitch($this->db(), $this->jobs(), new System());
+    }
+}

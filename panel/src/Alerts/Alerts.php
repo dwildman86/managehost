@@ -137,6 +137,25 @@ final class Alerts
             // before the migration
         }
 
+        // The WILDYE firewall: edge servers in service that have gone quiet, and
+        // Let's Encrypt certificates on sites' servers that failed to renew.
+        try {
+            foreach ($this->db->all("SELECT name, last_seen_at FROM edge_nodes WHERE status = 'active'") as $n) {
+                if (!\ManageHost\Edge\EdgeNodes::online($n, $now)) {
+                    $add("edge.offline.{$n['name']}", 'edge', 'critical', "Edge server {$n['name']} isn't checking in",
+                        ($n['last_seen_at'] ? 'Last heard from ' . self::ago($now - (int) strtotime($n['last_seen_at'] . ' UTC')) . ' ago.' : 'It has never connected.')
+                        . ' Sites on the WILDYE firewall still point at it, so some visitors may not get through: check it, or take it out of service under Edge servers.', '/edge');
+                }
+            }
+            foreach ($this->db->all("SELECT id, domain, cert_expires_at, cert_renew_error FROM sites WHERE cert_issuer = 'letsencrypt' AND status <> 'deleting' AND cert_expires_at IS NOT NULL AND cert_expires_at < ?", [gmdate('Y-m-d H:i:s', $now + 14 * 86400)]) as $s) {
+                $add("cert.letsencrypt.{$s['id']}", 'certificate', strtotime($s['cert_expires_at'] . ' UTC') < $now + 3 * 86400 ? 'critical' : 'warning',
+                    "{$s['domain']}: certificate expires " . substr((string) $s['cert_expires_at'], 0, 10),
+                    'The Let\'s Encrypt certificate on its servers hasn\'t renewed' . ($s['cert_renew_error'] ? ': ' . $s['cert_renew_error'] : '.'), "/sites/{$s['id']}/edge");
+            }
+        } catch (\PDOException) {
+            // before the migration
+        }
+
         // Shared hosting short of room, with no new host on its way (Katapult off, or its limit reached).
         $hosting = new \ManageHost\Services\SharedHosting($this->db);
         $room = $hosting->room();

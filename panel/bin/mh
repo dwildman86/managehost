@@ -962,40 +962,19 @@ try {
             $ranges = [...$fetch('https://www.cloudflare.com/ips-v4'), ...$fetch('https://www.cloudflare.com/ips-v6')];
             count($ranges) > 5 || fail('Cloudflare returned too few ranges; refusing to apply');
 
-            $conf = "# Managed by ManageHost (mh cloudflare-ips). Cloudflare edge ranges.\n";
-            foreach ($ranges as $r) {
-                $conf .= "set_real_ip_from {$r};\n";
-            }
-            $conf .= "real_ip_header CF-Connecting-IP;\n";
+            // The WILDYE edge servers this server was told about (EdgeTrust) stay trusted too.
+            $trust = \ManageHost\Edge\EdgeTrust::state();
+            $conf = \ManageHost\Edge\EdgeTrust::realipConfig($ranges, $trust['edges'], is_file(\ManageHost\Edge\EdgeTrust::keyConf()));
             $system = new System(static fn (string $l) => out("  {$l}"));
-            $system->writeFile('/etc/nginx/managehost/cloudflare-realip.conf', $conf, 0644, 'root', 'root');
+            $system->writeFile(\ManageHost\Edge\EdgeTrust::realipConf(), $conf, 0644, 'root', 'root');
             file_put_contents('/etc/managehost/cloudflare-ips.txt', implode("\n", $ranges) . "\n");
             $system->run(['nginx', '-t', '-q']);
             $system->reloadService('nginx');
-            out(count($ranges) . ' Cloudflare ranges applied to nginx real_ip');
+            out(count($ranges) . ' Cloudflare ranges' . ($trust['edges'] ? ' and ' . count($trust['edges']) . ' WILDYE edge address(es)' : '') . ' applied to nginx real_ip');
 
             if (isset($opts['firewall']) && is_executable('/usr/sbin/ufw')) {
-                // Replace previous ManageHost rules, then allow 80/443 only from Cloudflare.
-                [, $status] = $system->run(['ufw', 'status', 'numbered'], false);
-                $numbers = [];
-                foreach (explode("\n", $status) as $line) {
-                    if (str_contains($line, 'managehost-cf') && preg_match('/^\[\s*(\d+)\]/', $line, $m)) {
-                        $numbers[] = (int) $m[1];
-                    }
-                }
-                rsort($numbers);
-                foreach ($numbers as $n) {
-                    $system->run(['ufw', '--force', 'delete', (string) $n], false);
-                }
-                // A server without IPv6 can't take IPv6 rules (ufw: "IPv6 support not enabled").
-                $ipv6 = $system->ipv6Available();
-                foreach ($ranges as $r) {
-                    if (!$ipv6 && str_contains($r, ':')) {
-                        continue;
-                    }
-                    $system->run(['ufw', 'allow', 'proto', 'tcp', 'from', $r, 'to', 'any', 'port', '80,443', 'comment', 'managehost-cf']);
-                }
-                out('firewall: ports 80/443 accept Cloudflare only');
+                // Ports 80/443: Cloudflare and the edge servers only, or everyone while a site here is "direct".
+                \ManageHost\Edge\EdgeTrust::applyUfw($system, $ranges, $trust['edges'], $trust['open']);
             }
             break;
 

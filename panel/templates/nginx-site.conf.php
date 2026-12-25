@@ -8,6 +8,7 @@
  * @var string $privateKey
  * @var string $logDir
  * @var bool $originPulls
+ * @var bool $edgeOnly  WILDYE firewall: only requests carrying the edge's key (X-WFW-Key) are served
  * @var string $originPullCa
  * @var bool $suspended
  * @var bool $http2Directive
@@ -111,7 +112,8 @@ server {
 <?php endif; ?>
     server_name <?= $names ?>;
 
-    # Cloudflare Origin CA certificate (trusted by Cloudflare's edge only).
+    # Cloudflare Origin CA certificate (trusted by Cloudflare's edge only), or
+    # Let's Encrypt for sites reached without Cloudflare (WILDYE firewall, direct).
     ssl_certificate     <?= $certificate ?>;
     ssl_certificate_key <?= $privateKey ?>;
 <?php if ($originPulls): ?>
@@ -119,6 +121,14 @@ server {
     # Authenticated Origin Pulls: only Cloudflare can complete the TLS handshake.
     ssl_client_certificate <?= $originPullCa ?>;
     ssl_verify_client on;
+<?php endif; ?>
+<?php if (!empty($edgeOnly)): ?>
+
+    # WILDYE firewall: only the edge servers, which send the platform's key, reach
+    # the site (and this server itself). Anyone going around the edge gets 403.
+    set $mh_edge_ok $mh_edge_key_ok;
+    if ($remote_addr = 127.0.0.1) { set $mh_edge_ok 1; }
+    if ($mh_edge_ok = 0) { return 403; }
 <?php endif; ?>
 
     root  <?= $root ?>;
