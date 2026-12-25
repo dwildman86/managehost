@@ -7187,3 +7187,43 @@ test('integration: servers report failed services and what is running out; domai
         Config::set($saved);
     }
 });
+
+test('integration: the heads-up display reads every part from MySQL', function () {
+    $db = Itest::$db;
+    $now = time();
+    $at = gmdate('Y-m-d H:i:s', $now);
+    $customer = $db->insert('users', ['name' => 'HUD Customer', 'email' => 'hud-customer@wildye.test', 'password_hash' => 'x', 'role' => 'customer', 'created_at' => $at]);
+    $zone = $db->insert('zones', ['name' => 'hud-attack.test', 'cf_zone_id' => 'cf-hud-attack', 'user_id' => $customer, 'status' => 'active', 'created_at' => $at,
+        'attack_mode_since' => gmdate('Y-m-d H:i:s', $now - 300), 'attack_mode_reason' => 'Requests 12x normal']);
+    $alert = $db->insert('alerts', ['alert_key' => 'hud-test', 'kind' => 'test', 'severity' => 'critical', 'subject' => 'HUD test alert', 'url' => '/servers', 'status' => 'open', 'opened_at' => $at]);
+    try {
+        $s = (new \ManageHost\Reports\Hud($db))->snapshot($now);
+        foreach (['alerts', 'attack', 'servers', 'traffic', 'clusters', 'backups', 'work', 'security', 'platform', 'business'] as $part) {
+            assert_true($s[$part] !== null, "{$part} reads on MySQL");
+        }
+        assert_true($s['alerts']['critical'] >= 1 && in_array('HUD test alert', array_column($s['alerts']['list'], 'subject'), true));
+        $mine = array_values(array_filter($s['attack'], fn ($z) => $z['zone'] === 'hud-attack.test'));
+        assert_same('Requests 12x normal', $mine[0]['reason'] ?? null);
+        assert_true($mine[0]['for'] >= 300 && $mine[0]['for'] < 330);
+        assert_same('critical', $s['status']['level']);
+        assert_true(count($s['traffic']['requests']) >= 58 && count($s['traffic']['requests']) <= 60, 'a point a minute for the last hour');
+        assert_true($s['servers'] !== [] && isset($s['servers'][0]['state'], $s['servers'][0]['cpu']));
+
+        // The page carries the first snapshot; the feed is never cached. (Admin-only routing: HudTest.)
+        $saved = $_SESSION ?? [];
+        $_SESSION = [];
+        \ManageHost\Core\Auth::login(Itest::$admin, false);
+        $hud = new \ManageHost\Controllers\HudController();
+        $page = $hud->show(new \ManageHost\Core\Request('GET', '/hud'));
+        assert_true(str_contains($page->body, 'data-hud') && str_contains($page->body, 'HUD test alert'), 'the first snapshot is in the page');
+        assert_true(!str_contains($page->body, 'class="sidebar"'), 'its own screen, without the panel around it');
+        $feed = $hud->data(new \ManageHost\Core\Request('GET', '/hud/data'));
+        assert_same('no-store', $feed->headers['Cache-Control'] ?? null);
+        assert_same('critical', json_decode($feed->body, true)['status']['level'] ?? null);
+        $_SESSION = $saved;
+    } finally {
+        $db->query('DELETE FROM alerts WHERE id = ?', [$alert]);
+        $db->query('DELETE FROM zones WHERE id = ?', [$zone]);
+        $db->query('DELETE FROM users WHERE id = ?', [$customer]);
+    }
+});

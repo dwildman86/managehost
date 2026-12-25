@@ -111,6 +111,8 @@ final class App
         $r->get('/security', [Controllers\SecurityController::class, 'checkup'], $admin);
         $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);
         $r->get('/security/edge', [Controllers\SecurityController::class, 'edge'], $admin);
+        $r->get('/hud', [Controllers\HudController::class, 'show'], $admin);
+        $r->get('/hud/data', [Controllers\HudController::class, 'data'], $admin);
         $r->get('/security/map', [Controllers\SecurityController::class, 'map'], $admin);
         $r->get('/security/map/feed', [Controllers\SecurityController::class, 'mapFeed'], $admin);
         $r->get('/security/map/country/{cc}', [Controllers\SecurityController::class, 'mapCountry'], $admin);

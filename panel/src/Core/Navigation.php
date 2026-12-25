@@ -30,6 +30,7 @@ final class Navigation
                 ['/', 'Dashboard', 'dashboard'],
                 ['/jobs', 'Activity', 'activity'],
                 $admin ? ['/alerts', 'Alerts', 'bell'] : null,
+                $admin ? ['/hud', 'Heads-up display', 'zap'] : null,
             ]],
             ['Hosting', [
                 ['/sites', 'Sites', 'globe'],
