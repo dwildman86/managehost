@@ -7239,7 +7239,7 @@ test('integration: a site moves to the WILDYE firewall, then direct, then back t
     ], 'paths' => ['acme_key' => '/srv/mh-test/keys/acme-account.key']]));
     $switch = new \ManageHost\Edge\EdgeSwitch($db, Itest::$queue, new TestSystem());
     $drain = function () use ($db): void {
-        for ($i = 0; $i < 30 && $db->scalar("SELECT 1 FROM jobs WHERE status = 'queued' LIMIT 1"); $i++) {
+        for ($i = 0; $i < 30 && $db->scalar("SELECT 1 FROM jobs WHERE status = 'queued' AND (server_id IS NULL OR server_id = 1) LIMIT 1"); $i++) {
             $db->query("UPDATE jobs SET run_after = NULL WHERE status = 'queued'");
             $job = Itest::work();
             assert_true($job['status'] !== 'failed', "{$job['type']} failed:\n{$job['log']}");
@@ -7291,7 +7291,7 @@ test('integration: a site moves to the WILDYE firewall, then direct, then back t
         $switch->request($db->first('SELECT * FROM sites WHERE id = ?', [$id]), 'wildye', (int) Itest::$admin['id']);
         assert_true(\ManageHost\Edge\EdgeTrust::needsOpen($db) === false);
         // The edge loads the site and reports it (the switch waits for that before DNS).
-        for ($i = 0; $i < 30 && $db->scalar("SELECT 1 FROM jobs WHERE status = 'queued' LIMIT 1"); $i++) {
+        for ($i = 0; $i < 30 && $db->scalar("SELECT 1 FROM jobs WHERE status = 'queued' AND (server_id IS NULL OR server_id = 1) LIMIT 1"); $i++) {
             $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
             if ($site['edge'] === 'cloudflare' && $records((int) $site['zone_id']) !== ['A 192.0.2.10 proxied', 'AAAA 2001:db8::10 proxied']) {
                 throw new TestFailure('DNS changed before the switch reached its last step');
