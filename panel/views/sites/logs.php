@@ -8,17 +8,17 @@ $id = (int) $site['id'];
 <section class="card">
   <form method="get" action="/sites/<?= $id ?>/logs" class="toolbar">
     <label class="sr-only" for="log-file">Log file</label>
-    <select id="log-file" name="file" onchange="this.form.submit()">
+    <select id="log-file" name="file" data-autosubmit>
       <?php foreach ($files as $name => $label): ?><option value="<?= e($name) ?>" <?= $name === $file ? 'selected' : '' ?>><?= e($label) ?> — <?= e($name) ?></option><?php endforeach; ?>
     </select>
     <?php if (count($servers) > 1): ?>
       <label class="sr-only" for="log-server">Server</label>
-      <select id="log-server" name="server" onchange="this.form.submit()">
+      <select id="log-server" name="server" data-autosubmit>
         <?php foreach ($servers as $s): ?><option value="<?= (int) $s['server_id'] ?>" <?= (int) $s['server_id'] === $serverId ? 'selected' : '' ?>><?= e($s['server_name']) ?></option><?php endforeach; ?>
       </select>
     <?php else: ?><input type="hidden" name="server" value="<?= $serverId ?>"><?php endif; ?>
     <label class="sr-only" for="log-lines">Lines</label>
-    <select id="log-lines" name="lines" onchange="this.form.submit()">
+    <select id="log-lines" name="lines" data-autosubmit>
       <?php foreach ([100, 200, 500, 1000, 2000] as $n): ?><option value="<?= $n ?>" <?= $n === $lines ? 'selected' : '' ?>>Last <?= $n ?></option><?php endforeach; ?>
     </select>
     <input name="q" value="<?= e($filter) ?>" placeholder="Filter (e.g. 500, Exception)" aria-label="Filter lines" spellcheck="false">

@@ -40,6 +40,11 @@ final class NodeManager
             return ['vault' => '', 'node' => $node]; // nodes never hold the vault
         }
         $vault = Sealer::ensureKeyFile(Sealer::vaultKeyPath(), Sealer::vaultPublicPath());
+        try {
+            \ManageHost\Alerts\WebPush::ensureKeys(); // signs notifications to administrators' devices
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "VAPID key: {$e->getMessage()}\n");
+        }
         if (Config::get('node.role', 'control') === 'control') {
             $this->db->update('servers', ['public_key' => $node], 'id = ?', [(int) Config::get('node.server_id', 1)]);
         }

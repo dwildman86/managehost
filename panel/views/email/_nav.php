@@ -9,7 +9,7 @@ if ($here !== '/email/receiving' && !\ManageHost\Controllers\EmailController::sh
 <?php if ($ctx['admin']): ?>
   <form method="get" action="<?= e($here) ?>" class="toolbar">
     <label class="field" style="margin:0"><span class="sr-only">Customer</span>
-      <select name="customer" onchange="this.form.submit()">
+      <select name="customer" data-autosubmit>
         <option value="">Choose a customer…</option>
         <?php foreach ($ctx['customers'] as $c): ?><option value="<?= (int) $c['id'] ?>" <?= (int) ($ctx['customer']['id'] ?? 0) === (int) $c['id'] ? 'selected' : '' ?>><?= e($c['company'] ?: $c['name']) ?></option><?php endforeach; ?>
       </select></label>

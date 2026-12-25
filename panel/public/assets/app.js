@@ -483,6 +483,98 @@
       navigator.serviceWorker.register('/sw.js').catch(() => { /* not fatal */ });
     }
     const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+    // Alert notifications on this device (administrators). Web Push needs the service worker;
+    // on iPhone and iPad it only works in the app added to the Home Screen.
+    const pushKey = document.body.dataset.pushSync || '';
+    const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.isSecureContext;
+    const keyBytes = (b64) => { const s = atob((b64 + '='.repeat((4 - b64.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
+    // Forms that save on change (no inline handlers: the panel's CSP forbids them).
+    $$('select[data-autosubmit]').forEach((el) => el.addEventListener('change', () => (el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit())));
+    const swReady = () => Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error('The app\'s service worker didn\'t start. Reload the page and try again.')), 8000))]);
+    const pushSub = async () => (await swReady()).pushManager.getSubscription();
+    const sha256 = async (text) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))).map((b) => b.toString(16).padStart(2, '0')).join('');
+    // Keep the panel's copy current when the browser renews a subscription (at most daily).
+    if (pushKey && pushSupported && Notification.permission === 'granted') {
+      const last = Number(localStorage.getItem('mh-push-sync') || 0);
+      if (Date.now() - last > 86400000) {
+        pushSub().then((sub) => {
+          if (!sub) return;
+          localStorage.setItem('mh-push-sync', String(Date.now()));
+          return postJson('/account/notifications/subscribe', { ...sub.toJSON(), sync: true });
+        }).catch(() => {});
+      }
+    }
+    const pushCard = $('[data-push-card]');
+    if (pushCard && pushCard.dataset.pushKey) {
+      const q = (sel) => pushCard.querySelector(sel);
+      const status = q('[data-push-status]');
+      const on = q('[data-push-on]');
+      const off = q('[data-push-off]');
+      const err = q('[data-push-error]');
+      const level = q('[data-push-level]');
+      const show = (el, yes) => { if (el) el.hidden = !yes; };
+      const fail = (e) => { err.textContent = e && e.message ? e.message : String(e); show(err, true); on.disabled = false; off.disabled = false; };
+      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const refresh = async () => {
+        show(err, false);
+        if (!pushSupported) {
+          status.textContent = ios && !standalone ? 'Not available in the browser on this device.' : 'This browser can\'t show notifications from the panel.';
+          show(q('[data-push-ios]'), ios && !standalone);
+          show(level.closest('label'), false);
+          return;
+        }
+        if (Notification.permission === 'denied') {
+          status.textContent = 'Blocked on this device.';
+          show(q('[data-push-blocked]'), true);
+          show(level.closest('label'), false);
+          return;
+        }
+        const sub = await pushSub().catch(() => null);
+        if (sub) {
+          const hash = await sha256(sub.endpoint);
+          const row = pushCard.querySelector(`[data-push-endpoint="${hash}"]`);
+          if (row) { show(row.querySelector('[data-push-this]'), true); }
+          status.textContent = row ? 'On for this device.' : 'On in this browser, but not saved for your account yet.';
+          show(on, !row); show(off, !!row); show(level.closest('label'), !row);
+        } else {
+          status.textContent = 'Off for this device.';
+          show(on, true); show(off, false); show(level.closest('label'), true);
+        }
+      };
+      on.addEventListener('click', async () => {
+        on.disabled = true;
+        try {
+          // Must follow the tap directly: Safari only asks inside a user gesture.
+          const perm = await Notification.requestPermission();
+          if (perm !== 'granted') { await refresh(); on.disabled = false; return; }
+          const reg = await swReady();
+          let sub = await reg.pushManager.getSubscription();
+          if (sub && sub.options && sub.options.applicationServerKey) {
+            const have = new Uint8Array(sub.options.applicationServerKey);
+            const want = keyBytes(pushCard.dataset.pushKey);
+            if (have.length !== want.length || have.some((b, i) => b !== want[i])) { await sub.unsubscribe(); sub = null; }
+          }
+          sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(pushCard.dataset.pushKey) });
+          await postJson('/account/notifications/subscribe', { ...sub.toJSON(), level: level.value });
+          localStorage.setItem('mh-push-sync', String(Date.now()));
+          location.assign('/account?notifications=on#notifications');
+        } catch (e) { fail(e); }
+      });
+      off.addEventListener('click', async () => {
+        off.disabled = true;
+        try {
+          const sub = await pushSub();
+          if (sub) {
+            await postJson('/account/notifications/unsubscribe', { endpoint: sub.endpoint });
+            await sub.unsubscribe();
+          }
+          location.reload();
+        } catch (e) { fail(e); }
+      });
+      refresh().catch(fail);
+    }
+
     const installBtn = $('[data-install-app]');
     if (standalone) {
       $$('[data-install-installed]').forEach((el) => { el.hidden = false; });

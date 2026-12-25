@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+use ManageHost\Alerts\WebPushCrypto as C;
+
 /**
  * End-to-end worker tests against the real system: useradd, nginx -t,
  * php-fpm -t and MySQL/Percona. Cloudflare is faked. Opt-in only:
@@ -4087,6 +4089,152 @@ test('integration: alerts email administrators through GhostParse: new, reminder
     } finally {
         $db->update('users', ['alert_emails' => 1], 'id = ?', [Itest::$admin['id']]);
         $db->update('servers', ['status' => 'active', 'disk_used_gb' => 10], 'id IN (1, 2)');
+        Config::set($control);
+    }
+});
+
+test('integration: alerts reach administrators\' devices as encrypted notifications, at each device\'s level', function () {
+    $db = Itest::$db;
+    $control = Config::all();
+    Config::set(Config::merge($control, [
+        'alerts' => ['from' => 'alerts@wildye.test', 'push_url' => '', 'webpush' => true, 'webpush_per_hour' => 4],
+        'mail' => ['ghostparse' => ['api_key' => '']],
+        'hosting' => ['disk_percent' => 100, 'sites_per_server' => 1000],
+        'backups' => ['enabled' => false],
+    ]));
+    $vapid = \ManageHost\Alerts\WebPushCrypto::newKey();
+    \ManageHost\Alerts\WebPush::$keySource = fn () => $vapid;
+    $calls = [];
+    $answer = [201, ''];
+    \ManageHost\Alerts\Http::$fake = function (string $url, string $body, array $headers) use (&$calls, &$answer): array {
+        $calls[] = ['url' => $url, 'body' => $body, 'headers' => $headers];
+        return is_callable($answer) ? $answer($url) : $answer;
+    };
+    $now = time();
+    $at = gmdate('Y-m-d H:i:s', $now);
+    $admin = $db->insert('users', ['name' => 'Push Admin', 'email' => 'push-admin@wildye.test', 'password_hash' => 'x', 'role' => 'admin', 'created_at' => $at]);
+    $other = $db->insert('users', ['name' => 'Other Admin', 'email' => 'push-other@wildye.test', 'password_hash' => 'x', 'role' => 'admin', 'created_at' => $at]);
+    $customer = $db->insert('users', ['name' => 'Push Customer', 'email' => 'push-customer@wildye.test', 'password_hash' => 'x', 'role' => 'customer', 'created_at' => $at]);
+    $zone = $db->insert('zones', ['name' => 'push-attack.test', 'cf_zone_id' => 'cf-push-attack', 'user_id' => $customer, 'status' => 'active', 'created_at' => $at]);
+    $push = new \ManageHost\Alerts\WebPush($db);
+    $alerts = new \ManageHost\Alerts\Alerts($db, (new FakeGhostParse())->transport());
+    try {
+        $db->query('DELETE FROM alerts');
+        $db->query("UPDATE servers SET status = 'active', last_seen_at = UTC_TIMESTAMP(), disk_used_gb = 10, disk_total_gb = 100 WHERE status <> 'retired'");
+        \ManageHost\Alerts\Alerts::workerAlive();
+        // Whatever earlier tests left in the last half hour (failed jobs, events) is not this test's news.
+        $alerts->evaluate($now);
+        $db->query('UPDATE alerts SET webpushed_at = opened_at, webpush_resolved = 1');
+        $db->query('UPDATE account_notices SET webpushed_at = created_at WHERE webpushed_at IS NULL');
+        $phone = new FakePushDevice();
+        $laptop = new FakePushDevice();
+        $theirs = new FakePushDevice();
+        $sub = fn (FakePushDevice $d, string $endpoint, int $user, string $level, string $label) => $push->subscribe($user, $endpoint, $d->subscription($endpoint)['keys']['p256dh'], $d->subscription($endpoint)['keys']['auth'], $label, $level, $now);
+        $phoneId = $sub($phone, 'https://web.push.apple.com/phone', $admin, 'critical', 'iPhone · Safari');
+        $sub($laptop, 'https://fcm.googleapis.com/fcm/send/laptop', $admin, 'warning', 'Mac · Chrome');
+        $sub($theirs, 'https://updates.push.services.mozilla.com/wpush/v2/theirs', $other, 'info', 'Linux · Firefox');
+        $db->insert('push_subscriptions', ['user_id' => $customer, 'endpoint' => 'https://fcm.googleapis.com/fcm/send/customer', 'endpoint_hash' => hash('sha256', 'customer'), 'p256dh' => 'x', 'auth' => 'x', 'label' => 'x', 'created_at' => $at]);
+        assert_throws(InvalidArgumentException::class, fn () => $push->subscribe($admin, 'https://evil.test/push', 'x', 'x', 'x'));
+        assert_throws(InvalidArgumentException::class, fn () => $push->subscribe($admin, 'https://fcm.googleapis.com/x', C::b64u(str_repeat('a', 65)), C::b64u(str_repeat('a', 16)), 'x'));
+        $device = ['https://web.push.apple.com/phone' => $phone, 'https://fcm.googleapis.com/fcm/send/laptop' => $laptop, 'https://updates.push.services.mozilla.com/wpush/v2/theirs' => $theirs];
+        $read = fn (array $call) => $device[$call['url']]->read($call['body']);
+
+        // Under Attack mode switches on: every administrator device hears, within the minute.
+        $db->insert('attack_mode_events', ['zone_id' => $zone, 'action' => 'on', 'message' => 'Requests jumped to 40,000 a minute.', 'created_at' => $at]);
+        $alerts->run($now);
+        assert_same(3, count($calls), json_encode(array_column($calls, 'url')));
+        assert_true(!in_array('https://fcm.googleapis.com/fcm/send/customer', array_column($calls, 'url'), true), 'customers never get platform alerts');
+        $m = $read($calls[0]);
+        assert_same('Under Attack mode switched ON for push-attack.test', $m['title']);
+        assert_same(["/dns/{$zone}#security", 'critical'], [$m['url'], $m['severity']]);
+        assert_true(str_starts_with($m['body'], 'Requests jumped to 40,000 a minute.'), $m['body']);
+        assert_same(['aes128gcm', 'high', '14400'], [$calls[0]['headers']['Content-Encoding'], $calls[0]['headers']['Urgency'], $calls[0]['headers']['TTL']]);
+        assert_true(str_starts_with($calls[0]['headers']['Authorization'], 'vapid t=') && str_contains($calls[0]['headers']['Authorization'], 'k=' . C::b64u(C::publicRaw($vapid))));
+        assert_true(!isset($calls[0]['headers']['Topic']), 'an event is never collapsed');
+        assert_true(!str_contains($calls[0]['body'], 'push-attack'), 'the push service sees only ciphertext');
+        $alerts->run($now + 60);
+        assert_same(3, count($calls), 'once');
+
+        // A warning: the laptop (warnings) and the other admin (everything), not the phone (critical only).
+        $calls = [];
+        $db->update('servers', ['disk_used_gb' => 95], 'id = 1');
+        $alerts->run($now + 120);
+        assert_same(['https://fcm.googleapis.com/fcm/send/laptop', 'https://updates.push.services.mozilla.com/wpush/v2/theirs'], array_column($calls, 'url'));
+        assert_true(isset($calls[0]['headers']['Topic']) && strlen($calls[0]['headers']['Topic']) <= 32, 'a condition: newer news replaces undelivered');
+        $tag = $read($calls[0])['tag'];
+        // It clears: a quiet "Resolved" with the same tag, so it replaces the alert.
+        $calls = [];
+        $db->update('servers', ['disk_used_gb' => 10], 'id = 1');
+        $alerts->run($now + 180);
+        assert_same(2, count($calls));
+        $r = $read($calls[0]);
+        assert_true(str_starts_with($r['title'], 'Resolved: ') && $r['tag'] === $tag && $r['quiet'] === true, json_encode($r));
+        assert_same('low', $calls[0]['headers']['Urgency']);
+
+        // A sign-in to the admin's own account from somewhere new: their devices only, whatever their level.
+        $calls = [];
+        (new \ManageHost\Security\AccountNotices($db))->queue($admin, 'sign_in_country', 'New sign-in to your account from Germany', 'Chrome on Windows, 203.0.113.9.', '203.0.113.9', $now + 200);
+        (new \ManageHost\Security\AccountNotices($db))->queue($customer, 'sign_in_country', 'Customer notice', 'x', null, $now + 200);
+        $alerts->run($now + 240);
+        assert_same(['https://web.push.apple.com/phone', 'https://fcm.googleapis.com/fcm/send/laptop'], array_column($calls, 'url'));
+        assert_same('New sign-in to your account from Germany', $read($calls[0])['title']);
+
+        // The phone uninstalled the app: Apple answers 410 and the subscription goes.
+        $calls = [];
+        $db->query('UPDATE push_subscriptions SET window_start = NULL, window_count = 0'); // the laptop has had its 4 this hour
+        $answer = fn (string $url) => str_contains($url, 'apple.com') ? [410, 'Unregistered'] : [201, ''];
+        $db->insert('attack_mode_events', ['zone_id' => $zone, 'action' => 'detected', 'message' => 'Errors and requests up.', 'created_at' => gmdate('Y-m-d H:i:s', $now + 280)]);
+        $alerts->run($now + 300);
+        assert_same(3, count($calls));
+        assert_same(null, $db->scalar('SELECT id FROM push_subscriptions WHERE id = ?', [$phoneId]));
+        // A service that errors is recorded on the device, and the run's delivery row says so.
+        $answer = fn (string $url) => str_contains($url, 'mozilla') ? [500, 'oops'] : [201, ''];
+        $db->insert('attack_mode_events', ['zone_id' => $zone, 'action' => 'off', 'message' => 'Quiet again.', 'created_at' => gmdate('Y-m-d H:i:s', $now + 330)]);
+        $alerts->run($now + 360);
+        assert_same('HTTP 500: oops', $db->scalar("SELECT last_error FROM push_subscriptions WHERE label = 'Linux · Firefox'"));
+        assert_true(str_contains((string) $db->scalar("SELECT error FROM alert_deliveries WHERE channel = 'webpush' ORDER BY id DESC LIMIT 1"), 'Linux · Firefox: HTTP 500'));
+        $answer = [201, ''];
+
+        // A storm: more than three at once is one summary; past the hourly cap, nothing more until the hour is up.
+        $calls = [];
+        $db->query("UPDATE push_subscriptions SET window_start = NULL, window_count = 0");
+        foreach (range(1, 6) as $i) {
+            $db->insert('attack_mode_events', ['zone_id' => $zone, 'action' => 'detected', 'message' => "Wave {$i}", 'created_at' => gmdate('Y-m-d H:i:s', $now + 400)]);
+        }
+        $alerts->run($now + 420);
+        $laptopCalls = array_values(array_filter($calls, fn ($c) => str_contains($c['url'], 'laptop')));
+        assert_same(1, count($laptopCalls));
+        $s = $read($laptopCalls[0]);
+        assert_same(['6 new alerts · 6 critical', '/alerts'], [$s['title'], $s['url']]);
+        $db->query("UPDATE push_subscriptions SET window_count = 4");
+        $calls = [];
+        $db->insert('attack_mode_events', ['zone_id' => $zone, 'action' => 'detected', 'message' => 'Wave 7', 'created_at' => gmdate('Y-m-d H:i:s', $now + 450)]);
+        $alerts->run($now + 480);
+        assert_same([], $calls, 'capped for the hour');
+
+        // Switched off for the platform: nothing is sent, and nothing piles up for later.
+        Config::set(Config::merge(Config::all(), ['alerts' => ['webpush' => false]]));
+        $db->query("UPDATE push_subscriptions SET window_count = 0, window_start = NULL");
+        $db->insert('attack_mode_events', ['zone_id' => $zone, 'action' => 'detected', 'message' => 'Wave 8', 'created_at' => gmdate('Y-m-d H:i:s', $now + 500)]);
+        $alerts->run($now + 540);
+        assert_same([], $calls);
+        assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM alerts WHERE webpushed_at IS NULL'));
+
+        // A test notification to one device.
+        Config::set(Config::merge(Config::all(), ['alerts' => ['webpush' => true]]));
+        $laptopId = (int) $db->scalar("SELECT id FROM push_subscriptions WHERE label = 'Mac · Chrome'");
+        $push->test($laptopId);
+        assert_same('Test: notifications reach this device', $read(end($calls))['title']);
+        $answer = [403, 'Bad VAPID'];
+        assert_throws(RuntimeException::class, fn () => $push->test($laptopId));
+    } finally {
+        \ManageHost\Alerts\Http::$fake = null;
+        \ManageHost\Alerts\WebPush::$keySource = null;
+        $db->query('DELETE FROM push_subscriptions');
+        $db->query('DELETE FROM alerts');
+        $db->query('DELETE FROM zones WHERE id = ?', [$zone]);
+        $db->query('DELETE FROM users WHERE id IN (?, ?, ?)', [$admin, $other, $customer]);
+        $db->update('servers', ['disk_used_gb' => 10], "status <> 'retired'");
         Config::set($control);
     }
 });

@@ -18,7 +18,8 @@ $tabs = \ManageHost\Core\Navigation::tabs($user);
 <?php foreach (($scripts ?? []) as $src): ?><script src="<?= e($src) ?>?v=<?= MH_VERSION ?>" defer></script>
 <?php endforeach; ?>
 </head>
-<body<?= \ManageHost\Core\Auth::viewOnly() ? ' class="view-only"' : '' ?>>
+<?php $pushKey = \ManageHost\Core\Auth::isAdmin() && \ManageHost\Alerts\WebPush::enabled() ? \ManageHost\Alerts\WebPush::publicKey() : null; ?>
+<body<?= \ManageHost\Core\Auth::viewOnly() ? ' class="view-only"' : '' ?><?= $pushKey ? ' data-push-sync="' . e($pushKey) . '"' : '' ?>>
 <div class="shell">
   <aside class="sidebar" id="sidebar">
     <a class="brand" href="/">

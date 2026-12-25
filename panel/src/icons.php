@@ -108,6 +108,7 @@ function job_label(string $type): string
         'autoscale.evaluate' => 'Autoscaling check',
         'cloud.provision' => 'Create cloud server',
         'alerts.test' => 'Send a test alert',
+        'alerts.webpush_test' => 'Send a test notification',
         'database.import' => 'Import SQL file',
         'database.export' => 'Export data',
         'cloud.destroy' => 'Remove cloud server',

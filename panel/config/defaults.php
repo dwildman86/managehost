@@ -253,6 +253,8 @@ return [
         'node_key' => '/etc/managehost/node.key',
         'vault_key' => '/etc/managehost/vault.key',
         'vault_pub' => '/etc/managehost/vault.pub',
+        'vapid_key' => '/etc/managehost/vapid.key',               // signs device notifications (root only)
+        'vapid_pub' => '/etc/managehost/vapid.pub',               // its public half, for browsers subscribing
         'waf_http' => '/etc/nginx/managehost/waf-http.conf',
         'waf_sites' => '/etc/managehost-waf/sites',
         'waf_audit' => '/var/log/managehost-waf/audit.log',
@@ -344,6 +346,10 @@ return [
         'push_format' => '',                 // ntfy | slack | json; empty: worked out from the URL
         'push_token' => '',                  // sent as "Authorization: Bearer" (ntfy access tokens); in secrets.php
         'push_severity' => 'critical',       // critical, or warning for both
+        // Notifications on administrators' phones and computers (Web Push to the installed panel app).
+        // Each person turns them on per device on their Account page and picks the level there.
+        'webpush' => true,
+        'webpush_per_hour' => 20,            // most notifications a device gets an hour; the rest become one summary
     ],
     // Monthly reports for customers (docs/REPORTS.md).
     'reports' => [

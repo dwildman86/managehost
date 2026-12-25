@@ -99,6 +99,47 @@ A second channel for critical alerts, independent of email. Set `alerts.push_url
 
 Set `alerts.push_format` (`ntfy`, `slack` or `json`) if the URL doesn't make it obvious. Set `alerts.push_token` if the topic needs an access token; it is sent as `Authorization: Bearer`. Only critical alerts are pushed, and their resolutions follow. Set `alerts.push_severity` to `warning` to push warnings too. Each run sends at most one message, and the channel has the same hourly limit as email. **Send a test alert** on the *Alerts* page sends to both channels.
 
+### Notifications on your devices
+
+Alerts can also arrive as notifications on an administrator's phone or computer, from the installed panel app or the browser. This uses Web Push directly, with no extra service or account to set up.
+
+**Turning them on.** Each administrator does this per device, on *Account → Notifications on your devices*:
+
+1. On an **iPhone or iPad** (iOS 16.4 or later), open the panel in Safari and tap Share → *Add to Home Screen*. Open the panel from the Home Screen icon and sign in. Safari only allows web notifications in an app added to the Home Screen.
+2. On **Android, Windows, Mac or Linux**, open the panel in Chrome, Edge, Firefox or Safari. Installing the app (*Install app* in the menu) is optional.
+3. Choose what the device gets, then tap **Turn on for this device** and allow notifications when asked. A test notification arrives within a few seconds.
+
+**Levels.** Each device has its own level, which can be changed at any time in the device list:
+
+| Level | What it gets |
+|---|---|
+| Critical only | A site under attack or Under Attack mode switched on, a server or the control worker down, failed backups, database failovers, critical security events, alerts that can't get out |
+| Critical and warnings (default) | The above, plus warnings: a disk filling, Under Attack mode switched off, a failed job, Cloudflare stopping an attack, CIS rules that start failing, and the like |
+| Everything | The above, plus information: new customers, shared hosting growing |
+
+Whatever the level, a device also gets its owner's own account notices: a sign-in from a new device or country, or a changed password, second factor or passkey. A notice that isn't yours never reaches your devices.
+
+**How notifications behave**
+
+- Each notification opens the page for its alert when tapped.
+- Critical alerts are sent at high urgency and stay on screen until dismissed, on platforms that allow it.
+- When a condition clears, a quiet *Resolved* notification replaces the alert.
+- If more than three alerts arrive at once, the device gets one summary instead.
+- Each device gets at most `alerts.webpush_per_hour` notifications an hour (20 by default). Past that, one summary points to the *Alerts* page.
+- Alerts more than an hour old aren't sent; they're on the *Alerts* page and in the email.
+
+**Privacy and security**
+
+- Each message is encrypted to the device (RFC 8291). The push service that carries it (Apple, Google, Mozilla or Microsoft) only ever sees ciphertext.
+- The control server signs each request with its VAPID key (RFC 8292), so those services only accept messages for these subscriptions from your control server. The key lives in `/etc/managehost/vapid.key` (root only). It is made by `mh vault --ensure`, which the installer and every update run.
+- The control server only sends to those four push services.
+- Only active administrators get platform alerts. Turning an administrator off stops their devices at once.
+- A device that uninstalls the app, or turns notifications off in its settings, is removed automatically the next time the push service reports it gone.
+
+The *Alerts* page shows how many devices are subscribed and the last delivery problem, if any. Each device in the Account list shows when it last received a notification and any error, with a **Test** button.
+
+**Outbound access.** The control server must be able to reach `web.push.apple.com`, `fcm.googleapis.com`, `updates.push.services.mozilla.com` and `*.notify.windows.com` on port 443.
+
 ## Setting it up
 
 1. **In GhostParse**, add your domain under *Domains*, publish the SPF, DKIM and DMARC records it shows, and click *Verify*.
@@ -132,6 +173,8 @@ The key never reaches the panel's web process (`secrets.php` is root only), so t
 | `alerts.max_per_hour` | `12` | Email limit |
 | `alerts.disk_percent` | `90` | Disk alert threshold |
 | `alerts.replication_lag_seconds` | `300` | Standby lag threshold |
+| `alerts.webpush` | `true` | Notifications on administrators' devices |
+| `alerts.webpush_per_hour` | `20` | Most notifications a device gets an hour |
 | `mail.ghostparse.api_key` | — | In `secrets.php` |
 | `mail.ghostparse.panel_secret` | — | In `secrets.php`; turns on [Email and Email ops](EMAIL.md) |
 
