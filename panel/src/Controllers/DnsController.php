@@ -11,6 +11,11 @@ use ManageHost\Core\HttpException;
 use ManageHost\Core\Request;
 use ManageHost\Core\Response;
 use ManageHost\Core\ValidationException;
+use ManageHost\Cloud\KatapultException;
+use ManageHost\Dns\Dns;
+use ManageHost\Dns\DnsMove;
+use ManageHost\Dns\DnsProvider;
+use ManageHost\Provisioning\System;
 use ManageHost\Security\EdgeAnalytics;
 use ManageHost\Services\DnsService;
 
@@ -18,7 +23,24 @@ final class DnsController extends Controller
 {
     private function service(): DnsService
     {
-        return new DnsService(Client::fromConfig());
+        return new DnsService();
+    }
+
+    /** Where the zone's records live (Cloudflare or Katapult; both during a move). @param array<string, mixed> $zone */
+    private function provider(array $zone): DnsProvider
+    {
+        return Dns::forZone($this->db(), static fn (): Client => Client::fromConfig(), $zone);
+    }
+
+    private function mover(): DnsMove
+    {
+        return new DnsMove($this->db(), $this->jobs(), Client::fromConfig(), new System());
+    }
+
+    /** Whether every name in the zone answers from Cloudflare (the only DNS that can proxy). @param array<string, mixed> $zone */
+    private static function cloudflareOnly(array $zone): bool
+    {
+        return ($zone['dns_provider'] ?? 'cloudflare') === 'cloudflare' && ($zone['dns_target'] ?? null) === null;
     }
 
     public function index(Request $request): Response
@@ -38,16 +60,22 @@ final class DnsController extends Controller
         $records = [];
         $error = null;
         try {
-            $records = $this->service()->records($zone['cf_zone_id']);
-        } catch (CloudflareException $e) {
+            $records = $this->service()->records($this->provider($zone));
+        } catch (CloudflareException | KatapultException $e) {
             $error = $e->getMessage();
         }
+        $katapult = ($zone['dns_provider'] ?? 'cloudflare') === 'katapult';
+        $other = $katapult ? 'cloudflare' : 'katapult';
         return $this->view('dns/show', [
             'title' => "DNS · {$zone['name']}",
             'zone' => $zone,
             'records' => $records,
             'error' => $error,
-            'nameServers' => json_decode((string) $zone['name_servers'], true) ?: [],
+            'nameServers' => json_decode((string) ($katapult ? $zone['katapult_ns'] : $zone['name_servers']), true) ?: [],
+            'dnsProvider' => $katapult ? 'katapult' : 'cloudflare',
+            'canProxy' => self::cloudflareOnly($zone),
+            'moveTo' => $other,
+            'moveBlocked' => $zone['dns_target'] === null ? DnsMove::blockedIn($this->db(), $zone, $other) : null,
             'types' => DnsService::TYPES,
             'managedIds' => $this->managedRecordIds((int) $zone['id']),
             'drift' => $this->db()->all("SELECT alert_key, severity, subject, detail FROM alerts WHERE status = 'open' AND alert_key IN (?, ?)", ["cloudflare.drift:{$zone['id']}", "cloudflare.exposed:{$zone['id']}"]),
@@ -77,9 +105,13 @@ final class DnsController extends Controller
     {
         $zone = Access::zone((int) $request->param('id'));
         $record = $this->service()->buildRecord($zone['name'], $request->post);
+        if (!self::cloudflareOnly($zone)) {
+            // Katapult answers (or is about to answer) this zone: nothing can be proxied.
+            unset($record['proxied']);
+        }
         try {
-            $this->service()->create($zone['cf_zone_id'], $record);
-        } catch (CloudflareException $e) {
+            $this->service()->create($this->provider($zone), $record);
+        } catch (CloudflareException | KatapultException $e) {
             throw new ValidationException(['content' => $e->getMessage()]);
         }
         Auth::audit('dns.create', "{$record['type']} {$record['name']}");
@@ -90,7 +122,10 @@ final class DnsController extends Controller
     {
         $zone = Access::zone((int) $request->param('id'));
         $recordId = $this->recordId($request);
-        $this->service()->update($zone['cf_zone_id'], $recordId, ['proxied' => $request->bool('proxied')]);
+        if (!self::cloudflareOnly($zone)) {
+            return $this->redirect("/dns/{$zone['id']}", 'Katapult answers this zone\'s DNS (or is about to), and only Cloudflare\'s DNS can proxy.', 'error');
+        }
+        $this->service()->update($this->provider($zone), $recordId, ['proxied' => $request->bool('proxied')]);
         Auth::audit('dns.proxy', "{$zone['name']} {$recordId} " . ($request->bool('proxied') ? 'on' : 'off'));
         return $this->redirect("/dns/{$zone['id']}", 'Proxy setting updated.');
     }
@@ -102,7 +137,7 @@ final class DnsController extends Controller
         if (in_array($recordId, $this->managedRecordIds((int) $zone['id']), true) && !$request->bool('force')) {
             return $this->redirect("/dns/{$zone['id']}", 'That record points a hosted site at this server. Delete the site instead, or confirm the forced delete.', 'error');
         }
-        $this->service()->delete($zone['cf_zone_id'], $recordId);
+        $this->service()->delete($this->provider($zone), $recordId);
         Auth::audit('dns.delete', "{$zone['name']} {$recordId}");
         return $this->redirect("/dns/{$zone['id']}", 'Record deleted.');
     }
@@ -187,6 +222,27 @@ final class DnsController extends Controller
      * from it and drop it from the panel. The zone stays in the Cloudflare
      * account, with its other records and rules.
      */
+    /** Admins: move the zone's DNS to Katapult or back to Cloudflare. */
+    public function moveDns(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        $to = $request->string('dns_provider');
+        $this->mover()->request($zone, $to, Auth::id());
+        Auth::audit('dns.provider', "{$zone['name']} → {$to}");
+        return $this->redirect("/dns/{$zone['id']}", 'Copying the records to ' . DnsMove::label($to) . '. The nameservers to set at the registrar appear here once they answer.');
+    }
+
+    public function cancelDnsMove(Request $request): Response
+    {
+        $zone = Access::zone((int) $request->param('id'));
+        if ($zone['dns_target'] === null) {
+            return $this->redirect("/dns/{$zone['id']}", 'No move is under way.');
+        }
+        $this->mover()->cancel($zone);
+        Auth::audit('dns.provider_cancel', (string) $zone['name']);
+        return $this->redirect("/dns/{$zone['id']}", 'Move cancelled. Leave the nameservers at the registrar as they are.');
+    }
+
     public function release(Request $request): Response
     {
         $zone = Access::zone((int) $request->param('id'));

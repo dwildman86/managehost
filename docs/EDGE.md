@@ -8,7 +8,7 @@ Each site chooses one of three, on its **Edge** page (*Protect → Edge*, admini
 | **WILDYE firewall** | Our own edge servers (the `wildye-firewall` repository) | Our rule set, the site's own rules, rate limits, bans shared across the platform, our Under Attack check | Hidden |
 | **Direct** | The site's servers | ModSecurity on the servers ([WAF.md](WAF.md)), the probe monitor and bans | Public |
 
-On every choice the site's servers keep ModSecurity, the PHP and code locks, the outbound allowlist and the rest. DNS stays in the site's Cloudflare zone; only the records change. Records that don't go through Cloudflare's proxy last `edge_firewall.ttl` seconds (120 by default), so a site can be moved back quickly.
+On every choice the site's servers keep ModSecurity, the PHP and code locks, the outbound allowlist and the rest. Switching changes only the records in the site's zone. The zone's DNS is answered by Cloudflare or, once every site in it is on the WILDYE firewall or direct, by Katapult ([DNS-KATAPULT.md](DNS-KATAPULT.md)), which takes Cloudflare out of the path altogether. Records that don't go through Cloudflare's proxy last `edge_firewall.ttl` seconds (120 by default), so a site can be moved back quickly.
 
 Desk cloud sites (wildcard or customers' own domains) stay on Cloudflare: they rely on Cloudflare for SaaS.
 

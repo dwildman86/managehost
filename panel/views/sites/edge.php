@@ -1,4 +1,4 @@
-<?php /** @var array $site @var array $nodes @var bool $anyNodes @var array $rules @var array $recent @var array $older @var string|null $unsupported @var bool $pending @var array $user @var array $errors @var array $old */
+<?php /** @var array $site @var array $nodes @var bool $anyNodes @var array $rules @var array $recent @var array $older @var string|null $unsupported @var bool $katapultDns @var bool $pending @var array $user @var array $errors @var array $old */
 use ManageHost\Edge\EdgeRules;
 use ManageHost\Edge\EdgeSwitch;
 $id = (int) $site['id'];
@@ -40,6 +40,7 @@ $verdicts = ['block' => 'Blocked', 'rate_limited' => 'Rate limited', 'banned' =>
     <?php foreach ($choices as $key => [$label, $ic, $text]):
         $current = $key === $edge && $target === null;
         $blocked = $key !== 'cloudflare' && $unsupported !== null;
+        $noProxy = $key === 'cloudflare' && !empty($katapultDns);
         $noEdges = $key === 'wildye' && !$anyNodes; ?>
       <div class="card <?= $current ? 'card-selected' : '' ?>">
         <h4><?= icon($ic) ?> <?= e($label) ?> <?= $current ? status_badge('active', 'In use') : '' ?></h4>
@@ -47,6 +48,8 @@ $verdicts = ['block' => 'Blocked', 'rate_limited' => 'Rate limited', 'banned' =>
         <?php if (!$current && $target === null): ?>
           <?php if ($blocked): ?>
             <p class="small muted"><?= e($unsupported) ?></p>
+          <?php elseif ($noProxy): ?>
+            <p class="small muted">Katapult answers this domain's DNS, and only Cloudflare's DNS can proxy. <?php if (($user['role'] ?? '') === 'admin'): ?><a class="link" href="/dns/<?= (int) $site['zone_id'] ?>#dns-provider">Move the DNS back to Cloudflare</a> first.<?php endif; ?></p>
           <?php elseif ($noEdges): ?>
             <p class="small muted">No edge server is in service yet. <a class="link" href="/edge">Add one</a>.</p>
           <?php else: ?>

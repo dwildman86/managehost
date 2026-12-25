@@ -10,8 +10,8 @@ use ManageHost\Provisioning\System;
 /**
  * Let's Encrypt certificates for sites' servers (sites on the WILDYE firewall
  * or direct, which browsers or the edge reach without Cloudflare's Origin CA).
- * The control server proves the names through the site's Cloudflare zone
- * (DNS-01), then sends the certificate to each server like an Origin CA one.
+ * The control server proves the names through the zone's DNS, at Cloudflare
+ * or Katapult (DNS-01), then sends the certificate to each server like an Origin CA one.
  */
 final class LetsEncrypt
 {
@@ -31,20 +31,20 @@ final class LetsEncrypt
      * @param list<string> $hostnames
      * @return array{id: string, expires_on: string, certificate: string, private_key: string}
      */
-    public function issueMaterial(array $hostnames, string $cfZoneId): array
+    public function issueMaterial(array $hostnames, \ManageHost\Dns\DnsProvider $dns): array
     {
         $this->system->log("requesting a Let's Encrypt certificate for " . implode(', ', $hostnames));
         $ids = [];
         $m = $this->acme()->issue(
             $hostnames,
-            function (string $name, string $value) use ($cfZoneId, &$ids): void {
-                $ids["{$name}\0{$value}"] = (string) $this->cf->createDnsRecord($cfZoneId, [
+            function (string $name, string $value) use ($dns, &$ids): void {
+                $ids["{$name}\0{$value}"] = (string) $dns->create([
                     'type' => 'TXT', 'name' => $name, 'content' => $value, 'ttl' => 60, 'comment' => 'ManageHost certificate check (removed after)',
                 ])['id'];
             },
-            function (string $name, string $value) use ($cfZoneId, &$ids): void {
+            function (string $name, string $value) use ($dns, &$ids): void {
                 if (isset($ids["{$name}\0{$value}"])) {
-                    $this->cf->deleteDnsRecord($cfZoneId, $ids["{$name}\0{$value}"]);
+                    $dns->delete($ids["{$name}\0{$value}"]);
                 }
             },
         );

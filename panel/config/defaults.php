@@ -268,6 +268,9 @@ return [
         'otel_key' => '/var/lib/managehost-agent/otel.key',       // the key sites' tracing tokens are made with, on a node
     ],
     // Pool servers created automatically at Katapult (Krystal Cloud). The API token goes in secrets.php.
+    'dns' => [
+        'katapult_default_ttl' => 300,     // zones at Katapult DNS: TTL for records Cloudflare would set to automatic
+    ],
     'katapult' => [
         'enabled' => false,
         'api_url' => 'https://api.katapult.io/core/v1',

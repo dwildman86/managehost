@@ -62,6 +62,12 @@ final class EdgeSwitch
         if (!$site['zone_id']) {
             throw new ValidationException(['edge' => 'The site has no DNS zone yet.']);
         }
+        if ($to === 'cloudflare') {
+            $zone = $this->db->first('SELECT name, dns_provider, dns_target FROM zones WHERE id = ?', [$site['zone_id']]);
+            if ($zone !== null && ($zone['dns_provider'] === 'katapult' || $zone['dns_target'] === 'katapult')) {
+                throw new ValidationException(['edge' => "Katapult answers {$zone['name']}'s DNS" . ($zone['dns_provider'] === 'katapult' ? '' : ' (a move is under way)') . ', and only Cloudflare\'s DNS can proxy. Move the zone\'s DNS back to Cloudflare first (its DNS page).']);
+            }
+        }
         $this->db->update('sites', ['edge_target' => $to, 'edge_message' => 'Starting the switch'], 'id = ?', [$site['id']]);
         return $this->jobs->dispatch('site.edge_switch', ['site_id' => (int) $site['id'], 'step' => 'cert', 'started' => time()], $actor, (int) $site['id']);
     }

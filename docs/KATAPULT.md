@@ -82,6 +82,7 @@ The *Servers* page shows the room left on each host. Tick **New sites can go her
    - `security_groups`, only if new servers join security groups
    - `address_lists`, only if new servers' addresses go on address lists
    - `trash_objects:purge`, only with `purge_trash`
+   - `dns`, only if zones' DNS moves to Katapult ([DNS-KATAPULT.md](DNS-KATAPULT.md))
 2. **On the control server**, add the token to `/etc/managehost/secrets.php`:
    ```php
    'katapult' => ['api_token' => '…'],

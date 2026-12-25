@@ -64,7 +64,7 @@ final class CloudflareWatch
         $problems = [];
         $errors = [];
         $zones = $this->db->all(
-            "SELECT z.* FROM zones z WHERE z.cf_zone_id IS NOT NULL AND z.cf_zone_id <> '' AND EXISTS (SELECT 1 FROM sites s WHERE s.zone_id = z.id AND s.status IN ('active','suspended')) ORDER BY z.id",
+            "SELECT z.* FROM zones z WHERE z.cf_zone_id IS NOT NULL AND z.cf_zone_id <> '' AND z.dns_provider = 'cloudflare' AND EXISTS (SELECT 1 FROM sites s WHERE s.zone_id = z.id AND s.status IN ('active','suspended')) ORDER BY z.id",
         );
         foreach ($zones as $z) {
             $zid = (string) $z['cf_zone_id'];

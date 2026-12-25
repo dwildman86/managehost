@@ -92,7 +92,7 @@ final class DomainWatch
         $now ??= time();
         $done = 0;
         foreach ($this->db->all(
-            'SELECT w.*, z.name_servers, z.status AS zone_status FROM domain_watch w LEFT JOIN zones z ON z.id = w.zone_id
+            'SELECT w.*, IF(z.dns_provider = \'katapult\', z.katapult_ns, z.name_servers) AS name_servers, z.dns_provider, z.dns_target, z.dns_target_ns, z.status AS zone_status FROM domain_watch w LEFT JOIN zones z ON z.id = w.zone_id
               WHERE w.checked_at IS NULL OR w.checked_at < ? ORDER BY w.checked_at IS NOT NULL, w.checked_at LIMIT ' . max(1, $limit),
             [gmdate('Y-m-d H:i:s', $now - 86400)],
         ) as $w) {
@@ -298,7 +298,7 @@ final class DomainWatch
     public function problems(int $now): array
     {
         $out = [];
-        foreach ($this->db->all('SELECT w.*, z.name_servers, z.status AS zone_status, u.name AS customer FROM domain_watch w LEFT JOIN zones z ON z.id = w.zone_id LEFT JOIN users u ON u.id = w.user_id WHERE w.checked_at IS NOT NULL AND w.error IS NULL') as $w) {
+        foreach ($this->db->all('SELECT w.*, IF(z.dns_provider = \'katapult\', z.katapult_ns, z.name_servers) AS name_servers, z.dns_provider, z.dns_target, z.dns_target_ns, z.status AS zone_status, u.name AS customer FROM domain_watch w LEFT JOIN zones z ON z.id = w.zone_id LEFT JOIN users u ON u.id = w.user_id WHERE w.checked_at IS NOT NULL AND w.error IS NULL') as $w) {
             $d = (string) $w['domain'];
             $who = $w['customer'] ? " ({$w['customer']})" : '';
             $statuses = (array) json_decode((string) $w['statuses'], true);
@@ -316,9 +316,13 @@ final class DomainWatch
             $expected = array_map('strtolower', (array) json_decode((string) ($w['name_servers'] ?? ''), true));
             $actual = (array) json_decode((string) $w['nameservers'], true);
             sort($expected);
-            if ($w['zone_id'] !== null && ((int) $w['ns_matched'] === 1 || $w['zone_status'] === 'active') && $expected !== [] && $actual !== [] && $expected !== $actual) {
-                $out[] = ['key' => "domain.ns:{$d}", 'severity' => 'critical', 'subject' => "{$d} doesn't point at its Cloudflare nameservers{$who}",
-                    'detail' => 'The registry lists ' . implode(', ', $actual) . '; Cloudflare expects ' . implode(', ', $expected) . '. Until that changes back, someone else answers for the domain, and Cloudflare will drop the zone after a while.'];
+            // A DNS move under way: the new provider's nameservers are expected too.
+            $moving = array_map('strtolower', (array) json_decode((string) ($w['dns_target_ns'] ?? ''), true));
+            sort($moving);
+            $provider = \ManageHost\Dns\DnsMove::label((string) ($w['dns_provider'] ?? 'cloudflare'));
+            if ($w['zone_id'] !== null && ((int) $w['ns_matched'] === 1 || $w['zone_status'] === 'active') && $expected !== [] && $actual !== [] && $expected !== $actual && ($moving === [] || $moving !== $actual)) {
+                $out[] = ['key' => "domain.ns:{$d}", 'severity' => 'critical', 'subject' => "{$d} doesn't point at its {$provider} nameservers{$who}",
+                    'detail' => 'The registry lists ' . implode(', ', $actual) . "; {$provider} expects " . implode(', ', $expected) . '. Until that changes back, someone else answers for the domain' . ($provider === 'Cloudflare' ? ', and Cloudflare will drop the zone after a while.' : '.')];
             }
         }
         return $out;

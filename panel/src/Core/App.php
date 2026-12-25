@@ -107,6 +107,8 @@ final class App
         $r->post('/dns/{id}/attack-mode/end', [Controllers\DnsController::class, 'endAttackMode'], $admin);
         $r->post('/dns/{id}/manage', [Controllers\DnsController::class, 'manage'], $admin);
         $r->post('/dns/{id}/release', [Controllers\DnsController::class, 'release'], $adminConfirm);
+        $r->post('/dns/{id}/provider', [Controllers\DnsController::class, 'moveDns'], $adminConfirm);
+        $r->post('/dns/{id}/provider/cancel', [Controllers\DnsController::class, 'cancelDnsMove'], $admin);
 
         $r->get('/security', [Controllers\SecurityController::class, 'checkup'], $admin);
         $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);

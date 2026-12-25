@@ -92,6 +92,7 @@ final class EdgeController extends Controller
             'recent' => $recent,
             'older' => $older,
             'unsupported' => \ManageHost\Edge\EdgeConfig::unsupported($site, 'wildye'),
+            'katapultDns' => (bool) $db->scalar("SELECT 1 FROM zones WHERE id = ? AND (dns_provider = 'katapult' OR dns_target = 'katapult')", [(int) $site['zone_id']]),
             'pending' => (bool) $db->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type IN ('site.edge_switch','site.edge_settle','site.reissue_certificate') AND status IN ('queued','running') LIMIT 1", [$site['id']]),
         ]);
     }

@@ -1,4 +1,4 @@
-<?php /** @var array $security @var array $zone @var array $records @var ?string $error @var array $nameServers @var array $types @var array $managedIds @var array $errors @var array $old */
+<?php /** @var array $security @var array $zone @var array $records @var ?string $error @var array $nameServers @var array $types @var array $managedIds @var array $errors @var array $old @var string $dnsProvider @var bool $canProxy @var string $moveTo @var ?string $moveBlocked */
 $short = static function (string $name) use ($zone): string {
     return $name === $zone['name'] ? '@' : (string) preg_replace('/\.' . preg_quote($zone['name'], '/') . '$/', '', $name);
 };
@@ -6,11 +6,11 @@ $short = static function (string $name) use ($zone): string {
 <section class="card zone-head">
   <div>
     <h2><?= e($zone['name']) ?> <?= status_badge($zone['status']) ?></h2>
-    <p class="muted">Nameservers: <?php foreach ($nameServers as $ns): ?><code class="copyable" data-copy="<?= e($ns) ?>"><?= e($ns) ?></code> <?php endforeach; ?></p>
+    <p class="muted"><?= $dnsProvider === 'katapult' ? 'Katapult' : 'Cloudflare' ?> nameservers: <?php foreach ($nameServers as $ns): ?><code class="copyable" data-copy="<?= e($ns) ?>"><?= e($ns) ?></code> <?php endforeach; ?></p>
   </div>
   <div class="site-actions">
-    <form method="post" action="/dns/<?= (int) $zone['id'] ?>/refresh"><?= csrf_field() ?><button class="btn"><?= icon('refresh') ?> Check status</button></form>
-    <form method="post" action="/dns/<?= (int) $zone['id'] ?>/purge" data-confirm="Purge everything from Cloudflare's cache for <?= e($zone['name']) ?>?"><?= csrf_field() ?><button class="btn"><?= icon('zap') ?> Purge cache</button></form>
+    <?php if ($dnsProvider === 'cloudflare'): ?><form method="post" action="/dns/<?= (int) $zone['id'] ?>/refresh"><?= csrf_field() ?><button class="btn"><?= icon('refresh') ?> Check status</button></form><?php endif; ?>
+    <?php if ($dnsProvider === 'cloudflare'): ?><form method="post" action="/dns/<?= (int) $zone['id'] ?>/purge" data-confirm="Purge everything from Cloudflare's cache for <?= e($zone['name']) ?>?"><?= csrf_field() ?><button class="btn"><?= icon('zap') ?> Purge cache</button></form><?php endif; ?>
     <?php if (($user['role'] ?? '') === 'admin' && !\ManageHost\Core\Database::connection()->scalar('SELECT 1 FROM sites WHERE zone_id = ? LIMIT 1', [$zone['id']])): ?>
       <form method="post" action="/dns/<?= (int) $zone['id'] ?>/release" data-confirm="Remove <?= e($zone['name']) ?> from the panel? ManageHost's Cloudflare rules are taken out of it. The zone and its other DNS records stay in your Cloudflare account."><?= csrf_field() ?><button class="btn"><?= icon('logout') ?> Remove from panel</button></form>
     <?php endif; ?>
@@ -18,6 +18,38 @@ $short = static function (string $name) use ($zone): string {
 </section>
 
 <?php if ($error): ?><div class="alert alert-error"><?= e($error) ?></div><?php endif; ?>
+
+<?php $isAdmin = ($user['role'] ?? '') === 'admin'; $target = $zone['dns_target'] ?? null; $label = static fn (string $p): string => $p === 'katapult' ? 'Katapult' : 'Cloudflare'; ?>
+<?php if ($target !== null || $isAdmin): ?>
+<section class="card" id="dns-provider">
+  <h3><?= icon('globe') ?> DNS provider</h3>
+  <?php if ($target !== null): $ns = json_decode((string) ($zone['dns_target_ns'] ?? ''), true) ?: []; ?>
+    <p>Moving from <strong><?= $label($dnsProvider) ?></strong> to <strong><?= $label((string) $target) ?></strong>. Until the registrar points at <?= $label((string) $target) ?>, every change is written to both.</p>
+    <?php if ($zone['dns_message']): ?><p class="<?= str_starts_with((string) $zone['dns_message'], 'Stopped') ? 'alert alert-error' : 'muted' ?>"><?= e((string) $zone['dns_message']) ?></p><?php endif; ?>
+    <?php if ($ns): ?>
+      <p>Set these nameservers at the domain's registrar:</p>
+      <p><?php foreach ($ns as $n): ?><code class="copyable" data-copy="<?= e((string) $n) ?>"><?= e((string) $n) ?></code> <?php endforeach; ?></p>
+      <p class="small muted">The panel checks public DNS every few minutes and finishes the move once it shows them<?= $zone['dns_checked_at'] ? ' (last checked ' . e((string) $zone['dns_checked_at']) . ' UTC)' : '' ?>. Nothing goes offline in between: both providers answer the same.</p>
+    <?php endif; ?>
+    <?php if ($isAdmin): ?>
+      <form method="post" action="/dns/<?= (int) $zone['id'] ?>/provider/cancel" data-confirm="Cancel the move? <?= $label($dnsProvider) ?> keeps answering. If you've already changed the nameservers at the registrar, change them back first."><?= csrf_field() ?><button class="btn">Cancel the move</button></form>
+    <?php endif; ?>
+  <?php else: ?>
+    <p><strong><?= $label($dnsProvider) ?></strong> answers this zone's DNS.<?= $zone['dns_message'] ? ' <span class="muted">' . e((string) $zone['dns_message']) . '</span>' : '' ?></p>
+    <?php if ($moveBlocked !== null): ?>
+      <p class="muted small">Can't move to <?= $label($moveTo) ?>: <?= e($moveBlocked) ?></p>
+    <?php else: ?>
+      <p class="small muted"><?= $moveTo === 'katapult'
+          ? 'Katapult DNS takes Cloudflare out of the path for this domain altogether: every site in it is on the WILDYE firewall or direct. Records are copied and checked first; then you change the nameservers at the registrar.'
+          : 'Back to Cloudflare\'s DNS, so sites in this zone can use Cloudflare\'s proxy again. Records are copied first; then you change the nameservers at the registrar.' ?></p>
+      <form method="post" action="/dns/<?= (int) $zone['id'] ?>/provider" data-confirm="Copy <?= e($zone['name']) ?>'s DNS records to <?= $label($moveTo) ?>? Nothing changes for visitors until you change the nameservers at the registrar.">
+        <?= csrf_field() ?><input type="hidden" name="dns_provider" value="<?= e($moveTo) ?>">
+        <button class="btn"><?= icon('globe') ?> Move DNS to <?= $label($moveTo) ?></button>
+      </form>
+    <?php endif; ?>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
 
 <?php foreach ($drift ?? [] as $d): ?>
   <div class="alert <?= $d['severity'] === 'critical' ? 'alert-error' : 'alert-warning' ?>"><strong><?= e((string) $d['subject']) ?>.</strong> <?= e((string) $d['detail']) ?>
@@ -27,6 +59,12 @@ $short = static function (string $name) use ($zone): string {
   </div>
 <?php endforeach; ?>
 
+<?php if ($dnsProvider === 'katapult'): ?>
+<section class="card">
+  <h3><?= icon('shield') ?> Protection</h3>
+  <p class="muted">Cloudflare isn't in the path for this domain: Katapult answers its DNS, and each site is protected by the WILDYE firewall (or reached directly). Its rules are on each site's Edge page. Cloudflare's settings come back here if the DNS moves back to Cloudflare.</p>
+</section>
+<?php else: ?>
 <?php if (!(int) ($zone['managed_settings'] ?? 1)):
     $others = [];
     foreach ($records as $r) {
@@ -131,6 +169,7 @@ $short = static function (string $name) use ($zone): string {
     <p class="muted">Last 24 hours: <strong><?= number_format((int) ($edge['blocked'] ?? 0)) ?></strong> requests blocked and <strong><?= number_format((int) ($edge['challenged'] ?? 0)) ?></strong> challenged by Cloudflare<?= empty($zone['edge_synced_until']) ? ' (nothing read from Cloudflare yet)' : '' ?>.</p>
   <?php endif; ?>
 </section>
+<?php endif; ?>
 
 <section class="card">
   <header class="card-head"><h3>Add record</h3></header>
@@ -147,7 +186,7 @@ $short = static function (string $name) use ($zone): string {
     <label class="field"><span>TTL</span>
       <select name="ttl"><option value="1">Auto</option><option value="300">5 min</option><option value="3600">1 hour</option><option value="86400">1 day</option></select>
     </label>
-    <label class="check proxied" data-only="A AAAA CNAME"><input type="checkbox" name="proxied" value="1" checked><span class="cf-toggle">Proxied</span></label>
+    <?php if ($canProxy): ?><label class="check proxied" data-only="A AAAA CNAME"><input type="checkbox" name="proxied" value="1" checked><span class="cf-toggle">Proxied</span></label><?php endif; ?>
     <button class="btn btn-primary"><?= icon('plus') ?> Add</button>
   </form>
 </section>
@@ -164,7 +203,7 @@ $short = static function (string $name) use ($zone): string {
         <td class="mono"><?= e($short($r['name'])) ?><?= $managed ? ' <span class="chip chip-ok" title="Points a hosted site at this server">site</span>' : '' ?></td>
         <td class="mono small truncate" title="<?= e($r['content'] ?? '') ?>"><?= isset($r['priority']) && $r['type'] === 'MX' ? '<span class="muted">' . (int) $r['priority'] . '</span> ' : '' ?><?= e($r['content'] ?? '') ?></td>
         <td>
-          <?php if (!empty($r['proxiable'])): ?>
+          <?php if (!empty($r['proxiable']) && $canProxy): ?>
             <form method="post" action="/dns/<?= (int) $zone['id'] ?>/records/<?= e($r['id']) ?>/proxy">
               <?= csrf_field() ?><input type="hidden" name="proxied" value="<?= $r['proxied'] ? '0' : '1' ?>">
               <button class="proxy-pill <?= $r['proxied'] ? 'on' : '' ?>" title="Toggle Cloudflare proxy"><?= icon('cloud', 14) ?> <?= $r['proxied'] ? 'Proxied' : 'DNS only' ?></button>

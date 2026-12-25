@@ -332,41 +332,44 @@ final class Migration
      */
     public function switchDns(Client $cf, string $old4, string $new4, string $old6, string $new6, bool $dryRun = false): array
     {
+        // Each zone at the provider answering it (Cloudflare or Katapult, both during a move).
         $zones = [];
-        foreach ($this->db->all('SELECT name, cf_zone_id FROM zones ORDER BY id') as $z) {
-            $zones[(string) $z['cf_zone_id']] = (string) $z['name'];
+        $seen = [];
+        foreach ($this->db->all('SELECT * FROM zones ORDER BY id') as $z) {
+            $zones[] = [(string) $z['name'], \ManageHost\Dns\Dns::forZone($this->db, $cf, $z)];
+            $seen[(string) $z['cf_zone_id']] = true;
         }
         $panel = Validator::domain((string) Config::get('app.panel_domain', ''));
-        if ($panel !== null && ($pz = $cf->findZoneForHost($panel)) !== null) {
-            $zones[(string) $pz['id']] = (string) $pz['name'];
+        if ($panel !== null && ($pz = $cf->findZoneForHost($panel)) !== null && !isset($seen[(string) $pz['id']])) {
+            $zones[] = [(string) $pz['name'], new \ManageHost\Dns\CloudflareDns($cf, (string) $pz['id'])];
         }
         $changes = [];
-        foreach ($zones as $zoneId => $zoneName) {
-            foreach ($cf->listDnsRecords($zoneId, ['type' => 'A', 'content' => $old4]) as $rec) {
+        foreach ($zones as [$zoneName, $dns]) {
+            foreach ($dns->list(['type' => 'A', 'content' => $old4]) as $rec) {
                 if ((string) $rec['content'] !== $old4) {
                     continue;
                 }
                 $changes[] = "{$zoneName}: A {$rec['name']} {$old4} → {$new4}";
                 if (!$dryRun) {
-                    $cf->updateDnsRecord($zoneId, (string) $rec['id'], ['content' => $new4]);
+                    $dns->update((string) $rec['id'], ['content' => $new4]);
                 }
             }
             if ($old6 === '') {
                 continue;
             }
-            foreach ($cf->listDnsRecords($zoneId, ['type' => 'AAAA', 'content' => $old6]) as $rec) {
+            foreach ($dns->list(['type' => 'AAAA', 'content' => $old6]) as $rec) {
                 if (strtolower((string) $rec['content']) !== strtolower($old6)) {
                     continue;
                 }
                 if ($new6 !== '') {
                     $changes[] = "{$zoneName}: AAAA {$rec['name']} {$old6} → {$new6}";
                     if (!$dryRun) {
-                        $cf->updateDnsRecord($zoneId, (string) $rec['id'], ['content' => $new6]);
+                        $dns->update((string) $rec['id'], ['content' => $new6]);
                     }
                 } else {
                     $changes[] = "{$zoneName}: AAAA {$rec['name']} {$old6} deleted (the new server has no IPv6)";
                     if (!$dryRun) {
-                        $cf->deleteDnsRecord($zoneId, (string) $rec['id']);
+                        $dns->delete((string) $rec['id']);
                     }
                 }
             }
