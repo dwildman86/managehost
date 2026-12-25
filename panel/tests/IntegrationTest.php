@@ -4122,6 +4122,10 @@ test('integration: alerts reach administrators\' devices as encrypted notificati
         $db->query('DELETE FROM alerts');
         $db->query("UPDATE servers SET status = 'active', last_seen_at = UTC_TIMESTAMP(), disk_used_gb = 10, disk_total_gb = 100 WHERE status <> 'retired'");
         \ManageHost\Alerts\Alerts::workerAlive();
+        // Whatever earlier tests left in the last half hour (failed jobs, events) is not this test's news.
+        $alerts->evaluate($now);
+        $db->query('UPDATE alerts SET webpushed_at = opened_at, webpush_resolved = 1');
+        $db->query('UPDATE account_notices SET webpushed_at = created_at WHERE webpushed_at IS NULL');
         $phone = new FakePushDevice();
         $laptop = new FakePushDevice();
         $theirs = new FakePushDevice();
