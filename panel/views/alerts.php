@@ -48,6 +48,11 @@ $deadmanLate = $deadman !== null && strtotime($deadman['at'] . ' UTC') < time() 
         <p class="hint">Last <?= e(substr((string) $pushLast['sent_at'], 0, 16)) ?> UTC to <?= e((string) $pushLast['recipients']) ?><?= $pushLast['error'] ? ': ' . e((string) $pushLast['error']) : '' ?>.</p>
       <?php endif; ?>
     </div>
+    <div>
+      <p><strong>Notifications on devices</strong>
+      <?= $webpushDevices > 0 ? status_badge('active', $webpushDevices . ' device' . ($webpushDevices === 1 ? '' : 's')) : status_badge('neutral', 'None yet') ?></p>
+      <p class="hint">Each administrator turns them on for their phone or computer under <a class="link" href="/account#notifications">Account → Notifications on your devices</a>, and picks critical only, critical and warnings, or everything.<?= $webpushLast && $webpushLast['error'] ? ' Last problem: ' . e((string) $webpushLast['error']) : '' ?></p>
+    </div>
   </div>
 </section>
 

@@ -55,6 +55,53 @@
   </form>
   <p class="hint">Everything also shows on the <a class="link" href="/alerts">Alerts</a> page.</p>
 </section>
+<?php $levels = ['critical' => 'Critical only', 'warning' => 'Critical and warnings', 'info' => 'Everything']; ?>
+<section class="card" id="notifications" data-push-card data-push-key="<?= e((string) ($vapidKey ?? '')) ?>">
+  <header class="card-head"><h3><?= icon('bell') ?> Notifications on your devices</h3><?= $pushDevices !== [] ? status_badge('active', count($pushDevices) . ' device' . (count($pushDevices) === 1 ? '' : 's')) : status_badge('neutral', 'Off') ?></header>
+  <p class="muted small">Alerts as notifications on your phone or computer, the moment they happen: a site under attack or Under Attack mode switched on, a server offline, a failed backup, a database failover, a security event, and sign-ins to your own account from a new device or country.</p>
+  <?php if ($vapidKey === null): ?>
+    <div class="alert alert-warning small">Notifications aren't ready yet: the control worker creates their signing key within a minute of the update. Reload this page shortly.</div>
+  <?php else: ?>
+    <div class="stack" data-push-here>
+      <p class="small" data-push-status>Checking this device…</p>
+      <div class="push-actions">
+        <label class="small">Send this device
+          <select name="level" data-push-level>
+            <?php foreach ($levels as $v => $label): ?><option value="<?= $v ?>" <?= $v === 'warning' ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?>
+          </select>
+        </label>
+        <button type="button" class="btn btn-primary btn-sm" data-push-on hidden>Turn on for this device</button>
+        <button type="button" class="btn btn-sm" data-push-off hidden>Turn off for this device</button>
+      </div>
+      <p class="hint" data-push-ios hidden>On iPhone and iPad, add the panel to your Home Screen first (Share → Add to Home Screen, iOS 16.4 or later), open it from there and turn notifications on inside the app.</p>
+      <p class="hint" data-push-blocked hidden>Notifications are blocked for this site in your browser or phone settings. Allow them there, then reload.</p>
+      <p class="field-error" data-push-error hidden></p>
+    </div>
+  <?php endif; ?>
+  <?php if ($pushDevices !== []): ?>
+    <ul class="push-devices">
+      <?php foreach ($pushDevices as $d): ?>
+        <li data-push-endpoint="<?= e(hash('sha256', (string) $d['endpoint'])) ?>">
+          <div class="push-device-head">
+            <strong><?= e($d['label']) ?></strong> <span class="badge badge-neutral" data-push-this hidden>This device</span>
+            <span class="small muted">Last delivered <?= $d['last_ok_at'] ? e(time_ago((string) $d['last_ok_at'])) : 'not yet' ?></span>
+          </div>
+          <?php if ($d['last_error']): ?><div class="small text-danger"><?= e($d['last_error']) ?></div><?php endif; ?>
+          <div class="push-device-actions">
+            <form method="post" action="/account/notifications/<?= (int) $d['id'] ?>/level">
+              <?= csrf_field() ?>
+              <select name="level" data-autosubmit aria-label="What <?= e($d['label']) ?> gets">
+                <?php foreach ($levels as $v => $label): ?><option value="<?= $v ?>" <?= $d['min_severity'] === $v ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?>
+              </select>
+            </form>
+            <form method="post" action="/account/notifications/<?= (int) $d['id'] ?>/test"><?= csrf_field() ?><button class="btn btn-sm">Test</button></form>
+            <form method="post" action="/account/notifications/<?= (int) $d['id'] ?>/delete"><?= csrf_field() ?><button class="btn btn-sm btn-ghost">Remove</button></form>
+          </div>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  <?php endif; ?>
+</section>
 <?php endif; ?>
 <section class="card" id="passkeys">
   <header class="card-head"><h3><?= icon('key') ?> Passkeys</h3><span class="muted small"><?= count($passkeys) ?> / <?= \ManageHost\Controllers\PasskeyController::MAX_PER_USER ?></span></header>

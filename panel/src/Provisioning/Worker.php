@@ -27,7 +27,7 @@ final class Worker
         'site.create', 'site.activated', 'site.delete', 'site.finalize_delete', 'site.reissue_certificate',
         'certificate.revoke', 'site.dns_sync', 'site.deploy', 'site.deploy_activate', 'site.deploy_finish',
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
-        'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
+        'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'alerts.webpush_test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
         'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish', 'cisscan.finish', 'site.deploy_build', 'job.unhold', 'checkout.check',
         'site.recover',
     ];
@@ -360,6 +360,10 @@ final class Worker
                 } catch (\ManageHost\Core\ValidationException $e) {
                     throw new DeferJob(30, 'another deployment is running; trying again shortly');
                 }
+                break;
+            case 'alerts.webpush_test':
+                (new \ManageHost\Alerts\WebPush($this->db))->test((int) ($payload['subscription_id'] ?? 0));
+                $this->system->log('test notification accepted by the push service');
                 break;
             case 'alerts.test':
                 $failed = [];

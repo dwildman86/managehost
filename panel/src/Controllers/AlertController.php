@@ -25,6 +25,8 @@ final class AlertController extends Controller
             'enabled' => (bool) Config::get('alerts.enabled', true),
             'deadman' => \ManageHost\Alerts\Deadman::state($this->db()),
             'pushLast' => $this->db()->first("SELECT * FROM alert_deliveries WHERE channel = 'push' ORDER BY id DESC LIMIT 1"),
+            'webpushLast' => $this->db()->first("SELECT * FROM alert_deliveries WHERE channel = 'webpush' ORDER BY id DESC LIMIT 1"),
+            'webpushDevices' => (int) $this->db()->scalar("SELECT COUNT(*) FROM push_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.role = 'admin' AND u.is_active = 1"),
             'testPending' => (bool) $this->db()->scalar("SELECT 1 FROM jobs WHERE type = 'alerts.test' AND status IN ('queued','running') LIMIT 1"),
         ]);
     }

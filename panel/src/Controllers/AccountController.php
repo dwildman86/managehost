@@ -29,6 +29,8 @@ final class AccountController extends Controller
             'devices' => (new \ManageHost\Security\SignIns($this->db()))->devices((int) $user['id']),
             'thisDevice' => preg_match('/^[a-f0-9]{64}$/', (string) ($_COOKIE[\ManageHost\Security\SignIns::COOKIE] ?? '')) ? hash('sha256', (string) $_COOKIE[\ManageHost\Security\SignIns::COOKIE]) : '',
             'notices' => (new \ManageHost\Security\AccountNotices($this->db()))->recent((int) $user['id'], 8),
+            'pushDevices' => ($user['role'] ?? '') === 'admin' ? $this->db()->all('SELECT * FROM push_subscriptions WHERE user_id = ? ORDER BY id', [$user['id']]) : [],
+            'vapidKey' => ($user['role'] ?? '') === 'admin' && \ManageHost\Alerts\WebPush::enabled() ? \ManageHost\Alerts\WebPush::publicKey() : null,
             'mustSetup' => Auth::needs2faSetup(),
             'required' => Auth::requires2fa($user),
             'totpSecret' => $pending,

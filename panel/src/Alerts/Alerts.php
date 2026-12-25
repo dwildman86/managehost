@@ -66,6 +66,11 @@ final class Alerts
         } catch (\Throwable $e) {
             fwrite(STDERR, "push alerts: {$e->getMessage()}\n");
         }
+        try {
+            (new WebPush($this->db))->send($now);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "device notifications: {$e->getMessage()}\n");
+        }
         return $this->notify($now);
     }
 

@@ -984,3 +984,12 @@ a.kpi:active { transform: scale(.985); }
 @keyframes tm-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @media (max-width: 900px) { .tm-grid { grid-template-columns: 1fr; } .tm-feed { max-height: 360px; } }
 @media (prefers-reduced-motion: reduce) { .tm-row { animation: none; } }
+
+/* Notifications on your devices (Account) */
+.push-actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-end; }
+.push-actions label { display: grid; gap: .25rem; }
+.push-devices { list-style: none; margin: 1rem 0 0; padding: 0; border-top: 1px solid var(--border, rgba(127,127,127,.2)); }
+.push-devices li { display: grid; gap: .5rem; padding: .85rem 0; border-bottom: 1px solid var(--border, rgba(127,127,127,.2)); }
+.push-device-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; }
+.push-device-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.push-device-actions form { margin: 0; }

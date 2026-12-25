@@ -84,6 +84,40 @@ final class PwaController extends Controller
             })));
           }
         });
+        // Alerts for administrators (Web Push). The message is encrypted to this device;
+        // nothing is stored here beyond the notification itself.
+        self.addEventListener('push', (e) => {
+          let m = {};
+          try { m = e.data ? e.data.json() : {}; } catch (_) { m = { title: e.data ? e.data.text() : '' }; }
+          const critical = m.severity === 'critical';
+          const title = m.title || 'ManageHost alert';
+          e.waitUntil(self.registration.showNotification(title, {
+            body: m.body || '',
+            tag: m.tag || undefined,
+            renotify: !!m.tag && !m.quiet,
+            silent: !!m.quiet,
+            requireInteraction: critical,
+            timestamp: m.ts || Date.now(),
+            icon: '/assets/icons/icon-192.png?v={$v}',
+            vibrate: critical ? [200, 100, 200, 100, 400] : [120],
+            data: { url: typeof m.url === 'string' && m.url.startsWith('/') ? m.url : '/alerts' },
+          }));
+        });
+        self.addEventListener('notificationclick', (e) => {
+          e.notification.close();
+          const target = new URL((e.notification.data && e.notification.data.url) || '/alerts', self.location.origin).href;
+          e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+            const open = wins.find((w) => new URL(w.url).origin === self.location.origin);
+            if (open) return open.focus().then((w) => (w || open).navigate(target)).catch(() => self.clients.openWindow(target));
+            return self.clients.openWindow(target);
+          }));
+        });
+        // The browser renewed the subscription: take the new one; the panel picks it up
+        // the next time an administrator opens it on this device.
+        self.addEventListener('pushsubscriptionchange', (e) => {
+          const key = e.oldSubscription && e.oldSubscription.options && e.oldSubscription.options.applicationServerKey;
+          if (key) e.waitUntil(self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch(() => {}));
+        });
         JS;
         return new Response($js, 200, [
             'Content-Type' => 'text/javascript; charset=utf-8',

@@ -250,6 +250,11 @@ final class App
         $r->get('/account', [Controllers\AccountController::class, 'show'], $setup);
         $r->post('/account/password', [Controllers\AccountController::class, 'password'], $setup + ['confirm' => true]);
         $r->post('/account/alerts', [Controllers\AccountController::class, 'alerts'], $setup);
+        $r->post('/account/notifications/subscribe', [Controllers\NotificationController::class, 'subscribe'], $setup);
+        $r->post('/account/notifications/unsubscribe', [Controllers\NotificationController::class, 'unsubscribe'], $setup);
+        $r->post('/account/notifications/{id}/level', [Controllers\NotificationController::class, 'level'], $setup);
+        $r->post('/account/notifications/{id}/test', [Controllers\NotificationController::class, 'test'], $setup);
+        $r->post('/account/notifications/{id}/delete', [Controllers\NotificationController::class, 'delete'], $setup);
         $r->post('/account/devices/{id}/delete', [Controllers\AccountController::class, 'forgetDevice'], $setup);
         $r->post('/account/sessions/end', [Controllers\AccountController::class, 'endSessions'], $setup + ['confirm' => true]);
         $r->post('/account/2fa/enable', [Controllers\AccountController::class, 'enableTwoFactor'], $setup);
