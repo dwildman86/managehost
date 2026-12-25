@@ -157,3 +157,14 @@ test('views: no inline event handlers, which the panel\'s Content-Security-Polic
     }
     assert_same([], $found);
 });
+
+test('web push: the panel\'s PHP may read the files it needs, including the VAPID public key', function () {
+    $pool = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/templates/php-fpm-panel.conf');
+    assert_true((bool) preg_match('/^php_admin_value\[open_basedir\] = (.+)$/m', $pool, $m));
+    $allowed = explode(':', $m[1]);
+    $defaults = require dirname(__DIR__) . '/config/defaults.php';
+    foreach (['vault_pub', 'vapid_pub'] as $k) {
+        assert_true(in_array($defaults['paths'][$k], $allowed, true), "{$defaults['paths'][$k]} is outside open_basedir");
+    }
+    assert_true(!in_array($defaults['paths']['vapid_key'], $allowed, true), 'never the private key');
+});
