@@ -169,7 +169,9 @@ final class DnsController extends Controller
         Auth::audit('zone.security', $zone['name'] . ' ' . json_encode($settings));
         return $warnings
             ? $this->redirect("/dns/{$zone['id']}#security", 'Saved, but Cloudflare rejected part of it: ' . implode(' | ', $warnings), 'warning')
-            : $this->redirect("/dns/{$zone['id']}#security", 'Security rules applied at Cloudflare.');
+            : $this->redirect("/dns/{$zone['id']}#security", ($zone['dns_provider'] ?? 'cloudflare') === 'katapult'
+                ? 'Security settings saved. The WILDYE firewall picks them up within a minute.'
+                : 'Security rules applied at Cloudflare and on the WILDYE firewall.');
     }
 
     public function endAttackMode(Request $request): Response

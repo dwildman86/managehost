@@ -80,7 +80,7 @@ Every zone gets these rules through the Rulesets API when it's first linked, and
 | `managehost_blocklist` | custom rules | `ip.src in $managehost_blocklist`, or a network blocked platform-wide (`ip.src.asnum in {…}`), then **block** | always on; DigitalOcean (AS14061) blocked platform-wide |
 | `managehost_probes` | custom rules | Blocks requests for `.env`, `.git/`, `phpinfo.php`, phpunit `eval-stdin.php`, SQL dumps and similar paths (*Block exploit probes*), WordPress and Joomla paths (*Not WordPress or Joomla*, below), and URLs carrying common attack payloads (*Block attack payloads in URLs*, below) | on |
 | `managehost_bots` | custom rules | Blocks by user agent: AI crawlers, self-identified scanners (*Block scanners*, below) and unverified "Googlebot"s | on |
-| `managehost_geo_block` | custom rules | `ip.src.country in {…}` or `ip.src.asnum in {…}`: blocked countries and networks | off |
+| `managehost_geo_block` | custom rules | `ip.src.country in {…}` or `ip.src.asnum in {…}`: blocked countries and networks; with *Only allow countries*, `not ip.src.country in {…}` (unknown `XX` and verified bots let through) | off |
 | `managehost_challenge` | custom rules | Managed challenge for challenged countries and networks, Tor, VPN and hosting networks and, optionally, an empty `User-Agent` (verified bots exempt) | Tencent Cloud (AS132203), Tor and VPN networks on the website profile |
 | `managehost_login_ratelimit` | rate limiting | `wp-login.php`, `xmlrpc.php`, `/login` and similar: N requests per 10 s per IP, then block | on, 10 |
 | zone settings | — | Security level, Browser Integrity Check, Bot Fight Mode | medium, on, on |
@@ -104,6 +104,7 @@ Each is written as `(lower(url_decode(http.request.uri)) contains "…")`. These
 **Tor, VPNs and hosting networks.** Two settings, each *Challenge* (the website profile's default), *Block* or *Allow*:
 
 - **Tor** matches Cloudflare's country code for Tor exit nodes, `T1`.
+- **The WILDYE firewall** applies the same settings as its own rules for sites behind it, and the settings can be saved for zones whose DNS is at Katapult (EDGE.md, *The zone's security settings on the edge*).
 - **Fake browsers** (on by default for websites): a request over HTTPS whose user agent says Chrome (Edge, Opera and Brave say so too) but that carries no `Sec-Fetch-Mode` header, which every one of those browsers sends. Scripts and attack tools that borrow Chrome's name don't. It is a managed challenge, so a real browser passes without noticing; verified bots are exempt, and on plans where Cloudflare can't verify bots the rule is left out (Googlebot's user agent says Chrome too). Untick it if a service you rely on fetches pages pretending to be Chrome.
 - **VPNs and hosting networks** matches a list kept in the code (`SecurityManager::VPN_ASNS`). It covers the networks most commercial VPNs and rented servers use: M247, Datacamp/CDN77, NordVPN's and Mullvad's own networks, Proton, GSL, Clouvider, OVHcloud, Hetzner, DigitalOcean, Linode, Vultr, Leaseweb, Contabo, Scaleway, WorldStream and IP Volume. Updates extend the list.
 

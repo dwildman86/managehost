@@ -137,6 +137,7 @@ final class SecurityManager
         'challenge_empty_ua' => false,
         'challenge_fake_browsers' => true, // "Chrome" without the headers Chrome always sends: a script in disguise
         'block_countries' => [],
+        'allow_countries' => [],     // when set, every other country is blocked (search engines that check out still get in)
         'challenge_countries' => [],
         'security_level' => 'medium',
         'browser_check' => true,
@@ -243,6 +244,10 @@ final class SecurityManager
             }
             return $profile === 'api' && $v === 'challenge' ? 'off' : $v; // API clients can't solve a challenge
         };
+        $only = $countries('allow_countries');
+        if ($only !== [] && array_intersect($only, $countries('block_countries')) !== []) {
+            throw new ValidationException(['allow_countries' => 'A country can\'t be both allowed only and blocked.']);
+        }
         $level = (string) ($input['security_level'] ?? ($profile === 'api' ? 'essentially_off' : 'medium'));
         if (!in_array($level, self::LEVELS, true)) {
             throw new ValidationException(['security_level' => 'Choose a security level.']);
@@ -278,6 +283,7 @@ final class SecurityManager
                 'challenge_empty_ua' => false,
                 'challenge_fake_browsers' => false,
                 'block_countries' => $countries('block_countries'),
+                'allow_countries' => $only,
                 'challenge_countries' => [],
                 // Every other level challenges low-reputation IPs, which API clients can't pass.
                 'security_level' => 'essentially_off',
@@ -310,6 +316,7 @@ final class SecurityManager
             'challenge_empty_ua' => $bool('challenge_empty_ua'),
             'challenge_fake_browsers' => $bool('challenge_fake_browsers'),
             'block_countries' => $countries('block_countries'),
+            'allow_countries' => $only,
             'challenge_countries' => $countries('challenge_countries'),
             'security_level' => $level,
             'browser_check' => $bool('browser_check'),
@@ -467,6 +474,10 @@ final class SecurityManager
         $block = [];
         if ($s['block_countries']) {
             $block[] = '(ip.src.country in {"' . implode('" "', $s['block_countries']) . '"})';
+        }
+        if ($s['allow_countries'] ?? []) {
+            // Unknown addresses (XX) aren't turned away; verified search engines get in wherever they crawl from.
+            $block[] = '(not ip.src.country in {"' . implode('" "', array_merge($s['allow_countries'], ['XX'])) . '"}' . ($verifiedBotField ? ' and not cf.client.bot' : '') . ')';
         }
         if ($s['block_asns'] ?? []) {
             $block[] = '(ip.src.asnum in {' . implode(' ', array_map('intval', $s['block_asns'])) . '})';
@@ -630,7 +641,12 @@ final class SecurityManager
     public function sync(array $zone, ?array $settings = null): array
     {
         $s = self::forApps($settings ?? self::settingsFor($zone), $this->presetsOn($zone));
-        $zoneId = (string) $zone['cf_zone_id'];
+        $zoneId = (string) ($zone['cf_zone_id'] ?? '');
+        if ($zoneId === '' || ($zone['dns_provider'] ?? 'cloudflare') === 'katapult') {
+            // Not at Cloudflare: the WILDYE firewall reads the settings with its next config (EdgeSecurity).
+            $this->db->update('zones', ['security' => json_encode($s), 'security_synced_at' => gmdate('Y-m-d H:i:s'), 'security_message' => null], 'id = ?', [$zone['id']]);
+            return [];
+        }
         $warnings = [];
         $attempt = static function (string $what, callable $fn) use (&$warnings): void {
             try {

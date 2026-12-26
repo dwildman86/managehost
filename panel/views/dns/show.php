@@ -59,12 +59,8 @@ $short = static function (string $name) use ($zone): string {
   </div>
 <?php endforeach; ?>
 
-<?php if ($dnsProvider === 'katapult'): ?>
-<section class="card">
-  <h3><?= icon('shield') ?> Protection</h3>
-  <p class="muted">Cloudflare isn't in the path for this domain: Katapult answers its DNS, and each site is protected by the WILDYE firewall (or reached directly). Its rules are on each site's Edge page. Cloudflare's settings come back here if the DNS moves back to Cloudflare.</p>
-</section>
-<?php else: ?>
+<?php $onKatapult = $dnsProvider === 'katapult'; ?>
+<?php if (!$onKatapult): ?>
 <?php if (!(int) ($zone['managed_settings'] ?? 1)):
     $others = [];
     foreach ($records as $r) {
@@ -93,11 +89,16 @@ $short = static function (string $name) use ($zone): string {
   <?php if (!empty($zone['tls13_message'])): ?><p class="small"><?= e($zone['tls13_message']) ?></p><?php endif; ?>
 </section>
 
+<?php endif; ?>
+
 <section class="card" id="security">
-  <header class="card-head"><h3><?= icon('shield') ?> Security at Cloudflare's edge</h3>
+  <header class="card-head"><h3><?= icon('shield') ?> <?= $onKatapult ? 'Security' : 'Security at the edge' ?></h3>
     <?= $zone['security_message'] ? '<span class="badge badge-warning">applied with warnings</span>' : ($zone['security_synced_at'] ? '<span class="badge badge-success">applied ' . e(time_ago($zone['security_synced_at'])) . '</span>' : '<span class="badge badge-neutral">not applied</span>') ?>
   </header>
   <?php if ($zone['security_message']): ?><div class="alert alert-warning small"><?= e($zone['security_message']) ?></div><?php endif; ?>
+  <p class="small muted"><?= $onKatapult
+      ? 'Cloudflare isn\'t in the path for this domain: Katapult answers its DNS. These settings become rules on the WILDYE firewall for every site here that is behind it, with each site\'s own rules (on its Edge page) checked first.'
+      : 'Applied at Cloudflare, and as the same rules on the WILDYE firewall for any site here that is behind it (each site\'s own rules, on its Edge page, are checked first).' ?></p>
   <?php if (!empty($zone['attack_mode_since'])): ?>
     <div class="alert alert-error small">
       <strong>I'm Under Attack mode is on</strong> (automatically, <?= e(time_ago($zone['attack_mode_since'])) ?>): <?= e((string) $zone['attack_mode_reason']) ?>.
@@ -153,13 +154,16 @@ $short = static function (string $name) use ($zone): string {
     </label>
     <?php endforeach; ?>
     <label class="field"><span>Block countries</span><input name="block_countries" value="<?= e(implode(', ', $security['block_countries'])) ?>" placeholder="e.g. KP, IR"><?= field_error($errors, 'block_countries') ?></label>
+    <label class="field"><span>Only allow countries</span><input name="allow_countries" value="<?= e(implode(', ', $security['allow_countries'] ?? [])) ?>" placeholder="empty: every country, e.g. GB, IE"><small class="hint">Every other country is blocked. Search engines that check out still get in, wherever they crawl from.</small><?= field_error($errors, 'allow_countries') ?></label>
     <label class="field" data-profile="website"><span>Challenge countries</span><input name="challenge_countries" value="<?= e(implode(', ', $security['challenge_countries'])) ?>" placeholder="two-letter codes"><?= field_error($errors, 'challenge_countries') ?></label>
     <label class="field"><span>Block networks</span><input name="block_asns" value="<?= e(implode(', ', array_map(static fn ($a) => 'AS' . $a, $security['block_asns'] ?? []))) ?>" placeholder="AS numbers, e.g. AS132203"><?= field_error($errors, 'block_asns') ?><?php $pbn = \ManageHost\Security\SecurityManager::platformBlockedNetworks(); if ($pbn): ?><small class="hint">Always blocked, on every zone: <?= e(implode(', ', array_map(static fn ($a) => 'AS' . $a . (isset(\ManageHost\Security\SecurityManager::VPN_ASNS[$a]) ? ' (' . \ManageHost\Security\SecurityManager::VPN_ASNS[$a] . ')' : ''), $pbn))) ?>.</small><?php endif; ?></label>
     <label class="field" data-profile="website"><span>Challenge networks</span><input name="challenge_asns" value="<?= e(implode(', ', array_map(static fn ($a) => 'AS' . $a, $security['challenge_asns'] ?? []))) ?>" placeholder="e.g. AS132203 (Tencent Cloud), AS45102 (Alibaba Cloud)"><?= field_error($errors, 'challenge_asns') ?></label>
-    <div class="actions span-all"><button class="btn btn-primary"><?= icon('shield') ?> Apply at Cloudflare</button></div>
+    <div class="actions span-all"><button class="btn btn-primary"><?= icon('shield') ?> <?= $onKatapult ? 'Save' : 'Apply' ?></button></div>
   </form>
-  <p class="hint">Rules you create yourself in the Cloudflare dashboard are kept. The Free plan allows 5 custom rules and 1 rate-limiting rule per zone.</p>
+  <?php if (!$onKatapult): ?><p class="hint">Rules you create yourself in the Cloudflare dashboard are kept. The Free plan allows 5 custom rules and 1 rate-limiting rule per zone.</p><?php endif; ?>
 </section>
+
+<?php if (!$onKatapult): ?>
 
 <section class="card" id="edge">
   <header class="card-head"><h3><?= icon('activity') ?> Stopped at the edge</h3><a class="btn" href="/dns/<?= (int) $zone['id'] ?>/edge">Rules, addresses and events</a></header>

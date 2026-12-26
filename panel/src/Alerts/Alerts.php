@@ -565,6 +565,23 @@ final class Alerts
                 // not migrated yet
             }
         }
+        try {
+            // Edge rules learned from the logs: started by themselves, or waiting for an administrator.
+            foreach ($this->db->all(
+                "SELECT l.*, z.name AS zone FROM edge_learned l LEFT JOIN zones z ON z.id = l.zone_id
+                  WHERE (l.status = 'active' AND l.decided_by = 'automatically' AND l.decided_at >= ?) OR (l.status = 'suggested' AND COALESCE(l.trial_until, l.created_at) >= ?) ORDER BY l.id LIMIT 50",
+                [$since, $since],
+            ) as $l) {
+                $what = match ($l['kind']) { 'ua' => "user agent “{$l['value']}”", 'path' => "path {$l['value']}", 'country' => "country {$l['value']}", default => "network AS{$l['value']}" };
+                if ($l['status'] === 'active') {
+                    $add("edge.learned:{$l['id']}", 'edge', 'info', "WILDYE firewall now blocks {$what} on every site", (string) $l['reason'] . '. It matched only addresses with a history of attacks during its trial. It lapses after 30 days without a match, and can be removed on the Learned rules page.', '/edge/learned');
+                } else {
+                    $add("edge.suggested:{$l['id']}", 'edge', 'info', ($l['zone'] ? "{$l['zone']}: " : '') . "suggested edge rule: {$l['action']} {$what}", (string) $l['reason'] . '.', '/edge/learned');
+                }
+            }
+        } catch (\PDOException) {
+            // not migrated yet
+        }
         foreach ($this->db->all("SELECT id, name, provider_message FROM servers WHERE provider = 'katapult' AND provider_state = 'failed' AND provider_created_at >= ?", [gmdate('Y-m-d H:i:s', $now - 86400)]) as $c) {
             $add("cloud.failed:{$c['id']}", 'cloud', 'warning', "Cloud server {$c['name']} failed to set up", (string) $c['provider_message'], '/servers');
         }

@@ -59,12 +59,19 @@ final class EdgeConfig
             'bans' => $this->bans($now),
             'sites' => [],
         ];
+        $lists = [];
         foreach ($this->sites() as $site) {
             $s = $this->site($site, (float) $c['attack_rps']);
             if ($s !== null) {
                 $cfg['sites'][] = $s;
+                foreach ($s['rules'] as $rule) {
+                    array_push($lists, ...($rule['list'] ?? []));
+                }
             }
         }
+        // Objects, not arrays, even when empty: the edge reads them as maps.
+        $cfg['lists'] = (object) (new EdgeSecurity($this->db))->lists(array_values(array_unique($lists)), $now);
+        $cfg['data'] = (object) EdgeData::sums();
         return $cfg;
     }
 
@@ -94,17 +101,25 @@ final class EdgeConfig
         if ((int) $site['include_www']) {
             $hosts[] = 'www.' . $site['domain'];
         }
+        $security = (new EdgeSecurity($this->db))->settingsFor($site);
+        $mode = (string) $site['edge_mode'];
+        if ($mode === 'normal' && EdgeSecurity::underAttack($security)) {
+            $mode = 'under_attack'; // the zone's security level is "I'm Under Attack!"
+        }
         $out = [
             'id' => (int) $site['id'],
             'hosts' => $hosts,
             'origins' => $origins,
             'origin_scheme' => 'https',
             'origin_server_name' => (string) $site['domain'],
-            'mode' => (string) $site['edge_mode'],
+            'mode' => $mode,
             'managed' => ['enabled' => true, 'paranoia' => max(1, min(3, (int) $site['edge_paranoia']))],
             'attack_auto' => ['rps' => $attackRps],
             'hsts' => true,
-            'rules' => $this->rules((int) $site['id']),
+            'robots_ai' => EdgeSecurity::robotsAi($security),
+            // The site's own rules first (an allow there exempts it from the rest), then the
+            // learned ones, then the zone's security settings.
+            'rules' => array_merge($this->rules((int) $site['id']), (new EdgeLearn($this->db))->rules((int) $site['id']), EdgeSecurity::rules($security)),
         ];
         if ($site['edge_rps']) {
             $out['rate'] = ['requests_per_second' => (float) $site['edge_rps'], 'burst' => (int) $site['edge_rps'] * 4];

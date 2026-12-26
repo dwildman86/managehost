@@ -146,6 +146,8 @@ final class App
         $r->post('/edge/rollout/{id}/promote', [Controllers\EdgeRolloutController::class, 'promote'], $adminConfirm);
         $r->post('/edge/rollout/{id}/rollback', [Controllers\EdgeRolloutController::class, 'rollback'], $admin);
         $r->post('/edge/rollout/{id}/remove', [Controllers\EdgeRolloutController::class, 'remove'], $admin);
+        $r->get('/edge/learned', [Controllers\EdgeLearnController::class, 'index'], $admin);
+        $r->post('/edge/learned/{id}', [Controllers\EdgeLearnController::class, 'decide'], $admin);
         $r->post('/edge/servers', [Controllers\EdgeController::class, 'add'], $admin);
         $r->post('/edge/servers/katapult', [Controllers\EdgeController::class, 'create'], $adminConfirm);
         $r->post('/edge/servers/{id}/destroy', [Controllers\EdgeController::class, 'destroy'], $adminConfirm);
@@ -255,6 +257,7 @@ final class App
         // The WILDYE edge servers: their config and reports, signed with each one's own key.
         $r->get('/edge/v1/config', [Controllers\EdgeController::class, 'api'], $open);
         $r->post('/edge/v1/report', [Controllers\EdgeController::class, 'api'], $open);
+        $r->get('/edge/v1/data/{name}', [Controllers\EdgeController::class, 'api'], $open);
         // Attacks stopped platform-wide in the last 7 days, totals only, for the public website.
         $r->get('/public/attack-stats', [Controllers\PublicStatsController::class, 'attacks'], $open);
         // Attacks in the hour to 15 minutes ago, by country and rounded, for the website's map.

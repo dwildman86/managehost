@@ -21,7 +21,7 @@ final class EdgeReports
     public const SOURCE = 'wildye';
     public const MAX_EVENTS = 5000;
     /** Verdicts stored, and how they're counted (Cloudflare's action names). */
-    private const ACTIONS = ['block' => 'block', 'rate_limited' => 'block', 'banned' => 'block', 'challenge' => 'managed_challenge'];
+    private const ACTIONS = ['block' => 'block', 'rate_limited' => 'block', 'banned' => 'block', 'challenge' => 'managed_challenge', 'maze' => 'block'];
 
     public function __construct(private readonly Database $db)
     {
@@ -101,7 +101,7 @@ final class EdgeReports
         $this->db->update('edge_nodes', [
             'version' => mb_substr((string) ($report['version'] ?? ''), 0, 40) ?: null,
             'report' => json_encode($summary, JSON_UNESCAPED_SLASHES),
-        ], 'id = ?', [$node['id']]);
+        ] + (is_array($report['geo'] ?? null) ? ['geo' => self::geo($report['geo'])] : []), 'id = ?', [$node['id']]);
         return ['events' => $kept];
     }
 
@@ -184,6 +184,12 @@ final class EdgeReports
             'clientRequestPath' => (string) $p['uri'],
             'userAgent' => (string) $p['user_agent'],
         ];
+    }
+
+    /** Which geo data an edge has loaded ("country,asn,tor"). @param array<mixed> $geo */
+    public static function geo(array $geo): string
+    {
+        return implode(',', array_values(array_filter(EdgeData::NAMES, static fn ($n) => !empty($geo[$n]))));
     }
 
     /** @param array<string, mixed> $site */

@@ -78,6 +78,44 @@ The servers' own firewall (when installed with `--firewall`) lets in Cloudflare'
 
 Changes reach the edges within `interval_seconds`.
 
+## The zone's security settings on the edge
+
+The security settings on each domain's DNS page (the same ones applied at Cloudflare) also become rules on the WILDYE firewall for every site in that zone behind it, so a site keeps its protection when it moves off Cloudflare's proxy. For zones whose DNS is at Katapult the settings are saved for the edge only. Each site's own rules are checked first (an *Allow* there skips the rest), then any learned rules, then these:
+
+| Setting | On the WILDYE firewall |
+|---|---|
+| Desk's webhooks (Desk and Desk cloud zones) | *Allow* `POST /webhook.php`, `POST /call.php?a=phone`, `POST /stripe-webhook.php`, before anything else |
+| Platform-blocked networks (`cloudflare.block_networks`) | *Block* by network |
+| Exploit probes, CMS probes, attack payloads | *Block* by path, query and decoded URL (the same lists as at Cloudflare); every `.sql` and `.bak` |
+| AI crawlers | *Block* by user agent. With blocking off and AI Labyrinth on: the **maze**, generated decoy pages that link only to more decoys (marked `noindex`), and any request into it counts towards a ban |
+| Scanners (Xpanse, Censys, ARTEX, Norma, ScopeWeaver, HexStrike…) | *Block* by user agent |
+| Fake search-engine bots | *Block* Googlebot, Bingbot, Applebot, YandexBot, Baiduspider and Slurp unless the address checks out (reverse and forward DNS, cached six hours) |
+| Blocked countries, **only these countries**, blocked networks, Tor and VPN networks set to block | *Block*. Countries come from DB-IP's country database, networks from its ASN database, Tor from the Tor Project's exit list (`T1`, as at Cloudflare) |
+| Challenged countries and networks, Tor and VPN networks set to challenge, empty user agents (and Browser Integrity Check), fake browsers (Chrome without `Sec-Fetch-Mode`), Bot Fight Mode (automation libraries and headless browsers) | *Browser check*, website profile only |
+| Security level | *Browser check* for addresses banned recently: on *Low*, 3+ times in 30 days; *Medium* 2+; *High* once. *I'm Under Attack!* puts the site in Under Attack mode |
+| Login rate limit / API rate limit | *Rate limit* per address on each edge: the login paths, or the API path prefix (requests per 10 seconds, as at Cloudflare) |
+| robots.txt: no AI use | The edge puts the AI rules and Content Signals in front of the site's robots.txt (and serves them when it has none) |
+
+Search engines that check out are never blocked or challenged by the country, network, Tor, VPN or bot rules, wherever they crawl from.
+
+**Only allow countries** (new in 0.87) blocks every other country, at Cloudflare too. Addresses whose country isn't known are let through.
+
+The control server keeps the country (monthly), network (monthly) and Tor exit (every six hours) data in `paths.geoip`, and each edge fetches it from `/edge/v1/data/{country,asn,tor}`: signed like the config, and only taken when its SHA-256 matches the one in the config. The Edge servers page shows which data each edge has loaded. Until it has the data, an edge treats every country and network as unknown: country and network rules match nothing, and "only these countries" lets everyone in.
+
+## Learned rules
+
+Every hour the control server reads what the edges and Cloudflare stopped (**Platform → Edge servers → Learned rules**):
+
+- **By themselves, on every site behind the WILDYE firewall:** a user agent that isn't a browser, seen attacking 2+ sites from 5+ addresses (30+ requests in a day), and a path only attack tools ask for (a dump, backup, archive, config or hidden file) asked for on 3+ sites by 5+ addresses. Link previews, uptime monitors, payment providers, app frameworks and verified search engines are never learned. Each new rule *logs* for 24 hours first. If everything it matched came from addresses with a history of attacks (banned, or stopped at the edge in the last week), it starts blocking, and admins get a notice. If it also matched addresses with no such history, it waits on the page for an administrator. A blocking rule lapses after 30 days without a match.
+- **Suggested, for an administrator:** a country or network that most of one zone's stopped traffic came from in the last day (country: half of it, 300+ requests, 20+ addresses; network: 30%, 200+ requests, 10+ addresses). *Apply* adds it to the zone's security settings (challenged on websites, blocked on APIs), at Cloudflare and on the edge.
+
+*Remove* stops a learned rule, and it isn't learned again for 30 days; *Dismiss* does the same for a suggestion. Every decision is in the audit log. The thresholds are in `edge_firewall.learn`:
+
+```php
+'learn' => ['enabled' => true, 'trial_hours' => 24, 'expire_days' => 30, 'ua_min_ips' => 5, 'ua_min_zones' => 2, 'path_min_ips' => 5, 'path_min_zones' => 3,
+            'country_share' => 0.5, 'asn_share' => 0.3],
+```
+
 ## Moving sites over: the roll-out
 
 **Platform → Edge servers → Roll-out** moves sites from Cloudflare onto the WILDYE firewall one at a time, so a problem only ever touches one site and is undone in minutes:
@@ -121,6 +159,7 @@ The Let's Encrypt account key is kept at `paths.acme_key` (`/etc/managehost/acme
 
 ## Alerts
 
+- *WILDYE firewall now blocks …* / *suggested edge rule: …*: a learned rule started blocking by itself, or is waiting for an administrator.
 - *Edge server … isn't checking in*: an edge in service hasn't fetched its config for 5 minutes.
 - *…: certificate expires …*: a Let's Encrypt certificate on a site's servers is within 14 days of expiring (critical within 3).
 - *… was put back on Cloudflare* / *… wasn't moved to the WILDYE firewall*: the roll-out rolled a site back after failed checks, or couldn't start it (shown for three days).
