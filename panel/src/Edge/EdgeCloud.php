@@ -44,7 +44,7 @@ final class EdgeCloud
         $this->client = $client;
     }
 
-    /** @return array{data_centers: list<string>, package: string, memory_gb: float, security_groups: list<string>, build_dir: string} */
+    /** @return array{data_centers: list<string>, package: string, memory_gb: float, cpu_cores: int, security_groups: list<string>, build_dir: string} */
     public static function settings(): array
     {
         $c = (array) (EdgeNodes::config()['katapult'] ?? []);
@@ -56,7 +56,8 @@ final class EdgeCloud
         return [
             'data_centers' => $dcs,
             'package' => (string) ($c['package'] ?? ''),
-            'memory_gb' => (float) ($c['memory_gb'] ?? 2),
+            'memory_gb' => (float) ($c['memory_gb'] ?? 2),     // at least: the smallest package with this much
+            'cpu_cores' => max(1, (int) ($c['cpu_cores'] ?? 2)), // and at least this many cores
             'security_groups' => $list($c['security_groups'] ?? []),
             'build_dir' => rtrim((string) ($c['build_dir'] ?? '/opt/wildye-firewall'), '/'),
         ];
@@ -73,7 +74,7 @@ final class EdgeCloud
         }
         $s = self::settings();
         if ($s['data_centers'] === []) {
-            return 'No data centre is set: add edge_firewall.katapult.data_centers (two, for two zones).';
+            return 'No data centre is set: add edge_firewall.katapult.data_centers, for example uk-lon-01.';
         }
         if (!is_file("{$s['build_dir']}/dist/wfw-linux-amd64") || !is_file("{$s['build_dir']}/deploy/install.sh")) {
             return "No wildye-firewall build in {$s['build_dir']}: clone the repository there and run sh deploy/build.sh (needs Go), or copy dist/ and deploy/ from a build.";
@@ -154,7 +155,7 @@ final class EdgeCloud
         $token = bin2hex(random_bytes(24));
         $res = $api->build($org, [
             'data_center' => ['permalink' => (string) $e['data_center']],
-            'package' => CloudNodes::packageFor($api, $org, $set['package'], $set['memory_gb']),
+            'package' => CloudNodes::packageAtLeast($api, $org, $set['package'], $set['memory_gb'], $set['cpu_cores']),
             'disk_template' => CloudNodes::diskTemplateFor($api, $org),
             'hostname' => (string) $e['name'],
             'cloud_init' => ['user_data' => self::bootstrapScript($e, $token)],

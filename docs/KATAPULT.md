@@ -110,7 +110,7 @@ The *Servers* page shows the room left on each host. Tick **New sites can go her
 | --- | --- | --- |
 | `enabled` | `false` | Master switch |
 | `organization`, `data_center` | — | Required |
-| `package` / `memory_gb` | — / `4` | A package permalink, or the smallest shared-CPU package with this much memory |
+| `package` / `memory_gb` | — / `4` | A package permalink, or the smallest shared-CPU package with at least this much memory |
 | `disk_template` | Ubuntu 26.04, else 24.04 | A disk template permalink, if the lookup by name picks the wrong one |
 | `min_nodes` / `max_nodes` | `0` / `4` | Cloud servers always kept / never exceeded (shared hosts and autoscaling together) |
 | `host_prefix` | `host` | Shared hosts are named `host-<id>` |

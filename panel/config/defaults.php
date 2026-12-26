@@ -277,7 +277,7 @@ return [
         'api_token' => '',                 // secrets.php: Katapult API token (see docs/KATAPULT.md for scopes)
         'organization' => '',              // organisation sub-domain
         'data_center' => '',               // data centre permalink, e.g. uk-lon-01
-        'package' => '',                   // package permalink; empty = smallest shared-CPU package with memory_gb
+        'package' => '',                   // package permalink; empty = smallest shared-CPU package with at least memory_gb
         'memory_gb' => 4,
         'disk_template' => '',             // disk template permalink; empty = Ubuntu 24.04
         'name_prefix' => 'pool',           // servers are named pool-<id>
