@@ -89,7 +89,11 @@ final class EdgeTrust
         $open = self::needsOpen($db);
         $system->ensureDir(dirname(self::keyConf()), 0755, 'root', 'root');
         $system->writeFile(self::keyConf(), self::keyConfig($key), 0600, 'root', 'root');
-        $system->ensureDir(dirname(self::stateFile()), 0750, 'root', 'root');
+        // The state file sits in /etc/managehost, which the panel's pool reads (group managehost):
+        // only create the directory if it's missing, never change an existing one's owner or mode.
+        if (!is_dir(dirname(self::stateFile()))) {
+            $system->ensureDir(dirname(self::stateFile()), 0750, 'root', 'root');
+        }
         $system->writeFile(self::stateFile(), json_encode(['edges' => $edges, 'open' => $open], JSON_THROW_ON_ERROR) . "\n", 0640, 'root', 'root');
         $ranges = self::cloudflareRanges();
         if ($ranges === []) {

@@ -20,3 +20,27 @@ test('edge firewall build: the source ships with the release and the update buil
         assert_true(!preg_match('/^\s*\[\[.*\]\]\s*&&/', $line), 'line ' . ($n + 1) . ' uses an if: ' . trim($line));
     }
 });
+
+test('nothing resets /etc/managehost: the panel\'s pool (group managehost) must keep reading config.php', function () {
+    // ensureDir() sets the owner and mode of a directory that already exists; on dirname() of a file in
+    // /etc/managehost that made it root:root and locked the panel out of its config (v0.89.2).
+    $src = dirname(__DIR__) . '/src';
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($src, FilesystemIterator::SKIP_DOTS));
+    foreach ($it as $f) {
+        if ($f->getExtension() !== 'php') {
+            continue;
+        }
+        $lines = file($f->getPathname());
+        foreach ($lines as $i => $line) {
+            if (preg_match('/ensureDir\(dirname\((self::stateFile\(\)|\$path)\), 0750, \'root\', \'root\'\)/', $line)
+                && str_contains(implode('', array_slice($lines, max(0, $i - 3), 3)), '/etc/managehost') === false
+                && !preg_match('/if \(!is_dir\(dirname\(/', $lines[$i - 1] ?? '')) {
+                throw new RuntimeException(basename($f->getPathname()) . ':' . ($i + 1) . ' sets a directory that may be /etc/managehost to root:root without checking it is missing');
+            }
+        }
+    }
+    foreach (['Edge/EdgeTrust.php', 'Edge/LetsEncrypt.php'] as $file) {
+        assert_true((bool) preg_match('/if \(!is_dir\(dirname\(/', (string) file_get_contents("{$src}/{$file}")), "{$file} only creates the directory when it's missing");
+    }
+});
+

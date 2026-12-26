@@ -58,7 +58,9 @@ final class LetsEncrypt
             $c = EdgeNodes::config();
             $path = self::accountKeyPath();
             if (!is_file($path)) {
-                $this->system->ensureDir(dirname($path), 0750, 'root', 'root');
+                if (!is_dir(dirname($path))) { // /etc/managehost: the panel's pool reads it, so never change it
+                    $this->system->ensureDir(dirname($path), 0750, 'root', 'root');
+                }
                 $this->system->writeFile($path, Acme::newAccountKey(), 0600, 'root', 'root');
             }
             $this->acme = new Acme(

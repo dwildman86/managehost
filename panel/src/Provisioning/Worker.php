@@ -1055,6 +1055,13 @@ final class Worker
                 fwrite(STDERR, "Tor exits: {$e->getMessage()}\n");
             }
             try {
+                // The copies the edges download (/edge/v1/data/*) are made here, as root: the
+                // panel's web pool serves them but can't write in the data directory.
+                \ManageHost\Edge\EdgeData::sums();
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "edge data copies: {$e->getMessage()}\n");
+            }
+            try {
                 if (($scan = \ManageHost\Security\CisScan::startIfDue($this->db, $this->queue)) !== null) {
                     fwrite(STDOUT, "CIS benchmark scan #{$scan} started (scheduled)\n");
                 }
