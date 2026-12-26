@@ -58,19 +58,16 @@ The edges and the customer servers are all in Katapult's London data centre. If 
 - [ ] DNSSEC: none of our zones use it today. Signing with two providers needs both to support multi-signer DNSSEC, so leave it off for now.
 - [ ] Registrars: check each one accepts four nameservers from two providers.
 
-### Stage 0.5: Katapult's allowlists let the edges in (needed before any site moves)
+### Stage 0.5: Katapult's allowlist lets the edges in (needed before any site moves)
 
-At Katapult, the security group in front of the servers and the panel accepts web traffic (80, 443) **only from Cloudflare's addresses**. The servers' own firewall (ufw) already lets the edges in ([EDGE.md](EDGE.md)), but Katapult drops their traffic before it gets there. Until this is fixed, a site moved to the WILDYE Firewall can't reach its servers: the roll-out's checks would fail and put it back on Cloudflare.
+At Katapult, the security group in front of the servers and the panel accepts web traffic (80, 443) only from the addresses on allowlist **`adlst_BoYUifyZeUNG8Dhl`**, which holds Cloudflare's ranges today. The servers' own firewall (ufw) already lets the edges in ([EDGE.md](EDGE.md)), but Katapult drops their traffic before it gets there.
 
-- **A Katapult address list for the edges** (for example `katapult.edge_address_list`). The panel keeps it up to date:
-  - it adds an edge's **IPv4 and IPv6** before the edge goes into service, whether the panel built it or it was added by hand;
-  - it removes them when the edge is retired;
-  - it only touches its own entries, named `ManageHost edge <name>`, as the SSH list does.
-- **Security group rules:** inbound 80 and 443 from that list, next to the Cloudflare rules, on the group for the site servers and on the panel's group.
-- **No edge goes into service until its addresses are on the list.** The panel checks the list first and refuses with Katapult's reason if they aren't there.
-- **Edges calling the panel.** Edges fetch their config and send their reports to the panel's address, which Cloudflare fronts today. If Cloudflare is down, the edges keep their last config but can't report or take changes. So the panel's group also accepts 443 from the edge list, and the edges reach the panel directly (`edge_firewall.control_url` pointing at an address that isn't proxied, or at the panel's own address with a pinned IP). The panel still checks each edge's signature and address.
+- **Added by hand.** When an edge is built, an engineer adds its **IPv4 and IPv6** to `adlst_BoYUifyZeUNG8Dhl`, and removes them when the edge is retired. This is a step in the edge's setup in [EDGE.md](EDGE.md).
+- **Until that's done, no site can move to the edge:** the roll-out's checks would fail and put the site back on Cloudflare. That's safe, but the move fails.
+- **Optional check by the panel:** before an edge goes into service, the panel could read the list (read-only, with the token's address list permission) and warn if the edge's addresses aren't on it. This would catch a forgotten step before a site moves, without the panel changing the list.
+- **Edges calling the panel.** Edges fetch their config and send their reports to the panel's address, which Cloudflare fronts today. If Cloudflare is down, the edges keep their last config but can't report or take changes. Because the panel's group uses the same list, it already accepts 443 from the edges. They then only need to reach the panel directly (`edge_firewall.control_url` pointing at an address that isn't proxied). The panel still checks each edge's signature and address.
 - **The panel behind the WILDYE Firewall too**, once failover is in place, so it doesn't depend on Cloudflare either. Cloudflare Access, which gates the panel today, then needs a replacement: the panel's own address allowlist and passkeys already cover sign-in.
-- **The Cloudflare rules stay** while Cloudflare is the standby. Their ranges come from `mh cloudflare-ips`, which could update the Katapult list as well, so a new Cloudflare range never gets blocked.
+- **The Cloudflare ranges stay on the list** while Cloudflare is the standby. Cloudflare rarely changes its ranges, but when it does they need adding there too.
 
 ### Stage 1: servers accept both paths at all times
 
@@ -142,7 +139,7 @@ With a second location for the WILDYE Firewall, Cloudflare could be removed comp
 | Stage | Effort | Can ship alone |
 | --- | --- | --- |
 | 0 Checks | 1 day | Yes |
-| 0.5 Katapult allowlists for the edges | 1 to 2 days | Yes: needed before the roll-out moves any site |
+| 0.5 Edges on the Katapult allowlist | Minutes per edge, by hand (optional panel check: half a day) | Yes: needed before the roll-out moves any site |
 | 1 Servers accept both | 2 to 3 days | Yes: no visible change |
 | 2 Both DNS providers | 1 week | Yes: zones become resilient to one provider's DNS failing |
 | 3 Watching both paths | 3 to 4 days | Yes: alerts only |
