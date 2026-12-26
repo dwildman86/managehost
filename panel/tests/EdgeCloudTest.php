@@ -176,3 +176,31 @@ test('edge cloud: "Build edge firewalls" builds every missing edge at once, spre
         exec('rm -rf ' . escapeshellarg($tmp));
     }
 });
+
+test('edge cloud: pages can\'t read secrets.php, so a token kept there doesn\'t read as missing', function () {
+    $saved = Config::all();
+    $path = Config::path();
+    $dir = sys_get_temp_dir() . '/mh-secrets-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    try {
+        file_put_contents("{$dir}/config.php", "<?php return ['katapult' => ['organization' => 'org']];");
+        Config::load("{$dir}/config.php");
+        assert_true(!Config::secretSetOrHidden('katapult.api_token'), 'no secrets.php and no token: missing');
+        assert_true(str_contains((string) EdgeCloud::unavailable(), 'katapult.api_token'));
+        file_put_contents("{$dir}/secrets.php", "<?php return ['katapult' => ['api_token' => 'kt']];");
+        Config::load("{$dir}/config.php");
+        assert_true(Config::secretSetOrHidden('katapult.api_token'), 'readable and set');
+        if (posix_geteuid() !== 0) { // root reads anything; the panel's pool can't
+            chmod("{$dir}/secrets.php", 0);
+            Config::load("{$dir}/config.php");
+            assert_true(Config::secretSetOrHidden('katapult.api_token'), 'unreadable: not reported missing');
+        }
+    } finally {
+        if ($path !== null) {
+            Config::load($path);
+        }
+        Config::set($saved);
+        exec('rm -rf ' . escapeshellarg($dir));
+    }
+});
+

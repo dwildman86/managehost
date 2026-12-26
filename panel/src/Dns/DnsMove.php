@@ -51,7 +51,7 @@ final class DnsMove
         if ($to !== 'katapult') {
             return null;
         }
-        if ((string) Config::get('katapult.api_token', '') === '' || (string) Config::get('katapult.organization', '') === '') {
+        if (!Config::secretSetOrHidden('katapult.api_token') || !Config::secretSetOrHidden('katapult.organization')) {
             return 'Katapult isn\'t set up: set katapult.api_token (with the dns scope) and katapult.organization.';
         }
         foreach ($db->all("SELECT * FROM sites WHERE zone_id = ? AND status <> 'deleting'", [$zone['id']]) as $s) {

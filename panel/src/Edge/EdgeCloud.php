@@ -75,7 +75,8 @@ final class EdgeCloud
     /** Why edges can't be created here, or null. */
     public static function unavailable(): ?string
     {
-        if ((string) Config::get('katapult.api_token', '') === '' || (string) Config::get('katapult.organization', '') === '') {
+        // The API token is in secrets.php, which pages can't read: only check it where it can be.
+        if (!Config::secretSetOrHidden('katapult.api_token') || !Config::secretSetOrHidden('katapult.organization')) {
             return 'Katapult isn\'t set up (katapult.api_token and katapult.organization).';
         }
         if ((string) Config::get('app.panel_domain', '') === '') {
@@ -194,6 +195,9 @@ final class EdgeCloud
     private function create(array $e, int $now): void
     {
         $org = (string) Config::get('katapult.organization');
+        if ($org === '') {
+            throw new ProvisioningException('Katapult isn\'t set up: set katapult.organization');
+        }
         $api = $this->api();
         $set = self::settings();
         $token = bin2hex(random_bytes(24));
