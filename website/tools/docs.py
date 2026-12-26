@@ -49,7 +49,7 @@ guide("getting-started", "Getting started", "Create your account, set up payment
 <ol>
   <li>Go to <strong>Sites → New site</strong>.</li>
   <li>Enter the domain, for example <code>example.com</code> or <code>shop.example.com</code>.</li>
-  <li>Choose what it is: a <strong>Website</strong>, <strong>WordPress</strong>, or an <strong>API or app backend</strong>. This sets the right protection at Cloudflare.</li>
+  <li>Choose what it is: a <strong>Website</strong>, <strong>WordPress</strong>, or an <strong>API or app backend</strong>. This sets the right protection at the edge.</li>
   <li>Choose a PHP version and whether to serve <code>www.</code> as well.</li>
   <li>Choose <strong>Create site</strong>.</li>
 </ol>
@@ -118,15 +118,15 @@ guide("sites", "Sites and domains", "Creating sites, pointing your domain, certi
   <li><strong>Also serve www.</strong> to answer on <code>www.example.com</code> too.</li>
   <li><strong>PHP version.</strong></li>
 </ul>
-<p>Behind the scenes the site gets its own Linux user and PHP pool, DNS records at Cloudflare, a certificate for the connection between Cloudflare and our servers, and a web server configuration that's tested before it's switched on.</p>
+<p>Behind the scenes the site gets its own Linux user and PHP pool, DNS records at Cloudflare, certificates for the edge and for the connection to our servers, and a web server configuration that's tested before it's switched on.</p>
 """),
     ("domain", "Pointing your domain", """
-<p>Every site sits behind Cloudflare. If the domain isn't on Cloudflare yet, it's added to our account and the site page shows <strong>two nameservers</strong>. At your domain registrar, replace the existing nameservers with these. It usually takes minutes, occasionally up to a day.</p>
+<p>Every site sits behind an edge that hides its servers: our own, the <a href="firewall.html">WILDYE Firewall</a>, with Cloudflare kept ready as the backup. New sites start on Cloudflare and we move them onto the WILDYE Firewall after checking them. Your domain's DNS stays at Cloudflare either way. If the domain isn't on Cloudflare yet, it's added to our account and the site page shows <strong>two nameservers</strong>. At your domain registrar, replace the existing nameservers with these. It usually takes minutes, occasionally up to a day.</p>
 <p>Before you switch, copy across any records you still need (email especially) on <a href="docs-dns.html">DNS &amp; Cloudflare</a>.</p>
 <p>Moving a live site from another host? We'll plan the switch with you so there's no downtime: <a href="moving.html">moving to us</a>.</p>
 """),
     ("ssl", "Certificates", """
-<p>Visitors get Cloudflare's certificate, with TLS 1.3 and post-quantum key exchange. Between Cloudflare and our servers, each site has its own Cloudflare Origin CA certificate, and connections are checked end to end (<em>Full (strict)</em>). You never renew anything.</p>
+<p>Visitors get a certificate for your domain from our edge (Let's Encrypt on the WILDYE Firewall, Cloudflare's own on the backup), with TLS 1.3 and post-quantum key exchange. Between the edge and our servers, connections are encrypted and checked end to end, and only our edges or Cloudflare are let in. You never renew anything.</p>
 <p>If the site page shows the origin certificate as not issued, for example because the nameservers were changed after the site was created, choose <strong>Reissue certificate</strong>.</p>
 """),
     ("php", "Changing PHP version", """

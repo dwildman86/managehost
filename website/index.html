@@ -22,7 +22,7 @@
 <meta name="twitter:description" content="PHP 8.6, post-quantum TLS end to end, autoscaling and encrypted business email.">
 <meta name="twitter:image" content="https://wildye.com/assets/og-image.png">
 <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wildye.com/#org", "name": "WILDYE", "legalName": "WILDYE LIMITED", "url": "https://wildye.com/", "logo": "https://wildye.com/assets/android-chrome-512x512.png", "email": "hello@wildye.co.uk", "areaServed": "GB", "slogan": "Hosting · Email"}, {"@type": "WebSite", "@id": "https://wildye.com/#website", "url": "https://wildye.com/", "name": "WILDYE", "publisher": {"@id": "https://wildye.com/#org"}, "inLanguage": "en-GB"}, {"@type": "Service", "name": "Managed PHP hosting", "serviceType": "Managed web hosting", "provider": {"@id": "https://wildye.com/#org"}, "areaServed": "GB", "description": "Fully managed hosting for bespoke PHP applications and APIs: PHP 8.6, post-quantum TLS end to end, autoscaling, replicated databases and git deploys.", "offers": {"@type": "Offer", "priceCurrency": "GBP", "price": "69", "priceSpecification": {"@type": "UnitPriceSpecification", "price": "69", "priceCurrency": "GBP", "unitText": "MONTH", "valueAddedTaxIncluded": false}}}]}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What does post-quantum encryption actually protect?", "acceptedAnswer": {"@type": "Answer", "text": "The key exchange at the start of every HTTPS connection. With a classic key exchange, someone who records your traffic today could decrypt it years from now with a large enough quantum computer. With X25519MLKEM768, that recording stays useless, because the key also depends on ML-KEM-768, which quantum computers aren't known to break. It covers both connections we control: the visitor's browser to Cloudflare, and Cloudflare to our servers. Browsers and API clients that don't support it yet connect as they do today."}}, {"@type": "Question", "name": "Which PHP versions can we use?", "acceptedAnswer": {"@type": "Answer", "text": "PHP 8.6, 8.5, 8.4 and 8.3, side by side on every server. Each site picks its own, and you can change it from the panel. We suggest trying a new version on your staging copy first."}}, {"@type": "Question", "name": "What happens when a server fails?", "acceptedAnswer": {"@type": "Answer", "text": "If your site runs on several servers behind Cloudflare Load Balancing (part of Critical), health checks stop sending traffic to the failed one within a minute or two, and the others carry on. If it held your database or Redis primary, the standby on another server takes over once the failure has lasted longer than the delay you've chosen (90 seconds by default for databases). On a single server, if it stays down for ten minutes, we rebuild your site on a spare server automatically: your live release from git, your database from the latest backup plus the changes logged since (minutes old with frequent backups), and your files from network storage or the last backup. That takes minutes rather than seconds, which is why we suggest at least two servers for anything customers rely on."}}, {"@type": "Question", "name": "Is failover lossless?", "acceptedAnswer": {"@type": "Answer", "text": "Planned switchovers are: writes pause for a second while the standby catches up exactly. In a sudden failure, the standby has everything up to the moment it last heard from the primary, which is normally within a second. We'd rather tell you that than print \"zero data loss\" on a banner."}}, {"@type": "Question", "name": "Can we keep our CI and our workflow?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Deploys are triggered by a signed webhook from GitHub or GitLab, so your pipeline can run tests first and push to the deploy branch when it's happy. Build and migration commands are whatever your project needs."}}, {"@type": "Question", "name": "Do you host WordPress?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, WordPress and WooCommerce, from £49 a month. Plugins, themes, people and updates are managed from your panel, code can't be changed from wp-admin, and every file is checked against WordPress.org each day."}}, {"@type": "Question", "name": "How does moving to you work?", "acceptedAnswer": {"@type": "Answer", "text": "We start with a call to understand how your application runs today. Then we set up a copy on our platform, test it with you, and agree a quiet time for the switch. On the day we take a final copy of your data and point your domain at us, which usually takes minutes rather than hours. Your email is part of the plan: keep your current provider and we carry its records across untouched, or let us set up Desk and move your mailboxes as part of the setup."}}, {"@type": "Question", "name": "Who will we actually talk to?", "acceptedAnswer": {"@type": "Answer", "text": "The people who built and run the platform. There's no first-line script to get past."}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What does post-quantum encryption actually protect?", "acceptedAnswer": {"@type": "Answer", "text": "The key exchange at the start of every HTTPS connection. With a classic key exchange, someone who records your traffic today could decrypt it years from now with a large enough quantum computer. With X25519MLKEM768, that recording stays useless, because the key also depends on ML-KEM-768, which quantum computers aren't known to break. It covers both connections we control: the visitor's browser to our edge (the WILDYE Firewall, or Cloudflare as the backup), and the edge to our servers. Browsers and API clients that don't support it yet connect as they do today."}}, {"@type": "Question", "name": "Which PHP versions can we use?", "acceptedAnswer": {"@type": "Answer", "text": "PHP 8.6, 8.5, 8.4 and 8.3, side by side on every server. Each site picks its own, and you can change it from the panel. We suggest trying a new version on your staging copy first."}}, {"@type": "Question", "name": "What happens when a server fails?", "acceptedAnswer": {"@type": "Answer", "text": "If your site runs on several servers (part of Critical), our edge stops sending traffic to the failed one within seconds, and the others carry on. If it held your database or Redis primary, the standby on another server takes over once the failure has lasted longer than the delay you've chosen (90 seconds by default for databases). On a single server, if it stays down for ten minutes, we rebuild your site on a spare server automatically: your live release from git, your database from the latest backup plus the changes logged since (minutes old with frequent backups), and your files from network storage or the last backup. That takes minutes rather than seconds, which is why we suggest at least two servers for anything customers rely on."}}, {"@type": "Question", "name": "Is failover lossless?", "acceptedAnswer": {"@type": "Answer", "text": "Planned switchovers are: writes pause for a second while the standby catches up exactly. In a sudden failure, the standby has everything up to the moment it last heard from the primary, which is normally within a second. We'd rather tell you that than print \"zero data loss\" on a banner."}}, {"@type": "Question", "name": "Can we keep our CI and our workflow?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Deploys are triggered by a signed webhook from GitHub or GitLab, so your pipeline can run tests first and push to the deploy branch when it's happy. Build and migration commands are whatever your project needs."}}, {"@type": "Question", "name": "Do you host WordPress?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, WordPress and WooCommerce, from £49 a month. Plugins, themes, people and updates are managed from your panel, code can't be changed from wp-admin, and every file is checked against WordPress.org each day."}}, {"@type": "Question", "name": "How does moving to you work?", "acceptedAnswer": {"@type": "Answer", "text": "We start with a call to understand how your application runs today. Then we set up a copy on our platform, test it with you, and agree a quiet time for the switch. On the day we take a final copy of your data and point your domain at us, which usually takes minutes rather than hours. Your email is part of the plan: keep your current provider and we carry its records across untouched, or let us set up Desk and move your mailboxes as part of the setup."}}, {"@type": "Question", "name": "Who will we actually talk to?", "acceptedAnswer": {"@type": "Answer", "text": "The people who built and run the platform. There's no first-line script to get past."}}]}</script>
 <meta name="theme-color" content="#07100d">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.ico" sizes="48x48">
@@ -75,7 +75,7 @@
         <ul class="hero-facts reveal reveal-d3">
           <li><b>PHP 8.6</b> 8.5 · 8.4 · 8.3 side by side</li>
           <li><b>ML-KEM-768</b> on every connection</li>
-          <li><b>Cloudflare + WAF</b> in front of every site</li>
+          <li><b>WILDYE Firewall</b> in front of every site, Cloudflare as backup</li>
         </ul>
       </div>
 
@@ -89,14 +89,14 @@
           <li class="hop">
             <span class="hn"><b>Browser</b><small>visitor</small></span>
             <span class="beam" aria-hidden="true"><i></i></span>
-            <span class="hn end"><b>Cloudflare</b><small>edge</small></span>
+            <span class="hn end"><b>WILDYE</b><small>edge</small></span>
             <span class="tag">TLS 1.3 · <strong>X25519MLKEM768</strong></span>
           </li>
           <li class="hop">
-            <span class="hn"><b>Cloudflare</b><small>edge</small></span>
+            <span class="hn"><b>WILDYE</b><small>edge</small></span>
             <span class="beam" aria-hidden="true"><i></i></span>
             <span class="hn end"><b>web-1</b><small>origin</small></span>
-            <span class="tag">TLS 1.3 · <strong>X25519MLKEM768</strong> · client cert</span>
+            <span class="tag">TLS 1.3 · <strong>X25519MLKEM768</strong> · edge key</span>
           </li>
           <li class="hop">
             <span class="hn"><b>WAF</b><small>OWASP CRS</small></span>
@@ -157,8 +157,8 @@
         <p class="reveal">Someone can record encrypted traffic now and keep it until a large enough quantum computer can break today's key exchange. It's called <em>harvest now, decrypt later</em>, and it's why the web is moving to post-quantum cryptography.</p>
         <p class="reveal">On WILDYE that move is already done. Both connections that carry your visitors' data agree their keys with <strong>X25519MLKEM768</strong>: the classic X25519 combined with ML-KEM-768, the NIST standard (FIPS 203). An attacker would have to break both, so it's never weaker than what you have today.</p>
         <ul class="ticks reveal">
-          <li><b>Visitor → Cloudflare</b> TLS 1.3 with post-quantum key agreement for every current browser</li>
-          <li><b>Cloudflare → our servers</b> the same, from nginx on OpenSSL 3.5, with a client certificate required</li>
+          <li><b>Visitor → our edge</b> TLS 1.3 with post-quantum key agreement for every current browser, on the WILDYE Firewall (or on Cloudflare, our backup)</li>
+          <li><b>Edge → our servers</b> the same, from nginx on OpenSSL 3.5, and only our edges or Cloudflare are let in</li>
           <li><b>Nothing for you to change</b> no code, no certificates, no settings</li>
         </ul>
         <p class="fine reveal">Older browsers and API clients without post-quantum support still connect, using X25519 as they do today.</p>
@@ -174,8 +174,8 @@
         <div class="key k3"><span>Shared secret</span><small>safe unless both are broken</small></div>
         <dl class="pq-legs">
           <div><dt>Browser ↔ edge</dt><dd><span class="badge">TLS 1.3</span><span class="badge on">X25519MLKEM768</span></dd></div>
-          <div><dt>Edge ↔ origin</dt><dd><span class="badge">TLS 1.3</span><span class="badge on">X25519MLKEM768</span><span class="badge">mTLS</span></dd></div>
-          <div><dt>Origin cert</dt><dd><span class="badge">Cloudflare Origin CA</span><span class="badge">Full (strict)</span></dd></div>
+          <div><dt>Edge ↔ origin</dt><dd><span class="badge">TLS 1.3</span><span class="badge on">X25519MLKEM768</span><span class="badge">edge key</span></dd></div>
+          <div><dt>Edge</dt><dd><span class="badge on">WILDYE Firewall</span><span class="badge">Cloudflare backup</span></dd></div>
         </dl>
       </div>
     </div>
@@ -273,13 +273,13 @@
           <p>Every site has its own web application firewall: ModSecurity with the OWASP Core Rule Set. It reads whole requests, JSON bodies included, and turns away SQL injection, cross-site scripting and file inclusion. It's tuned to your application, page by page, and every block shows in your panel with the rule that caught it.</p>
 <pre class="term small"><span class="t">14:02:11</span> <span class="bad">blocked</span> POST /api/orders     942100 SQL injection
 <span class="t">14:02:19</span> <span class="bad">blocked</span> GET /search?q=&lt;script&gt; 941100 XSS
-<span class="t">14:03:40</span> <span class="ok">198.51.100.23 banned at Cloudflare, every site</span></pre>
+<span class="t">14:03:40</span> <span class="ok">198.51.100.23 banned at the edge, every site</span></pre>
         </article>
 
         <article class="card reveal reveal-d1" data-spotlight>
           <p class="label">Bot &amp; AI probe monitor</p>
           <h3>Spots scanners that act like people.</h3>
-          <p>Every address is scored for automated probing: endpoint guessing, parameter fuzzing, error sweeps, rotating user agents, machine-steady timing. The worst are throttled on our servers and banned at Cloudflare's edge.</p>
+          <p>Every address is scored for automated probing: endpoint guessing, parameter fuzzing, error sweeps, rotating user agents, machine-steady timing. The worst are throttled on our servers and banned at our edge.</p>
           <div class="meter" aria-hidden="true"><i style="--w: 86%"></i></div>
         </article>
 
@@ -319,9 +319,8 @@ php artisan migrate --force</pre>
 
         <article class="card reveal reveal-d1" data-spotlight>
           <p class="label">Edge lock-down</p>
-          <h3>Only Cloudflare reaches us.</h3>
-          <p>Ports 80 and 443 accept Cloudflare and nothing else, and every connection needs Cloudflare's client certificate. Rate limits, exploit-probe rules and AI-crawler blocking are set on every zone.</p>
-          <p><span class="badge on">Coming soon</span> Our own edge as an alternative: the <a href="firewall.html">WILDYE Firewall</a>.</p>
+          <h3>Only our edge reaches us.</h3>
+          <p>Sites sit behind the <a href="firewall.html">WILDYE Firewall</a>, our own edge servers in the UK, with Cloudflare kept ready as the backup. Ports 80 and 443 accept our edges and Cloudflare and nothing else. Rate limits, exploit-probe rules, country and bot rules and AI-crawler blocking apply on both.</p>
         </article>
 
         <article class="card span-2 reveal" data-spotlight>
@@ -371,7 +370,7 @@ php artisan migrate --force</pre>
           <p>Your releases are read-only to your own app, and its PHP can't start programs. A sentinel and network intrusion detection on every server, plus decoy credentials beside every site, raise the alarm the moment something's wrong, and a site with a web shell is frozen automatically. Servers can't delete backups, and every database can be put back to any second of the last seven days.</p>
 <pre class="term small"><span class="t">02:14:07</span> <span class="bad">alert</span>  shop.example: PHP started /bin/sh
 <span class="t">02:14:07</span> <span class="ok">shop.example frozen · databases read-only · engineers alerted</span>
-<span class="t">02:14:08</span> <span class="ok">203.0.113.40 banned at Cloudflare, every site</span></pre>
+<span class="t">02:14:08</span> <span class="ok">203.0.113.40 banned at the edge, every site</span></pre>
         </article>
       </div>
       <p class="more reveal"><a class="btn btn-ghost" href="platform.html">The full technical tour <span class="arrow" aria-hidden="true">→</span></a> <a class="btn btn-ghost" href="security.html">Security &amp; post-quantum <span class="arrow" aria-hidden="true">→</span></a></p>
@@ -514,7 +513,7 @@ php artisan migrate --force</pre>
           <summary>What does post-quantum encryption actually protect?</summary>
           <div>
             <p>The key exchange at the start of every HTTPS connection. With a classic key exchange, someone who records your traffic today could decrypt it years from now with a large enough quantum computer. With X25519MLKEM768, that recording stays useless, because the key also depends on ML-KEM-768, which quantum computers aren't known to break.</p>
-            <p>It covers both connections we control: the visitor's browser to Cloudflare, and Cloudflare to our servers. Browsers and API clients that don't support it yet connect as they do today.</p>
+            <p>It covers both connections we control: the visitor's browser to our edge (the WILDYE Firewall, or Cloudflare as the backup), and the edge to our servers. Browsers and API clients that don't support it yet connect as they do today.</p>
           </div>
         </details>
         <details>
@@ -526,7 +525,7 @@ php artisan migrate --force</pre>
         <details>
           <summary>What happens when a server fails?</summary>
           <div>
-            <p>If your site runs on several servers behind Cloudflare Load Balancing (part of Critical), health checks stop sending traffic to the failed one within a minute or two, and the others carry on. If it held your database or Redis primary, the standby on another server takes over once the failure has lasted longer than the delay you've chosen (90 seconds by default for databases).</p>
+            <p>If your site runs on several servers (part of Critical), our edge stops sending traffic to the failed one within seconds, and the others carry on. If it held your database or Redis primary, the standby on another server takes over once the failure has lasted longer than the delay you've chosen (90 seconds by default for databases).</p>
             <p>On a single server, if it stays down for ten minutes, we rebuild your site on a spare server automatically: your live release from git, your database from the latest backup plus the changes logged since (minutes old with frequent backups), and your files from network storage or the last backup. That takes minutes rather than seconds, which is why we suggest at least two servers for anything customers rely on.</p>
           </div>
         </details>
@@ -588,7 +587,7 @@ php artisan migrate --force</pre>
         <ul>
           <li><a href="platform.html">The platform</a></li>
           <li><a href="security.html">Security &amp; post-quantum</a></li>
-          <li><a href="firewall.html">WILDYE Firewall <small>(coming soon)</small></a></li>
+          <li><a href="firewall.html">WILDYE Firewall</a></li>
           <li><a href="index.html#scaling">Autoscaling</a></li>
           <li><a href="pricing.html">Pricing</a></li>
           <li><a href="moving.html">Moving to WILDYE</a></li>

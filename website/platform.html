@@ -72,13 +72,13 @@
       <div class="body">
         <div class="flow">
           <div><strong>Visitor</strong><span>Any browser, app or server calling your API</span></div>
-          <div class="pq-hop"><strong>Cloudflare</strong><span>TLS 1.3 with post-quantum key agreement, firewall rules, rate limits, caching, load balancing</span></div>
-          <div class="pq-hop"><strong>nginx</strong><span>Accepts Cloudflare only: mutual TLS 1.3, post-quantum key agreement</span></div>
+          <div class="pq-hop"><strong>WILDYE Firewall</strong><span>Our own edge in the UK: TLS 1.3 with post-quantum key agreement, firewall rules, rate limits, bot and country rules, load balancing. Cloudflare kept ready as the backup</span></div>
+          <div class="pq-hop"><strong>nginx</strong><span>Accepts our edges and Cloudflare only: TLS 1.3, post-quantum key agreement</span></div>
           <div><strong>ModSecurity</strong><span>The OWASP Core Rule Set, tuned for each site</span></div>
           <div><strong>PHP-FPM</strong><span>Your site's own pool, running as its own user</span></div>
           <div><strong>127.0.0.1</strong><span>Local endpoints for your database and Redis</span></div>
         </div>
-        <p>Both encrypted connections, browser to Cloudflare and Cloudflare to us, agree their keys with X25519MLKEM768: classic X25519 combined with ML-KEM-768 (NIST FIPS 203), so traffic recorded today can't be decrypted later by a quantum computer. Our servers run Ubuntu 26.04 LTS, whose OpenSSL 3.5 speaks it natively. Your servers don't answer anyone but Cloudflare on ports 80 and 443. Each site has a Cloudflare Origin CA certificate and requires Cloudflare's client certificate on every connection, so a request that skips Cloudflare goes nowhere. Before anything reaches PHP, the site's own application firewall inspects it, request body included, and refuses the ones that look like attacks. Behind that, your application talks to <code>127.0.0.1</code> for its database and Redis. A small proxy on every server forwards those connections to whichever machine currently holds the primary, which is why a failover doesn't need a config change or a redeploy.</p>
+        <p>Both encrypted connections, browser to our edge and edge to our servers, agree their keys with X25519MLKEM768: classic X25519 combined with ML-KEM-768 (NIST FIPS 203), so traffic recorded today can't be decrypted later by a quantum computer. Our servers run Ubuntu 26.04 LTS, whose OpenSSL 3.5 speaks it natively. Sites sit behind the <a href="firewall.html">WILDYE Firewall</a>, our own edge servers, with Cloudflare's network kept ready as the backup and your DNS staying at Cloudflare. Your servers don't answer anyone but our edges and Cloudflare on ports 80 and 443, and each connection has to prove it came from one of them, so a request that skips the edge goes nowhere. Before anything reaches PHP, the site's own application firewall inspects it, request body included, and refuses the ones that look like attacks. Behind that, your application talks to <code>127.0.0.1</code> for its database and Redis. A small proxy on every server forwards those connections to whichever machine currently holds the primary, which is why a failover doesn't need a config change or a redeploy.</p>
       </div>
     </section>
 
@@ -88,7 +88,7 @@
         <h2 id="servers-title">One control server, many workhorses.</h2>
       </div>
       <div class="body">
-        <p>A control server runs our panel and talks to Cloudflare. Your sites run on nodes: a shared set of servers that grows as more sites join. Nodes are deliberately trusted with as little as possible:</p>
+        <p>A control server runs our panel and our edge servers, and talks to Cloudflare. Your sites run on nodes: a shared set of servers that grows as more sites join. Nodes are deliberately trusted with as little as possible:</p>
         <ul>
           <li>They never hold our Cloudflare credentials.</li>
           <li>They reach the control database over TLS, from their own address, and can only see rows that concern them. No customer accounts, no passwords, nobody else's sites.</li>
@@ -146,7 +146,7 @@
           <table class="table">
             <thead><tr><th>If this fails</th><th>What happens</th><th>What you notice</th></tr></thead>
             <tbody>
-              <tr><td>A web server</td><td>With Cloudflare Load Balancing, health checks stop sending it traffic and your other servers carry on.</td><td>Usually nothing. Requests in flight on that server may fail.</td></tr>
+              <tr><td>A web server</td><td>Our edge stops sending it traffic within seconds, and your other servers carry on.</td><td>Usually nothing. Requests in flight on that server may fail.</td></tr>
               <tr><td>The database primary</td><td>After your failover delay (90 seconds by default), the standby is promoted and every server's endpoint points at it.</td><td>Database errors until the switch, then normal service. The last second or so of writes before a sudden failure can be lost.</td></tr>
               <tr><td>The Redis primary's server</td><td>After about 45 seconds a replica is promoted. The scheduler moves with it.</td><td>A short burst of cache or queue errors.</td></tr>
               <tr><td>Network file storage</td><td>Reads and writes to shared paths wait until it's back. Code keeps running from local disk.</td><td>Pages that touch uploads stall. Everything else carries on.</td></tr>
@@ -166,14 +166,14 @@
       </div>
       <div class="body">
         <ul>
-          <li>Post-quantum key agreement (X25519MLKEM768) on TLS 1.3, from the browser to Cloudflare and from Cloudflare to our servers</li>
+          <li>Post-quantum key agreement (X25519MLKEM768) on TLS 1.3, from the browser to our edge and from the edge to our servers</li>
           <li>SSL set to Full (strict) everywhere, TLS 1.2 minimum for older clients, HSTS on the panel</li>
-          <li>Cloudflare firewall rules on every zone: an IP blocklist fed by fail2ban and our own firewall, exploit probes blocked, login or API rate limits</li>
+          <li>The WILDYE Firewall in front of every site, with Cloudflare as the backup and the same rules on both: an IP blocklist fed by fail2ban and our own firewall, exploit probes blocked, login or API rate limits, country, bot and AI crawler rules</li>
           <li>A web application firewall on every site (ModSecurity with the OWASP Core Rule Set), with the requests it blocks shown in your panel</li>
-          <li>A probe monitor that scores every address for automated and AI-driven scanning, bans the worst at Cloudflare, and catches attack tools with decoy URLs</li>
+          <li>A probe monitor that scores every address for automated and AI-driven scanning, bans the worst at the edge, and catches attack tools with decoy URLs</li>
           <li>A PHP lock that runs only the code you shipped, so a planted web shell never runs</li>
           <li>An outbound allowlist per site: your app reaches the services it uses and nothing else, so stolen data has nowhere to go</li>
-          <li>Cloudflare's “I’m Under Attack” mode switched on automatically when a site is flooded or attacked from many addresses, with our engineers alerted straight away</li>
+          <li>“I’m Under Attack” mode switched on automatically at the edge when a site is flooded or attacked from many addresses, with our engineers alerted straight away</li>
           <li>Passkeys or an authenticator app required for every engineer signing in to our panel</li>
           <li>Secrets you add are encrypted the moment they reach us: we can replace them, but our panel can never show them again</li>
           <li>Security updates installed weekly, one server at a time</li>
@@ -234,7 +234,7 @@
         <ul>
           <li><a href="platform.html">The platform</a></li>
           <li><a href="security.html">Security &amp; post-quantum</a></li>
-          <li><a href="firewall.html">WILDYE Firewall <small>(coming soon)</small></a></li>
+          <li><a href="firewall.html">WILDYE Firewall</a></li>
           <li><a href="index.html#scaling">Autoscaling</a></li>
           <li><a href="pricing.html">Pricing</a></li>
           <li><a href="moving.html">Moving to WILDYE</a></li>

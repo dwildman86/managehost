@@ -85,7 +85,7 @@
       <p class="big-quote reveal">Encrypted traffic recorded today could be read tomorrow, once quantum computers are big enough. <span class="hl">Ours can't.</span></p>
       <div class="kpis reveal" style="margin-top: 48px;">
         <div><strong>2 of 2</strong><span>Encrypted connections using post-quantum key agreement</span></div>
-        <div><strong>0</strong><span>Ways to reach a site's server except through Cloudflare</span></div>
+        <div><strong>0</strong><span>Ways to reach a site's server except through our edge or Cloudflare</span></div>
         <div><strong>1</strong><span>Linux user and PHP pool per site, never shared</span></div>
         <div><strong>256-bit</strong><span>XChaCha20-Poly1305 keys for every backup</span></div>
       </div>
@@ -114,7 +114,7 @@
     <div class="wrap">
       <p class="label"><span class="live-dot" aria-hidden="true"></span>Attack map · the hour to <time data-tm-public-to></time></p>
       <h2 id="threat-title">Where the attacks <span class="hl">come from</span>.</h2>
-      <p class="threat-lede">Each line is an attack on a site we host, drawn from the country it came from to our servers in London. <strong data-tm-public-total>0</strong> were stopped in the hour shown, at Cloudflare's edge or by our own firewall.</p>
+      <p class="threat-lede">Each line is an attack on a site we host, drawn from the country it came from to our servers in London. <strong data-tm-public-total>0</strong> were stopped in the hour shown, at our edge, at Cloudflare or by our own firewall.</p>
       <div class="threat-map"><div class="tm-stage" data-tm-stage></div></div>
       <div class="threat-foot">
         <ul class="tm-legend" aria-label="Colours"><li><span class="tm-swatch tm-edge"></span>Stopped at the edge</li><li><span class="tm-swatch tm-waf"></span>Stopped by our firewall</li></ul>
@@ -132,8 +132,8 @@
         <p class="reveal">The weak point quantum computers threaten is the key exchange at the start of every HTTPS connection. We replaced it on both connections that carry your visitors' data with X25519MLKEM768: the elliptic-curve exchange the web uses today, combined with ML-KEM-768, the lattice-based standard NIST published as FIPS 203. The session key depends on both, so it's never weaker than before.</p>
       </div>
       <div class="grid-3">
-        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🌐</div><h3>Browser to Cloudflare</h3><p>TLS 1.3 is switched on for every zone we manage. Current Chrome, Edge, Firefox and Safari agree a post-quantum key automatically. Older browsers fall back to X25519, as they do everywhere else.</p></article>
-        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🔐</div><h3>Cloudflare to our servers</h3><p>Our servers run Ubuntu 26.04 LTS with OpenSSL 3.5, so nginx offers X25519MLKEM768 first, and Cloudflare's origin connection is set to prefer it. Every connection also has to present Cloudflare's client certificate.</p></article>
+        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🌐</div><h3>Browser to our edge</h3><p>The WILDYE Firewall offers TLS 1.3 with X25519MLKEM768 first, and so does Cloudflare, our backup. Current Chrome, Edge, Firefox and Safari agree a post-quantum key automatically. Older browsers fall back to X25519, as they do everywhere else.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🔐</div><h3>Edge to our servers</h3><p>Our servers run Ubuntu 26.04 LTS with OpenSSL 3.5, so nginx offers X25519MLKEM768 first, and our edges and Cloudflare both prefer it. Every connection also has to prove it came from our edge or from Cloudflare.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">🧩</div><h3>Nothing for you to do</h3><p>No code changes, no new certificates, no settings. 0-RTT early data stays off, because it can be replayed. Your API clients get post-quantum keys as soon as their own TLS library supports them.</p></article>
       </div>
     </div>
@@ -146,13 +146,13 @@
         <h2 id="layers-title" class="reveal">Eleven layers between an attacker <span class="hl">and your data</span>.</h2>
       </div>
       <div class="bento">
-        <article class="card reveal" data-spotlight><p class="label">01 · Edge rules</p><h3>Cloudflare firewall on every zone</h3><p>An IP blocklist fed by our own firewalls, exploit probes blocked, login or API rate limits, country rules (block, challenge or allow only the countries you serve), fake search engines blocked, and AI crawlers blocked or led into a maze of decoy pages. <span class="badge on">Coming soon</span> the same settings on our own edge, the <a href="firewall.html">WILDYE Firewall</a>, with rules that learn from attacks and Cloudflare kept on standby.</p></article>
-        <article class="card reveal reveal-d1" data-spotlight><p class="label">02 · Origin lock</p><h3>Only Cloudflare gets in</h3><p>Ports 80 and 443 drop anything that isn't from Cloudflare's published ranges, refreshed weekly. Each site has its own Cloudflare Origin CA certificate and requires Authenticated Origin Pulls.</p></article>
+        <article class="card reveal" data-spotlight><p class="label">01 · Edge rules</p><h3>The WILDYE Firewall, Cloudflare as backup</h3><p>Sites sit behind our own edge, the <a href="firewall.html">WILDYE Firewall</a>, with Cloudflare kept ready as the backup and the same settings on both: an IP blocklist fed by our own firewalls, exploit probes blocked, login or API rate limits, country rules (block, challenge or allow only the countries you serve), fake search engines blocked, and AI crawlers blocked or led into a maze of decoy pages. On our edge, rules also learn from attacks on every site.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">02 · Origin lock</p><h3>Only our edge gets in</h3><p>Ports 80 and 443 drop anything that isn't from our edge servers or Cloudflare's published ranges, refreshed weekly. Requests also have to carry our edges' key or Cloudflare's client certificate, so a forged address isn't enough.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><p class="label">03 · WAF</p><h3>ModSecurity + OWASP CRS</h3><p>Every site has its own web application firewall that reads whole requests, JSON included. Exclusions are made per page or field, never site-wide, and every block is in your panel.</p></article>
         <article class="card reveal" data-spotlight><p class="label">04 · Probe monitor</p><h3>Bots that act like people</h3><p>Each address is scored for endpoint guessing, parameter fuzzing, error sweeps, rotating user agents and machine-steady timing. Observe first; when it's on, the worst are throttled and banned at the edge. Decoy URLs that only attack tools ask for ban on sight, everywhere, for a week.</p></article>
-        <article class="card reveal reveal-d1" data-spotlight><p class="label">05 · Brute force</p><h3>fail2ban, at Cloudflare's edge</h3><p>Repeated failed logins and scanners are banned at Cloudflare on every site we host, not just on the server that saw them. SSH attackers are blocked locally.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">05 · Brute force</p><h3>fail2ban, at the edge</h3><p>Repeated failed logins and scanners are banned at our edge and at Cloudflare, on every site we host, not just on the server that saw them. SSH attackers are blocked locally.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><p class="label">06 · Isolation</p><h3>One user, one pool, one chroot</h3><p>Every site is its own Linux user with its own PHP-FPM pool, <code>open_basedir</code>, temp folder and SFTP chroot. A compromised site can't read its neighbours.</p></article>
-        <article class="card span-3 reveal" data-spotlight><p class="label">07 · Under attack</p><h3>Cloudflare's “I’m Under Attack” mode, switched on for you</h3><p>We watch every site's traffic minute by minute. A sudden flood, a site straining under it, or dozens of addresses attacking at once switches the domain to Cloudflare's browser check straight away and alerts our engineers. Once it has been calm for 20 minutes it switches back on its own. API domains are never challenged: we're alerted instead.</p></article>
+        <article class="card span-3 reveal" data-spotlight><p class="label">07 · Under attack</p><h3>“I’m Under Attack” mode, switched on for you</h3><p>We watch every site's traffic minute by minute. A sudden flood, a site straining under it, or dozens of addresses attacking at once switches the site to a browser check at the edge straight away and alerts our engineers. Once it has been calm for 20 minutes it switches back on its own. API domains are never challenged: we're alerted instead.</p></article>
         <article class="card reveal" data-spotlight><p class="label">08 · PHP lock</p><h3>Only the code you shipped runs</h3><p>Turn it on and the server runs only the PHP files in your release. A web shell dropped through an upload or a plugin flaw gets a 404, never PHP. PHP in upload folders never runs, on any site.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><p class="label">09 · Code lock</p><h3>Code nobody can change</h3><p>Each release is sealed once it's built: your app can read and run it, but not change, add or delete a single file in it. Only uploads and storage stay writable. A flaw in your code can't be used to rewrite it or hide a backdoor in it.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><p class="label">10 · No shell</p><h3>PHP can't start programs</h3><p>Every site's PHP has <code>exec</code>, <code>shell_exec</code>, <code>proc_open</code> and the tricks that get round them switched off. An attacker who finds a way to run PHP still can't open a shell, and if anything ever does start one, we're alerted at once.</p></article>
@@ -238,12 +238,12 @@
         <table class="table">
           <thead><tr><th>Threat</th><th>What stops it</th><th>Where</th></tr></thead>
           <tbody>
-            <tr><td>Harvest now, decrypt later</td><td>X25519MLKEM768 hybrid key agreement on TLS 1.3</td><td>Browser ↔ Cloudflare ↔ origin</td></tr>
-            <tr><td>Bypassing Cloudflare to hit the origin</td><td>Firewall allows Cloudflare ranges only; client certificate required</td><td>Every server</td></tr>
+            <tr><td>Harvest now, decrypt later</td><td>X25519MLKEM768 hybrid key agreement on TLS 1.3</td><td>Browser ↔ our edge ↔ origin</td></tr>
+            <tr><td>Bypassing the edge to hit the origin</td><td>Firewall allows our edges and Cloudflare's ranges only; edge key or client certificate required</td><td>Every server</td></tr>
             <tr><td>SQL injection, XSS, file inclusion</td><td>ModSecurity with the OWASP Core Rule Set, tuned per site</td><td>Every site</td></tr>
             <tr><td>Automated and AI-driven probing</td><td>Probe monitor scores, throttles and bans at the edge; decoy URLs ban attack tools on sight</td><td>Every server, every zone</td></tr>
-            <tr><td>Traffic floods and distributed attacks</td><td>Cloudflare's “I’m Under Attack” mode switched on automatically; engineers alerted</td><td>Every website zone</td></tr>
-            <tr><td>Credential stuffing</td><td>Login and API rate limits; fail2ban bans at Cloudflare; passwords found in known breaches refused</td><td>Edge and server</td></tr>
+            <tr><td>Traffic floods and distributed attacks</td><td>“I’m Under Attack” mode switched on automatically at the edge; network DDoS filtering; Cloudflare as the backup; engineers alerted</td><td>Every website zone</td></tr>
+            <tr><td>Credential stuffing</td><td>Login and API rate limits; fail2ban bans at the edge; passwords found in known breaches refused</td><td>Edge and server</td></tr>
             <tr><td>A stolen panel login</td><td>You're emailed about every sign-in from a new browser or country and every change to your password or two-factor; a new administrator alerts our engineers at once</td><td>Every account</td></tr>
             <tr><td>A web shell planted through an upload or plugin flaw</td><td>PHP lock: only the files in your release run; PHP never runs in upload folders. If one runs a command anyway, the site is frozen</td><td>Every site</td></tr>
             <tr><td>A bug or a leaked key shipped by mistake</td><td>Code checks: syntax errors and secrets committed to git stop the deploy; a scan reports OWASP Top 10 mistakes such as SQL built from variables</td><td>Every git deploy</td></tr>
@@ -303,7 +303,7 @@
         <ul>
           <li><a href="platform.html">The platform</a></li>
           <li><a href="security.html">Security &amp; post-quantum</a></li>
-          <li><a href="firewall.html">WILDYE Firewall <small>(coming soon)</small></a></li>
+          <li><a href="firewall.html">WILDYE Firewall</a></li>
           <li><a href="index.html#scaling">Autoscaling</a></li>
           <li><a href="pricing.html">Pricing</a></li>
           <li><a href="moving.html">Moving to WILDYE</a></li>
