@@ -117,3 +117,18 @@ test('edge servers on Katapult: built, installed with a single-use token from th
         exec('rm -rf ' . escapeshellarg($tmp));
     }
 });
+
+test('edge cloud: the smallest Katapult package with at least the memory and cores asked for', function () {
+    $packages = [
+        ['id' => 'p1', 'permalink' => 'rock-1', 'memory_in_gb' => 1, 'cpu_cores' => 1, 'storage_in_gb' => 20],
+        ['id' => 'p3', 'permalink' => 'rock-4', 'memory_in_gb' => 4, 'cpu_cores' => 2, 'storage_in_gb' => 60],
+        ['id' => 'p5', 'permalink' => 'rock-3', 'memory_in_gb' => 3, 'cpu_cores' => 1, 'storage_in_gb' => 40],
+        ['id' => 'p6', 'permalink' => 'iron-4', 'memory_in_gb' => 4, 'cpu_cores' => 2, 'storage_in_gb' => 60, 'use_dedicated_cpus' => true],
+        ['id' => 'p7', 'permalink' => 'rock-8', 'memory_in_gb' => 8, 'cpu_cores' => 4, 'storage_in_gb' => 100],
+    ];
+    $api = new \ManageHost\Cloud\KatapultClient('t', 'https://api.katapult.test/core/v1', fn () => [200, json_encode(['pagination' => ['total_pages' => 1], 'virtual_machine_packages' => $packages])]);
+    assert_same(['id' => 'p3'], \ManageHost\Cloud\CloudNodes::packageAtLeast($api, 'acme', '', 2, 2), 'no 2 GB / 2 core package: the next one up, shared CPU');
+    assert_same(['id' => 'p5'], \ManageHost\Cloud\CloudNodes::packageAtLeast($api, 'acme', '', 2, 1));
+    assert_same(['permalink' => 'rock-8'], \ManageHost\Cloud\CloudNodes::packageAtLeast($api, 'acme', 'rock-8', 2, 2), 'a configured package wins');
+    assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Cloud\CloudNodes::packageAtLeast($api, 'acme', '', 16, 2));
+});

@@ -104,7 +104,7 @@ systemctl restart wildye-firewall</pre>
       <?= field_error($errors, 'edge') ?>
       <div><button class="btn btn-primary btn-sm"><?= icon('plus') ?> Create</button></div>
     </form>
-    <p class="hint">Katapult builds the server (<?= e($cloud['package'] !== '' ? $cloud['package'] : rtrim(rtrim(number_format($cloud['memory_gb'], 1), '0'), '.') . ' GB') ?>), which then installs the WILDYE firewall from this panel's build, using a single-use key that only works from its own address, and starts fetching its config. About 5 minutes. Create one in each data centre: two at least, so one can fail.</p>
+    <p class="hint">Katapult builds the server (<?= e($cloud['package'] !== '' ? $cloud['package'] : 'the smallest package with at least ' . rtrim(rtrim(number_format($cloud['memory_gb'], 1), '0'), '.') . ' GB and ' . (int) $cloud['cpu_cores'] . ' cores') ?>), which then installs the WILDYE firewall from this panel's build, using a single-use key that only works from its own address, and starts fetching its config. About 5 minutes. Create at least two, so one can fail or be updated while the other serves.<?= count($cloud['data_centers']) === 1 ? ' With one data centre they share its network, so an outage of the whole data centre takes both (and the sites behind them) down.' : '' ?></p>
   <?php endif; ?>
 </section>
 

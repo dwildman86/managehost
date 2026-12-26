@@ -768,14 +768,30 @@ SH;
     /** A package by permalink, or the smallest shared-CPU one with $want GB of memory. @return array{id?: string, permalink?: string} */
     public static function packageFor(KatapultClient $api, string $org, string $configured, float $want): array
     {
+        // The exact size when Katapult has it, otherwise the next one up.
+        return self::packageAtLeast($api, $org, $configured, $want, 1);
+    }
+
+    /**
+     * The configured package, or the smallest one with at least this much memory and these
+     * cores: shared CPU first, then least memory, fewest cores and least disk. For organisations
+     * whose packages don't come in the exact size asked for.
+     * @return array{id?: string, permalink?: string}
+     */
+    public static function packageAtLeast(KatapultClient $api, string $org, string $configured, float $memoryGb, int $cores): array
+    {
         if ($configured !== '') {
             return ['permalink' => $configured];
         }
-        $match = array_filter($api->packages($org), static fn ($p) => abs((float) ($p['memory_in_gb'] ?? 0) - $want) < 0.01);
-        usort($match, static fn ($a, $b) => [(int) !empty($a['use_dedicated_cpus']), (int) ($a['cpu_cores'] ?? 0), (int) ($a['storage_in_gb'] ?? 0)]
-            <=> [(int) !empty($b['use_dedicated_cpus']), (int) ($b['cpu_cores'] ?? 0), (int) ($b['storage_in_gb'] ?? 0)]);
-        $pick = $match[0] ?? throw new ProvisioningException("No Katapult package with {$want} GB of memory is available to the organisation");
-        return ['id' => (string) $pick['id']];
+        $packages = $api->packages($org);
+        $match = array_values(array_filter($packages, static fn ($p) => (float) ($p['memory_in_gb'] ?? 0) + 0.01 >= $memoryGb && (int) ($p['cpu_cores'] ?? 0) >= $cores));
+        usort($match, static fn ($a, $b) => [(int) !empty($a['use_dedicated_cpus']), (float) ($a['memory_in_gb'] ?? 0), (int) ($a['cpu_cores'] ?? 0), (int) ($a['storage_in_gb'] ?? 0)]
+            <=> [(int) !empty($b['use_dedicated_cpus']), (float) ($b['memory_in_gb'] ?? 0), (int) ($b['cpu_cores'] ?? 0), (int) ($b['storage_in_gb'] ?? 0)]);
+        if ($match === []) {
+            $have = implode(', ', array_map(static fn ($p) => ($p['permalink'] ?? $p['name'] ?? '?') . ' (' . (float) ($p['memory_in_gb'] ?? 0) . ' GB, ' . (int) ($p['cpu_cores'] ?? 0) . ' cores)', array_slice($packages, 0, 12)));
+            throw new ProvisioningException("No Katapult package has at least {$memoryGb} GB and {$cores} cores" . ($have !== '' ? ". Available: {$have}" : '') . '. Set a package permalink, or lower memory_gb or cpu_cores');
+        }
+        return ['id' => (string) $match[0]['id']];
     }
 
     /**

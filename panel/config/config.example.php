@@ -65,10 +65,12 @@ return [
         'rollout_fail_after' => 3,
         'rollout_auto_promote' => false,
         // Edge servers created from the panel on Katapult (Edge servers -> Create):
-        // one per data centre, from a wildye-firewall build on this server.
+        // at least two, from a wildye-firewall build on this server. Katapult has one
+        // data centre (London); list more here if it adds them, to spread the edges.
         // 'katapult' => [
-        //     'data_centers' => ['uk-lon-01', 'uk-man-01'],
-        //     'memory_gb' => 2,
+        //     'data_centers' => ['uk-lon-01'],
+        //     'memory_gb' => 2,             // the smallest package with at least this much memory
+        //     'cpu_cores' => 2,             // and at least this many cores (or 'package' => '<permalink>')
         //     'security_groups' => ['sg_...'],
         //     'build_dir' => '/opt/wildye-firewall',
         // ],
