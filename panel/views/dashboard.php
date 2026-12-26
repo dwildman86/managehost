@@ -28,7 +28,7 @@ $update = $admin ? update_status() : null;
     </p>
   </div>
   <div class="site-actions">
-    <?php if ($admin): ?><a class="btn" href="/customers"><?= icon('users') ?> Customers</a><?php endif; ?>
+    <?php if ($admin): ?><a class="btn" href="/hud" title="The whole platform on one screen, for a wall screen or second monitor"><?= icon('zap') ?> Heads-up display</a><a class="btn" href="/customers"><?= icon('users') ?> Customers</a><?php endif; ?>
     <a class="btn btn-primary" href="/sites/new"><?= icon('plus') ?> New site</a>
   </div>
 </section>

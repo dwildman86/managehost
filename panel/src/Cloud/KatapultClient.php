@@ -14,7 +14,8 @@ use ManageHost\Core\Config;
  * katapult.purge_trash), file_storage_volumes (only with
  * katapult.file_storage_volume), security_groups (only with
  * katapult.security_groups) and address_lists (only with
- * katapult.address_lists). Restrict the token to the control server's
+ * katapult.address_lists) and dns (only for zones whose DNS Katapult
+ * answers, docs/DNS-KATAPULT.md). Restrict the token to the control server's
  * IP address.
  */
 final class KatapultClient
@@ -154,6 +155,76 @@ final class KatapultClient
     public function deleteAddressListEntry(string $entryId): void
     {
         $this->request('DELETE', '/address_list_entries/_', null, ['address_list_entry' => ['id' => $entryId]]);
+    }
+
+    // ---------------------------------------------------------------- DNS
+
+    /** The organisation's DNS zone by name, or null. @return array<string, mixed>|null */
+    public function dnsZone(string $name): ?array
+    {
+        try {
+            return (array) $this->request('GET', '/dns_zones/_', ['dns_zone[name]' => $name])['dns_zone'];
+        } catch (KatapultException $e) {
+            if ($e->status === 404) {
+                return null;
+            }
+            throw $e;
+        }
+    }
+
+    /** @return array<string, mixed> */
+    public function createDnsZone(string $organization, string $name, int $defaultTtl): array
+    {
+        return (array) $this->request('POST', '/organizations/_/dns_zones', null, [
+            'organization' => ['sub_domain' => $organization],
+            'properties' => ['name' => $name, 'default_ttl' => $defaultTtl],
+        ])['dns_zone'];
+    }
+
+    /** Ask Katapult to check the zone's nameservers (or root TXT record). @return array<string, mixed> */
+    public function verifyDnsZone(string $name): array
+    {
+        return (array) $this->request('POST', '/dns_zones/_/verify', null, ['dns_zone' => ['name' => $name]])['dns_zone'];
+    }
+
+    public function deleteDnsZone(string $name): void
+    {
+        $this->request('DELETE', '/dns_zones/_', null, ['dns_zone' => ['name' => $name]]);
+    }
+
+    /** The nameservers zones at Katapult are served from. @return list<string> */
+    public function dnsNameservers(string $organization): array
+    {
+        return array_values(array_map(static fn ($n) => strtolower(rtrim((string) $n, '.')), (array) ($this->request('GET', '/organizations/_/dns_zones/nameservers', ['organization[sub_domain]' => $organization])['nameservers'] ?? [])));
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function dnsRecords(string $zone): array
+    {
+        return array_values(array_map(static fn ($r) => (array) $r, (array) ($this->request('GET', '/dns_zones/_/records', ['dns_zone[name]' => $zone])['dns_records'] ?? [])));
+    }
+
+    /** @param array<string, mixed> $properties @return array<string, mixed> */
+    public function createDnsRecord(string $zone, array $properties): array
+    {
+        return (array) $this->request('POST', '/dns_zones/_/records', null, ['dns_zone' => ['name' => $zone], 'properties' => $properties])['dns_record'];
+    }
+
+    /** @param array<string, mixed> $properties @return array<string, mixed> */
+    public function updateDnsRecord(string $id, array $properties): array
+    {
+        return (array) $this->request('PATCH', '/dns_records/_', null, ['dns_record' => ['id' => $id], 'properties' => $properties])['dns_record'];
+    }
+
+    public function deleteDnsRecord(string $id): void
+    {
+        try {
+            $this->request('DELETE', '/dns_records/_', null, ['dns_record' => ['id' => $id]]);
+        } catch (KatapultException $e) {
+            if ($e->status !== 404) {
+                throw $e;
+            }
+        }
     }
 
     /**

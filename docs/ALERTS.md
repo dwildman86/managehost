@@ -57,6 +57,24 @@ The control server checks the platform every minute and emails administrators wh
 
 **Conditions** are emailed when they start, again every `alerts.repeat_hours` (6) while they last, and once more when they clear. A condition that clears before anyone was emailed stays quiet. **Events** are emailed once.
 
+## The heads-up display
+
+*Overview → Heads-up display* (`/hud`, admins only) puts the whole platform on one screen. It's meant for a wall TV or a second monitor. It also works on a laptop and a phone, where it scrolls. It refreshes every 15 seconds and shows:
+
+- **Headline:** one line for the whole platform. Green "All systems normal", amber when warnings are open, red for any critical alert, server down or site in Under Attack mode.
+- **Open alerts:** worst first, with how long each has been open. A new critical alert makes the panel flash.
+- **Under Attack mode:** each site in it, why, and for how long.
+- **Live attack map:** the same feed as *Security → Live threat map*.
+- **Traffic, last hour:** requests a minute, the share of server errors, the slowest p95, firewall blocks, a chart, and any site with more than 5% errors in the last 15 minutes.
+- **Servers:** a tile each, with CPU, memory and disk, a CPU line for the hour, and anything waiting such as security updates, a reboot or replication lag. A server unheard from for 5 minutes shows as offline. With more than 4 servers the CPU lines are left off, and with more than 8 each tile shrinks to one line.
+- **Database HA:** each cluster and its members. Only shown when you have clusters.
+- **Work and protection:** jobs running, queued and failed, deploys in the last day (with deploy-guard rollbacks), firewall blocks, bans and security events.
+- **Backups and watch:** backups in the last day and the locked offsite copy. Also whether the control worker is running, the dead-man's switch, alert email, how many devices get notifications, security updates waiting, the CIS benchmark score, the last vulnerability scan, and customers past due.
+
+Each part is read on its own, so if one can't be read the rest still show. If the connection drops, the screen greys and the footer says how old the figures are. If the sign-in has ended, the footer asks you to sign in again. *Full screen* hides the browser around it. Where the browser allows, the screen is kept from sleeping while the display is open.
+
+For a wall screen, sign in on that screen's browser as an administrator and leave `/hud` open. The display itself changes nothing, and every link on it opens the normal panel page. But it uses an ordinary admin sign-in, and its refreshes count as activity, so that browser stays signed in. Anyone at the screen could open the panel as you. Only leave it running where that's acceptable, such as a locked office, and sign out when you take it down.
+
 ## How emails are sent
 
 - **One digest per minute at most:** everything waiting goes in a single email (new, still open, resolved), worst first, each with a link to the panel page to look at.

@@ -43,6 +43,22 @@ return [
         'authenticated_origin_pulls' => true,
     ],
 
+    // The WILDYE firewall: our own edge servers, an alternative to Cloudflare's
+    // proxy chosen per site (see docs/EDGE.md). Nothing here is needed until
+    // the first edge server is added under Platform -> Edge servers.
+    'edge_firewall' => [
+        // Let's Encrypt's contact address for certificates (sites' servers and the edges).
+        'acme_email' => '',
+        // How often each edge fetches its config, in seconds.
+        'interval_seconds' => 30,
+        // Seconds resolvers may keep records that don't go through Cloudflare.
+        'ttl' => 120,
+        // Requests a second to one site that switch on Under Attack at the edge.
+        'attack_rps' => 400,
+        // Optional: the address edges call, when it isn't https://{app.panel_domain}/edge/v1.
+        // 'control_url' => 'https://panel.example.com/edge/v1',
+    ],
+
     // Public addresses that site DNS records point to.
     'server' => [
         'ipv4' => '203.0.113.10',

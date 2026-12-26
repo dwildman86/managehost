@@ -29,7 +29,7 @@ final class Worker
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
         'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'alerts.webpush_test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
         'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish', 'cisscan.finish', 'site.deploy_build', 'job.unhold', 'checkout.check',
-        'site.recover',
+        'site.recover', 'site.edge_switch', 'site.edge_settle', 'zone.dns_move',
     ];
 
     private bool $stop = false;
@@ -190,6 +190,15 @@ final class Worker
                 break;
             case 'site.dns_sync':
                 $this->controlPlane()->syncDns($site);
+                break;
+            case 'site.edge_switch':
+                (new \ManageHost\Edge\EdgeSwitch($this->db, $this->queue, $this->system, $this->controlPlane()))->step($site, $payload, $actor);
+                break;
+            case 'site.edge_settle':
+                (new \ManageHost\Edge\EdgeSwitch($this->db, $this->queue, $this->system))->settle($site, $actor);
+                break;
+            case 'server.edge_trust':
+                \ManageHost\Edge\EdgeTrust::apply($this->system, $this->db, (string) $payload['key'], array_map('strval', (array) ($payload['edges'] ?? [])));
                 break;
             case 'site.deploy':
                 $this->deployer()->start((int) $payload['deployment_id'], $actor);
@@ -386,6 +395,9 @@ final class Worker
                 break;
             case 'cloud.provision':
                 $this->cloud()->step((int) $payload['server_id']);
+                break;
+            case 'zone.dns_move':
+                (new \ManageHost\Dns\DnsMove($this->db, $this->queue, $this->cf(), $this->system))->copy((int) $payload['zone_id']);
                 break;
             case 'cloud.destroy':
                 $this->cloud()->destroy((int) $payload['server_id']);
@@ -823,6 +835,25 @@ final class Worker
             }
         } catch (\Throwable $e) {
             fwrite(STDERR, "recovery: {$e->getMessage()}\n");
+        }
+        try {
+            // Zones moving between Cloudflare and Katapult DNS: copied again, finished once the registrar points at the new one.
+            if ($this->db->scalar('SELECT 1 FROM zones WHERE dns_target IS NOT NULL LIMIT 1')) {
+                foreach ((new \ManageHost\Dns\DnsMove($this->db, $this->queue, $this->cf(), $this->system))->tick() as $line) {
+                    fwrite(STDOUT, "dns: {$line}\n");
+                }
+            }
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "dns: {$e->getMessage()}\n");
+        }
+        try {
+            // The WILDYE edge: reports into the security tables, bans, servers' trust, certificate renewals.
+            $edgeFirewall = Config::get('cloudflare.api_token') ? new \ManageHost\Security\Firewall($this->db, $this->cf()) : null;
+            foreach ((new \ManageHost\Edge\EdgeTick($this->db, $this->queue, $this->system))->run($edgeFirewall) as $line) {
+                fwrite(STDOUT, "edge: {$line}\n");
+            }
+        } catch (\Throwable $e) {
+            fwrite(STDERR, "edge: {$e->getMessage()}\n");
         }
         try {
             if (Config::get('cloudflare.api_token')) {

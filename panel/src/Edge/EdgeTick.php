@@ -1,0 +1,59 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Edge;
+
+use ManageHost\Core\Database;
+use ManageHost\Provisioning\System;
+use ManageHost\Security\Firewall;
+use ManageHost\Services\JobQueue;
+
+/**
+ * Every minute on the control server: what the edges reported goes into the
+ * security tables and bans, servers get the edges' current addresses, and Let's
+ * Encrypt certificates are renewed a month before they expire.
+ */
+final class EdgeTick
+{
+    public function __construct(private readonly Database $db, private readonly JobQueue $jobs, private readonly System $system)
+    {
+    }
+
+    /** @return list<string> */
+    public function run(?Firewall $firewall, ?int $now = null): array
+    {
+        $now ??= time();
+        $log = (new EdgeReports($this->db))->tick($firewall, $now);
+        if (($n = (new EdgeSwitch($this->db, $this->jobs, $this->system))->syncTrust()) > 0) {
+            $log[] = "sent the edge servers' addresses to {$n} server(s)";
+        }
+        foreach ($this->renewals($now) as $line) {
+            $log[] = $line;
+        }
+        return $log;
+    }
+
+    /** @return list<string> */
+    public function renewals(int $now): array
+    {
+        $log = [];
+        foreach ($this->db->all(
+            "SELECT id, domain FROM sites WHERE cert_issuer = 'letsencrypt' AND status IN ('active','suspended')
+                AND cert_expires_at IS NOT NULL AND cert_expires_at < ? ORDER BY cert_expires_at LIMIT 5",
+            [gmdate('Y-m-d H:i:s', $now + LetsEncrypt::RENEW_DAYS * 86400)],
+        ) as $site) {
+            // One attempt at a time, and after a failure one every 6 hours.
+            $recent = $this->db->scalar(
+                "SELECT 1 FROM jobs WHERE type = 'site.reissue_certificate' AND site_id = ?
+                    AND (status IN ('queued','running') OR created_at >= ?) LIMIT 1",
+                [$site['id'], gmdate('Y-m-d H:i:s', $now - 6 * 3600)],
+            );
+            if ($recent) {
+                continue;
+            }
+            $this->jobs->dispatch('site.reissue_certificate', ['site_id' => (int) $site['id']], null, (int) $site['id']);
+            $log[] = "renewing the Let's Encrypt certificate of {$site['domain']}";
+        }
+        return $log;
+    }
+}

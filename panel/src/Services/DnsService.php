@@ -6,24 +6,30 @@ namespace ManageHost\Services;
 use ManageHost\Cloudflare\Client;
 use ManageHost\Core\ValidationException;
 use ManageHost\Core\Validator;
+use ManageHost\Dns\DnsProvider;
 
 /**
  * DNS management runs directly from the panel (no root needed): it only
- * talks to the Cloudflare API. Ownership checks happen in the controller.
+ * talks to the DNS provider's API (Cloudflare or Katapult). Ownership
+ * checks happen in the controller.
  */
 final class DnsService
 {
     public const TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'NS'];
     public const PROXIABLE = ['A', 'AAAA', 'CNAME'];
 
-    public function __construct(private readonly Client $cf)
+    public function __construct(private readonly ?Client $cf = null)
     {
     }
 
     /** @return list<array<string, mixed>> */
-    public function records(string $cfZoneId): array
+    public function records(DnsProvider $dns): array
     {
-        $records = $this->cf->listDnsRecords($cfZoneId);
+        $records = $dns->list();
+        if ($dns->provider() !== 'cloudflare') {
+            // Only Cloudflare's DNS can proxy.
+            $records = array_map(static fn ($r) => ['proxiable' => false] + $r, $records);
+        }
         usort($records, static fn ($a, $b) => [$a['type'], $a['name']] <=> [$b['type'], $b['name']]);
         return $records;
     }
@@ -108,19 +114,19 @@ final class DnsService
     }
 
     /** @param array<string, mixed> $record */
-    public function create(string $cfZoneId, array $record): void
+    public function create(DnsProvider $dns, array $record): void
     {
-        $this->cf->createDnsRecord($cfZoneId, $record);
+        $dns->create($record);
     }
 
-    public function delete(string $cfZoneId, string $recordId): void
+    public function delete(DnsProvider $dns, string $recordId): void
     {
-        $this->cf->deleteDnsRecord($cfZoneId, $recordId);
+        $dns->delete($recordId);
     }
 
     /** @param array<string, mixed> $record */
-    public function update(string $cfZoneId, string $recordId, array $record): void
+    public function update(DnsProvider $dns, string $recordId, array $record): void
     {
-        $this->cf->updateDnsRecord($cfZoneId, $recordId, $record);
+        $dns->update($recordId, $record);
     }
 }

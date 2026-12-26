@@ -107,10 +107,14 @@ final class App
         $r->post('/dns/{id}/attack-mode/end', [Controllers\DnsController::class, 'endAttackMode'], $admin);
         $r->post('/dns/{id}/manage', [Controllers\DnsController::class, 'manage'], $admin);
         $r->post('/dns/{id}/release', [Controllers\DnsController::class, 'release'], $adminConfirm);
+        $r->post('/dns/{id}/provider', [Controllers\DnsController::class, 'moveDns'], $adminConfirm);
+        $r->post('/dns/{id}/provider/cancel', [Controllers\DnsController::class, 'cancelDnsMove'], $admin);
 
         $r->get('/security', [Controllers\SecurityController::class, 'checkup'], $admin);
         $r->post('/security/scans', [Controllers\SecurityController::class, 'scan'], $admin);
         $r->get('/security/edge', [Controllers\SecurityController::class, 'edge'], $admin);
+        $r->get('/hud', [Controllers\HudController::class, 'show'], $admin);
+        $r->get('/hud/data', [Controllers\HudController::class, 'data'], $admin);
         $r->get('/security/map', [Controllers\SecurityController::class, 'map'], $admin);
         $r->get('/security/map/feed', [Controllers\SecurityController::class, 'mapFeed'], $admin);
         $r->get('/security/map/country/{cc}', [Controllers\SecurityController::class, 'mapCountry'], $admin);
@@ -135,6 +139,10 @@ final class App
         $r->post('/security/cis', [Controllers\SecurityController::class, 'cisScan'], $admin);
         $r->get('/security/cis/{id}', [Controllers\SecurityController::class, 'showCis'], $admin);
         $r->get('/security/cis/{id}/csv', [Controllers\SecurityController::class, 'cisCsv'], $admin);
+        $r->get('/edge', [Controllers\EdgeController::class, 'index'], $admin);
+        $r->post('/edge/servers', [Controllers\EdgeController::class, 'add'], $admin);
+        $r->post('/edge/servers/{id}/key', [Controllers\EdgeController::class, 'rotate'], $adminConfirm);
+        $r->post('/edge/servers/{id}/status', [Controllers\EdgeController::class, 'status'], $adminConfirm);
         $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);
         $r->post('/firewall/ban', [Controllers\FirewallController::class, 'ban'], $admin);
         $r->post('/firewall/unban', [Controllers\FirewallController::class, 'unban'], $adminConfirm);
@@ -177,6 +185,13 @@ final class App
         $r->post('/sites/{id}/desk-cloud/update', [Controllers\DeskCloudController::class, 'update'], $admin);
         $r->post('/sites/{id}/desk-cloud/settings', [Controllers\DeskCloudController::class, 'settings'], $adminConfirm);
         $r->post('/sites/{id}/desk-cloud/accounts', [Controllers\DeskCloudController::class, 'accounts'], $adminConfirm);
+        $r->get('/sites/{id}/edge', [Controllers\EdgeController::class, 'site'], $admin);
+        $r->post('/sites/{id}/edge/switch', [Controllers\EdgeController::class, 'switch'], $adminConfirm);
+        $r->post('/sites/{id}/edge/cancel', [Controllers\EdgeController::class, 'cancel'], $admin);
+        $r->post('/sites/{id}/edge/settings', [Controllers\EdgeController::class, 'settings'], $admin);
+        $r->post('/sites/{id}/edge/rules', [Controllers\EdgeController::class, 'addRule'], $admin);
+        $r->post('/sites/{id}/edge/rules/{rule}/delete', [Controllers\EdgeController::class, 'deleteRule'], $admin);
+        $r->post('/sites/{id}/edge/rules/{rule}/move', [Controllers\EdgeController::class, 'moveRule'], $admin);
         $r->get('/sites/{id}/waf', [Controllers\WafController::class, 'show']);
         $r->post('/sites/{id}/waf', [Controllers\WafController::class, 'settings'], $admin);
         $r->post('/sites/{id}/waf/exclusions', [Controllers\WafController::class, 'addExclusion'], $admin);
@@ -229,6 +244,9 @@ final class App
         $r->get('/imports/{id}/download', [Controllers\ImportController::class, 'download'], $open);
         // The database's server sending a finished export: token + its own address.
         $r->post('/exports/{id}/upload', [Controllers\DataController::class, 'receive'], $open);
+        // The WILDYE edge servers: their config and reports, signed with each one's own key.
+        $r->get('/edge/v1/config', [Controllers\EdgeController::class, 'api'], $open);
+        $r->post('/edge/v1/report', [Controllers\EdgeController::class, 'api'], $open);
         // Attacks stopped platform-wide in the last 7 days, totals only, for the public website.
         $r->get('/public/attack-stats', [Controllers\PublicStatsController::class, 'attacks'], $open);
         // Attacks in the hour to 15 minutes ago, by country and rounded, for the website's map.

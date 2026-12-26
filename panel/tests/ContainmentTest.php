@@ -62,7 +62,7 @@ test('panel gate: open by default; limited to listed addresses (and the server i
         }
         foreach (\ManageHost\Core\App::routes()->all() as [$m, $p, , , $opts]) {
             $open = ($opts['gate'] ?? true) === false;
-            $expected = str_starts_with($p, '/hooks/') || str_starts_with($p, '/enrol/') || str_starts_with($p, '/c/') || $p === '/imports/{id}/download' || $p === '/exports/{id}/upload'
+            $expected = str_starts_with($p, '/hooks/') || str_starts_with($p, '/edge/v1/') || str_starts_with($p, '/enrol/') || str_starts_with($p, '/c/') || $p === '/imports/{id}/download' || $p === '/exports/{id}/upload'
                 || $p === '/public/attack-stats' // rounded platform totals only (AttackStats)
                 || $p === '/public/attack-map'; // countries and rounded counts only (ThreatMap::publicSummary)
             assert_same($expected, $open, "{$m} {$p}");

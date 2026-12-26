@@ -30,6 +30,7 @@ final class Navigation
                 ['/', 'Dashboard', 'dashboard'],
                 ['/jobs', 'Activity', 'activity'],
                 $admin ? ['/alerts', 'Alerts', 'bell'] : null,
+                $admin ? ['/hud', 'Heads-up display', 'zap'] : null,
             ]],
             ['Hosting', [
                 ['/sites', 'Sites', 'globe'],
@@ -56,6 +57,7 @@ final class Navigation
             ]],
             ['Platform', $admin ? [
                 ['/servers', 'Servers', 'server'],
+                ['/edge', 'Edge servers', 'shield'],
                 ['/capacity', 'Capacity', 'chart'],
                 ['/db-clusters', 'Database HA', 'database'],
                 ['/users', 'Team', 'user'],
@@ -131,6 +133,7 @@ final class Navigation
         'traces' => ['observe', 'Traces', '/traces', 'trace'],
         'logs' => ['observe', 'Logs', '/logs', 'file'],
         'checkout' => ['observe', 'Checkout', '/checkout', 'lock'],
+        'edge' => ['protect', 'Edge', '/edge', 'globe'],
         'waf' => ['protect', 'Firewall', '/waf', 'shield'],
         'packages' => ['protect', 'Packages', '/packages', 'package'],
         'incident' => ['protect', 'Incident', '/incident', 'lock'],
@@ -155,7 +158,7 @@ final class Navigation
             $hide[] = 'wordpress'; // offered on sites that can become WordPress sites
         }
         if (!$admin) {
-            array_push($hide, 'console', 'incident', 'desk-cloud', 'hostnames');
+            array_push($hide, 'console', 'incident', 'desk-cloud', 'hostnames', 'edge');
         } elseif (AppPresets::of($site) !== AppPresets::DESK_CLOUD) {
             array_push($hide, 'desk-cloud', 'hostnames');
         }

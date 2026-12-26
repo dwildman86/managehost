@@ -1,0 +1,106 @@
+<?php /** @var array $nodes @var array|null $shown @var string|null $key @var string $controlUrl @var array $config @var array $sites @var array $errors @var array $old */
+use ManageHost\Edge\EdgeNodes;
+use ManageHost\Edge\EdgeSwitch;
+$inService = array_values(array_filter($nodes, static fn ($n) => $n['status'] === 'active'));
+?>
+<div class="page-head">
+  <div>
+    <h1>Edge servers</h1>
+    <p class="muted">The WILDYE firewall: our own edge in front of the sites set to use it, in place of Cloudflare's proxy.</p>
+  </div>
+</div>
+
+<?php if ($shown !== null && $key !== null): ?>
+  <section class="card">
+    <header class="card-head"><h3><?= icon('key') ?> Set up <?= e($shown['name']) ?></h3></header>
+    <p>This key is shown <strong>once</strong>. On the edge server (Ubuntu, as root), with the <code>wildye-firewall</code> repository:</p>
+<pre class="copyable small secret log-pre">sh deploy/build.sh &amp;&amp; sh deploy/install.sh dist/wfw-linux-amd64
+printf '%s\n' '<?= e($key) ?>' &gt; /etc/wildye-firewall/control.key
+cat &gt; /etc/wildye-firewall/config.json &lt;&lt;'JSON'
+{"node": "<?= e($shown['name']) ?>", "control": {"url": "<?= e($controlUrl) ?>"}}
+JSON
+chown wfw:wfw /etc/wildye-firewall/*; chmod 600 /etc/wildye-firewall/*
+systemctl restart wildye-firewall</pre>
+    <p class="hint">It fetches the rest of its config from the panel within <?= (int) $config['interval_seconds'] ?> seconds and shows as connected below. It takes no visitors until you put it in service.<?= $controlUrl === '' ? ' <strong>Set app.panel_domain (or edge_firewall.control_url) first: the panel\'s address isn\'t known.</strong>' : '' ?></p>
+  </section>
+<?php endif; ?>
+
+<?php if ($inService === [] && $sites !== []): ?>
+  <div class="alert alert-warning">No edge server is in service, but sites use the WILDYE firewall.</div>
+<?php elseif (count($inService) === 1): ?>
+  <div class="alert alert-info">One edge server in service. With only one, it is a single point of failure for every site behind it: add a second, in another zone.</div>
+<?php endif; ?>
+<?php if ((string) $config['acme_email'] === ''): ?>
+  <div class="alert alert-info">Set <code>edge_firewall.acme_email</code> in the panel's config so Let's Encrypt can warn about certificate problems.</div>
+<?php endif; ?>
+
+<section class="card">
+  <header class="card-head"><h3><?= icon('server') ?> Servers</h3><span class="muted small"><?= count($inService) ?> in service</span></header>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Name</th><th>Address</th><th>State</th><th>Last heard</th><th>Version</th><th>Sites loaded</th><th>Requests</th><th></th></tr></thead>
+    <tbody>
+    <?php foreach ($nodes as $n):
+        $report = json_decode((string) $n['report'], true) ?: [];
+        $online = EdgeNodes::online($n);
+        $counts = (array) ($report['counts'] ?? []);
+        $blocked = 0;
+        foreach ($counts as $k => $v) {
+            if (preg_match('/\|(block|rate_limited|banned)$/', (string) $k)) {
+                $blocked += (int) $v;
+            }
+        } ?>
+      <tr>
+        <td><strong><?= e($n['name']) ?></strong></td>
+        <td class="small"><code><?= e($n['ipv4']) ?></code><?= $n['ipv6'] ? '<br><code>' . e($n['ipv6']) . '</code>' : '' ?></td>
+        <td><?php if ($n['status'] === 'active'): ?><?= status_badge($online ? 'active' : 'error', $online ? 'In service' : 'In service, not heard from') ?>
+            <?php elseif ($n['status'] === 'paused'): ?><?= status_badge('off', 'Out of service') ?>
+            <?php else: ?><?= status_badge($online ? 'pending' : 'off', $online ? 'Connected, not in service' : 'Waiting to connect') ?><?php endif; ?></td>
+        <td class="small muted nowrap"><?= $n['last_seen_at'] ? e(time_ago($n['last_seen_at'])) : 'never' ?></td>
+        <td class="small"><?= e($n['version'] ?? '—') ?></td>
+        <td><?= count((array) ($report['sites'] ?? [])) ?></td>
+        <td class="small"><?= isset($counts['requests']) ? e(number_format((int) $counts['requests'])) . ' · ' . e(number_format($blocked)) . ' stopped' : '—' ?><div class="muted">since it started</div></td>
+        <td class="right nowrap">
+          <?php if ($n['status'] !== 'active'): ?>
+            <form method="post" action="/edge/servers/<?= (int) $n['id'] ?>/status" class="inline" data-confirm="Put <?= e($n['name']) ?> in service? Sites on the WILDYE firewall will point at it too."><?= csrf_field() ?><input type="hidden" name="status" value="active"><button class="btn btn-sm" <?= $online ? '' : 'disabled title="Not connected yet"' ?>>Put in service</button></form>
+          <?php else: ?>
+            <form method="post" action="/edge/servers/<?= (int) $n['id'] ?>/status" class="inline" data-confirm="Take <?= e($n['name']) ?> out of service? DNS stops pointing at it."><?= csrf_field() ?><input type="hidden" name="status" value="paused"><button class="btn btn-sm btn-ghost">Take out of service</button></form>
+          <?php endif; ?>
+          <form method="post" action="/edge/servers/<?= (int) $n['id'] ?>/key" class="inline" data-confirm="Make a new key for <?= e($n['name']) ?>? The old one stops working at once, so the server can't fetch its config until you put the new one on it."><?= csrf_field() ?><button class="btn btn-sm btn-ghost">New key</button></form>
+          <form method="post" action="/edge/servers/<?= (int) $n['id'] ?>/status" class="inline" data-confirm="Retire <?= e($n['name']) ?>? It is removed from DNS and can no longer connect."><?= csrf_field() ?><input type="hidden" name="status" value="retired"><button class="btn btn-sm btn-ghost">Retire</button></form>
+        </td>
+      </tr>
+    <?php endforeach; ?>
+    <?php if ($nodes === []): ?><tr><td colspan="8" class="muted center">No edge servers yet.</td></tr><?php endif; ?>
+    </tbody>
+  </table></div>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <header class="card-head"><h3><?= icon('plus') ?> Add an edge server</h3></header>
+    <form method="post" action="/edge/servers" class="stack">
+      <?= csrf_field() ?>
+      <label class="field"><span>Name</span><input name="name" value="<?= e($old['name'] ?? '') ?>" placeholder="edge-lon-1" required><?= field_error($errors, 'name') ?></label>
+      <div class="grid-2 tight">
+        <label class="field"><span>Public IPv4</span><input name="ipv4" value="<?= e($old['ipv4'] ?? '') ?>" required><?= field_error($errors, 'ipv4') ?></label>
+        <label class="field"><span>Public IPv6 <span class="muted">(optional)</span></span><input name="ipv6" value="<?= e($old['ipv6'] ?? '') ?>"><?= field_error($errors, 'ipv6') ?></label>
+      </div>
+      <div><button class="btn btn-sm">Add</button></div>
+    </form>
+    <p class="hint">A small Katapult server is enough to start (2 cores, 2 GB). Run at least two, in different zones: visitors' browsers try the next address if one doesn't answer.</p>
+  </section>
+
+  <section class="card">
+    <header class="card-head"><h3><?= icon('globe') ?> Sites not on Cloudflare</h3></header>
+    <?php if ($sites): ?>
+      <ul class="plain-list">
+        <?php foreach ($sites as $s): ?>
+          <li><a class="link" href="/sites/<?= (int) $s['id'] ?>/edge"><?= e($s['domain']) ?></a> – <?= e(EdgeSwitch::label((string) $s['edge'])) ?><?= $s['edge'] === 'wildye' && $s['edge_mode'] !== 'normal' ? ' <span class="badge">' . e(str_replace('_', ' ', (string) $s['edge_mode'])) . '</span>' : '' ?><?= $s['edge_target'] ? ' <span class="badge">moving to ' . e(EdgeSwitch::label((string) $s['edge_target'])) . '</span>' : '' ?></li>
+        <?php endforeach; ?>
+      </ul>
+    <?php else: ?>
+      <p class="muted">Every site uses Cloudflare. Choose per site on its <em>Edge</em> page.</p>
+    <?php endif; ?>
+    <p class="hint">The edge servers fetch their config from <code><?= e($controlUrl ?: '(panel address not set)') ?></code> every <?= (int) $config['interval_seconds'] ?> seconds and report what they stopped, which shows in Edge security, the threat map and the HUD with Cloudflare's. Addresses an edge bans are banned platform-wide.</p>
+  </section>
+</div>
