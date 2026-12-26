@@ -57,6 +57,10 @@ Before the first one:
 
 Edge servers set up by hand are still added with *Add an edge server you set up yourself*.
 
+## Katapult's allowlist
+
+At Katapult, the security group in front of the site servers and the panel lets web traffic (80, 443) in only from the addresses on allowlist `adlst_BoYUifyZeUNG8Dhl`. **When an edge server is built, add its IPv4 and IPv6 to that list by hand** before putting it in service, and remove them when it is retired. Until then Katapult drops the edge's traffic, so a site moved to it fails its checks and goes back to Cloudflare.
+
 ## Switching a site
 
 Choose on the site's Edge page. Visitors keep getting through throughout. The steps, shown on the page as they happen:
