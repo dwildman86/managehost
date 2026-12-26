@@ -267,7 +267,7 @@ test('katapult dns: a zone moves to Katapult and back without a gap, and only wh
         $other = $db->insert('sites', ['user_id' => $db->scalar('SELECT user_id FROM zones WHERE id = ?', [$ids['zone']]), 'domain' => 'blog.shop.example', 'system_user' => 'ublog', 'php_version' => '8.3', 'zone_id' => $ids['zone'], 'status' => 'active', 'edge' => 'cloudflare', 'created_at' => gmdate('Y-m-d H:i:s')]);
         assert_true(str_contains((string) $move->blocked($zone(), 'katapult'), 'blog.shop.example goes through Cloudflare'));
         assert_throws(\ManageHost\Core\ValidationException::class, fn () => $move->request($zone(), 'katapult', null));
-        $db->update('sites', ['edge' => 'direct'], 'id = ?', [$other]);
+        $db->update('sites', ['edge' => 'wildye'], 'id = ?', [$other]);
         assert_same(null, $move->blocked($zone(), 'katapult'));
 
         $job = $move->request($zone(), 'katapult', null);
@@ -304,6 +304,13 @@ test('katapult dns: a zone moves to Katapult and back without a gap, and only wh
 
         // Adding a site to the zone now: it can't go through Cloudflare.
         assert_throws(\ManageHost\Core\ValidationException::class, fn () => (new \ManageHost\Edge\EdgeSwitch($db, $jobs, new System()))->request($db->first('SELECT * FROM sites WHERE id = ?', [$ids['site']]), 'cloudflare', null));
+        // Direct (no proxy) is retired, so the servers' addresses are never published.
+        try {
+            (new \ManageHost\Edge\EdgeSwitch($db, $jobs, new System()))->request($db->first('SELECT * FROM sites WHERE id = ?', [$ids['site']]), 'direct', null);
+            throw new TestFailure('direct was accepted');
+        } catch (\ManageHost\Core\ValidationException $e) {
+            assert_true(str_contains((string) ($e->errors['edge'] ?? ''), 'no longer offered'), 'direct is refused as retired');
+        }
 
         // Public DNS still shows Cloudflare: nothing finishes.
         DnsMove::$publicNs = static fn () => ['ada.ns.cloudflare.com', 'bob.ns.cloudflare.com'];

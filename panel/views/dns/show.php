@@ -40,7 +40,7 @@ $short = static function (string $name) use ($zone): string {
       <p class="muted small">Can't move to <?= $label($moveTo) ?>: <?= e($moveBlocked) ?></p>
     <?php else: ?>
       <p class="small muted"><?= $moveTo === 'katapult'
-          ? 'Katapult DNS takes Cloudflare out of the path for this domain altogether: every site in it is on the WILDYE firewall or direct. Records are copied and checked first; then you change the nameservers at the registrar.'
+          ? 'Katapult DNS takes Cloudflare out of the path for this domain altogether: every site in it is on the WILDYE firewall. Records are copied and checked first; then you change the nameservers at the registrar.'
           : 'Back to Cloudflare\'s DNS, so sites in this zone can use Cloudflare\'s proxy again. Records are copied first; then you change the nameservers at the registrar.' ?></p>
       <form method="post" action="/dns/<?= (int) $zone['id'] ?>/provider" data-confirm="Copy <?= e($zone['name']) ?>'s DNS records to <?= $label($moveTo) ?>? Nothing changes for visitors until you change the nameservers at the registrar.">
         <?= csrf_field() ?><input type="hidden" name="dns_provider" value="<?= e($moveTo) ?>">

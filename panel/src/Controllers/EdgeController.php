@@ -16,7 +16,7 @@ use ManageHost\Provisioning\System;
 
 /**
  * The WILDYE firewall in the panel: its edge servers (admins), each site's
- * choice of Cloudflare, WILDYE or direct with its edge rules, and the signed
+ * choice of Cloudflare or WILDYE with its edge rules, and the signed
  * endpoints the edge servers call.
  */
 final class EdgeController extends Controller

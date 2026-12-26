@@ -13,7 +13,8 @@ use ManageHost\Services\JobQueue;
 use ManageHost\Services\Placements;
 
 /**
- * Moving a site between Cloudflare, the WILDYE firewall and direct, in an
+ * Moving a site between Cloudflare and the WILDYE firewall (or off a retired
+ * direct setting), in an
  * order that keeps it up:
  *
  *  1. cert     a Let's Encrypt certificate on its servers (if it has none),
@@ -29,7 +30,8 @@ use ManageHost\Services\Placements;
  */
 final class EdgeSwitch
 {
-    public const CHOICES = ['cloudflare', 'wildye', 'direct'];
+    /** Every site sits behind a proxy, so its servers' addresses stay hidden. 'direct' is only read, for a site set to it before it was retired. */
+    public const CHOICES = ['cloudflare', 'wildye'];
     /** How long to wait for the edges to load a site before giving up. */
     public const EDGE_WAIT = 600;
 
@@ -45,7 +47,9 @@ final class EdgeSwitch
     public function request(array $site, string $to, ?int $actor): int
     {
         if (!in_array($to, self::CHOICES, true)) {
-            throw new ValidationException(['edge' => 'Choose Cloudflare, WILDYE firewall or direct.']);
+            throw new ValidationException(['edge' => $to === 'direct'
+                ? 'Direct is no longer offered: every site stays behind Cloudflare or the WILDYE firewall, so its servers\' addresses stay hidden.'
+                : 'Choose Cloudflare or the WILDYE firewall.']);
         }
         if ($to === $site['edge'] && $site['edge_target'] === null) {
             throw new ValidationException(['edge' => 'The site already uses this.']);

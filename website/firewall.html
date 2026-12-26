@@ -57,7 +57,7 @@
     <div class="wrap">
       <p class="label"><span class="badge on">Coming soon</span> WILDYE Firewall</p>
       <h1 class="reveal">Our own edge. <em>No single point of failure.</em></h1>
-      <p class="lede reveal reveal-d1">Today every site we host sits behind Cloudflare. Soon each site can choose: Cloudflare, the WILDYE Firewall (our own edge servers, run by us in the UK), or no proxy at all. Same protection, more rules, and no one company your site can't run without.</p>
+      <p class="lede reveal reveal-d1">Today every site we host sits behind Cloudflare. Soon each site can choose Cloudflare or the WILDYE Firewall: our own edge servers, run by us in the UK. Either way your servers' addresses stay hidden. Same protection, more rules, and no one company your site can't run without.</p>
       <div class="actions reveal reveal-d2"><a class="btn btn-solid btn-glow" href="contact.html?type=firewall">Register your interest <span class="arrow" aria-hidden="true">→</span></a><a class="btn btn-ghost" href="#how">How moving works</a></div>
     </div>
   </section>
@@ -65,7 +65,7 @@
   <section class="band">
     <div class="wrap">
       <div class="kpis reveal">
-        <div><strong>3</strong><span>Choices per site: Cloudflare, WILDYE Firewall, or direct</span></div>
+        <div><strong>0</strong><span>Server addresses published: every site sits behind Cloudflare or the WILDYE Firewall</span></div>
         <div><strong>2+</strong><span>Edge servers, so one can fail or be updated while the other serves</span></div>
         <div><strong>UK</strong><span>Edge servers on UK infrastructure, run by our engineers</span></div>
         <div><strong>Monitor first</strong><span>Every site is watched before anything is blocked</span></div>
@@ -82,7 +82,7 @@
       </div>
       <div class="grid-3">
         <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🧭</div><h3>Your choice, per site</h3><p>Keep a site on Cloudflare, move it to the WILDYE Firewall, or serve it directly with our own firewall on its servers. Switching is a setting in your panel, and switching back is just as quick.</p></article>
-        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🌍</div><h3>DNS that isn't tied to it</h3><p>A site on the WILDYE Firewall or direct can have its DNS answered by our own DNS provider instead of Cloudflare, moved without a gap: records are copied and checked before anything changes.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🌍</div><h3>DNS that isn't tied to it</h3><p>A site on the WILDYE Firewall can have its DNS answered by our own DNS provider instead of Cloudflare, moved without a gap: records are copied and checked before anything changes.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">🛠️</div><h3>Rules we can add</h3><p>Our rule set is ours to change. When a new attack appears, we can write a rule and have it on every edge within a minute, without waiting for anyone else's release, and without a plan upgrade.</p></article>
       </div>
     </div>
@@ -141,24 +141,24 @@
   <section class="band" aria-labelledby="compare-title">
     <div class="wrap">
       <div class="section-head">
-        <p class="label"><span class="no">05</span>The three choices</p>
+        <p class="label"><span class="no">05</span>The two choices</p>
         <h2 id="compare-title" class="reveal">What stands in front of <span class="hl">your site</span>.</h2>
       </div>
       <div class="table-wrap reveal">
         <table class="table">
-          <thead><tr><th></th><th>Cloudflare</th><th>WILDYE Firewall</th><th>Direct</th></tr></thead>
+          <thead><tr><th></th><th>Cloudflare</th><th>WILDYE Firewall</th></tr></thead>
           <tbody>
-            <tr><td>Proxy in front of your servers</td><td>Cloudflare's network</td><td>Our edge servers, in the UK</td><td>None</td></tr>
-            <tr><td>Post-quantum TLS for visitors</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr><td>Firewall rules at the edge</td><td>Cloudflare's, set by us</td><td>Our rule set and your own rules</td><td>On your servers (ModSecurity)</td></tr>
-            <tr><td>Bans shared across every site</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr><td>Country, network, Tor and VPN rules</td><td>Yes</td><td>Yes, including only-allowed countries</td><td>No</td></tr>
-            <tr><td>Fake search engines, AI crawlers and bot checks</td><td>Yes</td><td>Yes, with the same settings</td><td>Scanners and attack tools only</td></tr>
-            <tr><td>New rules learned from attacks on every site</td><td>Bans only</td><td>Yes</td><td>Bans only</td></tr>
-            <tr><td>Under Attack mode</td><td>Yes</td><td>Yes</td><td>No</td></tr>
-            <tr><td>Your servers' addresses hidden</td><td>Yes</td><td>Yes</td><td>No</td></tr>
-            <tr><td>DNS can move off Cloudflare</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-            <tr><td>Network-level DDoS protection</td><td>Yes</td><td>Yes, 4 Tbps from our network provider</td><td>Yes, 4 Tbps from our network provider</td></tr>
+            <tr><td>Proxy in front of your servers</td><td>Cloudflare's network</td><td>Our edge servers, in the UK</td></tr>
+            <tr><td>Post-quantum TLS for visitors</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>Firewall rules at the edge</td><td>Cloudflare's, set by us</td><td>Our rule set and your own rules</td></tr>
+            <tr><td>Bans shared across every site</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>Country, network, Tor and VPN rules</td><td>Yes</td><td>Yes, including only-allowed countries</td></tr>
+            <tr><td>Fake search engines, AI crawlers and bot checks</td><td>Yes</td><td>Yes, with the same settings</td></tr>
+            <tr><td>New rules learned from attacks on every site</td><td>Bans only</td><td>Yes</td></tr>
+            <tr><td>Under Attack mode</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>Your servers' addresses hidden</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>DNS can move off Cloudflare</td><td>No</td><td>Yes</td></tr>
+            <tr><td>Network-level DDoS protection</td><td>Yes</td><td>Yes, 4 Tbps from our network provider</td></tr>
           </tbody>
         </table>
       </div>
