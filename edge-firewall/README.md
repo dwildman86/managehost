@@ -1,0 +1,48 @@
+# WILDYE firewall
+
+Our own edge for the sites we host: it takes visitors' connections in front of the hosting servers, and only good requests get through. It does the jobs we used Cloudflare's proxy for, with rules we write and no per-feature fees.
+
+```
+visitor ──HTTPS (post-quantum)──▶ edge nodes (2+, Katapult) ──HTTPS──▶ hosting servers (nginx + their own WAF)
+                                        ▲ │
+                         config, bans   │ │ events, counts
+                                        │ ▼
+                                    ManageHost
+```
+
+## What it does
+
+- **HTTPS for every site.** Let's Encrypt certificates, fetched and renewed by itself. TLS 1.2 and 1.3 only. Post-quantum key exchange (X25519MLKEM768) is preferred for every browser that offers it; current Chrome, Edge, Firefox and Safari all do. HTTP/2. Port 80 redirects to HTTPS.
+- **Our own firewall rules.** [25 managed signatures](docs/RULES.md#the-managed-set) for the attacks that matter on PHP and MySQL sites: SQL injection, XSS, path traversal, PHP wrappers and code injection, shell injection, Log4Shell, Shellshock, XXE, template injection, secret files, attack tools. They are scored like OWASP CRS, so one weak signal on its own doesn't block. There are three paranoia levels, and per-site exclusions.
+- **Per-site rules.** Allow, block, challenge, log or rate-limit by address, path, method, query, header or user agent. See [docs/RULES.md](docs/RULES.md).
+- **Countries, networks and bots.** Block or challenge by country, network (AS number), Tor or address list, allow only some countries, and tell real search engines from fake ones by checking their address. AI crawlers can be blocked or sent into a maze of decoy pages, and robots.txt gets the AI rules. ManageHost turns each domain's Cloudflare security settings into the same rules here, and adds rules it learns from what the edges stop.
+- **Rate limits.** Per address across the edge, per address per site, and per rule.
+- **Bans.** From ManageHost, and earned here. Repeat offenders are banned for twice as long each time, up to a week.
+- **Under Attack mode.** Switched on by hand or automatically when a site is flooded. Visitors' browsers solve a small proof-of-work puzzle (about a second) and get a pass that works on every edge node. Floods pay for every request. API and webhook paths can be left out.
+- **Monitor mode.** Run a site's rules and log what would have been blocked, without blocking anything. Use it before switching a site over.
+- **Origins.** Several per site, taken in turn. One that can't be reached is skipped and checked again in the background. Visitors see a clear page if all are down.
+- **Kernel limits.** nftables caps new and open connections per address before the program sees them, and drops banned addresses outright. sysctl settings handle SYN floods.
+- **Visibility.** Each node keeps its own JSON event log, Prometheus metrics and a local admin page. It also reports to ManageHost (the threat map, firewall pages and HUD).
+
+What it does **not** do: absorb a volumetric DDoS of many gigabits. That needs a network far bigger than ours. Katapult filters at its network edge, and the plan covers what we do above that ([docs/PLAN.md](docs/PLAN.md#what-it-cant-do)).
+
+## Running it
+
+```sh
+sh deploy/build.sh 0.1.0            # dist/wfw-linux-amd64, arm64 and SHA256SUMS
+sh deploy/install.sh dist/wfw-linux-amd64    # on the edge server, as root
+wfw check -config /etc/wildye-firewall/config.json
+systemctl start wildye-firewall
+systemctl reload wildye-firewall    # re-read the config; a bad one is refused and the old one stays
+curl -s localhost:9180/status       # each site, its mode and its origins
+```
+
+[`deploy/config.example.json`](deploy/config.example.json) shows every setting. In production ManageHost writes the config; see [docs/PLAN.md](docs/PLAN.md#talking-to-managehost).
+
+## Development
+
+```sh
+go test -race ./...
+```
+
+The tests cover the rules against attacks and against ordinary traffic. They also make real TLS connections (including a client that offers only the post-quantum exchange), proxy to a real origin, solve the Under Attack puzzle, test origin failover, share ACME answers between nodes, and exchange signed config with a fake ManageHost.

@@ -1,0 +1,29 @@
+{
+  "node": "edge-lon-1",
+  "origin_key": "a long random string the origins check in X-WFW-Key",
+  "acme": { "email": "certificates@example.com" },
+  "peers": ["10.0.0.12"],
+  "control": { "url": "https://panel.example.com/edge/v1", "interval_seconds": 30 },
+  "allow": ["192.0.2.10"],
+  "rate": { "requests_per_second": 100, "burst": 400 },
+  "autoban": { "strikes": 20, "window_seconds": 300, "first_ban_minutes": 15, "max_ban_hours": 168 },
+  "sites": [
+    {
+      "id": 1,
+      "hosts": ["shop.example.com", "www.shop.example.com"],
+      "origins": ["10.0.0.21:443", "10.0.0.22:443"],
+      "mode": "normal",
+      "hsts": true,
+      "managed": { "enabled": true, "paranoia": 1, "threshold": 5 },
+      "rate": { "requests_per_second": 30, "burst": 120 },
+      "attack_auto": { "rps": 400, "seconds": 20, "hold_minutes": 15 },
+      "challenge_skip": ["/api/", "/webhooks/"],
+      "rules": [
+        { "id": "admin-office", "description": "The office may use admin", "action": "allow", "path_prefix": ["/wp-admin", "/admin"], "ip": ["192.0.2.0/24"] },
+        { "id": "admin-others", "description": "Nobody else may", "action": "block", "path_prefix": ["/wp-admin", "/admin"] },
+        { "id": "no-xmlrpc", "description": "XML-RPC is never used", "action": "block", "path_regex": "^/xmlrpc\\.php$" },
+        { "id": "login-slow", "description": "Slow down password guessing", "action": "rate", "path_prefix": ["/wp-login.php", "/login"], "method": ["POST"], "rate": { "requests_per_second": 0.2, "burst": 5 } }
+      ]
+    }
+  ]
+}

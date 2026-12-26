@@ -824,6 +824,64 @@ PHP
 }
 
 # Copy panel code into place with root ownership and safe permissions.
+# A Go toolchain at least as new as <version> (go.mod's "go" line), installing
+# Ubuntu's golang-go if there's none. Prints its path.
+edge_go() {
+    local want="$1" g v
+    for g in "$(command -v go 2>/dev/null)" /usr/local/go/bin/go /usr/lib/go-1.*/bin/go; do
+        [[ -n "${g}" && -x "${g}" ]] || continue
+        v="$("${g}" env GOVERSION 2>/dev/null)"; v="${v#go}"
+        if [[ -n "${v}" && "$(printf '%s\n%s\n' "${want}" "${v}" | sort -V | head -n1)" == "${want}" ]]; then
+            echo "${g}"; return 0
+        fi
+    done
+    if [[ "${EDGE_GO_TRIED:-}" == "yes" ]]; then return 1; fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q golang-go > /dev/null 2>&1 || return 1
+    EDGE_GO_TRIED=yes edge_go "${want}"
+}
+
+# The WILDYE Firewall build the panel installs on edge servers it creates on
+# Katapult (edge_firewall.katapult.build_dir, default /opt/wildye-firewall).
+# Built from edge-firewall/ in this release, so the release signature covers it
+# and the server needs no access to the wildye-firewall repository. Only rebuilt
+# when the source changes. Never fails the install or update: if it can't build,
+# it says why and the Edge servers page shows the build is missing.
+build_edge_firewall() { # build_edge_firewall <source dir> <build dir>
+    local src="$1" dest="${2:-/opt/wildye-firewall}" stamp want go tmp
+    [[ -f "${src}/go.mod" ]] || return 0
+    if [[ -d "${dest}/.git" ]]; then
+        ok "${dest} is a git checkout: left for you to build (sh deploy/build.sh)"
+        return 0
+    fi
+    stamp="$(head -c 12 "${src}/SOURCE" 2>/dev/null || echo dev)"
+    if [[ -f "${dest}/.source" && "$(cat "${dest}/.source")" == "${stamp}" && -f "${dest}/dist/wfw-linux-amd64" && -f "${dest}/deploy/install.sh" ]]; then
+        ok "WILDYE Firewall build for edge servers is current (${stamp})"
+        return 0
+    fi
+    want="$(sed -n 's/^go \([0-9.]*\).*/\1/p' "${src}/go.mod")"
+    if ! go="$(edge_go "${want:-1.24}")"; then
+        warn "no Go ${want} or newer to build the WILDYE Firewall for edge servers: install it (https://go.dev/dl) and re-run the update"
+        return 0
+    fi
+    tmp="$(mktemp -d)"
+    cp -a "${src}/." "${tmp}/"
+    if (cd "${tmp}" && PATH="$(dirname "${go}"):${PATH}" GOTOOLCHAIN=local GOFLAGS=-mod=readonly sh deploy/build.sh "${stamp}" dist > "${tmp}/build.log" 2>&1); then
+        install -d -m 0755 "${dest}" "${dest}/dist" "${dest}/deploy"
+        rm -rf "${dest}/dist/"* "${dest}/deploy/"*
+        install -m 0755 "${tmp}"/dist/wfw-linux-* "${dest}/dist/"
+        install -m 0644 "${tmp}/dist/SHA256SUMS" "${dest}/dist/"
+        cp -a "${tmp}/deploy/." "${dest}/deploy/"
+        chown -R root:root "${dest}"
+        find "${dest}/deploy" -type d -exec chmod 0755 {} +
+        find "${dest}/deploy" -type f -exec chmod 0644 {} +
+        echo "${stamp}" > "${dest}/.source"
+        ok "WILDYE Firewall ${stamp} built for edge servers in ${dest}"
+    else
+        warn "could not build the WILDYE Firewall for edge servers: $(tail -n 3 "${tmp}/build.log" | tr '\n' ' ')"
+    fi
+    rm -rf "${tmp}"
+}
+
 deploy_code() {
     local src="$1" dest="$2"
     install -d -m 0755 "${dest}"
