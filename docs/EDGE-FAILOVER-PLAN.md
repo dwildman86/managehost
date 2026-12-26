@@ -75,6 +75,11 @@ At present a site's servers accept *either* Cloudflare *or* the edges, and switc
 
 - In each site's nginx config, a request passes if it carries the edge key (`X-WFW-Key`) **or** Cloudflare's client certificate (Authenticated Origin Pulls). Anything else gets a 403, as now.
 - Every site has a **Let's Encrypt** certificate, which both the edges and Cloudflare (Full strict) accept. Cloudflare Origin CA certificates are phased out.
+- **Certificate renewals don't depend on Cloudflare.** The panel proves each domain to Let's Encrypt with a DNS record (`_acme-challenge`). Today it writes that record through the Cloudflare zone. Once every zone is on both providers (stage 2), renewals work like this:
+  - The challenge record is written at **both** Cloudflare and Katapult, because Let's Encrypt may ask either provider's nameservers.
+  - If one provider's API is down, the record is written at the one that works and the check goes ahead. If the check then fails because Let's Encrypt asked the other provider's nameservers, the renewal is retried every 6 hours.
+  - Certificates renew 30 days before they expire, so a provider outage of hours or days never reaches visitors. If a renewal is still failing 14 days before expiry, a critical alert goes out.
+  - The challenge record is removed from both providers once the certificate is issued.
 - The servers' firewall (ufw) and Katapult's security group both always allow Cloudflare's ranges and the edges (stage 0.5), and never everyone.
 
 ### Stage 2: every zone on both DNS providers
