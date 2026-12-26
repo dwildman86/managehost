@@ -266,7 +266,7 @@
   }
 
   // Launch intro: shown once per browser until launch day, then never. ?intro=1 shows it again.
-  var LAUNCH = Date.UTC(2027, 0, 4); // Monday 4 January 2027, 00:00 UK time
+  var LAUNCH = Date.UTC(2027, 1, 1); // Monday 1 February 2027, 00:00 UK time
   var store = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
                 set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode: shown again next time */ } } };
   var forced = /[?&]intro=1\b/.test(location.search);
@@ -278,7 +278,7 @@
       '<div class="intro-glow" aria-hidden="true"></div>' +
       '<img class="intro-mark" src="assets/brand/wildye-icon-colour.svg" alt="" width="48" height="48">' +
       '<p class="label">Launching soon</p>' +
-      '<h2 id="intro-title">We open on <em>Monday 4&nbsp;January&nbsp;2027</em>.</h2>' +
+      '<h2 id="intro-title">We open on <em>Monday 1&nbsp;February&nbsp;2027</em>.</h2>' +
       '<div class="intro-count" role="timer" aria-live="off">' +
         '<div><b data-u="d">0</b><span>days</span></div><div><b data-u="h">0</b><span>hours</span></div>' +
         '<div><b data-u="m">0</b><span>minutes</span></div><div><b data-u="s">0</b><span>seconds</span></div></div>' +
