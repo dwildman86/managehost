@@ -74,7 +74,7 @@ $name = str_replace(["\r", "\n"], ' ', field('name', 120));
 $email = filter_var(field('email', 190), FILTER_VALIDATE_EMAIL) ?: '';
 $company = str_replace(["\r", "\n"], ' ', field('company', 190));
 $website = filter_var(field('website', 250), FILTER_VALIDATE_URL) ?: '';
-$type = in_array($_POST['type'] ?? '', ['product', 'api', 'wordpress', 'agency', 'email', 'other'], true) ? $_POST['type'] : 'not given';
+$type = in_array($_POST['type'] ?? '', ['product', 'api', 'wordpress', 'agency', 'email', 'firewall', 'other'], true) ? $_POST['type'] : 'not given';
 $mailChoices = ['keep' => 'Keep current provider', 'desk' => 'Set up Desk and move email', 'info' => 'Wants to know more about Desk'];
 $mail = $mailChoices[$_POST['mail'] ?? ''] ?? 'Not sure yet';
 $tiers = ['app' => 'PHP App', 'essential' => 'Production', 'production' => 'Scale', 'critical' => 'Critical', 'wpsite' => 'WordPress Site', 'wpshop' => 'WordPress Shop', 'wpagency' => 'WordPress for agencies'];
@@ -101,7 +101,7 @@ foreach (glob($dir . '/*') ?: [] as $old) {
     }
 }
 
-$labels = ['product' => 'Product or SaaS', 'api' => 'API or app backend', 'wordpress' => 'WordPress or WooCommerce', 'agency' => 'Client builds (agency)', 'email' => 'Business email (Desk)', 'other' => 'Something else', 'not given' => 'Not given'];
+$labels = ['product' => 'Product or SaaS', 'api' => 'API or app backend', 'wordpress' => 'WordPress or WooCommerce', 'agency' => 'Client builds (agency)', 'email' => 'Business email (Desk)', 'firewall' => 'WILDYE Firewall (coming soon)', 'other' => 'Something else', 'not given' => 'Not given'];
 $body = "New enquiry from wildye website\n\n"
     . "Name:     {$name}\n"
     . "From:     {$email}\n"

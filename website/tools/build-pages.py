@@ -324,6 +324,7 @@ page("contact.html",
             <label><input type="radio" name="type" value="wordpress"> WordPress or WooCommerce</label>
             <label><input type="radio" name="type" value="agency"> Client builds (agency)</label>
             <label><input type="radio" name="type" value="email"> Business email (Desk)</label>
+            <label><input type="radio" name="type" value="firewall"> WILDYE Firewall (coming soon)</label>
             <label><input type="radio" name="type" value="other"> Something else</label>
           </div>
         </fieldset>
@@ -443,7 +444,7 @@ page("security.html",
         <h2 id="layers-title" class="reveal">Eleven layers between an attacker <span class="hl">and your data</span>.</h2>
       </div>
       <div class="bento">
-        <article class="card reveal" data-spotlight><p class="label">01 · Edge rules</p><h3>Cloudflare firewall on every zone</h3><p>An IP blocklist fed by our own firewalls, exploit probes blocked, login or API rate limits, country rules, and AI crawlers blocked or led into a maze of decoy pages.</p></article>
+        <article class="card reveal" data-spotlight><p class="label">01 · Edge rules</p><h3>Cloudflare firewall on every zone</h3><p>An IP blocklist fed by our own firewalls, exploit probes blocked, login or API rate limits, country rules, and AI crawlers blocked or led into a maze of decoy pages. <span class="badge on">Coming soon</span> or our own edge instead: the <a href="firewall.html">WILDYE Firewall</a>.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><p class="label">02 · Origin lock</p><h3>Only Cloudflare gets in</h3><p>Ports 80 and 443 drop anything that isn't from Cloudflare's published ranges, refreshed weekly. Each site has its own Cloudflare Origin CA certificate and requires Authenticated Origin Pulls.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><p class="label">03 · WAF</p><h3>ModSecurity + OWASP CRS</h3><p>Every site has its own web application firewall that reads whole requests, JSON included. Exclusions are made per page or field, never site-wide, and every block is in your panel.</p></article>
         <article class="card reveal" data-spotlight><p class="label">04 · Probe monitor</p><h3>Bots that act like people</h3><p>Each address is scored for endpoint guessing, parameter fuzzing, error sweeps, rotating user agents and machine-steady timing. Observe first; when it's on, the worst are throttled and banned at the edge. Decoy URLs that only attack tools ask for ban on sight, everywhere, for a week.</p></article>
@@ -580,6 +581,118 @@ page("security.html",
      current="security.html", crumb="Security", service="Post-quantum secure managed hosting", priority="0.9")
 
 # ---------------------------------------------------------------- email
+page("firewall.html",
+     "WILDYE Firewall · Our own edge, coming soon · WILDYE",
+     "WILDYE Firewall: our own edge servers in front of your site, in place of Cloudflare's proxy. Post-quantum TLS, our rule set, your own rules, shared bans and Under Attack mode, run in the UK. Coming soon.",
+     """
+  <section class="page-head">
+    <div class="wrap">
+      <p class="label"><span class="badge on">Coming soon</span> WILDYE Firewall</p>
+      <h1 class="reveal">Our own edge. <em>No single point of failure.</em></h1>
+      <p class="lede reveal reveal-d1">Today every site we host sits behind Cloudflare. Soon each site can choose: Cloudflare, the WILDYE Firewall (our own edge servers, run by us in the UK), or no proxy at all. Same protection, more rules, and no one company your site can't run without.</p>
+      <div class="actions reveal reveal-d2"><a class="btn btn-solid btn-glow" href="contact.html?type=firewall">Register your interest <span class="arrow" aria-hidden="true">→</span></a><a class="btn btn-ghost" href="#how">How moving works</a></div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <div class="kpis reveal">
+        <div><strong>3</strong><span>Choices per site: Cloudflare, WILDYE Firewall, or direct</span></div>
+        <div><strong>2+</strong><span>Edge servers, in different data centres, so one can fail</span></div>
+        <div><strong>UK</strong><span>Edge servers on UK infrastructure, run by our engineers</span></div>
+        <div><strong>Monitor first</strong><span>Every site is watched before anything is blocked</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="why-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">01</span>Why</p>
+        <h2 id="why-title" class="reveal">Protection shouldn't depend on <span class="hl">one company</span>.</h2>
+        <p class="reveal">Cloudflare does a good job, and it stays available. But when every site depends on one outside network, an outage there, a policy change or a new fee lands on all of them at once. The WILDYE Firewall puts the proxy, the certificates and the firewall rules in our hands, on servers we run, with Cloudflare kept as an option rather than a requirement.</p>
+      </div>
+      <div class="grid-3">
+        <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🧭</div><h3>Your choice, per site</h3><p>Keep a site on Cloudflare, move it to the WILDYE Firewall, or serve it directly with our own firewall on its servers. Switching is a setting in your panel, and switching back is just as quick.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🌍</div><h3>DNS that isn't tied to it</h3><p>A site on the WILDYE Firewall or direct can have its DNS answered by Katapult's DNS service instead of Cloudflare's, moved without a gap: records are copied and checked before anything changes.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">🛠️</div><h3>Rules we can add</h3><p>Our rule set is ours to change. When a new attack appears, we can write a rule and have it on every edge within a minute, without waiting for anyone else's release, and without a plan upgrade.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band tint" aria-labelledby="what-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">02</span>What it does</p>
+        <h2 id="what-title" class="reveal">Everything you'd expect at the edge, <span class="hl">and yours to tune</span>.</h2>
+      </div>
+      <div class="bento">
+        <article class="card reveal" data-spotlight><p class="label">TLS</p><h3>Post-quantum from the first byte</h3><p>TLS 1.2 and 1.3 only, HTTP/2, and X25519MLKEM768 key agreement offered first, with Let's Encrypt certificates renewed automatically. The connection on to your servers is encrypted and post-quantum too, and checked with a secret only our edges know.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">Rule set</p><h3>Attacks stopped before your app sees them</h3><p>SQL injection, cross-site scripting, path traversal, code and command injection, exposed secret files and known attack tools. Each request is scored, so one harmless oddity doesn't block a real visitor. Strictness is set per site.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><p class="label">Your rules</p><h3>Allow, block, challenge, slow down</h3><p>Rules of your own by address, path, method or browser: keep <code>/admin</code> to your office, slow down login attempts, let your payment provider's webhooks straight through. Checked in the order you set.</p></article>
+        <article class="card reveal" data-spotlight><p class="label">Bans</p><h3>One strike counts everywhere</h3><p>Addresses that keep getting blocked are banned for longer each time, up to a week, and every ban applies across every edge, every site we host and the servers behind them.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><p class="label">Floods</p><h3>Under Attack mode, on its own</h3><p>When a site is flooded, visitors pass a quick browser check (about a second, no puzzles to solve) and the flood doesn't reach your servers. It switches off again once it's calm. API routes are never challenged.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><p class="label">Visibility</p><h3>Every block, in your panel</h3><p>What was stopped, why, and from where shows in your panel's security pages and on the live threat map, alongside what our other layers stop.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="how" aria-labelledby="how-title">
+    <div class="wrap narrow">
+      <div class="section-head">
+        <p class="label"><span class="no">03</span>Moving a site</p>
+        <h2 id="how-title" class="reveal">One site at a time, <span class="hl">with Cloudflare kept as the way back</span>.</h2>
+      </div>
+      <ol class="steps">
+        <li class="reveal"><h3>Checked first</h3><p>We make sure your site is answering normally through Cloudflare before anything changes. A site that's already having trouble isn't moved.</p></li>
+        <li class="reveal"><h3>Monitor mode</h3><p>Your site moves to the WILDYE Firewall in monitor mode: it records what it would have stopped, and lets everything through. Your DNS stays where it is, so going back takes minutes.</p></li>
+        <li class="reveal"><h3>Watched through every edge</h3><p>For two days your site is loaded through every edge server every few minutes. If it fails, it goes straight back to Cloudflare on its own and our engineers are told.</p></li>
+        <li class="reveal"><h3>Reviewed, then switched on</h3><p>We look at what it would have stopped with you. Anything real, such as a payment provider's webhooks or an uptime monitor, gets an allow rule first. Then blocking is switched on.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="band tint" aria-labelledby="compare-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="label"><span class="no">04</span>The three choices</p>
+        <h2 id="compare-title" class="reveal">What stands in front of <span class="hl">your site</span>.</h2>
+      </div>
+      <div class="table-wrap reveal">
+        <table class="table">
+          <thead><tr><th></th><th>Cloudflare</th><th>WILDYE Firewall</th><th>Direct</th></tr></thead>
+          <tbody>
+            <tr><td>Proxy in front of your servers</td><td>Cloudflare's network</td><td>Our edge servers, in the UK</td><td>None</td></tr>
+            <tr><td>Post-quantum TLS for visitors</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>Firewall rules at the edge</td><td>Cloudflare's, set by us</td><td>Our rule set and your own rules</td><td>On your servers (ModSecurity)</td></tr>
+            <tr><td>Bans shared across every site</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>Under Attack mode</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+            <tr><td>Your servers' addresses hidden</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+            <tr><td>DNS can move off Cloudflare</td><td>No</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>Absorbs the very largest floods</td><td>Yes</td><td>Within our network's capacity</td><td>No</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="pricing-note">Whichever you choose, every site keeps the layers on its own servers: the web application firewall, the probe monitor, the PHP and code locks, isolation and break-in alarms. See <a href="security.html">Security</a>.</p>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="fwfaq-title">
+    <div class="wrap narrow">
+      <div class="section-head center"><p class="label">Questions</p><h2 id="fwfaq-title" class="reveal">WILDYE Firewall <span class="hl">questions</span>.</h2></div>
+      <div class="faq">
+        <details><summary>When will it be available?</summary><div><p>It's built and being tested now. We'll start with our own sites, then move customers who want it, one site at a time. Register your interest and we'll tell you when your sites can move.</p></div></details>
+        <details><summary>Do we have to leave Cloudflare?</summary><div><p>No. Cloudflare stays available for every site, and it's the default until you choose otherwise. You can also move a site back to Cloudflare at any time.</p></div></details>
+        <details><summary>Will it stop a very large DDoS attack?</summary><div><p>It stops floods of requests and the attacks that come with them, and our network provider filters attacks on the network itself. A flood large enough to fill a data centre's connection needs a network the size of Cloudflare's, so if your site is a likely target for that, we'll recommend keeping it on Cloudflare.</p></div></details>
+        <details><summary>What happens if an edge server fails?</summary><div><p>There are always at least two, in different data centres, and your site's address points at all of them. Browsers move on to the next one, and an edge that stops checking in alerts our engineers straight away.</p></div></details>
+        <details><summary>What will it cost?</summary><div><p>We'll confirm pricing before launch. There will be no charge for moving a site, or for moving it back.</p></div></details>
+        <details><summary>Do we need to change anything?</summary><div><p>No code changes. If you have services calling your site from fixed addresses, such as payment webhooks, tell us and we'll make sure they're let straight through before blocking is switched on.</p></div></details>
+      </div>
+    </div>
+  </section>
+""" + cta('Be first to <span class="hl">move</span>.', "Tell us which sites you'd like on the WILDYE Firewall, and we'll let you know as soon as they can move.", "Register your interest", "contact.html?type=firewall"),
+     crumb="WILDYE Firewall", service="WILDYE Firewall: managed edge firewall and proxy", priority="0.8")
+
 page("email.html",
      "Business email with Desk · WILDYE",
      "Encrypted business email on your domain: Desk brings mail, calendar, meetings, files and e-signatures into one app, with passkeys. UK hosted.",
