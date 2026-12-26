@@ -53,6 +53,44 @@ final class EdgeController extends Controller
         return $this->redirect('/edge', "Building {$names}. Each installs itself, goes on the Katapult allowlist and into service in about 5 minutes.");
     }
 
+    /** One edge server: its health, performance and updates. */
+    public function show(Request $request): Response
+    {
+        $db = $this->db();
+        $node = $db->first('SELECT * FROM edge_nodes WHERE id = ?', [(int) $request->param('id')]);
+        if ($node === null) {
+            throw new \ManageHost\Core\HttpException(404, 'No such edge server');
+        }
+        $range = array_key_exists($request->string('range'), \ManageHost\Edge\EdgeMetrics::RANGES) ? $request->string('range') : '24h';
+        $metrics = new \ManageHost\Edge\EdgeMetrics($db);
+        $replacing = $db->first("SELECT * FROM edge_nodes WHERE replaces_id = ? AND provider_state IN ('creating','building','installing') ORDER BY id DESC LIMIT 1", [$node['id']]);
+        $replacement = $node['replaces_id'] && in_array($node['provider_state'], ['creating', 'building', 'installing'], true) ? $db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['replaces_id']]) : null;
+        $building = (bool) $db->scalar("SELECT 1 FROM edge_nodes WHERE provider = 'katapult' AND provider_state IN ('creating','building','installing') LIMIT 1");
+        return $this->view('edge_server', [
+            'title' => (string) $node['name'],
+            'node' => $node,
+            'report' => json_decode((string) $node['report'], true) ?: [],
+            'range' => $range,
+            'series' => $metrics->series((int) $node['id'], $range),
+            'totals' => $metrics->totals((int) $node['id'], $range),
+            'build' => \ManageHost\Edge\EdgeMetrics::currentBuild(),
+            'replacing' => $replacing,
+            'replacement' => $replacement,
+            'canReplace' => $node['provider'] === 'katapult' && $node['status'] !== 'retired' && !$building
+                && !in_array($node['provider_state'], ['creating', 'building', 'installing', 'destroying', 'destroyed', 'failed'], true)
+                && \ManageHost\Edge\EdgeCloud::unavailable() === null,
+        ]);
+    }
+
+    /** Replace an edge with a fresh build; the old one serves until the new one is in service. */
+    public function replace(Request $request): Response
+    {
+        $old = $this->node($request);
+        $new = (new \ManageHost\Edge\EdgeCloud($this->db(), $this->jobs(), new System()))->replace((int) $old['id'], Auth::id());
+        Auth::audit('edge.replace', "{$old['name']} by {$new['name']}");
+        return $this->redirect('/edge/servers/' . (int) $new['id'], "Building {$new['name']} in place of {$old['name']}. {$old['name']} keeps serving until it's ready, in about 5 minutes.");
+    }
+
     /** Remove an edge server the panel created: out of service, then its Katapult server deleted. */
     public function destroy(Request $request): Response
     {
@@ -238,8 +276,11 @@ final class EdgeController extends Controller
     {
         $db = $this->db();
         $nodes = (new EdgeNodes($db))->all();
+        $range = array_key_exists((string) ($_GET['range'] ?? ''), \ManageHost\Security\EdgeAnalytics::RANGES) ? (string) $_GET['range'] : '24h';
         return $this->view('edge', [
             'title' => 'Edge servers',
+            'stopped' => (new \ManageHost\Security\EdgeAnalytics($db))->overview(null, $range, null, 'wildye'),
+            'build' => \ManageHost\Edge\EdgeMetrics::currentBuild(),
             'nodes' => $nodes,
             'shown' => $shown,
             'key' => $key,

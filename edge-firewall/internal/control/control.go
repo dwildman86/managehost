@@ -58,6 +58,7 @@ type Client struct {
 	have     map[string]string // data file → the SHA-256 in use
 	LastSync time.Time
 	LastErr  error
+	Sys      SystemReader
 }
 
 func New(s *edge.Server, key []byte, cfgPath string) *Client {
@@ -227,15 +228,20 @@ type Report struct {
 	Geo map[string]bool `json:"geo"`
 	// Features this build understands, so ManageHost only sends what it can load.
 	Features []string `json:"features"`
+	// Perf: origin response times since the last report. System: the server's health and pending updates.
+	Perf   *edge.PerfReport `json:"perf,omitempty"`
+	System *System          `json:"system,omitempty"`
 }
 
 // Features: config fields older builds would refuse (they reject unknown fields).
-var Features = []string{"cert_pem"}
+var Features = []string{"cert_pem", "system"}
 
 // Push sends a report. Events that couldn't be sent go back on the queue.
 func (c *Client) Push(ctx context.Context) error {
 	ev := c.Server.Events.Take(2000)
 	rep := Report{Node: c.Server.Config().Node, Version: edge.Version, At: c.Now().UTC(), Events: ev, Counts: c.Server.Events.Counts(), Sites: c.Server.Status(), Geo: c.Server.Engine.Geo.Loaded(), Features: Features}
+	perf, sys := c.Server.Perf.Take(), c.Sys.Read()
+	rep.Perf, rep.System = &perf, &sys
 	body, err := json.Marshal(rep)
 	if err != nil {
 		return err

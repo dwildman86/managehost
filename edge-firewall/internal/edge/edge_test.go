@@ -495,3 +495,19 @@ func TestWildcardCertificateFromTheConfig(t *testing.T) {
 		t.Error("cert_pem without key_pem accepted")
 	}
 }
+
+func TestOriginTimesAreMeasured(t *testing.T) {
+	r := newRig(t, "")
+	for i := 0; i < 3; i++ {
+		if resp, _ := r.get("/"); resp.StatusCode != 200 {
+			t.Fatal("not served")
+		}
+	}
+	p := r.srv.Perf.Take()
+	if p.Responses != 3 || p.Status["2xx"] != 3 || p.P95Ms <= 0 {
+		t.Fatalf("%+v", p)
+	}
+	if again := r.srv.Perf.Take(); again.Responses != 0 {
+		t.Fatal("not started again")
+	}
+}

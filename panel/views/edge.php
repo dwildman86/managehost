@@ -1,4 +1,4 @@
-<?php /** @var array $cloud @var string|null $cloudUnavailable @var array $nodes @var array|null $shown @var string|null $key @var string $controlUrl @var array $config @var array $sites @var array $errors @var array $old */
+<?php /** @var ?string $build @var array $stopped @var array $cloud @var string|null $cloudUnavailable @var array $nodes @var array|null $shown @var string|null $key @var string $controlUrl @var array $config @var array $sites @var array $errors @var array $old */
 use ManageHost\Edge\EdgeNodes;
 use ManageHost\Edge\EdgeSwitch;
 $inService = array_values(array_filter($nodes, static fn ($n) => $n['status'] === 'active'));
@@ -51,7 +51,7 @@ systemctl restart wildye-firewall</pre>
             }
         } ?>
       <tr>
-        <td><strong><?= e($n['name']) ?></strong><?php if ($n['provider'] === 'katapult'): ?><div class="small muted">Katapult<?= $n['data_center'] ? ' · ' . e((string) $n['data_center']) : '' ?></div><?php endif; ?></td>
+        <td><a class="link" href="/edge/servers/<?= (int) $n['id'] ?>"><strong><?= e($n['name']) ?></strong></a><?php if ($n['provider'] === 'katapult'): ?><div class="small muted">Katapult<?= $n['data_center'] ? ' · ' . e((string) $n['data_center']) : '' ?></div><?php endif; ?></td>
         <td class="small"><?= $n['ipv4'] !== '' ? '<code>' . e($n['ipv4']) . '</code>' : '<span class="muted">not built yet</span>' ?><?= $n['ipv6'] ? '<br><code>' . e($n['ipv6']) . '</code>' : '' ?></td>
         <td><?php if ($n['provider'] === 'katapult' && in_array($n['provider_state'], ['creating', 'building', 'installing', 'failed', 'destroying'], true)): ?>
               <?= status_badge($n['provider_state'] === 'failed' ? 'failed' : 'provisioning', match ($n['provider_state']) { 'creating' => 'Creating', 'building' => 'Building', 'installing' => 'Installing', 'failed' => 'Failed', default => 'Removing' }) ?>
@@ -60,7 +60,7 @@ systemctl restart wildye-firewall</pre>
             <?php elseif ($n['status'] === 'paused'): ?><?= status_badge('off', 'Out of service') ?>
             <?php else: ?><?= status_badge($online ? 'pending' : 'off', $online ? 'Connected, not in service' : 'Waiting to connect') ?><?php endif; ?></td>
         <td class="small muted nowrap"><?= $n['last_seen_at'] ? e(time_ago($n['last_seen_at'])) : 'never' ?></td>
-        <td class="small"><?= e($n['version'] ?? '—') ?><?php if (isset($n['geo'])): $missing = array_diff(\ManageHost\Edge\EdgeData::NAMES, array_filter(explode(',', (string) $n['geo']))); ?><br><span class="<?= $missing ? 'text-warning' : 'muted' ?>"><?= $missing ? 'no ' . e(implode(', ', $missing)) . ' data' : 'geo data loaded' ?></span><?php endif; ?></td>
+        <td class="small"><?= e($n['version'] ?? '—') ?><?php if ($build !== null && !empty($n['version']) && !str_starts_with($build, (string) $n['version']) && !str_starts_with((string) $n['version'], $build)): ?> <span class="badge badge-warning">update</span><?php endif; ?><?php $sysr = $report['system'] ?? null; if (is_array($sysr) && ((int) ($sysr['security_updates'] ?? 0) > 0 || !empty($sysr['reboot_required']))): ?><br><span class="text-warning"><?= (int) ($sysr['security_updates'] ?? 0) > 0 ? (int) $sysr['security_updates'] . ' security update(s)' : 'restart needed' ?></span><?php endif; ?><?php if (isset($n['geo'])): $missing = array_diff(\ManageHost\Edge\EdgeData::NAMES, array_filter(explode(',', (string) $n['geo']))); ?><br><span class="<?= $missing ? 'text-warning' : 'muted' ?>"><?= $missing ? 'no ' . e(implode(', ', $missing)) . ' data' : 'geo data loaded' ?></span><?php endif; ?></td>
         <td><?= count((array) ($report['sites'] ?? [])) ?></td>
         <td class="small"><?= isset($counts['requests']) ? e(number_format((int) $counts['requests'])) . ' · ' . e(number_format($blocked)) . ' stopped' : '—' ?><div class="muted">since it started</div></td>
         <td class="right nowrap">
@@ -86,6 +86,12 @@ systemctl restart wildye-firewall</pre>
     </tbody>
   </table></div>
 </section>
+
+<section class="card">
+  <header class="card-head"><h3><?= icon('shield') ?> What the WILDYE edge stopped</h3><a class="link small" href="/security/edge">With Cloudflare's, by zone</a></header>
+  <p class="muted small">Blocks, challenges, rate limits and bans on the edge servers, in 15-minute buckets (the current one appears when it closes). Click a server above for its performance and updates.</p>
+</section>
+<?= \ManageHost\Core\View::capture('partials/edge-overview', ['o' => $stopped, 'showZone' => true]) ?>
 
 <section class="card">
   <header class="card-head"><h3><?= icon('cloud') ?> Build edge servers on Katapult</h3></header>

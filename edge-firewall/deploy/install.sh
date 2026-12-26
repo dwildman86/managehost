@@ -25,7 +25,10 @@ install -m 0644 "$here/sysctl.conf" /etc/sysctl.d/90-wildye-firewall.conf
 modprobe nf_conntrack 2>/dev/null || true
 sysctl -q --system
 
-apt-get install -y -q nftables >/dev/null
+apt-get install -y -q nftables unattended-upgrades >/dev/null
+# Security fixes install by themselves each day. No automatic reboots: ManageHost shows when one is
+# needed, and the edge is replaced (or rebooted) one at a time so the other keeps serving.
+printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
 install -m 0644 "$here/nftables.conf" /etc/nftables.conf
 nft -c -f /etc/nftables.conf
 systemctl enable --now nftables >/dev/null
