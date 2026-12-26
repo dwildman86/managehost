@@ -58,8 +58,10 @@ final class EdgeData
                 @unlink($tmp);
                 return null;
             }
+            @chmod($out, 0644);
             touch($out, $mtime);
             file_put_contents($sumFile, hash('sha256', $bytes));
+            @chmod($sumFile, 0644);
         }
         return [$out, trim((string) file_get_contents($sumFile))];
     }
