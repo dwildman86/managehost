@@ -140,6 +140,12 @@ final class App
         $r->get('/security/cis/{id}', [Controllers\SecurityController::class, 'showCis'], $admin);
         $r->get('/security/cis/{id}/csv', [Controllers\SecurityController::class, 'cisCsv'], $admin);
         $r->get('/edge', [Controllers\EdgeController::class, 'index'], $admin);
+        $r->get('/edge/rollout', [Controllers\EdgeRolloutController::class, 'index'], $admin);
+        $r->post('/edge/rollout', [Controllers\EdgeRolloutController::class, 'add'], $adminConfirm);
+        $r->post('/edge/rollout/pause', [Controllers\EdgeRolloutController::class, 'pause'], $admin);
+        $r->post('/edge/rollout/{id}/promote', [Controllers\EdgeRolloutController::class, 'promote'], $adminConfirm);
+        $r->post('/edge/rollout/{id}/rollback', [Controllers\EdgeRolloutController::class, 'rollback'], $admin);
+        $r->post('/edge/rollout/{id}/remove', [Controllers\EdgeRolloutController::class, 'remove'], $admin);
         $r->post('/edge/servers', [Controllers\EdgeController::class, 'add'], $admin);
         $r->post('/edge/servers/{id}/key', [Controllers\EdgeController::class, 'rotate'], $adminConfirm);
         $r->post('/edge/servers/{id}/status', [Controllers\EdgeController::class, 'status'], $adminConfirm);

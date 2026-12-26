@@ -52,6 +52,23 @@ The servers' own firewall (when installed with `--firewall`) lets in Cloudflare'
 
 Changes reach the edges within `interval_seconds`.
 
+## Moving sites over: the roll-out
+
+**Platform → Edge servers → Roll-out** moves sites from Cloudflare onto the WILDYE firewall one at a time, so a problem only ever touches one site and is undone in minutes:
+
+1. Tick the sites to move. They wait in the order added. Start with your own sites, then quiet customer sites, the busiest last.
+2. The worker takes the first one, but only when no other site is switching or being watched, no switch of any kind is under way, at least one edge is in service and the roll-out isn't paused.
+3. The site is fetched through Cloudflare first. A site that already fails (no answer or a 5xx) isn't moved: fix it, then add it again.
+4. It switches to the WILDYE firewall in **monitor mode**: the edge logs what it would have stopped and lets everything through. The zone's DNS stays at Cloudflare, so going back is only a record change (records last `ttl` seconds).
+5. For `rollout_monitor_hours` it is fetched over HTTPS through **every** edge server in service every `rollout_check_minutes`. After `rollout_fail_after` failures in a row (no answer, or a 5xx from one edge) it goes straight back to Cloudflare by itself, and admins get an alert.
+6. When the monitor period ends cleanly, the site is *ready to promote*, and the next site in the queue starts. The roll-out page lists what the edge would have stopped for each site, grouped by rule, with examples. Real visitors or services in that list (payment webhooks, uptime monitors, an app's API clients) need an *Allow* rule on the site's Edge page. Then press **Promote**, and the edge starts blocking. With `rollout_auto_promote` on, a site with no failed checks is promoted by itself.
+
+At any point, **Back to Cloudflare** puts a site back. **Pause** stops new sites from starting, but sites already on the edge are still checked and still rolled back if they fail. **Keep in monitor mode** takes a ready site out of the roll-out and leaves it as it is.
+
+While a site is in the roll-out, its zone's DNS can't be moved to Katapult: Cloudflare is the way back. Promote it first.
+
+Monitor-mode hits (and *Log* rules) are kept for 30 days and are also shown on the site's Edge page, under *Would have stopped*.
+
 ## Settings
 
 ```php
@@ -61,6 +78,10 @@ Changes reach the edges within `interval_seconds`.
     'ttl' => 120,                      // seconds for records not proxied by Cloudflare
     'attack_rps' => 400,               // requests a second to one site that switch on Under Attack
     // 'control_url' => 'https://panel.example.com/edge/v1', // when not https://{app.panel_domain}/edge/v1
+    'rollout_monitor_hours' => 48,     // roll-out: hours in monitor mode before a site can be promoted
+    'rollout_check_minutes' => 5,      // roll-out: minutes between checks through every edge
+    'rollout_fail_after' => 3,         // roll-out: failed checks in a row that put a site back on Cloudflare
+    'rollout_auto_promote' => false,   // roll-out: promote a site by itself after a clean monitor period
 ],
 ```
 
@@ -70,3 +91,4 @@ The Let's Encrypt account key is kept at `paths.acme_key` (`/etc/managehost/acme
 
 - *Edge server … isn't checking in*: an edge in service hasn't fetched its config for 5 minutes.
 - *…: certificate expires …*: a Let's Encrypt certificate on a site's servers is within 14 days of expiring (critical within 3).
+- *… was put back on Cloudflare* / *… wasn't moved to the WILDYE firewall*: the roll-out rolled a site back after failed checks, or couldn't start it (shown for three days).
