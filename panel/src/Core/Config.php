@@ -111,6 +111,26 @@ final class Config
         return self::$path;
     }
 
+    /**
+     * Whether a secret (from secrets.php) can be checked by this process. The
+     * panel's PHP-FPM pool can't read secrets.php, so a page can't tell if
+     * katapult.api_token is set; only the worker (root) can.
+     */
+    public static function secretKnown(string $key): bool
+    {
+        if ((string) self::get($key, '') !== '') {
+            return true;
+        }
+        $secrets = self::$path !== null ? dirname(self::$path) . '/secrets.php' : null;
+        return $secrets === null || !@is_file($secrets) || @is_readable($secrets);
+    }
+
+    /** True if the secret is set, or this process can't read secrets.php to tell. */
+    public static function secretSetOrHidden(string $key): bool
+    {
+        return (string) self::get($key, '') !== '' || !self::secretKnown($key);
+    }
+
     public static function loaded(): bool
     {
         return self::$items !== [];
