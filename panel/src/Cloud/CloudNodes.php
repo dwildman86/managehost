@@ -762,11 +762,15 @@ SH;
      */
     private function package(KatapultClient $api, string $org): array
     {
-        $configured = (string) Config::get('katapult.package', '');
+        return self::packageFor($api, $org, (string) Config::get('katapult.package', ''), (float) Config::get('katapult.memory_gb', 4));
+    }
+
+    /** A package by permalink, or the smallest shared-CPU one with $want GB of memory. @return array{id?: string, permalink?: string} */
+    public static function packageFor(KatapultClient $api, string $org, string $configured, float $want): array
+    {
         if ($configured !== '') {
             return ['permalink' => $configured];
         }
-        $want = (float) Config::get('katapult.memory_gb', 4);
         $match = array_filter($api->packages($org), static fn ($p) => abs((float) ($p['memory_in_gb'] ?? 0) - $want) < 0.01);
         usort($match, static fn ($a, $b) => [(int) !empty($a['use_dedicated_cpus']), (int) ($a['cpu_cores'] ?? 0), (int) ($a['storage_in_gb'] ?? 0)]
             <=> [(int) !empty($b['use_dedicated_cpus']), (int) ($b['cpu_cores'] ?? 0), (int) ($b['storage_in_gb'] ?? 0)]);
@@ -781,6 +785,12 @@ SH;
      * @return array{id?: string, permalink?: string}
      */
     private function diskTemplate(KatapultClient $api, string $org): array
+    {
+        return self::diskTemplateFor($api, $org);
+    }
+
+    /** @return array{id?: string, permalink?: string} */
+    public static function diskTemplateFor(KatapultClient $api, string $org): array
     {
         $configured = (string) Config::get('katapult.disk_template', '');
         if ($configured !== '') {

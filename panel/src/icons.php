@@ -112,6 +112,8 @@ function job_label(string $type): string
         'database.import' => 'Import SQL file',
         'database.export' => 'Export data',
         'cloud.destroy' => 'Remove cloud server',
+        'edge.provision' => 'Create edge server',
+        'edge.destroy' => 'Remove edge server',
         'cloud.stop' => 'Shut down cloud server',
         'server.refresh' => 'Refresh a restarted server',
         'db.cluster_action' => 'Database cluster change',

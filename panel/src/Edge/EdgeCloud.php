@@ -1,0 +1,406 @@
+<?php
+declare(strict_types=1);
+
+namespace ManageHost\Edge;
+
+use ManageHost\Cloud\CloudNodes;
+use ManageHost\Cloud\KatapultClient;
+use ManageHost\Cloud\KatapultException;
+use ManageHost\Core\Config;
+use ManageHost\Core\Database;
+use ManageHost\Core\HttpException;
+use ManageHost\Core\ValidationException;
+use ManageHost\Provisioning\DeferJob;
+use ManageHost\Provisioning\ProvisioningException;
+use ManageHost\Provisioning\System;
+use ManageHost\Services\JobQueue;
+
+/**
+ * WILDYE edge servers the panel creates on Katapult, as it does pool servers.
+ *
+ * Lifecycle (control job `edge.provision`, run again every 30 s until done):
+ *  creating   → Katapult is asked for a VM, with a cloud-init script that
+ *               holds a single-use token
+ *  building   → the VM is built; its addresses are recorded, it joins the
+ *               edge security groups, and its install package is written
+ *  installing → the VM fetches the package (wildye-firewall's program and
+ *               deploy files) and its key with the token, installs itself and
+ *               starts asking for its config
+ *  ready      → it has fetched its config; put in service when asked to
+ *
+ * The program comes from a wildye-firewall build on the control server
+ * (edge_firewall.build_dir: dist/wfw-linux-amd64 and deploy/).
+ */
+final class EdgeCloud
+{
+    private ?KatapultClient $client = null;
+
+    public function __construct(
+        private readonly Database $db,
+        private readonly JobQueue $jobs,
+        private readonly System $system,
+        ?KatapultClient $client = null,
+    ) {
+        $this->client = $client;
+    }
+
+    /** @return array{data_centers: list<string>, package: string, memory_gb: float, security_groups: list<string>, build_dir: string} */
+    public static function settings(): array
+    {
+        $c = (array) (EdgeNodes::config()['katapult'] ?? []);
+        $list = static fn ($v): array => array_values(array_filter(array_map(static fn ($x) => trim((string) $x), is_array($v) ? $v : [$v]), static fn (string $x) => $x !== ''));
+        $dcs = $list($c['data_centers'] ?? []);
+        if ($dcs === [] && (string) Config::get('katapult.data_center', '') !== '') {
+            $dcs = [(string) Config::get('katapult.data_center')];
+        }
+        return [
+            'data_centers' => $dcs,
+            'package' => (string) ($c['package'] ?? ''),
+            'memory_gb' => (float) ($c['memory_gb'] ?? 2),
+            'security_groups' => $list($c['security_groups'] ?? []),
+            'build_dir' => rtrim((string) ($c['build_dir'] ?? '/opt/wildye-firewall'), '/'),
+        ];
+    }
+
+    /** Why edges can't be created here, or null. */
+    public static function unavailable(): ?string
+    {
+        if ((string) Config::get('katapult.api_token', '') === '' || (string) Config::get('katapult.organization', '') === '') {
+            return 'Katapult isn\'t set up (katapult.api_token and katapult.organization).';
+        }
+        if ((string) Config::get('app.panel_domain', '') === '') {
+            return 'app.panel_domain isn\'t set, so a new server can\'t find the panel.';
+        }
+        $s = self::settings();
+        if ($s['data_centers'] === []) {
+            return 'No data centre is set: add edge_firewall.katapult.data_centers (two, for two zones).';
+        }
+        if (!is_file("{$s['build_dir']}/dist/wfw-linux-amd64") || !is_file("{$s['build_dir']}/deploy/install.sh")) {
+            return "No wildye-firewall build in {$s['build_dir']}: clone the repository there and run sh deploy/build.sh (needs Go), or copy dist/ and deploy/ from a build.";
+        }
+        return null;
+    }
+
+    /**
+     * A new edge server in a data centre (the one with fewest edges, if not given).
+     * @return array<string, mixed> the edge_nodes row
+     */
+    public function request(?string $dataCenter, bool $putInService, ?int $actor): array
+    {
+        if ($why = self::unavailable()) {
+            throw new ValidationException(['edge' => $why]);
+        }
+        $dcs = self::settings()['data_centers'];
+        if ($dataCenter === null || $dataCenter === '') {
+            $counts = [];
+            foreach ($dcs as $dc) {
+                $counts[$dc] = (int) $this->db->scalar("SELECT COUNT(*) FROM edge_nodes WHERE data_center = ? AND status <> 'retired'", [$dc]);
+            }
+            asort($counts);
+            $dataCenter = (string) array_key_first($counts);
+        } elseif (!in_array($dataCenter, $dcs, true)) {
+            throw new ValidationException(['data_center' => 'Choose one of the configured data centres.']);
+        }
+        if ($this->db->scalar("SELECT 1 FROM edge_nodes WHERE provider = 'katapult' AND provider_state IN ('creating','building','installing') LIMIT 1")) {
+            throw new ValidationException(['edge' => 'An edge server is being created already. Wait for it to finish.']);
+        }
+        $short = strtolower((string) preg_replace('/[^a-z0-9]+/i', '-', (string) preg_replace('/^[a-z]{2}-/i', '', $dataCenter)));
+        $short = trim((string) preg_replace('/-?0*(\d+)$/', '', $short), '-') ?: 'kat';
+        $n = 1;
+        while ($this->db->scalar('SELECT 1 FROM edge_nodes WHERE name = ?', ["edge-{$short}-{$n}"])) {
+            $n++;
+        }
+        $now = gmdate('Y-m-d H:i:s');
+        $id = $this->db->insert('edge_nodes', [
+            'name' => "edge-{$short}-{$n}", 'ipv4' => '', 'node_key' => bin2hex(random_bytes(32)), 'status' => 'new',
+            'provider' => 'katapult', 'provider_state' => 'creating', 'provider_message' => 'Asking Katapult for a server',
+            'data_center' => $dataCenter, 'put_in_service' => $putInService ? 1 : 0, 'created_at' => $now,
+        ]);
+        (new EdgeNodes($this->db))->settings();
+        $this->jobs->dispatch('edge.provision', ['edge_id' => $id], $actor);
+        $this->system->log("edge server edge-{$short}-{$n} requested in {$dataCenter}");
+        return $this->node($id);
+    }
+
+    /** One step of `edge.provision`. Throws DeferJob to be called again. */
+    public function step(int $id, ?int $now = null): void
+    {
+        $now ??= time();
+        $e = $this->node($id);
+        try {
+            match ($e['provider_state']) {
+                'creating' => $this->create($e, $now),
+                'building' => $this->waitForBuild($e, $now),
+                'installing' => $this->waitForInstall($e, $now),
+                default => null,
+            };
+        } catch (DeferJob $d) {
+            throw $d;
+        } catch (\Throwable $t) {
+            if ($t instanceof KatapultException && in_array($t->status, [0, 429, 500, 502, 503, 504], true)) {
+                throw new DeferJob(60, 'Katapult is unavailable, trying again: ' . $t->getMessage());
+            }
+            $this->fail($id, $t->getMessage());
+            throw $t;
+        }
+    }
+
+    /** @param array<string, mixed> $e */
+    private function create(array $e, int $now): void
+    {
+        $org = (string) Config::get('katapult.organization');
+        $api = $this->api();
+        $set = self::settings();
+        $token = bin2hex(random_bytes(24));
+        $res = $api->build($org, [
+            'data_center' => ['permalink' => (string) $e['data_center']],
+            'package' => CloudNodes::packageFor($api, $org, $set['package'], $set['memory_gb']),
+            'disk_template' => CloudNodes::diskTemplateFor($api, $org),
+            'hostname' => (string) $e['name'],
+            'cloud_init' => ['user_data' => self::bootstrapScript($e, $token)],
+            'annotations' => [['key' => 'managehost', 'value' => (string) Config::get('app.panel_domain', '')], ['key' => 'managehost_edge_id', 'value' => (string) $e['id']]],
+        ]);
+        $buildId = (string) ($res['virtual_machine_build']['id'] ?? $res['build']['id'] ?? '');
+        if ($buildId === '') {
+            throw new ProvisioningException('Katapult accepted the build but returned no build id');
+        }
+        $this->db->update('edge_nodes', [
+            'provider_build_id' => $buildId, 'provider_state' => 'building', 'provider_message' => 'Katapult is building the server',
+            'enrol_token_hash' => hash('sha256', $token),
+            'enrol_expires_at' => gmdate('Y-m-d H:i:s', $now + 60 * max(15, (int) Config::get('katapult.enrol_timeout_minutes', 45))),
+        ], 'id = ?', [$e['id']]);
+        $this->system->log("Katapult build {$buildId} started for edge {$e['name']}");
+        throw new DeferJob(30, 'waiting for Katapult to build the edge server');
+    }
+
+    /** @param array<string, mixed> $e */
+    private function waitForBuild(array $e, int $now): void
+    {
+        $this->checkExpiry($e, $now);
+        $api = $this->api();
+        $build = $api->vmBuild((string) $e['provider_build_id']);
+        $state = (string) ($build['state'] ?? '');
+        if ($state === 'failed') {
+            throw new ProvisioningException('Katapult could not build the server');
+        }
+        $vmId = (string) ($build['virtual_machine']['id'] ?? '');
+        if ($state !== 'complete' || $vmId === '') {
+            throw new DeferJob(30, "Katapult build is {$state}");
+        }
+        $this->db->update('edge_nodes', ['provider_vm_id' => $vmId], 'id = ?', [$e['id']]);
+        [$ipv4, $ipv6] = CloudNodes::addresses((array) ($api->vm($vmId)['ip_addresses'] ?? []));
+        if ($ipv4 === null) {
+            throw new DeferJob(20, 'the server has no public IPv4 address yet');
+        }
+        foreach (self::settings()['security_groups'] as $group) {
+            $g = $api->securityGroup($group);
+            $api->setSecurityGroupAssociations($group, [...array_map('strval', (array) ($g['associations'] ?? [])), $vmId]);
+        }
+        $this->writePackage((int) $e['id']);
+        $this->db->update('edge_nodes', [
+            'ipv4' => $ipv4, 'ipv6' => $ipv6, 'provider_state' => 'installing',
+            'provider_message' => "Built ({$ipv4}); installing the WILDYE firewall on it",
+        ], 'id = ?', [$e['id']]);
+        $this->system->log("edge {$e['name']} built at {$ipv4}; waiting for it to install itself");
+        throw new DeferJob(30, 'waiting for the edge server to install itself');
+    }
+
+    /** @param array<string, mixed> $e */
+    private function waitForInstall(array $e, int $now): void
+    {
+        if ($e['last_seen_at'] === null || $e['enrol_token_hash'] !== null) {
+            $this->checkExpiry($e, $now);
+            throw new DeferJob(30, $e['enrol_token_hash'] !== null ? 'waiting for the edge server to install itself' : 'installed; waiting for it to fetch its config');
+        }
+        $this->removePackage((int) $e['id']);
+        $this->db->update('edge_nodes', [
+            'provider_state' => 'ready', 'enrol_expires_at' => null,
+            'provider_message' => (int) $e['put_in_service'] === 1 ? 'Ready, and put in service' : 'Ready: put it in service when you want visitors sent to it',
+        ], 'id = ?', [$e['id']]);
+        if ((int) $e['put_in_service'] === 1) {
+            (new EdgeNodes($this->db))->setStatus((int) $e['id'], 'active');
+            (new EdgeSwitch($this->db, $this->jobs, $this->system))->edgesChanged(null);
+        }
+        $this->system->log("edge {$e['name']} is ready");
+    }
+
+    /** @param array<string, mixed> $e */
+    private function checkExpiry(array $e, int $now): void
+    {
+        if ($e['enrol_expires_at'] !== null && strtotime((string) $e['enrol_expires_at'] . ' UTC') < $now) {
+            throw new ProvisioningException('The edge server did not finish setting itself up in time (see /var/log/wildye-bootstrap.log on it)');
+        }
+    }
+
+    public function fail(int $id, string $message): void
+    {
+        $this->db->update('edge_nodes', ['provider_state' => 'failed', 'provider_message' => mb_substr($message, 0, 255), 'enrol_token_hash' => null], 'id = ?', [$id]);
+        $this->removePackage($id);
+        if (Config::get('katapult.destroy_failed', true)) {
+            $this->jobs->dispatch('edge.destroy', ['edge_id' => $id], null);
+        }
+    }
+
+    /** Take an edge out of service (if it can be) and delete its VM: `edge.destroy`. */
+    public function destroy(int $id): void
+    {
+        $e = $this->node($id);
+        if ($e['provider_state'] === 'destroyed') {
+            return;
+        }
+        if ($e['status'] !== 'retired') {
+            (new EdgeNodes($this->db))->setStatus($id, 'retired'); // refuses if it's the last one sites rely on
+            (new EdgeSwitch($this->db, $this->jobs, $this->system))->edgesChanged(null);
+        }
+        $this->db->update('edge_nodes', ['provider_state' => 'destroying', 'enrol_token_hash' => null], 'id = ?', [$id]);
+        $this->removePackage($id);
+        if ($e['provider_vm_id']) {
+            $api = $this->api();
+            foreach (self::settings()['security_groups'] as $group) {
+                try {
+                    $g = $api->securityGroup($group);
+                    $api->setSecurityGroupAssociations($group, array_values(array_diff(array_map('strval', (array) ($g['associations'] ?? [])), [(string) $e['provider_vm_id']])));
+                } catch (KatapultException $x) {
+                    $this->system->log("could not remove the edge from security group {$group}: {$x->getMessage()}");
+                }
+            }
+            try {
+                $trash = $api->deleteVm((string) $e['provider_vm_id']);
+                if ($trash !== null && Config::get('katapult.purge_trash', false)) {
+                    $api->purgeTrash($trash);
+                }
+            } catch (KatapultException $x) {
+                if (!in_array($x->errorCode, ['virtual_machine_not_found', 'object_in_trash'], true)) {
+                    throw $x;
+                }
+            }
+        } elseif ($e['provider_build_id'] && $e['provider_state'] !== 'failed') {
+            throw new DeferJob(30, 'waiting for the build to finish before removing it');
+        }
+        $this->db->update('edge_nodes', ['provider_state' => 'destroyed', 'provider_message' => 'Removed at Katapult ' . gmdate('Y-m-d H:i')], 'id = ?', [$id]);
+        $this->system->log("edge {$e['name']} removed at Katapult");
+    }
+
+    // ------------------------------------------------------------ the new server's side
+
+    /** @return array<string, mixed> the edge, once its token and address check out */
+    public function verify(int $id, string $token, string $ip): array
+    {
+        $e = $this->db->first("SELECT * FROM edge_nodes WHERE id = ? AND provider = 'katapult'", [$id]);
+        if ($e === null || !preg_match('/^[0-9a-f]{48}$/D', $token) || $e['enrol_token_hash'] === null
+            || !hash_equals((string) $e['enrol_token_hash'], hash('sha256', $token))) {
+            throw new HttpException(404, 'Not found');
+        }
+        if ($e['enrol_expires_at'] !== null && strtotime((string) $e['enrol_expires_at'] . ' UTC') < time()) {
+            throw new HttpException(410, 'This enrolment has expired');
+        }
+        if ($e['provider_state'] !== 'installing') {
+            throw new HttpException(425, 'Not ready yet: try again shortly');
+        }
+        if (!in_array($ip, array_filter([$e['ipv4'], $e['ipv6']]), true)) {
+            throw new HttpException(403, 'Enrolment must come from the new server itself');
+        }
+        return $e;
+    }
+
+    public function package(int $id, string $token, string $ip): string
+    {
+        $this->verify($id, $token, $ip);
+        $data = @file_get_contents(self::packagePath($id));
+        if ($data === false) {
+            throw new HttpException(425, 'Not ready yet: try again shortly');
+        }
+        return $data;
+    }
+
+    /** The node's key and starting config. Spends the token. @return array{key: string, config: string} */
+    public function credentials(int $id, string $token, string $ip): array
+    {
+        $e = $this->verify($id, $token, $ip);
+        $this->db->update('edge_nodes', ['enrol_token_hash' => null, 'provider_message' => 'Installed; waiting for it to fetch its config'], 'id = ?', [$id]);
+        $config = ['node' => (string) $e['name'], 'control' => ['url' => EdgeNodes::controlUrl(), 'interval_seconds' => (int) EdgeNodes::config()['interval_seconds']]];
+        $acme = (string) EdgeNodes::config()['acme_email'];
+        if ($acme !== '') {
+            $config['acme'] = ['email' => $acme];
+        }
+        return ['key' => (string) $e['node_key'], 'config' => (string) json_encode($config, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT)];
+    }
+
+    /**
+     * The cloud-init script. Everything is logged to /var/log/wildye-bootstrap.log.
+     * @param array<string, mixed> $e
+     */
+    public static function bootstrapScript(array $e, string $token): string
+    {
+        $panel = (string) Config::get('app.panel_domain', '');
+        if ($panel === '') {
+            throw new ProvisioningException('app.panel_domain is not set');
+        }
+        $base = (string) Config::get('katapult.enrol_base', "https://{$panel}") . "/enrol/edge/{$e['id']}/{$token}";
+        $q = static fn (string $v) => "'" . str_replace("'", "'\\''", $v) . "'";
+        return <<<SH
+#!/bin/bash
+# ManageHost: set this server up as WILDYE edge #{$e['id']} ({$e['name']}).
+# The token below works once, only from this server's address, and expires.
+set -euo pipefail
+exec >> /var/log/wildye-bootstrap.log 2>&1
+echo "== \$(date -u) starting"
+BASE={$q($base)}
+fetch() { curl -fsS --retry 3 --retry-delay 5 "\$@"; }
+for i in \$(seq 1 120); do
+    if fetch -o /root/wildye-firewall.tar.gz "\$BASE/package"; then break; fi
+    echo "panel not ready for us yet (\$i)"; sleep 15
+done
+rm -rf /root/wildye-firewall && mkdir -p /root/wildye-firewall
+tar -xzf /root/wildye-firewall.tar.gz -C /root/wildye-firewall
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q && apt-get install -y -q unattended-upgrades jq
+sh /root/wildye-firewall/deploy/install.sh /root/wildye-firewall/dist/wfw-linux-amd64
+CREDS="\$(fetch -X POST "\$BASE/credentials")"
+umask 077
+jq -r .key <<< "\$CREDS" > /etc/wildye-firewall/control.key
+jq -r .config <<< "\$CREDS" > /etc/wildye-firewall/config.json
+chown wfw:wfw /etc/wildye-firewall/control.key /etc/wildye-firewall/config.json
+systemctl restart wildye-firewall
+rm -f /root/wildye-firewall.tar.gz
+echo "== \$(date -u) installed: \$(wfw version)"
+SH;
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    public static function packagePath(int $id): string
+    {
+        return CloudNodes::enrolDir() . "/edge-{$id}.tar.gz";
+    }
+
+    /** dist/wfw-linux-amd64 and deploy/ from the wildye-firewall build. */
+    private function writePackage(int $id): void
+    {
+        $build = self::settings()['build_dir'];
+        if (!is_file("{$build}/dist/wfw-linux-amd64") || !is_file("{$build}/deploy/install.sh")) {
+            throw new ProvisioningException("No wildye-firewall build in {$build} (dist/wfw-linux-amd64 and deploy/)");
+        }
+        $dir = CloudNodes::enrolDir();
+        $this->system->ensureDir($dir, 0750, 'root', (string) Config::get('katapult.web_group', 'managehost'));
+        $this->system->run(['tar', '-czf', self::packagePath($id), '-C', $build, 'dist/wfw-linux-amd64', 'deploy']);
+        @chmod(self::packagePath($id), 0640);
+        @chgrp(self::packagePath($id), (string) Config::get('katapult.web_group', 'managehost'));
+    }
+
+    private function removePackage(int $id): void
+    {
+        $this->system->removeFile(self::packagePath($id));
+    }
+
+    private function api(): KatapultClient
+    {
+        return $this->client ??= KatapultClient::fromConfig();
+    }
+
+    /** @return array<string, mixed> */
+    private function node(int $id): array
+    {
+        return $this->db->first("SELECT * FROM edge_nodes WHERE id = ? AND provider = 'katapult'", [$id]) ?? throw new ProvisioningException("No Katapult edge server #{$id}");
+    }
+}

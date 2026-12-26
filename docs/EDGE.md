@@ -30,6 +30,32 @@ Each edge:
 
 What the edges stop goes into **Edge security**, the **threat map** and the **HUD** alongside Cloudflare's (as source `wildye`). Addresses an edge bans are banned platform-wide, at Cloudflare too. Bans made anywhere else are sent to every edge.
 
+## Creating edge servers on Katapult
+
+**Platform → Edge servers → Create an edge server on Katapult** does the whole setup, as the panel does for pool servers:
+
+1. Katapult builds a server in the chosen data centre (or the one with fewest edges), from `edge_firewall.katapult` (`package`, or the smallest package with `memory_gb`) on the newest Ubuntu LTS, and adds it to `security_groups`.
+2. Its cloud-init script fetches the install package from `https://{panel}/enrol/edge/{id}/{token}/package`: wildye-firewall's program and `deploy/` files, taken from the build in `build_dir`. It installs them (`deploy/install.sh`: service, kernel limits, nftables), then fetches its key and starting config from `…/credentials`. The token is used once, only works from the new server's own address, and expires after `katapult.enrol_timeout_minutes`.
+3. It starts fetching its config. Once it has, it shows as ready. It goes in service by itself if you ticked *Put it in service once it is ready*; otherwise press *Put in service*.
+
+Progress shows in the table; everything the server does is logged to `/var/log/wildye-bootstrap.log` on it. A build that fails is removed again (`katapult.destroy_failed`) and raises an alert. Only one edge is created at a time.
+
+**Remove** takes an edge out of DNS and deletes its Katapult server. It refuses while the edge is the only one in service and sites use the WILDYE firewall.
+
+Before the first one:
+
+- **Build wildye-firewall on the control server**, where the panel can read it:
+  ```sh
+  git clone git@github.com:dwildman86/wildye-firewall.git /opt/wildye-firewall
+  cd /opt/wildye-firewall && sh deploy/build.sh      # needs Go 1.24+; or copy dist/ and deploy/ from a build elsewhere
+  ```
+  Run the same again (`git pull` first) to update: edges created later get the new build.
+- **A security group for the edges** at Katapult, allowing ports 80 and 443 from anywhere and 22 from your admin addresses only, and its ID in `security_groups`. Edges don't need the database port, so don't reuse the pool servers' group.
+- **Two data centres** in `data_centers`, so the two edges are in different zones.
+- **Cloudflare Access**, if the panel is behind it: `/edge/v1/*` and `/enrol/*` must bypass it (see OPERATIONS.md).
+
+Edge servers set up by hand are still added with *Add an edge server you set up yourself*.
+
 ## Switching a site
 
 Choose on the site's Edge page. Visitors keep getting through throughout. The steps, shown on the page as they happen:
@@ -82,6 +108,12 @@ Monitor-mode hits (and *Log* rules) are kept for 30 days and are also shown on t
     'rollout_check_minutes' => 5,      // roll-out: minutes between checks through every edge
     'rollout_fail_after' => 3,         // roll-out: failed checks in a row that put a site back on Cloudflare
     'rollout_auto_promote' => false,   // roll-out: promote a site by itself after a clean monitor period
+    'katapult' => [                    // edge servers created from the panel
+        'data_centers' => ['uk-lon-01', 'uk-man-01'],  // Katapult data centre permalinks, one edge in each
+        'memory_gb' => 2,              // or 'package' => 'rock-2'
+        'security_groups' => ['sg_…'], // ports 80/443 from anywhere, 22 from admins
+        'build_dir' => '/opt/wildye-firewall',  // dist/wfw-linux-amd64 and deploy/
+    ],
 ],
 ```
 

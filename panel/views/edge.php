@@ -1,4 +1,4 @@
-<?php /** @var array $nodes @var array|null $shown @var string|null $key @var string $controlUrl @var array $config @var array $sites @var array $errors @var array $old */
+<?php /** @var array $cloud @var string|null $cloudUnavailable @var array $nodes @var array|null $shown @var string|null $key @var string $controlUrl @var array $config @var array $sites @var array $errors @var array $old */
 use ManageHost\Edge\EdgeNodes;
 use ManageHost\Edge\EdgeSwitch;
 $inService = array_values(array_filter($nodes, static fn ($n) => $n['status'] === 'active'));
@@ -51,9 +51,12 @@ systemctl restart wildye-firewall</pre>
             }
         } ?>
       <tr>
-        <td><strong><?= e($n['name']) ?></strong></td>
-        <td class="small"><code><?= e($n['ipv4']) ?></code><?= $n['ipv6'] ? '<br><code>' . e($n['ipv6']) . '</code>' : '' ?></td>
-        <td><?php if ($n['status'] === 'active'): ?><?= status_badge($online ? 'active' : 'error', $online ? 'In service' : 'In service, not heard from') ?>
+        <td><strong><?= e($n['name']) ?></strong><?php if ($n['provider'] === 'katapult'): ?><div class="small muted">Katapult<?= $n['data_center'] ? ' · ' . e((string) $n['data_center']) : '' ?></div><?php endif; ?></td>
+        <td class="small"><?= $n['ipv4'] !== '' ? '<code>' . e($n['ipv4']) . '</code>' : '<span class="muted">not built yet</span>' ?><?= $n['ipv6'] ? '<br><code>' . e($n['ipv6']) . '</code>' : '' ?></td>
+        <td><?php if ($n['provider'] === 'katapult' && in_array($n['provider_state'], ['creating', 'building', 'installing', 'failed', 'destroying'], true)): ?>
+              <?= status_badge($n['provider_state'] === 'failed' ? 'failed' : 'provisioning', match ($n['provider_state']) { 'creating' => 'Creating', 'building' => 'Building', 'installing' => 'Installing', 'failed' => 'Failed', default => 'Removing' }) ?>
+              <div class="small muted" <?= $n['provider_state'] !== 'failed' ? 'data-autorefresh="15000"' : '' ?>><?= e((string) $n['provider_message']) ?></div>
+            <?php elseif ($n['status'] === 'active'): ?><?= status_badge($online ? 'active' : 'error', $online ? 'In service' : 'In service, not heard from') ?>
             <?php elseif ($n['status'] === 'paused'): ?><?= status_badge('off', 'Out of service') ?>
             <?php else: ?><?= status_badge($online ? 'pending' : 'off', $online ? 'Connected, not in service' : 'Waiting to connect') ?><?php endif; ?></td>
         <td class="small muted nowrap"><?= $n['last_seen_at'] ? e(time_ago($n['last_seen_at'])) : 'never' ?></td>
@@ -61,13 +64,21 @@ systemctl restart wildye-firewall</pre>
         <td><?= count((array) ($report['sites'] ?? [])) ?></td>
         <td class="small"><?= isset($counts['requests']) ? e(number_format((int) $counts['requests'])) . ' · ' . e(number_format($blocked)) . ' stopped' : '—' ?><div class="muted">since it started</div></td>
         <td class="right nowrap">
-          <?php if ($n['status'] !== 'active'): ?>
+          <?php $building = $n['provider'] === 'katapult' && in_array($n['provider_state'], ['creating', 'building', 'installing', 'destroying'], true); ?>
+          <?php if ($building): ?>
+          <?php elseif ($n['status'] !== 'active'): ?>
             <form method="post" action="/edge/servers/<?= (int) $n['id'] ?>/status" class="inline" data-confirm="Put <?= e($n['name']) ?> in service? Sites on the WILDYE firewall will point at it too."><?= csrf_field() ?><input type="hidden" name="status" value="active"><button class="btn btn-sm" <?= $online ? '' : 'disabled title="Not connected yet"' ?>>Put in service</button></form>
           <?php else: ?>
             <form method="post" action="/edge/servers/<?= (int) $n['id'] ?>/status" class="inline" data-confirm="Take <?= e($n['name']) ?> out of service? DNS stops pointing at it."><?= csrf_field() ?><input type="hidden" name="status" value="paused"><button class="btn btn-sm btn-ghost">Take out of service</button></form>
           <?php endif; ?>
+          <?php if (!$building): ?>
           <form method="post" action="/edge/servers/<?= (int) $n['id'] ?>/key" class="inline" data-confirm="Make a new key for <?= e($n['name']) ?>? The old one stops working at once, so the server can't fetch its config until you put the new one on it."><?= csrf_field() ?><button class="btn btn-sm btn-ghost">New key</button></form>
+          <?php endif; ?>
+          <?php if ($n['provider'] === 'katapult' && $n['provider_state'] !== 'destroying'): ?>
+          <form method="post" action="/edge/servers/<?= (int) $n['id'] ?>/destroy" class="inline" data-confirm="Remove <?= e($n['name']) ?>? It is taken out of DNS, and its Katapult server is deleted."><?= csrf_field() ?><button class="btn btn-sm btn-ghost">Remove</button></form>
+          <?php elseif ($n['provider'] !== 'katapult'): ?>
           <form method="post" action="/edge/servers/<?= (int) $n['id'] ?>/status" class="inline" data-confirm="Retire <?= e($n['name']) ?>? It is removed from DNS and can no longer connect."><?= csrf_field() ?><input type="hidden" name="status" value="retired"><button class="btn btn-sm btn-ghost">Retire</button></form>
+          <?php endif; ?>
         </td>
       </tr>
     <?php endforeach; ?>
@@ -76,9 +87,30 @@ systemctl restart wildye-firewall</pre>
   </table></div>
 </section>
 
+<section class="card">
+  <header class="card-head"><h3><?= icon('cloud') ?> Create an edge server on Katapult</h3></header>
+  <?php if ($cloudUnavailable !== null): ?>
+    <p class="muted"><?= e($cloudUnavailable) ?> See <em>docs/EDGE.md</em>.</p>
+  <?php else: ?>
+    <form method="post" action="/edge/servers/katapult" class="stack" data-confirm="Create a new edge server on Katapult? It is billed by Katapult like any other server.">
+      <?= csrf_field() ?>
+      <div class="grid-2 tight">
+        <label class="field"><span>Data centre</span>
+          <select name="data_center"><option value="">The one with fewest edges</option>
+            <?php foreach ($cloud['data_centers'] as $dc): ?><option value="<?= e($dc) ?>"><?= e($dc) ?></option><?php endforeach; ?>
+          </select><?= field_error($errors, 'data_center') ?></label>
+        <label class="check"><input type="checkbox" name="put_in_service" value="1"> <span>Put it in service once it is ready</span></label>
+      </div>
+      <?= field_error($errors, 'edge') ?>
+      <div><button class="btn btn-primary btn-sm"><?= icon('plus') ?> Create</button></div>
+    </form>
+    <p class="hint">Katapult builds the server (<?= e($cloud['package'] !== '' ? $cloud['package'] : rtrim(rtrim(number_format($cloud['memory_gb'], 1), '0'), '.') . ' GB') ?>), which then installs the WILDYE firewall from this panel's build, using a single-use key that only works from its own address, and starts fetching its config. About 5 minutes. Create one in each data centre: two at least, so one can fail.</p>
+  <?php endif; ?>
+</section>
+
 <div class="grid-2">
   <section class="card">
-    <header class="card-head"><h3><?= icon('plus') ?> Add an edge server</h3></header>
+    <header class="card-head"><h3><?= icon('plus') ?> Add an edge server you set up yourself</h3></header>
     <form method="post" action="/edge/servers" class="stack">
       <?= csrf_field() ?>
       <label class="field"><span>Name</span><input name="name" value="<?= e($old['name'] ?? '') ?>" placeholder="edge-lon-1" required><?= field_error($errors, 'name') ?></label>

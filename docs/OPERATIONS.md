@@ -547,6 +547,7 @@ Set up Access **first**, then tell the panel. The other way round, the panel ans
 |---|---|
 | `/hooks/*` | GitHub/GitLab deploy webhooks, Stripe |
 | `/enrol/*` | New servers joining |
+| `/edge/v1/*` | WILDYE edge servers fetching their config and reporting (every request is signed) |
 | `/imports/*` | Your database server fetching uploaded SQL files |
 | `/exports/*/upload` | Your database server sending a finished export |
 | `/c/*` | Decoy credentials (an intruder using them must reach the panel to be caught) |

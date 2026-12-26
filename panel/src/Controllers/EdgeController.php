@@ -35,6 +35,47 @@ final class EdgeController extends Controller
         return $this->servers($node, $key);
     }
 
+    /** A new edge server on Katapult, set up by itself. */
+    public function create(Request $request): Response
+    {
+        $node = (new \ManageHost\Edge\EdgeCloud($this->db(), $this->jobs(), new System()))
+            ->request($request->string('data_center') ?: null, $request->bool('put_in_service'), Auth::id());
+        Auth::audit('edge.create', "{$node['name']} {$node['data_center']}");
+        return $this->redirect('/edge', "Creating {$node['name']} in {$node['data_center']}. It installs itself in about 5 minutes.");
+    }
+
+    /** Remove an edge server the panel created: out of service, then its Katapult server deleted. */
+    public function destroy(Request $request): Response
+    {
+        $node = $this->node($request);
+        if ($node['provider'] !== 'katapult') {
+            throw new \ManageHost\Core\ValidationException(['edge' => 'Only edge servers created here can be removed here. Retire it, then delete the server yourself.']);
+        }
+        if ($node['status'] !== 'retired') {
+            (new EdgeNodes($this->db()))->setStatus((int) $node['id'], 'retired');
+            $this->switcher()->edgesChanged(Auth::id());
+        }
+        $this->jobs()->dispatch('edge.destroy', ['edge_id' => (int) $node['id']], Auth::id());
+        Auth::audit('edge.destroy', (string) $node['name']);
+        return $this->redirect('/edge', "{$node['name']} is out of DNS; its Katapult server is being deleted.");
+    }
+
+    /** The new server fetches its install package (single-use token, from its own address). */
+    public function enrolPackage(Request $request): Response
+    {
+        $body = (new \ManageHost\Edge\EdgeCloud($this->db(), $this->jobs(), new System()))->package((int) $request->param('id'), (string) $request->param('token'), $request->ip());
+        return new Response($body, 200, ['Content-Type' => 'application/gzip', 'Cache-Control' => 'no-store']);
+    }
+
+    /** ...then its key and starting config, which spends the token. */
+    public function enrolCredentials(Request $request): Response
+    {
+        $id = (int) $request->param('id');
+        $out = (new \ManageHost\Edge\EdgeCloud($this->db(), $this->jobs(), new System()))->credentials($id, (string) $request->param('token'), $request->ip());
+        Auth::audit('edge.enrolled', "edge #{$id}", $request->ip());
+        return new Response((string) json_encode($out, JSON_UNESCAPED_SLASHES), 200, ['Content-Type' => 'application/json', 'Cache-Control' => 'no-store']);
+    }
+
     public function rotate(Request $request): Response
     {
         $node = $this->node($request);
@@ -194,6 +235,8 @@ final class EdgeController extends Controller
             'shown' => $shown,
             'key' => $key,
             'controlUrl' => EdgeNodes::controlUrl(),
+            'cloud' => \ManageHost\Edge\EdgeCloud::settings(),
+            'cloudUnavailable' => \ManageHost\Edge\EdgeCloud::unavailable(),
             'config' => EdgeNodes::config(),
             'sites' => $db->all("SELECT id, domain, edge, edge_target, edge_mode FROM sites WHERE edge <> 'cloudflare' OR edge_target IS NOT NULL ORDER BY domain"),
         ]);

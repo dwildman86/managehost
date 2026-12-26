@@ -147,6 +147,8 @@ final class App
         $r->post('/edge/rollout/{id}/rollback', [Controllers\EdgeRolloutController::class, 'rollback'], $admin);
         $r->post('/edge/rollout/{id}/remove', [Controllers\EdgeRolloutController::class, 'remove'], $admin);
         $r->post('/edge/servers', [Controllers\EdgeController::class, 'add'], $admin);
+        $r->post('/edge/servers/katapult', [Controllers\EdgeController::class, 'create'], $adminConfirm);
+        $r->post('/edge/servers/{id}/destroy', [Controllers\EdgeController::class, 'destroy'], $adminConfirm);
         $r->post('/edge/servers/{id}/key', [Controllers\EdgeController::class, 'rotate'], $adminConfirm);
         $r->post('/edge/servers/{id}/status', [Controllers\EdgeController::class, 'status'], $adminConfirm);
         $r->get('/firewall', [Controllers\FirewallController::class, 'index'], $admin);
@@ -257,6 +259,8 @@ final class App
         $r->get('/public/attack-stats', [Controllers\PublicStatsController::class, 'attacks'], $open);
         // Attacks in the hour to 15 minutes ago, by country and rounded, for the website's map.
         $r->get('/public/attack-map', [Controllers\PublicStatsController::class, 'map'], $open);
+        $r->get('/enrol/edge/{id}/{token}/package', [Controllers\EdgeController::class, 'enrolPackage'], $open);
+        $r->post('/enrol/edge/{id}/{token}/credentials', [Controllers\EdgeController::class, 'enrolCredentials'], $open);
         $r->get('/enrol/{server}/{token}/package', [Controllers\EnrolController::class, 'package'], $open);
         $r->get('/enrol/{server}/{token}/bundle', [Controllers\EnrolController::class, 'bundle'], $open);
         $r->post('/enrol/{server}/{token}/key', [Controllers\EnrolController::class, 'key'], $open);
