@@ -37,11 +37,18 @@ final class EdgeTick
     public function renewals(int $now): array
     {
         $log = [];
-        foreach ($this->db->all(
+        $due = $this->db->all(
             "SELECT id, domain FROM sites WHERE cert_issuer = 'letsencrypt' AND status IN ('active','suspended')
                 AND cert_expires_at IS NOT NULL AND cert_expires_at < ? ORDER BY cert_expires_at LIMIT 5",
             [gmdate('Y-m-d H:i:s', $now + LetsEncrypt::RENEW_DAYS * 86400)],
-        ) as $site) {
+        );
+        // A wildcard the edges should serve but the panel has no copy of (issued before it kept one): get it again.
+        foreach ($this->db->all("SELECT * FROM sites WHERE cert_issuer = 'letsencrypt' AND status IN ('active','suspended') AND edge <> 'cloudflare'") as $s) {
+            if (\ManageHost\Provisioning\AppPresets::wildcardNames($s) !== [] && EdgeCerts::load((int) $s['id']) === null && !in_array((int) $s['id'], array_map('intval', array_column($due, 'id')), true)) {
+                $due[] = ['id' => $s['id'], 'domain' => $s['domain']];
+            }
+        }
+        foreach ($due as $site) {
             // One attempt at a time, and after a failure one every 6 hours.
             $recent = $this->db->scalar(
                 "SELECT 1 FROM jobs WHERE type = 'site.reissue_certificate' AND site_id = ?

@@ -225,12 +225,17 @@ type Report struct {
 	Sites   []edge.SiteStatus `json:"sites"`
 	// Geo says which of the country, network and Tor data are loaded.
 	Geo map[string]bool `json:"geo"`
+	// Features this build understands, so ManageHost only sends what it can load.
+	Features []string `json:"features"`
 }
+
+// Features: config fields older builds would refuse (they reject unknown fields).
+var Features = []string{"cert_pem"}
 
 // Push sends a report. Events that couldn't be sent go back on the queue.
 func (c *Client) Push(ctx context.Context) error {
 	ev := c.Server.Events.Take(2000)
-	rep := Report{Node: c.Server.Config().Node, Version: edge.Version, At: c.Now().UTC(), Events: ev, Counts: c.Server.Events.Counts(), Sites: c.Server.Status(), Geo: c.Server.Engine.Geo.Loaded()}
+	rep := Report{Node: c.Server.Config().Node, Version: edge.Version, At: c.Now().UTC(), Events: ev, Counts: c.Server.Events.Counts(), Sites: c.Server.Status(), Geo: c.Server.Engine.Geo.Loaded(), Features: Features}
 	body, err := json.Marshal(rep)
 	if err != nil {
 		return err

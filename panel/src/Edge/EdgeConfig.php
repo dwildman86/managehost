@@ -62,6 +62,11 @@ final class EdgeConfig
         $lists = [];
         foreach ($this->sites() as $site) {
             $s = $this->site($site, (float) $c['attack_rps']);
+            if ($s !== null && AppPresets::wildcardNames($site) !== [] && EdgeCerts::supported($node) && ($m = EdgeCerts::load((int) $site['id'])) !== null) {
+                // Every organisation's address under the site's wildcard: the edge can't get that itself.
+                $s['cert_pem'] = $m['certificate'];
+                $s['key_pem'] = $m['private_key'];
+            }
             if ($s !== null) {
                 $cfg['sites'][] = $s;
                 foreach ($s['rules'] as $rule) {

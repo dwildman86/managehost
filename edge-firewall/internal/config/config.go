@@ -130,7 +130,14 @@ type Site struct {
 
 	CertFile string `json:"cert_file"`
 	KeyFile  string `json:"key_file"`
+	// CertPEM and KeyPEM: the site's certificate sent by ManageHost (a wildcard, say, which
+	// the edge can't get itself). Instead of cert_file/key_file.
+	CertPEM string `json:"cert_pem"`
+	KeyPEM  string `json:"key_pem"`
 }
+
+// OwnCert says whether the site brings its own certificate (the edge doesn't get one for it).
+func (s *Site) OwnCert() bool { return s.CertFile != "" || s.CertPEM != "" }
 
 type Managed struct {
 	Enabled   bool     `json:"enabled"`
@@ -352,6 +359,12 @@ func (c *Config) Validate() error {
 		if (s.CertFile == "") != (s.KeyFile == "") {
 			bad("%s: cert_file and key_file go together", where)
 		}
+		if (s.CertPEM == "") != (s.KeyPEM == "") {
+			bad("%s: cert_pem and key_pem go together", where)
+		}
+		if s.CertFile != "" && s.CertPEM != "" {
+			bad("%s: cert_file or cert_pem, not both", where)
+		}
 		ruleIDs := map[string]bool{}
 		for _, r := range s.Rules {
 			if ruleIDs[r.ID] {
@@ -451,5 +464,5 @@ func (c *Config) SiteFor(host string) *Site {
 // HasHost says whether the edge may get a certificate for a host.
 func (c *Config) HasHost(host string) bool {
 	s := c.SiteFor(host)
-	return s != nil && s.CertFile == ""
+	return s != nil && !s.OwnCert()
 }

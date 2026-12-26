@@ -454,3 +454,44 @@ func TestPassWorksOnEveryEdgeWithTheSharedKey(t *testing.T) {
 		t.Fatalf("other edge: %d", resp.StatusCode)
 	}
 }
+
+func TestWildcardCertificateFromTheConfig(t *testing.T) {
+	r := newRig(t, "")
+	certFile, keyFile, pool := certFor(t, t.TempDir(), "desk.test", "*.desk.test")
+	certPEM, _ := os.ReadFile(certFile)
+	keyPEM, _ := os.ReadFile(keyFile)
+	cfg := *r.srv.Config()
+	cfg.Sites = append(append([]config.Site(nil), cfg.Sites...), config.Site{ID: 8, Hosts: []string{"desk.test", "*.desk.test"}, Origins: cfg.Sites[0].Origins,
+		OriginServerName: "shop.test", OriginCAFile: cfg.Sites[0].OriginCAFile, Mode: config.ModeNormal, CertPEM: string(certPEM), KeyPEM: string(keyPEM)})
+	b, _ := json.Marshal(cfg)
+	parsed, err := config.Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.srv.Apply(parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.HasHost("acme.desk.test") {
+		t.Error("the edge would ask Let's Encrypt for a name its wildcard covers")
+	}
+	for _, host := range []string{"desk.test", "acme.desk.test", "other.desk.test"} {
+		c, err := r.srv.getCertificate(&tls.ClientHelloInfo{ServerName: host})
+		if err != nil {
+			t.Fatalf("%s: %v", host, err)
+		}
+		leaf, _ := x509.ParseCertificate(c.Certificate[0])
+		if _, err := leaf.Verify(x509.VerifyOptions{DNSName: host, Roots: pool}); err != nil {
+			t.Errorf("%s: %v", host, err)
+		}
+	}
+	if _, err := r.srv.getCertificate(&tls.ClientHelloInfo{ServerName: "a.b.desk.test"}); err == nil {
+		t.Error("a wildcard covers one level only")
+	}
+	half := *parsed
+	half.Sites = append([]config.Site(nil), parsed.Sites...)
+	half.Sites[1].KeyPEM = ""
+	b, _ = json.Marshal(half)
+	if _, err := config.Parse(b); err == nil {
+		t.Error("cert_pem without key_pem accepted")
+	}
+}
