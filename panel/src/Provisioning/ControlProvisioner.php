@@ -270,8 +270,9 @@ final class ControlProvisioner
         foreach (AppPresets::extraDnsNames($site) as $wild) {
             // Desk cloud: every organisation's address ({slug}.{domain}), and customers.{domain}, where
             // organisations' own domains point (Cloudflare for SaaS needs a record of its own there).
+            // They follow the site's edge: through Cloudflare, or to the WILDYE edges like the domain.
             $this->clearForeign($site, $zone, $wild, ['A' => [], 'AAAA' => [], 'CNAME' => [$site['domain']]]);
-            $ids[] = $this->dns($zone)->upsert(['type' => 'CNAME', 'name' => $wild, 'content' => $site['domain'], 'proxied' => true, 'ttl' => 1, 'comment' => $comment]);
+            $ids[] = $this->dns($zone)->upsert(['type' => 'CNAME', 'name' => $wild, 'content' => $site['domain'], 'proxied' => $proxied, 'ttl' => $ttl, 'comment' => $comment]);
         }
         $this->db->update('sites', ['dns_record_ids' => json_encode(array_values(array_unique($ids)))], 'id = ?', [$siteId]);
         $this->system->log(match ($edge) {
@@ -570,7 +571,7 @@ final class ControlProvisioner
         if (($site['edge'] ?? 'cloudflare') !== 'cloudflare' || ($site['edge_target'] ?? null) !== null) {
             return;
         }
-        if ($why = \ManageHost\Edge\EdgeConfig::unsupported($site, 'direct')) {
+        if ($why = \ManageHost\Edge\EdgeConfig::unsupported($site, 'direct', $this->db)) {
             throw new ProvisioningException("Katapult answers {$zone['name']}'s DNS, so Cloudflare can't proxy it. {$why} Move the zone's DNS back to Cloudflare first.");
         }
         if ((new \ManageHost\Edge\EdgeNodes($this->db))->inService() === []) {

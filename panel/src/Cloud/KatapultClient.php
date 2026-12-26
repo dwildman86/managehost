@@ -198,6 +198,38 @@ final class KatapultClient
         return array_values(array_map(static fn ($n) => strtolower(rtrim((string) $n, '.')), (array) ($this->request('GET', '/organizations/_/dns_zones/nameservers', ['organization[sub_domain]' => $organization])['nameservers'] ?? [])));
     }
 
+    /**
+     * The nameservers Katapult gave this domain. Katapult can give each zone its own set, so
+     * they are read from the zone (its details, then its apex NS records); the organisation's
+     * list is only a last resort.
+     * @param array<string, mixed>|null $details the zone as Katapult returned it, if at hand
+     * @return list<string>
+     */
+    public function zoneNameservers(string $organization, string $zone, ?array $details = null): array
+    {
+        $norm = static fn (array $l): array => array_values(array_unique(array_filter(array_map(static fn ($n) => strtolower(rtrim(trim((string) (is_array($n) ? ($n['name'] ?? $n['hostname'] ?? '') : $n)), '.')), $l))));
+        $details ??= $this->dnsZone($zone) ?? [];
+        foreach (['nameservers', 'name_servers', 'assigned_nameservers'] as $k) {
+            if (is_array($details[$k] ?? null) && ($ns = $norm($details[$k])) !== []) {
+                return $ns;
+            }
+        }
+        $zone = strtolower(rtrim($zone, '.'));
+        $apex = [];
+        foreach ($this->dnsRecords($zone) as $r) {
+            $name = strtolower(rtrim((string) ($r['full_name'] ?? $r['name'] ?? ''), '.'));
+            if (strtoupper((string) ($r['type'] ?? '')) === 'NS' && in_array($name, ['', '@', $zone], true)) {
+                $a = (array) ($r['content_attributes']['NS'] ?? $r['content_attributes'] ?? []);
+                $apex[] = (string) ($a['hostname'] ?? $r['content'] ?? '');
+            }
+        }
+        if (($ns = $norm($apex)) !== []) {
+            sort($ns);
+            return $ns;
+        }
+        return $norm($this->dnsNameservers($organization));
+    }
+
     /** @return list<array<string, mixed>> */
     public function dnsRecords(string $zone): array
     {

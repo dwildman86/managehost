@@ -227,6 +227,19 @@ test('katapult dns: a zone is copied record for record, again only what changed,
     KatapultDns::reset();
 });
 
+test('katapult dns: each domain\'s own nameservers are read from the zone, the organisation\'s list only as a last resort', function () {
+    $fake = new FakeKatapultDns();
+    $api = $fake->client();
+    $api->createDnsZone('wildye', 'one.example', 300);
+    assert_same(['ns1.katapult.io', 'ns2.katapult.io'], $api->zoneNameservers('wildye', 'one.example'), 'nothing on the zone: the organisation\'s list');
+    foreach (['ns-b.katapult.io.', 'NS-A.katapult.io'] as $i => $h) {
+        $fake->records["apex{$i}"] = ['id' => "apex{$i}", 'zone' => 'one.example', 'name' => '@', 'full_name' => 'one.example', 'type' => 'NS', 'ttl' => 3600, 'priority' => null, 'fields' => ['hostname' => $h]];
+    }
+    $fake->records['sub'] = ['id' => 'sub', 'zone' => 'one.example', 'name' => 'dev', 'full_name' => 'dev.one.example', 'type' => 'NS', 'ttl' => 3600, 'priority' => null, 'fields' => ['hostname' => 'ns.elsewhere.test']];
+    assert_same(['ns-a.katapult.io', 'ns-b.katapult.io'], $api->zoneNameservers('wildye', 'one.example'), 'the zone\'s apex NS records, not a delegated subdomain\'s');
+    assert_same(['ns7.katapult.io', 'ns8.katapult.io'], $api->zoneNameservers('wildye', 'one.example', ['name' => 'one.example', 'nameservers' => ['NS7.katapult.io.', 'ns8.katapult.io']]), 'given on the zone itself');
+});
+
 test('katapult dns: answers from a nameserver are read (A, MX, TXT, names compressed)', function () {
     $id = 0x1234;
     $q = pack('nnnnnn', $id, 0x8180, 1, 3, 0, 0) . "\x04shop\x07example\x00" . pack('nn', 15, 1);

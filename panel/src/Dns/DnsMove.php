@@ -55,8 +55,8 @@ final class DnsMove
             return 'Katapult isn\'t set up: set katapult.api_token (with the dns scope) and katapult.organization.';
         }
         foreach ($db->all("SELECT * FROM sites WHERE zone_id = ? AND status <> 'deleting'", [$zone['id']]) as $s) {
-            if (\ManageHost\Edge\EdgeConfig::unsupported($s, 'direct') !== null) {
-                return "{$s['domain']} is a Desk cloud site, which needs Cloudflare's DNS.";
+            if (($why = \ManageHost\Edge\EdgeConfig::unsupported($s, 'wildye', $db)) !== null) {
+                return "{$s['domain']} needs Cloudflare's DNS. {$why}";
             }
             if ($s['edge'] === 'cloudflare' || $s['edge_target'] === 'cloudflare') {
                 return "{$s['domain']} goes through Cloudflare's proxy, which needs Cloudflare's DNS. Move it to the WILDYE firewall first (its Edge page).";
@@ -111,11 +111,17 @@ final class DnsMove
         }
         if ($to === 'katapult') {
             $api = Dns::katapult();
-            if ($api->dnsZone((string) $zone['name']) === null) {
-                $api->createDnsZone(Dns::organization(), (string) $zone['name'], Dns::defaultTtl());
+            $details = $api->dnsZone((string) $zone['name']);
+            if ($details === null) {
+                $details = $api->createDnsZone(Dns::organization(), (string) $zone['name'], Dns::defaultTtl());
                 $this->system->log("created the zone {$zone['name']} at Katapult DNS");
             }
-            $ns = $api->dnsNameservers(Dns::organization());
+            // Katapult may give each domain its own nameservers: read this zone's, and keep them.
+            $ns = $api->zoneNameservers(Dns::organization(), (string) $zone['name'], $details);
+            if ($ns !== []) {
+                $this->system->log("Katapult's nameservers for {$zone['name']}: " . implode(', ', $ns));
+                $this->db->update('zones', ['katapult_ns' => json_encode($ns)], 'id = ?', [$zoneId]);
+            }
         } else {
             $zone = $this->cloudflareZone($zone);
             $ns = array_map(static fn ($n) => strtolower(rtrim((string) $n, '.')), json_decode((string) $zone['name_servers'], true) ?: []);
@@ -181,13 +187,48 @@ final class DnsMove
                 continue;
             }
             $want = json_decode((string) $zone['dns_target_ns'], true) ?: [];
+            if ($to === 'katapult' && ($fresh = $this->katapultNs($zone)) !== [] && $fresh !== $want) {
+                // The domain's own set (older versions saved the organisation's list): show those instead.
+                $want = $fresh;
+                $this->db->update('zones', [
+                    'dns_target_ns' => json_encode($want),
+                    'dns_message' => 'Records copied. Now set the nameservers at the domain\'s registrar to: ' . implode(', ', $want) . '. Changes are written to both until public DNS shows them.',
+                ], 'id = ?', [$zone['id']]);
+                $log[] = "{$zone['name']}: Katapult's nameservers are " . implode(', ', $want);
+            }
             $public = self::publicNs((string) $zone['name']);
             if ($public !== [] && array_diff($public, $want) === []) {
                 $this->finish($zone, $now);
                 $log[] = "{$zone['name']}: DNS now answered by " . self::label($to);
             }
         }
+        // Zones already at Katapult: keep each domain's own nameservers on record (checked daily).
+        foreach ($this->db->all("SELECT * FROM zones WHERE dns_provider = 'katapult' AND dns_target IS NULL AND (katapult_ns IS NULL OR dns_checked_at IS NULL OR dns_checked_at < ?)", [gmdate('Y-m-d H:i:s', $now - 86400)]) as $zone) {
+            $this->db->update('zones', ['dns_checked_at' => gmdate('Y-m-d H:i:s', $now)], 'id = ?', [$zone['id']]);
+            if (($ns = $this->katapultNs($zone)) !== [] && $ns !== (json_decode((string) $zone['katapult_ns'], true) ?: [])) {
+                $log[] = "{$zone['name']}: Katapult's nameservers are " . implode(', ', $ns);
+            }
+        }
         return $log;
+    }
+
+    /**
+     * The nameservers Katapult gave this domain, saved on the zone (katapult_ns). Empty if Katapult can't say.
+     * @param array<string, mixed> $zone
+     * @return list<string>
+     */
+    private function katapultNs(array $zone): array
+    {
+        try {
+            $ns = Dns::katapult()->zoneNameservers(Dns::organization(), (string) $zone['name']);
+        } catch (\Throwable $e) {
+            $this->system->log("couldn't read Katapult's nameservers for {$zone['name']}: {$e->getMessage()}");
+            return [];
+        }
+        if ($ns !== []) {
+            $this->db->update('zones', ['katapult_ns' => json_encode($ns)], 'id = ?', [$zone['id']]);
+        }
+        return $ns;
     }
 
     /** @param array<string, mixed> $zone */
