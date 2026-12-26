@@ -85,9 +85,9 @@ The edges and the customer servers are all in Katapult's London data centre. If 
 
 At Katapult, the security group in front of the servers and the panel accepts web traffic (80, 443) only from the addresses on allowlist **`adlst_BoYUifyZeUNG8Dhl`**, which holds Cloudflare's ranges today. The servers' own firewall (ufw) already lets the edges in ([EDGE.md](EDGE.md)), but Katapult drops their traffic before it gets there.
 
-- **Added by hand.** When an edge is built, an engineer adds its **IPv4 and IPv6** to `adlst_BoYUifyZeUNG8Dhl`, and removes them when the edge is retired. This is a step in the edge's setup in [EDGE.md](EDGE.md).
+- **Done by the panel (v0.88.0).** *Build edge firewalls* puts each edge's **IPv4 and IPv6** on `adlst_BoYUifyZeUNG8Dhl` before it installs, and *Remove* takes them off. Only an edge set up by hand needs adding by hand ([EDGE.md](EDGE.md)).
 - **Until that's done, no site can move to the edge:** the roll-out's checks would fail and put the site back on Cloudflare. That's safe, but the move fails.
-- **Optional check by the panel:** before an edge goes into service, the panel could read the list (read-only, with the token's address list permission) and warn if the edge's addresses aren't on it. This would catch a forgotten step before a site moves, without the panel changing the list.
+- **Optional check for hand-built edges:** before one goes into service, the panel could read the list and warn if its addresses aren't on it. Edges the panel builds don't need this.
 - **Edges calling the panel.** Edges fetch their config and send their reports to the panel's address, which Cloudflare fronts today. If Cloudflare is down, the edges keep their last config but can't report or take changes. Because the panel's group uses the same list, it already accepts 443 from the edges. They then only need to reach the panel directly (`edge_firewall.control_url` pointing at an address that isn't proxied). The panel still checks each edge's signature and address.
 - **The panel behind the WILDYE Firewall too**, once failover is in place, so it doesn't depend on Cloudflare either. Cloudflare Access, which gates the panel today, then needs a replacement: the panel's own address allowlist and passkeys already cover sign-in.
 - **The Cloudflare ranges stay on the list** while Cloudflare is the standby. Cloudflare rarely changes its ranges, but when it does they need adding there too.
@@ -168,7 +168,7 @@ With a second location for the WILDYE Firewall, Cloudflare could be removed comp
 | Stage | Effort | Can ship alone |
 | --- | --- | --- |
 | 0 Checks | 1 day | Yes |
-| 0.5 Edges on the Katapult allowlist | Minutes per edge, by hand (optional panel check: half a day) | Yes: needed before the roll-out moves any site |
+| 0.5 Edges on the Katapult allowlist | Done (v0.88.0) | Yes: needed before the roll-out moves any site |
 | 1 Servers accept both | 2 to 3 days | Yes: no visible change |
 | 2 Both DNS providers | 1 week | Yes: zones become resilient to one provider's DNS failing |
 | 3 Watching both paths | 3 to 4 days | Yes: alerts only |

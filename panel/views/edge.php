@@ -88,10 +88,23 @@ systemctl restart wildye-firewall</pre>
 </section>
 
 <section class="card">
-  <header class="card-head"><h3><?= icon('cloud') ?> Create an edge server on Katapult</h3></header>
+  <header class="card-head"><h3><?= icon('cloud') ?> Build edge servers on Katapult</h3></header>
   <?php if ($cloudUnavailable !== null): ?>
     <p class="muted"><?= e($cloudUnavailable) ?> See <em>docs/EDGE.md</em>.</p>
-  <?php else: ?>
+  <?php else:
+      $live = count(array_filter($nodes, static fn ($n) => $n['status'] !== 'retired' && !in_array($n['provider_state'] ?? null, ['failed', 'destroying', 'destroyed'], true)));
+      $missing = max(0, (int) $cloud['count'] - $live); ?>
+    <?php if ($missing > 0): ?>
+      <form method="post" action="/edge/servers/katapult/build" class="stack" data-confirm="Build <?= $missing ?> edge server<?= $missing === 1 ? '' : 's' ?> on Katapult? Each is billed by Katapult like any other server, goes on the allowlist and into service by itself.">
+        <?= csrf_field() ?>
+        <p><strong><?= $live ?> of <?= (int) $cloud['count'] ?> edge servers.</strong> One click builds the <?= $missing === 1 ? 'missing one' : $missing . ' missing' ?>: Katapult builds <?= $missing === 1 ? 'it' : 'them' ?>, <?= $missing === 1 ? 'its' : 'their' ?> IPv4 and IPv6 go on address list <?= e(implode(', ', $cloud['address_lists']) ?: 'none') ?> so the servers' security group lets <?= $missing === 1 ? 'it' : 'them' ?> in, <?= $missing === 1 ? 'it installs' : 'they install' ?> the WILDYE firewall and <?= $missing === 1 ? 'goes' : 'go' ?> into service.</p>
+        <?= field_error($errors, 'edge') ?>
+        <div><button class="btn btn-primary"><?= icon('plus') ?> Build edge firewalls</button></div>
+      </form>
+    <?php else: ?>
+      <p><strong><?= $live ?> of <?= (int) $cloud['count'] ?> edge servers</strong> are built or being built. Their addresses are on address list <?= e(implode(', ', $cloud['address_lists']) ?: 'none') ?>.</p>
+    <?php endif; ?>
+    <details class="stack"><summary class="small">Build one more by hand</summary>
     <form method="post" action="/edge/servers/katapult" class="stack" data-confirm="Create a new edge server on Katapult? It is billed by Katapult like any other server.">
       <?= csrf_field() ?>
       <div class="grid-2 tight">
@@ -102,9 +115,10 @@ systemctl restart wildye-firewall</pre>
         <label class="check"><input type="checkbox" name="put_in_service" value="1"> <span>Put it in service once it is ready</span></label>
       </div>
       <?= field_error($errors, 'edge') ?>
-      <div><button class="btn btn-primary btn-sm"><?= icon('plus') ?> Create</button></div>
+      <div><button class="btn btn-sm"><?= icon('plus') ?> Create</button></div>
     </form>
-    <p class="hint">Katapult builds the server (<?= e($cloud['package'] !== '' ? $cloud['package'] : 'the smallest package with at least ' . rtrim(rtrim(number_format($cloud['memory_gb'], 1), '0'), '.') . ' GB and ' . (int) $cloud['cpu_cores'] . ' cores') ?>), which then installs the WILDYE firewall from this panel's build, using a single-use key that only works from its own address, and starts fetching its config. About 5 minutes. Create at least two, so one can fail or be updated while the other serves.<?= count($cloud['data_centers']) === 1 ? ' With one data centre they share its network, so an outage of the whole data centre takes both (and the sites behind them) down.' : '' ?></p>
+    </details>
+    <p class="hint">Katapult builds the server (<?= e($cloud['package'] !== '' ? $cloud['package'] : 'the smallest package with at least ' . rtrim(rtrim(number_format($cloud['memory_gb'], 1), '0'), '.') . ' GB and ' . (int) $cloud['cpu_cores'] . ' cores') ?>), which then installs the WILDYE firewall from this panel's build, using a single-use key that only works from its own address, and starts fetching its config. About 5 minutes. Keep at least two, so one can fail or be updated while the other serves. Removing an edge here takes its addresses off the address list too.<?= count($cloud['data_centers']) === 1 ? ' With one data centre they share its network, so an outage of the whole data centre takes both (and the sites behind them) down.' : '' ?></p>
   <?php endif; ?>
 </section>
 

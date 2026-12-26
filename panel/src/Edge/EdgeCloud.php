@@ -22,7 +22,9 @@ use ManageHost\Services\JobQueue;
  *  creating   → Katapult is asked for a VM, with a cloud-init script that
  *               holds a single-use token
  *  building   → the VM is built; its addresses are recorded, it joins the
- *               edge security groups, and its install package is written
+ *               edge security groups, its IPv4 and IPv6 go on the address
+ *               lists the servers' security group lets in on 80/443, and its
+ *               install package is written
  *  installing → the VM fetches the package (wildye-firewall's program and
  *               deploy files) and its key with the token, installs itself and
  *               starts asking for its config
@@ -44,7 +46,10 @@ final class EdgeCloud
         $this->client = $client;
     }
 
-    /** @return array{data_centers: list<string>, package: string, memory_gb: float, cpu_cores: int, security_groups: list<string>, build_dir: string} */
+    /** Katapult address list the servers' security group lets in on 80 and 443 (Cloudflare and the edges). */
+    public const WEB_ADDRESS_LIST = 'adlst_BoYUifyZeUNG8Dhl';
+
+    /** @return array{data_centers: list<string>, package: string, memory_gb: float, cpu_cores: int, security_groups: list<string>, address_lists: list<string>, count: int, build_dir: string} */
     public static function settings(): array
     {
         $c = (array) (EdgeNodes::config()['katapult'] ?? []);
@@ -59,6 +64,10 @@ final class EdgeCloud
             'memory_gb' => (float) ($c['memory_gb'] ?? 2),     // at least: the smallest package with this much
             'cpu_cores' => max(1, (int) ($c['cpu_cores'] ?? 2)), // and at least this many cores
             'security_groups' => $list($c['security_groups'] ?? []),
+            // each edge's IPv4 and IPv6 go on these, so the servers' security group lets the edges in
+            'address_lists' => $list($c['address_lists'] ?? self::WEB_ADDRESS_LIST),
+            // "Build edge firewalls" builds up to this many edges
+            'count' => max(1, (int) ($c['count'] ?? 2)),
             'build_dir' => rtrim((string) ($c['build_dir'] ?? '/opt/wildye-firewall'), '/'),
         ];
     }
@@ -93,18 +102,53 @@ final class EdgeCloud
         }
         $dcs = self::settings()['data_centers'];
         if ($dataCenter === null || $dataCenter === '') {
-            $counts = [];
-            foreach ($dcs as $dc) {
-                $counts[$dc] = (int) $this->db->scalar("SELECT COUNT(*) FROM edge_nodes WHERE data_center = ? AND status <> 'retired'", [$dc]);
-            }
-            asort($counts);
-            $dataCenter = (string) array_key_first($counts);
+            $dataCenter = $this->quietestDataCenter();
         } elseif (!in_array($dataCenter, $dcs, true)) {
             throw new ValidationException(['data_center' => 'Choose one of the configured data centres.']);
         }
         if ($this->db->scalar("SELECT 1 FROM edge_nodes WHERE provider = 'katapult' AND provider_state IN ('creating','building','installing') LIMIT 1")) {
             throw new ValidationException(['edge' => 'An edge server is being created already. Wait for it to finish.']);
         }
+        return $this->newEdge($dataCenter, $putInService, $actor);
+    }
+
+    /**
+     * "Build edge firewalls": every edge still missing to reach
+     * edge_firewall.katapult.count, built at once, spread over the data
+     * centres, and put in service once each is ready.
+     * @return list<array<string, mixed>> the new edge_nodes rows
+     */
+    public function buildSet(?int $actor): array
+    {
+        if ($why = self::unavailable()) {
+            throw new ValidationException(['edge' => $why]);
+        }
+        $target = self::settings()['count'];
+        $have = (int) $this->db->scalar("SELECT COUNT(*) FROM edge_nodes WHERE status <> 'retired' AND (provider_state IS NULL OR provider_state NOT IN ('failed','destroying','destroyed'))");
+        if ($have >= $target) {
+            throw new ValidationException(['edge' => "There are already {$have} edge server(s), and {$target} are wanted. Remove one to build a replacement, or raise edge_firewall.katapult.count."]);
+        }
+        $built = [];
+        for ($i = $have; $i < $target; $i++) {
+            $built[] = $this->newEdge($this->quietestDataCenter(), true, $actor);
+        }
+        return $built;
+    }
+
+    /** The configured data centre with the fewest edges. */
+    private function quietestDataCenter(): string
+    {
+        $counts = [];
+        foreach (self::settings()['data_centers'] as $dc) {
+            $counts[$dc] = (int) $this->db->scalar("SELECT COUNT(*) FROM edge_nodes WHERE data_center = ? AND status <> 'retired' AND (provider_state IS NULL OR provider_state NOT IN ('failed','destroying','destroyed'))", [$dc]);
+        }
+        asort($counts);
+        return (string) array_key_first($counts);
+    }
+
+    /** @return array<string, mixed> a new edge_nodes row, with its build queued */
+    private function newEdge(string $dataCenter, bool $putInService, ?int $actor): array
+    {
         $short = strtolower((string) preg_replace('/[^a-z0-9]+/i', '-', (string) preg_replace('/^[a-z]{2}-/i', '', $dataCenter)));
         $short = trim((string) preg_replace('/-?0*(\d+)$/', '', $short), '-') ?: 'kat';
         $n = 1;
@@ -197,6 +241,7 @@ final class EdgeCloud
             $g = $api->securityGroup($group);
             $api->setSecurityGroupAssociations($group, [...array_map('strval', (array) ($g['associations'] ?? [])), $vmId]);
         }
+        $this->allowEdge($api, (string) $e['name'], array_values(array_filter([$ipv4, $ipv6])));
         $this->writePackage((int) $e['id']);
         $this->db->update('edge_nodes', [
             'ipv4' => $ipv4, 'ipv6' => $ipv6, 'provider_state' => 'installing',
@@ -266,6 +311,11 @@ final class EdgeCloud
                 }
             }
             try {
+                $this->removeEdgeAddresses($api, (string) $e['name']);
+            } catch (KatapultException $x) {
+                $this->system->log("could not take the edge's addresses off the address lists: {$x->getMessage()}");
+            }
+            try {
                 $trash = $api->deleteVm((string) $e['provider_vm_id']);
                 if ($trash !== null && Config::get('katapult.purge_trash', false)) {
                     $api->purgeTrash($trash);
@@ -280,6 +330,41 @@ final class EdgeCloud
         }
         $this->db->update('edge_nodes', ['provider_state' => 'destroyed', 'provider_message' => 'Removed at Katapult ' . gmdate('Y-m-d H:i')], 'id = ?', [$id]);
         $this->system->log("edge {$e['name']} removed at Katapult");
+    }
+
+    /**
+     * Put an edge's addresses on each address list the servers' security
+     * group lets in on 80 and 443, unless they are there already. Entries are
+     * named "ManageHost edge <name>", so only ours are ever removed.
+     * @param list<string> $addresses
+     */
+    private function allowEdge(KatapultClient $api, string $name, array $addresses): void
+    {
+        foreach (self::settings()['address_lists'] as $list) {
+            $entries = $api->addressListEntries($list);
+            foreach ($addresses as $address) {
+                foreach ($entries as $x) {
+                    if (CloudNodes::sameAddress((string) ($x['address'] ?? ''), $address)) {
+                        continue 2;
+                    }
+                }
+                $api->addAddressListEntry($list, $address, "ManageHost edge {$name}");
+                $this->system->log("edge {$name}: {$address} added to address list {$list}");
+            }
+        }
+    }
+
+    /** Take an edge's own entries off the address lists. */
+    private function removeEdgeAddresses(KatapultClient $api, string $name): void
+    {
+        foreach (self::settings()['address_lists'] as $list) {
+            foreach ($api->addressListEntries($list) as $x) {
+                if ((string) ($x['name'] ?? '') === "ManageHost edge {$name}" && isset($x['id'])) {
+                    $api->deleteAddressListEntry((string) $x['id']);
+                    $this->system->log("edge {$name}: {$x['address']} removed from address list {$list}");
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------ the new server's side

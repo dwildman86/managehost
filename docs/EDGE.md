@@ -33,15 +33,15 @@ What the edges stop goes into **Edge security**, the **threat map** and the **HU
 
 ## Creating edge servers on Katapult
 
-**Platform → Edge servers → Create an edge server on Katapult** does the whole setup, as the panel does for pool servers:
+**Platform → Edge servers → Build edge firewalls** builds every edge still missing to reach `edge_firewall.katapult.count` (2 by default), all at once, and puts each in service once it's ready. One more can be built by hand under *Build one more by hand*. Each build goes like this, as the panel does for pool servers:
 
-1. Katapult builds a server in the chosen data centre (or the one with fewest edges), from `edge_firewall.katapult` (`package`, or the smallest package with at least `memory_gb` of memory and `cpu_cores` cores, shared CPU first) on the newest Ubuntu LTS, and adds it to `security_groups`.
+1. Katapult builds a server in the chosen data centre (or the one with fewest edges), from `edge_firewall.katapult` (`package`, or the smallest package with at least `memory_gb` of memory and `cpu_cores` cores, shared CPU first) on the newest Ubuntu LTS, and adds it to `security_groups`. Its IPv4 and IPv6 go on the address lists in `address_lists` (default `adlst_BoYUifyZeUNG8Dhl`, the list the servers' security group lets in on 80 and 443), named `ManageHost edge <name>`, before it installs anything. If Katapult refuses, the build fails with Katapult's reason, rather than leaving an edge the servers would drop.
 2. Its cloud-init script fetches the install package from `https://{panel}/enrol/edge/{id}/{token}/package`: wildye-firewall's program and `deploy/` files, taken from the build in `build_dir`. It installs them (`deploy/install.sh`: service, kernel limits, nftables), then fetches its key and starting config from `…/credentials`. The token is used once, only works from the new server's own address, and expires after `katapult.enrol_timeout_minutes`.
-3. It starts fetching its config. Once it has, it shows as ready. It goes in service by itself if you ticked *Put it in service once it is ready*; otherwise press *Put in service*.
+3. It starts fetching its config. Once it has, it shows as ready. It goes in service by itself if it came from *Build edge firewalls* or you ticked *Put it in service once it is ready*; otherwise press *Put in service*.
 
-Progress shows in the table; everything the server does is logged to `/var/log/wildye-bootstrap.log` on it. A build that fails is removed again (`katapult.destroy_failed`) and raises an alert. Only one edge is created at a time.
+Progress shows in the table; everything the server does is logged to `/var/log/wildye-bootstrap.log` on it. A build that fails is removed again (`katapult.destroy_failed`) and raises an alert, and the next *Build edge firewalls* replaces it. *Build one more by hand* creates one at a time.
 
-**Remove** takes an edge out of DNS and deletes its Katapult server. It refuses while the edge is the only one in service and sites use the WILDYE firewall.
+**Remove** takes an edge out of DNS, takes its own entries off the address lists, and deletes its Katapult server. It refuses while the edge is the only one in service and sites use the WILDYE firewall.
 
 Before the first one:
 
@@ -51,7 +51,7 @@ Before the first one:
   cd /opt/wildye-firewall && sh deploy/build.sh      # needs Go 1.24+; or copy dist/ and deploy/ from a build elsewhere
   ```
   Run the same again (`git pull` first) to update: edges created later get the new build.
-- **A security group for the edges** at Katapult, allowing ports 80 and 443 from anywhere and 22 from your admin addresses only, and its ID in `security_groups`. Edges don't need the database port, so don't reuse the pool servers' group.
+- **A security group for the edges** at Katapult, allowing ports 80 and 443 from anywhere and 22 from your admin addresses only, and its ID in `security_groups`. Don't put the edges in the site servers' group: that group only lets 80 and 443 in from the allowlist, so visitors couldn't reach the edges. Edges don't need the database port either.
 - **The data centre** in `data_centers`: Katapult has one, London (`uk-lon-01`). Create two edges there at least, so one can fail or be updated while the other serves. They still share the data centre, so an outage of all of London takes both down; if Katapult adds a data centre, list it too and new edges go to the one with fewest.
 - **Cloudflare Access**, if the panel is behind it: `/edge/v1/*` and `/enrol/*` must bypass it (see OPERATIONS.md).
 
@@ -59,7 +59,9 @@ Edge servers set up by hand are still added with *Add an edge server you set up 
 
 ## Katapult's allowlist
 
-At Katapult, the security group in front of the site servers and the panel lets web traffic (80, 443) in only from the addresses on allowlist `adlst_BoYUifyZeUNG8Dhl`. **When an edge server is built, add its IPv4 and IPv6 to that list by hand** before putting it in service, and remove them when it is retired. Until then Katapult drops the edge's traffic, so a site moved to it fails its checks and goes back to Cloudflare.
+At Katapult, the security group in front of the site servers and the panel lets web traffic (80, 443) in only from the addresses on allowlist `adlst_BoYUifyZeUNG8Dhl`. Edges the panel builds are added to that list and taken off it when removed (above). **An edge you set up yourself** has to be added by hand, IPv4 and IPv6, before it goes in service, and removed when it is retired. Until then Katapult drops its traffic, so a site moved to it fails its checks and goes back to Cloudflare.
+
+The API token needs permission to manage address lists, as it does for the SSH list.
 
 ## Switching a site
 
