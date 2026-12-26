@@ -57,7 +57,7 @@ final class EdgeSwitch
         if ($site['edge_target'] !== null) {
             throw new ValidationException(['edge' => 'A switch is already under way. Wait for it to finish, or cancel it.']);
         }
-        if ($why = EdgeConfig::unsupported($site, $to)) {
+        if ($why = EdgeConfig::unsupported($site, $to, $this->db)) {
             throw new ValidationException(['edge' => $why]);
         }
         if ($to === 'wildye' && (new EdgeNodes($this->db))->inService() === []) {

@@ -101,6 +101,8 @@ final class EdgeConfig
         if ((int) $site['include_www']) {
             $hosts[] = 'www.' . $site['domain'];
         }
+        // Desk cloud: every organisation's address, under the site's wildcard certificate.
+        $hosts = [...$hosts, ...AppPresets::wildcardNames($site)];
         $security = (new EdgeSecurity($this->db))->settingsFor($site);
         $mode = (string) $site['edge_mode'];
         if ($mode === 'normal' && EdgeSecurity::underAttack($security)) {
@@ -200,13 +202,19 @@ final class EdgeConfig
     }
 
     /** Sites whose preset can't go behind the WILDYE edge, and why. @param array<string, mixed> $site */
-    public static function unsupported(array $site, string $edge): ?string
+    public static function unsupported(array $site, string $edge, ?Database $db = null): ?string
     {
         if ($edge === 'cloudflare') {
             return null;
         }
-        if (AppPresets::wildcardNames($site) !== [] || AppPresets::extraDnsNames($site) !== []) {
-            return 'Desk cloud answers for every organisation\'s address and their own domains through Cloudflare for SaaS, so it stays on Cloudflare.';
+        if (AppPresets::of($site) === AppPresets::DESK_CLOUD && isset($site['id'])) {
+            // Its own names ({slug}.{domain}) are served under a wildcard certificate; organisations' own
+            // domains still need Cloudflare for SaaS, so a site with any can't leave Cloudflare yet.
+            $n = (int) ($db ?? Database::connection())->scalar('SELECT COUNT(*) FROM site_hostnames WHERE site_id = ?', [$site['id']]);
+            if ($n > 0) {
+                return "Desk cloud has {$n} organisation domain" . ($n === 1 ? '' : 's') . ' of their own, which only work through Cloudflare for SaaS so far: remove '
+                    . ($n === 1 ? 'it' : 'them') . ' (Domains tab) to move it, or keep it on Cloudflare.';
+            }
         }
         return null;
     }

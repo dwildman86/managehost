@@ -222,3 +222,23 @@ test('edge firewall: reports become analytics, platform-wide bans and Under Atta
         Config::set($saved);
     }
 });
+
+test('edge firewall: Desk cloud moves without its own customers\' domains, every organisation\'s address under its wildcard', function () {
+    $db = wfw_db();
+    if ($db === null) {
+        return;
+    }
+    $ids = wfw_site($db, 'deskcloud.example', 'cloudflare');
+    $db->update('sites', ['app_preset' => \ManageHost\Provisioning\AppPresets::DESK_CLOUD, 'include_www' => 0], 'id = ?', [$ids['site']]);
+    $site = $db->first('SELECT * FROM sites WHERE id = ?', [$ids['site']]);
+    assert_same(null, EdgeConfig::unsupported($site, 'wildye', $db), 'no organisation domains: it can move');
+    $out = (new EdgeConfig($db))->site($site);
+    assert_same(['deskcloud.example', '*.deskcloud.example'], $out['hosts'], 'the edges answer for every organisation\'s address');
+
+    $db->insert('site_hostnames', ['site_id' => $ids['site'], 'hostname' => 'help.acme.test', 'status' => 'pending', 'ssl_status' => 'initializing', 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $why = (string) EdgeConfig::unsupported($site, 'wildye', $db);
+    assert_true(str_contains($why, '1 organisation domain of their own'), $why);
+    assert_same(null, EdgeConfig::unsupported($site, 'cloudflare', $db), 'Cloudflare is always fine');
+    $db->query('DELETE FROM site_hostnames WHERE site_id = ?', [$ids['site']]);
+});
+

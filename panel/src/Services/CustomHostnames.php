@@ -82,6 +82,10 @@ final class CustomHostnames
         if (!self::supported($site)) {
             throw new ValidationException(['hostname' => 'Custom domains are for GhostParse Desk cloud sites.']);
         }
+        if (($site['edge'] ?? 'cloudflare') !== 'cloudflare' || !in_array($site['edge_target'] ?? null, [null, 'cloudflare'], true)
+            || $this->db->scalar("SELECT 1 FROM edge_rollouts WHERE site_id = ? AND status IN ('queued','switching','monitoring','ready') LIMIT 1", [$site['id']])) {
+            throw new ValidationException(['hostname' => 'Organisations\' own domains only work through Cloudflare for SaaS so far, and this site is on the WILDYE firewall (or being moved to it). Move it back to Cloudflare to add one.']);
+        }
         $zone = $this->zone($site);
         $h = self::normalise($hostname);
         $domain = strtolower((string) $site['domain']);

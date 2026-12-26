@@ -11,7 +11,7 @@ Every site sits behind one of them, so its servers' addresses are never publishe
 
 On either choice the site's servers keep ModSecurity, the PHP and code locks, the outbound allowlist and the rest. Switching changes only the records in the site's zone. The zone's DNS is answered by Cloudflare or, once every site in it is on the WILDYE firewall, by Katapult ([DNS-KATAPULT.md](DNS-KATAPULT.md)), which takes Cloudflare out of the path altogether. Records that don't go through Cloudflare's proxy last `edge_firewall.ttl` seconds (120 by default), so a site can be moved back quickly.
 
-Desk cloud sites (wildcard or customers' own domains) stay on Cloudflare: they rely on Cloudflare for SaaS.
+Desk cloud can move too: the edges answer for its domain and every organisation's address (`*.domain`), under one wildcard Let's Encrypt certificate (DNS-01), and the wildcard and `customers.` records follow the site to the edges. Organisations' own domains still need Cloudflare for SaaS, so a Desk cloud site with any stays on Cloudflare (remove them on its Domains tab to move it), and none can be added while it is on the WILDYE firewall or being moved there. desk-cloud has them off by default (`custom_domains`).
 
 ## Edge servers
 

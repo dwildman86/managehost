@@ -66,7 +66,7 @@ final class EdgeRollout
         if ($site['edge'] !== 'cloudflare' || $site['edge_target'] !== null) {
             return $site['edge_target'] !== null ? 'it is switching already' : 'it is already on ' . EdgeSwitch::label((string) $site['edge']);
         }
-        if ($why = EdgeConfig::unsupported($site, 'wildye')) {
+        if ($why = EdgeConfig::unsupported($site, 'wildye', $this->db)) {
             return $why;
         }
         if (!$site['zone_id']) {

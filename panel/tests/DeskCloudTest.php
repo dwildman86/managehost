@@ -11,6 +11,7 @@ function cloud_db(): \ManageHost\Core\Database
 {
     $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
     $pdo->exec('CREATE TABLE zones (id INTEGER PRIMARY KEY, name TEXT, cf_zone_id TEXT, saas_fallback TEXT)');
+    $pdo->exec('CREATE TABLE edge_rollouts (id INTEGER PRIMARY KEY, site_id INTEGER, status TEXT)');
     $pdo->exec('CREATE TABLE sites (id INTEGER PRIMARY KEY, domain TEXT, zone_id INTEGER, app_preset TEXT, system_user TEXT, desk_cloud_repo TEXT, desk_cloud_branch TEXT,
         desk_cloud_key_public TEXT, desk_cloud_key_sealed TEXT, desk_cloud_config TEXT, desk_cloud_admin_sealed TEXT, desk_cloud_platform_key_sealed TEXT, desk_cloud_settings_at TEXT)');
     $pdo->exec('CREATE TABLE jobs (id INTEGER PRIMARY KEY, type TEXT, payload TEXT, status TEXT DEFAULT \'queued\', attempts INTEGER DEFAULT 0, log TEXT, created_by INTEGER, site_id INTEGER,
@@ -98,6 +99,12 @@ test('desk cloud: a customer\'s domain is added at Cloudflare, shown with its re
         assert_throws(ValidationException::class, fn () => $svc->add($site, $bad, null, 1), $bad);
     }
     assert_throws(ValidationException::class, fn () => $svc->add(['app_preset' => AppPresets::DESK] + $site, 'desk.acme.test', null, 1), 'Desk cloud only');
+    // On the WILDYE firewall, or being moved to it: organisations' own domains need Cloudflare for SaaS.
+    assert_throws(ValidationException::class, fn () => $svc->add(['edge' => 'wildye'] + $site, 'desk.acme.test', null, 1), 'on the WILDYE firewall');
+    assert_throws(ValidationException::class, fn () => $svc->add(['edge_target' => 'wildye'] + $site, 'desk.acme.test', null, 1), 'moving to it');
+    $db->insert('edge_rollouts', ['site_id' => 7, 'status' => 'monitoring']);
+    assert_throws(ValidationException::class, fn () => $svc->add($site, 'desk.acme.test', null, 1), 'being tried on it');
+    $db->query('DELETE FROM edge_rollouts');
 
     $row = $svc->add($site, 'HTTPS://Desk.Acme.Test/', 'acme', 1);
     assert_same('desk.acme.test', $row['hostname']);
