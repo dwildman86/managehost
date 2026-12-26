@@ -8,7 +8,7 @@ $inService = array_values(array_filter($nodes, static fn ($n) => $n['status'] ==
     <h1>Edge servers</h1>
     <p class="muted">The WILDYE firewall: our own edge in front of the sites set to use it, in place of Cloudflare's proxy.</p>
   </div>
-  <div class="site-actions"><a class="btn" href="/edge/rollout"><?= icon('layers') ?> Roll-out</a></div>
+  <div class="site-actions"><a class="btn" href="/edge/learned"><?= icon('activity') ?> Learned rules</a> <a class="btn" href="/edge/rollout"><?= icon('layers') ?> Roll-out</a></div>
 </div>
 
 <?php if ($shown !== null && $key !== null): ?>
@@ -60,7 +60,7 @@ systemctl restart wildye-firewall</pre>
             <?php elseif ($n['status'] === 'paused'): ?><?= status_badge('off', 'Out of service') ?>
             <?php else: ?><?= status_badge($online ? 'pending' : 'off', $online ? 'Connected, not in service' : 'Waiting to connect') ?><?php endif; ?></td>
         <td class="small muted nowrap"><?= $n['last_seen_at'] ? e(time_ago($n['last_seen_at'])) : 'never' ?></td>
-        <td class="small"><?= e($n['version'] ?? '—') ?></td>
+        <td class="small"><?= e($n['version'] ?? '—') ?><?php if (isset($n['geo'])): $missing = array_diff(\ManageHost\Edge\EdgeData::NAMES, array_filter(explode(',', (string) $n['geo']))); ?><br><span class="<?= $missing ? 'text-warning' : 'muted' ?>"><?= $missing ? 'no ' . e(implode(', ', $missing)) . ' data' : 'geo data loaded' ?></span><?php endif; ?></td>
         <td><?= count((array) ($report['sites'] ?? [])) ?></td>
         <td class="small"><?= isset($counts['requests']) ? e(number_format((int) $counts['requests'])) . ' · ' . e(number_format($blocked)) . ' stopped' : '—' ?><div class="muted">since it started</div></td>
         <td class="right nowrap">

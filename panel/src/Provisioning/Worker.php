@@ -858,6 +858,12 @@ final class Worker
             foreach ((new \ManageHost\Edge\EdgeTick($this->db, $this->queue, $this->system))->run($edgeFirewall) as $line) {
                 fwrite(STDOUT, "edge: {$line}\n");
             }
+            // Rules learned from what the edges and Cloudflare stopped (hourly).
+            if ((int) gmdate('i') === 17 && $this->db->scalar("SELECT 1 FROM edge_nodes WHERE status <> 'retired' LIMIT 1")) {
+                foreach ((new \ManageHost\Edge\EdgeLearn($this->db))->run() as $line) {
+                    fwrite(STDOUT, "edge: {$line}\n");
+                }
+            }
             // Sites moving onto the edge one at a time: checked through each edge server, rolled back if failing.
             if ($this->db->scalar("SELECT 1 FROM edge_rollouts WHERE status IN ('queued','switching','monitoring') LIMIT 1")) {
                 foreach ((new \ManageHost\Edge\EdgeRollout($this->db, $this->queue, $this->system))->tick() as $line) {
@@ -1032,6 +1038,21 @@ final class Worker
                 }
             } catch (\Throwable $e) {
                 fwrite(STDERR, "country database: {$e->getMessage()}\n");
+            }
+            try {
+                // Networks (AS numbers, monthly) and Tor exits (every six hours), for the WILDYE firewall.
+                if (($asn = \ManageHost\Security\AsnDb::updateIfDue()) !== null) {
+                    fwrite(STDOUT, "network database: now {$asn}\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "network database: {$e->getMessage()}\n");
+            }
+            try {
+                if (($tor = \ManageHost\Security\TorExits::updateIfDue()) !== null) {
+                    fwrite(STDOUT, "Tor exits: {$tor}\n");
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "Tor exits: {$e->getMessage()}\n");
             }
             try {
                 if (($scan = \ManageHost\Security\CisScan::startIfDue($this->db, $this->queue)) !== null) {

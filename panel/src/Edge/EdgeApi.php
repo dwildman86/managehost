@@ -7,7 +7,7 @@ use ManageHost\Core\Database;
 use ManageHost\Core\Response;
 
 /**
- * /edge/v1/config and /edge/v1/report: what the edge servers call. No session:
+ * /edge/v1/config, /edge/v1/data/{name} and /edge/v1/report: what the edge servers call. No session:
  * each request is signed with the edge server's own key (Signature), and
  * ManageHost signs the config it sends back the same way.
  */
@@ -49,6 +49,20 @@ final class EdgeApi
                 'ETag' => $quoted,
                 'X-WFW-Time' => (string) $now,
                 'X-WFW-Signature' => Signature::sign((string) $node['node_key'], '200', '/config', $now, $cfg),
+            ]);
+        }
+        if ($method === 'GET' && preg_match('~/data/([a-z]+)$~', $path, $m) && in_array($m[1], EdgeData::NAMES, true)) {
+            // Country, network and Tor data (the config names each one's SHA-256).
+            $payload = EdgeData::payload($m[1]);
+            if ($payload === null) {
+                return self::json(['error' => 'not available'], 404);
+            }
+            $bytes = (string) file_get_contents($payload[0]);
+            return new Response($bytes, 200, [
+                'Content-Type' => 'application/octet-stream',
+                'Cache-Control' => 'no-store',
+                'X-WFW-Time' => (string) $now,
+                'X-WFW-Signature' => Signature::sign((string) $node['node_key'], '200', '/data/' . $m[1], $now, $bytes),
             ]);
         }
         if ($method === 'POST' && str_ends_with($path, '/report')) {
