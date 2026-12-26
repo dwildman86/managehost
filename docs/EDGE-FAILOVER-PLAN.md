@@ -132,7 +132,7 @@ With a second location for the WILDYE Firewall, Cloudflare could be removed comp
 
 ## Still to be decided
 
-1. **Cloudflare plan cost.** If multi-provider DNS needs a paid Cloudflare plan, the cost per zone and whether it's worth it, or whether to use a different second DNS provider and accept that Cloudflare can't be the standby.
+1. **Cloudflare plan cost.** Hosting zones at Katapult costs nothing, so the second DNS provider adds no cost. The only open cost is on Cloudflare's side: whether keeping Cloudflare's nameservers alongside Katapult's (multi-provider DNS) needs a paid Cloudflare plan. If it does, decide whether the standby is worth that per zone, or whether to run DNS at Katapult alone and accept that Cloudflare can't be the standby for those zones.
 2. **The independent checker.** Where it runs (another provider, outside Katapult) and who can reach it.
 3. **Customer consent.** Whether customers are told before their site moves path automatically, or only told afterwards in their report.
 4. **Desk cloud.** It stays on Cloudflare for now, because customers' own domains depend on Cloudflare for SaaS. Moving it is a separate stage.
