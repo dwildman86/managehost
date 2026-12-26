@@ -26,7 +26,7 @@ test('edge servers on Katapult: built, installed with a single-use token from th
             'app' => ['panel_domain' => 'panel.example.test'],
             'katapult' => ['api_token' => 'test-token', 'organization' => 'org', 'web_group' => 'root', 'destroy_failed' => true],
             'paths' => ['enrol' => "{$tmp}/enrol"],
-            'edge_firewall' => ['acme_email' => 'ops@example.test', 'katapult' => ['data_centers' => ['uk-lon-01', 'uk-man-01'], 'memory_gb' => 2, 'security_groups' => ['sg_1'], 'build_dir' => "{$tmp}/nowhere"]],
+            'edge_firewall' => ['acme_email' => 'ops@example.test', 'katapult' => ['data_centers' => ['uk-lon-01', 'uk-man-01'], 'memory_gb' => 2, 'security_groups' => ['sg_1'], 'address_lists' => ['adlst_1'], 'build_dir' => "{$tmp}/nowhere"]],
         ]);
         Config::set($base);
         assert_true(str_contains((string) EdgeCloud::unavailable(), 'No wildye-firewall build'));
@@ -36,6 +36,7 @@ test('edge servers on Katapult: built, installed with a single-use token from th
 
         $fake = new FakeKatapult();
         $fake->ips = [['address' => '198.51.100.60'], ['address' => '2a03:2800:1::60']];
+        $fake->entries = [['id' => 'adle_cf', 'address' => '173.245.48.0/20', 'name' => 'Cloudflare']];
         $jobs = new JobQueue($db);
         $cloud = new EdgeCloud($db, $jobs, new System(static fn () => null), $fake->client());
         $e = $cloud->request(null, true, 1);
@@ -65,6 +66,10 @@ test('edge servers on Katapult: built, installed with a single-use token from th
         assert_same('198.51.100.60', $row['ipv4']);
         assert_same('2a03:2800:1::60', $row['ipv6']);
         assert_true(in_array('vm_new', $fake->group['associations'], true), 'joins the edge security group');
+        $listed = array_column($fake->entries, 'name', 'address');
+        assert_same('ManageHost edge edge-lon-1', $listed['198.51.100.60'] ?? null, 'its IPv4 goes on the allowlist');
+        assert_same('ManageHost edge edge-lon-1', $listed['2a03:2800:1::60'] ?? null, 'and its IPv6');
+        assert_same('Cloudflare', $listed['173.245.48.0/20'] ?? null);
         assert_true(is_file(EdgeCloud::packagePath((int) $e['id'])));
         exec('tar -tzf ' . escapeshellarg(EdgeCloud::packagePath((int) $e['id'])), $list);
         assert_true(in_array('dist/wfw-linux-amd64', $list, true) && in_array('deploy/install.sh', $list, true), implode(',', $list));
@@ -112,6 +117,7 @@ test('edge servers on Katapult: built, installed with a single-use token from th
         assert_same('destroyed', $row['provider_state']);
         assert_same(['vm_new'], $fake->deleted);
         assert_true(!in_array('vm_new', $fake->group['associations'], true));
+        assert_same(['173.245.48.0/20'], array_column($fake->entries, 'address'), 'its addresses come off the allowlist; others stay');
     } finally {
         Config::set($saved);
         exec('rm -rf ' . escapeshellarg($tmp));
@@ -131,4 +137,42 @@ test('edge cloud: the smallest Katapult package with at least the memory and cor
     assert_same(['id' => 'p5'], \ManageHost\Cloud\CloudNodes::packageAtLeast($api, 'acme', '', 2, 1));
     assert_same(['permalink' => 'rock-8'], \ManageHost\Cloud\CloudNodes::packageAtLeast($api, 'acme', 'rock-8', 2, 2), 'a configured package wins');
     assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Cloud\CloudNodes::packageAtLeast($api, 'acme', '', 16, 2));
+});
+
+test('edge cloud: "Build edge firewalls" builds every missing edge at once, spread over the data centres, and put in service', function () {
+    $db = wfw_db();
+    if ($db === null) {
+        return;
+    }
+    $saved = Config::all();
+    $tmp = sys_get_temp_dir() . '/mh-edgeset-' . bin2hex(random_bytes(4));
+    mkdir("{$tmp}/build/dist", 0755, true);
+    mkdir("{$tmp}/build/deploy", 0755, true);
+    file_put_contents("{$tmp}/build/dist/wfw-linux-amd64", "binary\n");
+    file_put_contents("{$tmp}/build/deploy/install.sh", "#!/bin/sh\n");
+    try {
+        Config::set(array_replace_recursive($saved, [
+            'app' => ['panel_domain' => 'panel.example.test'],
+            'katapult' => ['api_token' => 'test-token', 'organization' => 'org'],
+            'paths' => ['enrol' => "{$tmp}/enrol"],
+            'edge_firewall' => ['katapult' => ['data_centers' => ['uk-lon-01'], 'build_dir' => "{$tmp}/build"]],
+        ]));
+        assert_same(['adlst_BoYUifyZeUNG8Dhl'], EdgeCloud::settings()['address_lists'], 'the servers\' web allowlist by default');
+        assert_same(2, EdgeCloud::settings()['count']);
+        $db->query('DELETE FROM edge_nodes');
+        $cloud = new EdgeCloud($db, new JobQueue($db), new System(static fn () => null), (new FakeKatapult())->client());
+        $built = $cloud->buildSet(1);
+        assert_same(['edge-lon-1', 'edge-lon-2'], array_column($built, 'name'));
+        assert_same([1, 1], array_map('intval', array_column($built, 'put_in_service')), 'put in service once ready');
+        assert_same(2, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'edge.provision'"));
+        assert_throws(ValidationException::class, fn () => $cloud->buildSet(1), 'nothing missing');
+
+        // A failed one doesn't count: the next click replaces it.
+        $db->update('edge_nodes', ['provider_state' => 'failed'], 'id = ?', [$built[1]['id']]);
+        assert_same(['edge-lon-3'], array_column($cloud->buildSet(1), 'name'));
+    } finally {
+        Config::set($saved);
+        $db->query('DELETE FROM edge_nodes');
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
 });

@@ -44,6 +44,15 @@ final class EdgeController extends Controller
         return $this->redirect('/edge', "Creating {$node['name']} in {$node['data_center']}. It installs itself in about 5 minutes.");
     }
 
+    /** "Build edge firewalls": every edge still missing, built, put on the allowlist and put in service. */
+    public function buildSet(Request $request): Response
+    {
+        $built = (new \ManageHost\Edge\EdgeCloud($this->db(), $this->jobs(), new System()))->buildSet(Auth::id());
+        $names = implode(' and ', array_map(static fn (array $n): string => (string) $n['name'], $built));
+        Auth::audit('edge.build', $names);
+        return $this->redirect('/edge', "Building {$names}. Each installs itself, goes on the Katapult allowlist and into service in about 5 minutes.");
+    }
+
     /** Remove an edge server the panel created: out of service, then its Katapult server deleted. */
     public function destroy(Request $request): Response
     {

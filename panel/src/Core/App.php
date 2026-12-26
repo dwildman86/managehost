@@ -150,6 +150,7 @@ final class App
         $r->post('/edge/learned/{id}', [Controllers\EdgeLearnController::class, 'decide'], $admin);
         $r->post('/edge/servers', [Controllers\EdgeController::class, 'add'], $admin);
         $r->post('/edge/servers/katapult', [Controllers\EdgeController::class, 'create'], $adminConfirm);
+        $r->post('/edge/servers/katapult/build', [Controllers\EdgeController::class, 'buildSet'], $adminConfirm);
         $r->post('/edge/servers/{id}/destroy', [Controllers\EdgeController::class, 'destroy'], $adminConfirm);
         $r->post('/edge/servers/{id}/key', [Controllers\EdgeController::class, 'rotate'], $adminConfirm);
         $r->post('/edge/servers/{id}/status', [Controllers\EdgeController::class, 'status'], $adminConfirm);
