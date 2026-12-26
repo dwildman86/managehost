@@ -643,7 +643,11 @@ apply_system_config() {
     for v in "${PHP_LIST[@]}"; do
         [[ "${v}" == "${PANEL_PHP}" ]] || rm -f "/etc/php/${v}/fpm/pool.d/managehost-panel.conf"
     done
-    render php-fpm-panel.conf "/etc/php/${PANEL_PHP}/fpm/pool.d/managehost-panel.conf" "PANEL_DIR=${INSTALL_DIR}" "STATE_DIR=${MH_STATE}"
+    # The Edge servers page checks the WILDYE Firewall build is there (read only).
+    local edge_build
+    edge_build="$("${INSTALL_DIR}/bin/mh" config-get edge_firewall.katapult.build_dir 2>/dev/null || true)"
+    edge_build="${edge_build:-/opt/wildye-firewall}"
+    render php-fpm-panel.conf "/etc/php/${PANEL_PHP}/fpm/pool.d/managehost-panel.conf" "PANEL_DIR=${INSTALL_DIR}" "STATE_DIR=${MH_STATE}" "EDGE_BUILD_DIR=${edge_build%/}"
     # PHP-FPM won't start without at least one pool, and the other versions have none
     # until a site uses them: give each an idle placeholder that runs no processes.
     for v in "${PHP_LIST[@]}"; do
