@@ -64,6 +64,14 @@ return [
         'rollout_check_minutes' => 5,
         'rollout_fail_after' => 3,
         'rollout_auto_promote' => false,
+        // Edge servers created from the panel on Katapult (Edge servers -> Create):
+        // one per data centre, from a wildye-firewall build on this server.
+        // 'katapult' => [
+        //     'data_centers' => ['uk-lon-01', 'uk-man-01'],
+        //     'memory_gb' => 2,
+        //     'security_groups' => ['sg_...'],
+        //     'build_dir' => '/opt/wildye-firewall',
+        // ],
     ],
 
     // Public addresses that site DNS records point to.

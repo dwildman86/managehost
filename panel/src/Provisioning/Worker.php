@@ -29,7 +29,7 @@ final class Worker
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
         'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'alerts.webpush_test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
         'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish', 'cisscan.finish', 'site.deploy_build', 'job.unhold', 'checkout.check',
-        'site.recover', 'site.edge_switch', 'site.edge_settle', 'zone.dns_move',
+        'site.recover', 'site.edge_switch', 'site.edge_settle', 'zone.dns_move', 'edge.provision', 'edge.destroy',
     ];
 
     private bool $stop = false;
@@ -398,6 +398,12 @@ final class Worker
                 break;
             case 'zone.dns_move':
                 (new \ManageHost\Dns\DnsMove($this->db, $this->queue, $this->cf(), $this->system))->copy((int) $payload['zone_id']);
+                break;
+            case 'edge.provision':
+                (new \ManageHost\Edge\EdgeCloud($this->db, $this->queue, $this->system))->step((int) $payload['edge_id']);
+                break;
+            case 'edge.destroy':
+                (new \ManageHost\Edge\EdgeCloud($this->db, $this->queue, $this->system))->destroy((int) $payload['edge_id']);
                 break;
             case 'cloud.destroy':
                 $this->cloud()->destroy((int) $payload['server_id']);
