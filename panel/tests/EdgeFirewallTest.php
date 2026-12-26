@@ -242,3 +242,9 @@ test('edge firewall: Desk cloud moves without its own customers\' domains, every
     $db->query('DELETE FROM site_hostnames WHERE site_id = ?', [$ids['site']]);
 });
 
+test('edge firewall: a Let\'s Encrypt order leaves out names a wildcard in it already covers', function () {
+    assert_same(['wildyedesk.com', '*.wildyedesk.com'], \ManageHost\Edge\LetsEncrypt::withoutCovered(['wildyedesk.com', 'www.wildyedesk.com', '*.wildyedesk.com']));
+    assert_same(['shop.example', 'www.shop.example'], \ManageHost\Edge\LetsEncrypt::withoutCovered(['shop.example', 'www.shop.example']), 'no wildcard: all kept');
+    assert_same(['a.b.example', '*.example'], \ManageHost\Edge\LetsEncrypt::withoutCovered(['A.b.example.', '*.example', 'x.example']), 'a wildcard covers one level only');
+});
+

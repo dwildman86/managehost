@@ -33,6 +33,7 @@ final class LetsEncrypt
      */
     public function issueMaterial(array $hostnames, \ManageHost\Dns\DnsProvider $dns): array
     {
+        $hostnames = self::withoutCovered($hostnames);
         $this->system->log("requesting a Let's Encrypt certificate for " . implode(', ', $hostnames));
         $ids = [];
         $m = $this->acme()->issue(
@@ -50,6 +51,21 @@ final class LetsEncrypt
         );
         $this->system->log("Let's Encrypt certificate issued, valid until " . substr($m['expires_on'], 0, 10));
         return ['id' => '', 'expires_on' => $m['expires_on'], 'certificate' => $m['certificate'], 'private_key' => $m['private_key']];
+    }
+
+    /**
+     * Names a wildcard in the same list already covers (www.example.com beside *.example.com) are left out:
+     * Let's Encrypt refuses an order that has both.
+     * @param list<string> $hostnames
+     * @return list<string>
+     */
+    public static function withoutCovered(array $hostnames): array
+    {
+        $names = array_values(array_unique(array_map(static fn ($h) => strtolower(rtrim((string) $h, '.')), $hostnames)));
+        return array_values(array_filter($names, static function (string $h) use ($names): bool {
+            $dot = strpos($h, '.');
+            return str_starts_with($h, '*.') || $dot === false || !in_array('*' . substr($h, $dot), $names, true);
+        }));
     }
 
     private function acme(): Acme
