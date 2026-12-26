@@ -13,6 +13,28 @@ No single provider outage should take our sites down. Each site can be reached b
 
 If one path fails, the panel moves every affected site to the other within a couple of minutes. It moves them back once the failed path has been healthy for a while. Cloudflare stays only as the standby. Day to day, sites run on the WILDYE Firewall, in line with phasing Cloudflare out.
 
+## Decided: the WILDYE Firewall is primary, Cloudflare the standby, and customers don't choose
+
+**Why the WILDYE Firewall is primary.** Failover only works cleanly in that direction, because of DNS:
+
+- **Cloudflare as primary would fail over badly.** When Cloudflare's proxy fails, its nameservers usually keep answering, and they keep sending visitors to the broken proxy. Changing those answers needs Cloudflare's API, which is often down in the same outage. Only Katapult's answers could change, so about half of visitors would keep landing on the dead proxy until Cloudflare recovered.
+- **With the WILDYE Firewall as primary, a Cloudflare outage has no effect:** sites don't use Cloudflare, so there's nothing to fail over.
+- **If our edges fail, the failover is clean:** Cloudflare and Katapult are both healthy, so the panel can update both providers' records, and visitors follow within about a minute.
+- **It's where we're heading anyway.** Traffic stays on our own setup, the learned rules and analytics see everything, and Cloudflare can be removed later without changing how anything works.
+
+**What it asks of us:**
+
+- **Capacity.** Every visitor and every attack goes through our edges. The network provider's 4 Tbps filtering handles floods on the network itself, and Under Attack mode handles floods of requests. A request flood too big for the edges moves **just the attacked site** to Cloudflare (stage 4), not the whole platform.
+- **Proving the edges first.** Sites move one at a time through the existing roll-out, monitor mode first, so problems show up on a few sites, not all of them.
+
+**No choice for customers.** Which path a site runs on is a platform decision. Every site runs on the WILDYE Firewall, Cloudflare is only the emergency path, and the panel moves sites between them. Customers see a status on their site's page, not a setting:
+
+- *Protected by the WILDYE Firewall*, normally;
+- *Running on the standby network*, during a failover, with when it started;
+- the history of failovers in their monthly security report.
+
+The site's Edge page loses the choice of path for everyone. Administrators keep the Failover page (stage 4) for drills and emergencies. Per-site security settings, rules and Under Attack mode stay as they are, because they apply on whichever path the site is on.
+
 ## Why DNS is the hard part
 
 The switch between paths is a DNS change, and we answer the DNS ourselves. That makes DNS the one thing that must survive either outage.
@@ -103,7 +125,8 @@ A path counts as **down** after 3 failed checks in a row from both places, for m
 
 ### Stage 4: the failover itself
 
-- **Moves every site at once,** and only from a down path to a healthy one. If both paths look down, nothing moves and the engineers are alerted, because the problem is probably the servers or the checks.
+- **When a path fails, every site moves at once,** and only from a down path to a healthy one. If both paths look down, nothing moves and the engineers are alerted, because the problem is probably the servers or the checks.
+- **A single site moves on its own** when a flood of requests at it is more than the edges can absorb. This happens when the site has been in Under Attack mode for 10 minutes and the edges are still overloaded, or when its traffic is causing other sites' checks to fail. Only that site goes to Cloudflare, so everyone else stays on the edges. It moves back once the flood has been over for an hour.
 - **Moves back automatically** once the failed path has been healthy for 30 minutes, outside a flood, one site at a time as the roll-out does now. An engineer can hold it.
 - **No flapping:** at most one failover and one move back per hour without an engineer.
 - **One critical alert** each time (push, email and the second alert channel), and a line in each customer's security report.
@@ -121,7 +144,7 @@ The panel itself runs at Katapult. If Katapult has a problem, the panel may not 
 
 - **Monthly drill:** move a test site to each path and back. Record the time from failure to recovery; the target is under 3 minutes.
 - **Before switching it on for everyone:** a full drill on our own sites, then on one customer site with their agreement.
-- Then make the WILDYE Firewall the default for new sites, with Cloudflare as the standby.
+- Then every new site starts on the WILDYE Firewall, existing sites move over through the roll-out, and the choice of path is removed from the site's Edge page.
 - Update [INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md), [EDGE.md](EDGE.md), [DNS-KATAPULT.md](DNS-KATAPULT.md), the website and the firewall overview.
 
 ### Stage 7, later: a second location
@@ -137,7 +160,7 @@ With a second location for the WILDYE Firewall, Cloudflare could be removed comp
 
 1. **Cloudflare plan cost.** Hosting zones at Katapult costs nothing, so the second DNS provider adds no cost. The only open cost is on Cloudflare's side: whether keeping Cloudflare's nameservers alongside Katapult's (multi-provider DNS) needs a paid Cloudflare plan. If it does, decide whether the standby is worth that per zone, or whether to run DNS at Katapult alone and accept that Cloudflare can't be the standby for those zones.
 2. **The independent checker.** Where it runs (another provider, outside Katapult) and who can reach it.
-3. **Customer consent.** Whether customers are told before their site moves path automatically, or only told afterwards in their report.
+3. **Telling customers.** A failover happens without asking them. Decide whether they're also emailed when it happens, or only see it on their site's page and in their monthly report.
 4. **Desk cloud.** It stays on Cloudflare for now, because customers' own domains depend on Cloudflare for SaaS. Moving it is a separate stage.
 
 ## Order and rough effort
