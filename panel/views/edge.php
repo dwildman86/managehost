@@ -8,6 +8,7 @@ $inService = array_values(array_filter($nodes, static fn ($n) => $n['status'] ==
     <h1>Edge servers</h1>
     <p class="muted">The WILDYE firewall: our own edge in front of the sites set to use it, in place of Cloudflare's proxy.</p>
   </div>
+  <div class="site-actions"><a class="btn" href="/edge/rollout"><?= icon('layers') ?> Roll-out</a></div>
 </div>
 
 <?php if ($shown !== null && $key !== null): ?>

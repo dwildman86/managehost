@@ -40,6 +40,7 @@ final class EdgeReports
             $sites[(int) $s['id']] = $s;
         }
         $rows = [];
+        $monitor = [];
         $kept = 0;
         foreach (array_slice((array) ($report['events'] ?? []), 0, self::MAX_EVENTS) as $e) {
             if (!is_array($e)) {
@@ -53,6 +54,16 @@ final class EdgeReports
                 if ($site !== null) {
                     $this->attack($site, $verdict === 'attack_on', (string) ($e['reason'] ?? ''), (string) $node['name'], $now);
                 }
+                continue;
+            }
+            if ($verdict === 'logged' && $site !== null && filter_var($ip, FILTER_VALIDATE_IP)) {
+                // Let through: a log rule, or monitor mode's "would have blocked". Kept apart from what was stopped.
+                $monitor[] = [
+                    (int) $site['id'], (int) $node['id'], gmdate('Y-m-d H:i:s', $at), mb_substr((string) ($e['rule'] ?? ''), 0, 100),
+                    mb_substr((string) ($e['reason'] ?? ''), 0, 255), $ip, mb_substr((string) ($e['method'] ?? ''), 0, 16),
+                    mb_substr((string) ($e['uri'] ?? ''), 0, 512), mb_substr((string) ($e['ua'] ?? ''), 0, 512),
+                ];
+                $kept++;
                 continue;
             }
             if (!filter_var($ip, FILTER_VALIDATE_IP) || ($verdict !== 'ban' && (!isset(self::ACTIONS[$verdict]) || $site === null))) {
@@ -72,6 +83,13 @@ final class EdgeReports
             $this->db->query(
                 'INSERT INTO edge_pending (node_id, site_id, occurred_at, verdict, rule, reason, client_ip, host, method, uri, user_agent, request_id) VALUES '
                     . implode(',', array_fill(0, count($chunk), '(?,?,?,?,?,?,?,?,?,?,?,?)')),
+                array_merge(...$chunk),
+            );
+        }
+        foreach (array_chunk($monitor, 500) as $chunk) {
+            $this->db->query(
+                'INSERT INTO edge_monitor (site_id, node_id, occurred_at, rule, reason, client_ip, method, uri, user_agent) VALUES '
+                    . implode(',', array_fill(0, count($chunk), '(?,?,?,?,?,?,?,?,?)')),
                 array_merge(...$chunk),
             );
         }
@@ -134,6 +152,7 @@ final class EdgeReports
         $this->db->query("DELETE FROM edge_pending WHERE verdict <> 'ban' AND occurred_at < ?", [gmdate('Y-m-d H:i:s', $ready)]);
         // Anything for a site that has gone, or left over after a long outage.
         $this->db->query('DELETE FROM edge_pending WHERE occurred_at < ?', [gmdate('Y-m-d H:i:s', $now - 86400)]);
+        $this->db->query('DELETE FROM edge_monitor WHERE occurred_at < ?', [gmdate('Y-m-d H:i:s', $now - 30 * 86400)]);
         return $log;
     }
 

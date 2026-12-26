@@ -147,6 +147,11 @@ final class Alerts
                         . ' Sites on the WILDYE firewall still point at it, so some visitors may not get through: check it, or take it out of service under Edge servers.', '/edge');
                 }
             }
+            // The roll-out put a site back on Cloudflare, or couldn't move it (shown for three days).
+            foreach ($this->db->all("SELECT r.id, r.status, r.message, s.domain FROM edge_rollouts r JOIN sites s ON s.id = r.site_id WHERE r.status IN ('rolled_back','failed') AND r.finished_at >= ?", [gmdate('Y-m-d H:i:s', $now - 3 * 86400)]) as $r) {
+                $add("edge.rollout.{$r['id']}", 'edge', 'warning', $r['status'] === 'rolled_back' ? "{$r['domain']} was put back on Cloudflare" : "{$r['domain']} wasn't moved to the WILDYE firewall",
+                    (string) $r['message'], '/edge/rollout');
+            }
             foreach ($this->db->all("SELECT id, domain, cert_expires_at, cert_renew_error FROM sites WHERE cert_issuer = 'letsencrypt' AND status <> 'deleting' AND cert_expires_at IS NOT NULL AND cert_expires_at < ?", [gmdate('Y-m-d H:i:s', $now + 14 * 86400)]) as $s) {
                 $add("cert.letsencrypt.{$s['id']}", 'certificate', strtotime($s['cert_expires_at'] . ' UTC') < $now + 3 * 86400 ? 'critical' : 'warning',
                     "{$s['domain']}: certificate expires " . substr((string) $s['cert_expires_at'], 0, 10),

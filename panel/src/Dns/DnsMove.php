@@ -61,6 +61,9 @@ final class DnsMove
             if ($s['edge'] === 'cloudflare' || $s['edge_target'] === 'cloudflare') {
                 return "{$s['domain']} goes through Cloudflare's proxy, which needs Cloudflare's DNS. Move it to the WILDYE firewall or direct first (its Edge page).";
             }
+            if ($db->scalar("SELECT 1 FROM edge_rollouts WHERE site_id = ? AND status IN ('switching','monitoring','ready') LIMIT 1", [$s['id']])) {
+                return "{$s['domain']} is being tried on the WILDYE firewall, with Cloudflare kept for a quick way back. Promote it on the roll-out page first.";
+            }
             if ($s['edge_target'] !== null) {
                 return "{$s['domain']} is moving to " . \ManageHost\Edge\EdgeSwitch::label((string) $s['edge_target']) . '. Wait for that to finish.';
             }

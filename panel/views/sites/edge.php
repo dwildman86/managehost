@@ -1,4 +1,4 @@
-<?php /** @var array $site @var array $nodes @var bool $anyNodes @var array $rules @var array $recent @var array $older @var string|null $unsupported @var bool $katapultDns @var bool $pending @var array $user @var array $errors @var array $old */
+<?php /** @var array $site @var array $nodes @var bool $anyNodes @var array $rules @var array $recent @var array $older @var string|null $unsupported @var bool $katapultDns @var array|null $rollout @var array $monitored @var bool $pending @var array $user @var array $errors @var array $old */
 use ManageHost\Edge\EdgeRules;
 use ManageHost\Edge\EdgeSwitch;
 $id = (int) $site['id'];
@@ -29,6 +29,14 @@ $verdicts = ['block' => 'Blocked', 'rate_limited' => 'Rate limited', 'banned' =>
   <div class="alert alert-info"><?= e((string) $site['edge_message']) ?></div>
 <?php elseif ($pending): ?>
   <div class="alert alert-info" data-autorefresh="5000">Closing the old way in on the site's servers…</div>
+<?php endif; ?>
+<?php if (!empty($rollout)): ?>
+  <div class="alert alert-info">In the <a class="link" href="/edge/rollout">edge roll-out</a>: <?= e(match ($rollout['status']) {
+      'queued' => 'waiting its turn to move, in monitor mode first.',
+      'switching' => 'moving to the WILDYE firewall in monitor mode.',
+      'monitoring' => 'on the WILDYE firewall in monitor mode until ' . $rollout['monitor_until'] . ' UTC: nothing is blocked; failing checks put it back on Cloudflare.',
+      default => 'monitor period over, waiting to be promoted.',
+  }) ?></div>
 <?php endif; ?>
 <?php if ($site['cert_renew_error']): ?>
   <div class="alert alert-warning">Certificate renewal failed: <?= e((string) $site['cert_renew_error']) ?></div>
@@ -164,6 +172,21 @@ $verdicts = ['block' => 'Blocked', 'rate_limited' => 'Rate limited', 'banned' =>
   </form>
   <p class="hint">Everything filled in must match. To let only some addresses in, add an <em>Allow</em> rule for them above a <em>Block</em> rule for the same path. The rate limit applies to <em>Rate limit</em> rules only; 0.2 a second is one request every 5 seconds.</p>
 </section>
+
+<?php if ($monitored !== []): ?>
+<section class="card">
+  <header class="card-head"><h3><?= icon('search') ?> Would have stopped</h3><span class="muted small">monitor mode and log rules: let through</span></header>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>When</th><th>Rule</th><th>Address</th><th>Request</th></tr></thead>
+    <tbody>
+    <?php foreach ($monitored as $e): ?>
+      <tr><td class="small nowrap"><?= e(time_ago((string) $e['occurred_at'])) ?></td><td class="small"><?= isset($ruleNames[$e['rule']]) ? e($ruleNames[$e['rule']]) : '<code>' . e((string) $e['rule']) . '</code>' ?><div class="muted"><?= e(\ManageHost\Edge\EdgeRollout::reason((string) $e['reason'])) ?></div></td><td><code><?= e((string) $e['client_ip']) ?></code></td><td class="small"><code><?= e($e['method'] . ' ' . mb_strimwidth((string) $e['uri'], 0, 80, '…')) ?></code></td></tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table></div>
+  <p class="hint">Real visitors or services here need an <em>Allow</em> rule above before the site leaves monitor mode.</p>
+</section>
+<?php endif; ?>
 
 <section class="card">
   <header class="card-head"><h3><?= icon('activity') ?> Stopped at the edge</h3><span class="muted small">latest first</span></header>

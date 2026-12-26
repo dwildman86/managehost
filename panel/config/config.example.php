@@ -57,6 +57,13 @@ return [
         'attack_rps' => 400,
         // Optional: the address edges call, when it isn't https://{app.panel_domain}/edge/v1.
         // 'control_url' => 'https://panel.example.com/edge/v1',
+        // The roll-out (Edge servers -> Roll-out): hours each site spends in monitor mode,
+        // minutes between checks through every edge, failed checks in a row that put it
+        // back on Cloudflare, and whether a clean monitor period promotes it by itself.
+        'rollout_monitor_hours' => 48,
+        'rollout_check_minutes' => 5,
+        'rollout_fail_after' => 3,
+        'rollout_auto_promote' => false,
     ],
 
     // Public addresses that site DNS records point to.

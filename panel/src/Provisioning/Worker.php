@@ -852,6 +852,12 @@ final class Worker
             foreach ((new \ManageHost\Edge\EdgeTick($this->db, $this->queue, $this->system))->run($edgeFirewall) as $line) {
                 fwrite(STDOUT, "edge: {$line}\n");
             }
+            // Sites moving onto the edge one at a time: checked through each edge server, rolled back if failing.
+            if ($this->db->scalar("SELECT 1 FROM edge_rollouts WHERE status IN ('queued','switching','monitoring') LIMIT 1")) {
+                foreach ((new \ManageHost\Edge\EdgeRollout($this->db, $this->queue, $this->system))->tick() as $line) {
+                    fwrite(STDOUT, "edge roll-out: {$line}\n");
+                }
+            }
         } catch (\Throwable $e) {
             fwrite(STDERR, "edge: {$e->getMessage()}\n");
         }
