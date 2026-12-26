@@ -18,7 +18,7 @@ If one path fails, the panel moves every affected site to the other within a cou
 The switch between paths is a DNS change, and we answer the DNS ourselves. That makes DNS the one thing that must survive either outage.
 
 - **DNS only at Cloudflare:** a Cloudflare outage can take the DNS down with it. Sites on the WILDYE Firewall would also stop resolving, and we couldn't change records to fail over.
-- **DNS only at Katapult:** the edges also run at Katapult in London. One Katapult problem could take out both the DNS and the edges, and Cloudflare can't proxy a site whose DNS it doesn't answer.
+- **DNS only at Katapult:** Katapult's DNS is anycast, answered from several locations, so a problem in the London data centre doesn't take it down. The remaining risk is a problem across Katapult as a whole, such as its DNS platform or our account, which could affect both the DNS and the edges. Cloudflare also can't proxy a site whose DNS it doesn't answer.
 
 **So every zone is answered by both providers at once.** The registrar lists both sets of nameservers: two from Cloudflare and two from Katapult. Resolvers ask whichever answers, so either provider alone keeps every domain resolving. That includes mail (MX, SPF, DKIM), which keeps email flowing whichever side is down.
 
