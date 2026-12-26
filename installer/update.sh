@@ -128,7 +128,7 @@ if release_signing_required; then
         warn "updating WITHOUT checking the release signature (--allow-unsigned)"
     else
         git_ rev-parse --git-dir > /dev/null 2>&1 || die "signed releases are required (${RELEASE_SIGNERS}) but ${REPO_DIR} isn't a git checkout"
-        [[ -z "$(git_ status --porcelain -- panel installer)" ]] || die "signed releases are required: the checkout has local changes in panel/ or installer/, which no signature covers"
+        [[ -z "$(git_ status --porcelain -- panel installer edge-firewall)" ]] || die "signed releases are required: the checkout has local changes in panel/, installer/ or edge-firewall/, which no signature covers"
         HEAD_TAG="$(release_head_verified)" || die "this checkout isn't at a release tag signed by a key in ${RELEASE_SIGNERS} (update to a signed tag, or --allow-unsigned if you must)"
         ok "the checkout is ${HEAD_TAG}, signed by an allowed release key"
     fi
@@ -271,6 +271,7 @@ if [[ "$("${INSTALLED_MH[@]}" config-get node.role 2>/dev/null)" != "node" ]]; t
     { "${INSTALLED_MH[@]}" origin-pulls --all 2>&1 || echo "could not check Authenticated Origin Pulls now: run 'mh origin-pulls --all' later"; } | sed 's/^/  /'
     # The control database's certificate from the platform CA (renewed when due); nodes then verify it.
     { "${INSTALLED_MH[@]}" db-tls setup 2>&1 || echo "could not set up the database certificate now: run 'mh db-tls setup' later"; } | sed 's/^/  /'
+    build_edge_firewall "${REPO_DIR}/edge-firewall" "$("${INSTALLED_MH[@]}" config-get edge_firewall.katapult.build_dir 2>/dev/null || true)" || warn "could not build the WILDYE Firewall for edge servers"
 fi
 # App database users: table changes only in deploy windows unless a database is set to 'always'.
 { "${INSTALLED_MH[@]}" db-grants 2>&1 || echo "could not re-apply database rights now: run 'mh db-grants' later"; } | sed 's/^/  /'

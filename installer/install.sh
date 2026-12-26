@@ -439,6 +439,8 @@ echo "${ADMIN_OUTPUT}" | sed 's/^/  /'
 step "Issuing the panel's Cloudflare Origin CA certificate"
 ${MH} panel-ssl
 ${MH} db-tls setup 2>&1 | sed 's/^/  /' || warn "could not set up the database certificate: run 'mh db-tls setup' later"
+step "Building the WILDYE Firewall for edge servers"
+build_edge_firewall "${REPO_DIR}/edge-firewall" "$(${MH} config-get edge_firewall.katapult.build_dir 2>/dev/null || true)" || warn "could not build the WILDYE Firewall for edge servers"
 fi
 
 # ---------------------------------------------------------------- services
