@@ -58,13 +58,27 @@ The edges and the customer servers are all in Katapult's London data centre. If 
 - [ ] DNSSEC: none of our zones use it today. Signing with two providers needs both to support multi-signer DNSSEC, so leave it off for now.
 - [ ] Registrars: check each one accepts four nameservers from two providers.
 
+### Stage 0.5: Katapult's allowlists let the edges in (needed before any site moves)
+
+At Katapult, the security group in front of the servers and the panel accepts web traffic (80, 443) **only from Cloudflare's addresses**. The servers' own firewall (ufw) already lets the edges in ([EDGE.md](EDGE.md)), but Katapult drops their traffic before it gets there. Until this is fixed, a site moved to the WILDYE Firewall can't reach its servers: the roll-out's checks would fail and put it back on Cloudflare.
+
+- **A Katapult address list for the edges** (for example `katapult.edge_address_list`). The panel keeps it up to date:
+  - it adds an edge's **IPv4 and IPv6** before the edge goes into service, whether the panel built it or it was added by hand;
+  - it removes them when the edge is retired;
+  - it only touches its own entries, named `ManageHost edge <name>`, as the SSH list does.
+- **Security group rules:** inbound 80 and 443 from that list, next to the Cloudflare rules, on the group for the site servers and on the panel's group.
+- **No edge goes into service until its addresses are on the list.** The panel checks the list first and refuses with Katapult's reason if they aren't there.
+- **Edges calling the panel.** Edges fetch their config and send their reports to the panel's address, which Cloudflare fronts today. If Cloudflare is down, the edges keep their last config but can't report or take changes. So the panel's group also accepts 443 from the edge list, and the edges reach the panel directly (`edge_firewall.control_url` pointing at an address that isn't proxied, or at the panel's own address with a pinned IP). The panel still checks each edge's signature and address.
+- **The panel behind the WILDYE Firewall too**, once failover is in place, so it doesn't depend on Cloudflare either. Cloudflare Access, which gates the panel today, then needs a replacement: the panel's own address allowlist and passkeys already cover sign-in.
+- **The Cloudflare rules stay** while Cloudflare is the standby. Their ranges come from `mh cloudflare-ips`, which could update the Katapult list as well, so a new Cloudflare range never gets blocked.
+
 ### Stage 1: servers accept both paths at all times
 
 At present a site's servers accept *either* Cloudflare *or* the edges, and switching rewrites the site's nginx config. For a failover that takes seconds, they must accept both all the time:
 
 - In each site's nginx config, a request passes if it carries the edge key (`X-WFW-Key`) **or** Cloudflare's client certificate (Authenticated Origin Pulls). Anything else gets a 403, as now.
 - Every site has a **Let's Encrypt** certificate, which both the edges and Cloudflare (Full strict) accept. Cloudflare Origin CA certificates are phased out.
-- The servers' firewall always allows Cloudflare's ranges and the edges, and never everyone. This already holds now that direct is retired.
+- The servers' firewall (ufw) and Katapult's security group both always allow Cloudflare's ranges and the edges (stage 0.5), and never everyone.
 
 ### Stage 2: every zone on both DNS providers
 
@@ -128,6 +142,7 @@ With a second location for the WILDYE Firewall, Cloudflare could be removed comp
 | Stage | Effort | Can ship alone |
 | --- | --- | --- |
 | 0 Checks | 1 day | Yes |
+| 0.5 Katapult allowlists for the edges | 1 to 2 days | Yes: needed before the roll-out moves any site |
 | 1 Servers accept both | 2 to 3 days | Yes: no visible change |
 | 2 Both DNS providers | 1 week | Yes: zones become resilient to one provider's DNS failing |
 | 3 Watching both paths | 3 to 4 days | Yes: alerts only |
