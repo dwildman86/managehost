@@ -7228,7 +7228,7 @@ test('integration: the heads-up display reads every part from MySQL', function (
     }
 });
 
-test('integration: a site moves to the WILDYE firewall, then direct, then back to Cloudflare, with DNS changed last and the old way in closed after', function () {
+test('integration: a site moves to the WILDYE firewall, then back to Cloudflare (direct can\'t be chosen), with DNS changed last and the old way in closed after', function () {
     $db = Itest::$db;
     $saved = \ManageHost\Core\Config::all();
     // Let's Encrypt's test server (Pebble) when it is running: MH_TEST_PEBBLE_CA=its minica.pem.
@@ -7322,20 +7322,8 @@ test('integration: a site moves to the WILDYE firewall, then direct, then back t
             assert_same(403, $get(['X-WFW-Key: ' . str_repeat('0', 64)]), 'a wrong key is refused');
         }
 
-        // Direct: no proxy at all.
-        $switch->request($site, 'direct', null);
-        assert_true(\ManageHost\Edge\EdgeTrust::needsOpen($db), 'the firewall opens 80/443 while a site is direct');
-        $drain();
-        $site = $db->first('SELECT * FROM sites WHERE id = ?', [$id]);
-        assert_same(['direct', null], [$site['edge'], $site['edge_target']]);
-        assert_same(['A 192.0.2.10 dns-only ttl=120', 'AAAA 2001:db8::10 dns-only ttl=120'], $records((int) $site['zone_id']));
-        $vhost = (string) file_get_contents(\ManageHost\Provisioning\Paths::nginxSite((string) $site['domain']));
-        assert_true(!str_contains($vhost, '$mh_edge_ok') && !str_contains($vhost, 'ssl_verify_client on'), 'anyone may connect');
-        if ($ip !== '') {
-            $code = $get();
-            assert_true($code > 0 && $code !== 403, "visitors reach the server directly: {$code}");
-        }
-        assert_same([], (new \ManageHost\Edge\EdgeConfig($db))->build($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']]))['sites'], 'the edge drops the site');
+        // Direct (no proxy) is retired: the servers' addresses stay hidden.
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $switch->request($site, 'direct', null), 'direct can\'t be chosen');
 
         // And back to Cloudflare.
         $switch->request($site, 'cloudflare', null);

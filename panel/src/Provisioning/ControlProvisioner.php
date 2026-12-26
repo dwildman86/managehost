@@ -557,8 +557,8 @@ final class ControlProvisioner
 
     /**
      * A site added to a zone whose DNS Katapult answers can't use Cloudflare's
-     * proxy: it starts on the WILDYE firewall (or direct, with no edge server
-     * in service) instead.
+     * proxy: it starts on the WILDYE firewall instead. With no edge server in
+     * service it isn't created, so its servers' addresses are never published.
      * @param array<string, mixed> $site
      * @param array<string, mixed> $zone
      */
@@ -573,7 +573,10 @@ final class ControlProvisioner
         if ($why = \ManageHost\Edge\EdgeConfig::unsupported($site, 'direct')) {
             throw new ProvisioningException("Katapult answers {$zone['name']}'s DNS, so Cloudflare can't proxy it. {$why} Move the zone's DNS back to Cloudflare first.");
         }
-        $edge = (new \ManageHost\Edge\EdgeNodes($this->db))->inService() !== [] ? 'wildye' : 'direct';
+        if ((new \ManageHost\Edge\EdgeNodes($this->db))->inService() === []) {
+            throw new ProvisioningException("Katapult answers {$zone['name']}'s DNS, so Cloudflare can't proxy it, and no WILDYE edge server is in service to stand in front of it instead. Add an edge server, or move the zone's DNS back to Cloudflare.");
+        }
+        $edge = 'wildye';
         $this->db->update('sites', ['edge' => $edge], 'id = ?', [$site['id']]);
         $this->system->log("Katapult answers {$zone['name']}'s DNS, so the site uses " . \ManageHost\Edge\EdgeSwitch::label($edge) . ' rather than Cloudflare\'s proxy');
     }

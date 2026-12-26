@@ -7,16 +7,16 @@ Each zone has one provider:
 | Provider | What it can do |
 | --- | --- |
 | **Cloudflare** (default) | Everything as before: proxied records, Cloudflare's security rules, Under Attack mode, cache, analytics ([CLOUDFLARE.md](CLOUDFLARE.md)) |
-| **Katapult** | DNS only. Nothing can be proxied, so every site in the zone is on the WILDYE firewall or direct |
+| **Katapult** | DNS only. Nothing can be proxied by Cloudflare, so every site in the zone is on the WILDYE firewall |
 
 ## When a zone can move
 
-A zone moves to Katapult only when every site in it is on the **WILDYE firewall** or **direct**, and none is moving between them. A site on Cloudflare's proxy needs Cloudflare's DNS: move it first on its Edge page. Desk cloud sites (Cloudflare for SaaS) can't move.
+A zone moves to Katapult only when every site in it is on the **WILDYE firewall**, and none is moving. A site on Cloudflare's proxy needs Cloudflare's DNS: move it first on its Edge page. Desk cloud sites (Cloudflare for SaaS) can't move.
 
 Once a zone is at Katapult:
 
 - a site can't be switched to Cloudflare until the zone moves back (its Edge page says so);
-- a new site added to the zone starts on the WILDYE firewall, or direct if no edge server is in service;
+- a new site added to the zone starts on the WILDYE firewall; with no edge server in service it isn't created, so its servers' addresses are never published;
 - the DNS page has no proxy toggle, and hides Cloudflare's settings (they come back with the DNS);
 - Let's Encrypt checks (DNS-01) are written to Katapult;
 - the domain watch expects Katapult's nameservers.

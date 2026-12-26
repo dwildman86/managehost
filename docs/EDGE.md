@@ -1,14 +1,15 @@
-# What stands in front of a site: Cloudflare, the WILDYE firewall, or direct
+# What stands in front of a site: Cloudflare or the WILDYE firewall
 
-Each site chooses one of three, on its **Edge** page (*Protect → Edge*, administrators only):
+Each site chooses one of two, on its **Edge** page (*Protect → Edge*, administrators only):
 
 | Choice | Visitors connect to | Firewall in front | Servers' addresses |
 | --- | --- | --- | --- |
 | **Cloudflare** (default) | Cloudflare | Cloudflare's rules, Under Attack mode, Bot Fight Mode ([CLOUDFLARE.md](CLOUDFLARE.md)) | Hidden |
 | **WILDYE firewall** | Our own edge servers (the `wildye-firewall` repository) | Our rule set, the site's own rules, rate limits, bans shared across the platform, our Under Attack check | Hidden |
-| **Direct** | The site's servers | ModSecurity on the servers ([WAF.md](WAF.md)), the probe monitor and bans | Public |
 
-On every choice the site's servers keep ModSecurity, the PHP and code locks, the outbound allowlist and the rest. Switching changes only the records in the site's zone. The zone's DNS is answered by Cloudflare or, once every site in it is on the WILDYE firewall or direct, by Katapult ([DNS-KATAPULT.md](DNS-KATAPULT.md)), which takes Cloudflare out of the path altogether. Records that don't go through Cloudflare's proxy last `edge_firewall.ttl` seconds (120 by default), so a site can be moved back quickly.
+Every site sits behind one of them, so its servers' addresses are never published. The **direct** choice (no proxy) is retired: it can't be chosen, a site still set to it is shown as *Direct (retired)* on its Edge page so it can be moved off, and the Cloudflare watch reports its records as exposed.
+
+On either choice the site's servers keep ModSecurity, the PHP and code locks, the outbound allowlist and the rest. Switching changes only the records in the site's zone. The zone's DNS is answered by Cloudflare or, once every site in it is on the WILDYE firewall, by Katapult ([DNS-KATAPULT.md](DNS-KATAPULT.md)), which takes Cloudflare out of the path altogether. Records that don't go through Cloudflare's proxy last `edge_firewall.ttl` seconds (120 by default), so a site can be moved back quickly.
 
 Desk cloud sites (wildcard or customers' own domains) stay on Cloudflare: they rely on Cloudflare for SaaS.
 
@@ -68,7 +69,7 @@ Choose on the site's Edge page. Visitors keep getting through throughout. The st
 
 A switch can be cancelled until DNS changes; the site stays where it was.
 
-The servers' own firewall (when installed with `--firewall`) lets in Cloudflare's ranges and the edges only, or everyone while a site on that server is direct.
+The servers' own firewall (when installed with `--firewall`) lets in Cloudflare's ranges and the edges only (or everyone, while a site on that server is still set to the retired direct choice).
 
 ## The WILDYE firewall settings of a site
 

@@ -106,12 +106,8 @@ final class CloudflareWatch
                         'detail' => ucfirst(implode('; ', $wrong)) . '. The panel set these; someone changed them in Cloudflare. If nobody meant to, treat it as an incident. "Apply recommended settings" on the zone\'s DNS page puts them back.', 'url' => $url];
                 }
                 $exposed = [];
-                // Sites set to "direct" point at their servers on purpose.
+                // Direct is retired: a record pointing at our servers unproxied is exposed, whichever site it's for.
                 $direct = [];
-                foreach ($this->db->all("SELECT domain, include_www FROM sites WHERE edge = 'direct' OR edge_target = 'direct'") as $d) {
-                    $direct[strtolower((string) $d['domain'])] = true;
-                    $direct['www.' . strtolower((string) $d['domain'])] = true;
-                }
                 foreach ($this->cf->listDnsRecords($zid) as $r) {
                     if (isset($direct[strtolower((string) ($r['name'] ?? ''))])) {
                         continue;

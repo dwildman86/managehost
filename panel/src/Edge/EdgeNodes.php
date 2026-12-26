@@ -95,7 +95,7 @@ final class EdgeNodes
             $others = (int) $this->db->scalar("SELECT COUNT(*) FROM edge_nodes WHERE status = 'active' AND id <> ?", [$id]);
             $using = (int) $this->db->scalar("SELECT COUNT(*) FROM sites WHERE edge = 'wildye' OR edge_target = 'wildye'");
             if ($others === 0 && $using > 0) {
-                throw new ValidationException(['status' => "{$using} site(s) use the WILDYE firewall and this is the only edge server in service. Move them to Cloudflare or direct first, or add another edge server."]);
+                throw new ValidationException(['status' => "{$using} site(s) use the WILDYE firewall and this is the only edge server in service. Move them to Cloudflare first, or add another edge server."]);
             }
         }
         $this->db->update('edge_nodes', ['status' => $status], 'id = ?', [$id]);

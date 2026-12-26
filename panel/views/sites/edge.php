@@ -7,15 +7,18 @@ $target = $site['edge_target'];
 $choices = [
     'cloudflare' => ['Cloudflare', 'cloud', "Cloudflare's proxy and firewall in front, as before. Hides the servers' addresses and absorbs very large floods. Cloudflare's rules and Under Attack mode apply."],
     'wildye' => ['WILDYE firewall', 'shield', 'Our own edge servers in front: our rule set, this site\'s rules below, rate limits, bans shared across the platform, and our Under Attack check. No Cloudflare in the path.'],
-    'direct' => ['Direct', 'server', 'No proxy: visitors connect straight to the site\'s servers, which keep their own firewall (ModSecurity) and bans. Fewest moving parts; the servers\' addresses are public.'],
 ];
+// Direct is retired; shown only to a site still on it, so it can be moved off.
+if ($edge === 'direct') {
+    $choices['direct'] = ['Direct (retired)', 'server', 'No proxy: the servers\' addresses are public. Move this site behind Cloudflare or the WILDYE firewall.'];
+}
 $ruleNames = [];
 foreach ($rules as $r) {
     $ruleNames['r' . $r['id']] = (string) $r['description'];
 }
 $verdicts = ['block' => 'Blocked', 'rate_limited' => 'Rate limited', 'banned' => 'Banned address', 'challenge' => 'Browser check'];
 ?>
-<?= \ManageHost\Core\View::capture('partials/site-head', ['site' => $site, 'subtitle' => 'What stands in front of the site: Cloudflare, the WILDYE firewall, or nothing']) ?>
+<?= \ManageHost\Core\View::capture('partials/site-head', ['site' => $site, 'subtitle' => 'What stands in front of the site: Cloudflare or the WILDYE firewall']) ?>
 <?= \ManageHost\Core\View::capture('partials/site-tabs', ['site' => $site, 'active' => 'edge']) ?>
 
 <?php if ($target !== null): ?>
@@ -44,7 +47,7 @@ $verdicts = ['block' => 'Blocked', 'rate_limited' => 'Rate limited', 'banned' =>
 
 <section class="card">
   <header class="card-head"><h3><?= icon('globe') ?> In front of the site</h3><span class="muted small">certificate: <?= $site['cert_issuer'] === 'letsencrypt' ? "Let's Encrypt" : 'Cloudflare Origin CA' ?><?= $site['cert_expires_at'] ? ', until ' . e(substr((string) $site['cert_expires_at'], 0, 10)) : '' ?></span></header>
-  <div class="grid-3">
+  <div class="<?= count($choices) === 3 ? 'grid-3' : 'grid-2' ?>">
     <?php foreach ($choices as $key => [$label, $ic, $text]):
         $current = $key === $edge && $target === null;
         $blocked = $key !== 'cloudflare' && $unsupported !== null;
