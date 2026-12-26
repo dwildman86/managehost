@@ -136,6 +136,31 @@ final class EdgeCloud
         return $built;
     }
 
+    /**
+     * Replace an edge with a fresh build (newest firewall, up-to-date system) in the same data
+     * centre. The old one serves until the new one is in service, then leaves DNS; its server is
+     * deleted 15 minutes later, once resolvers have stopped handing out its address.
+     * @return array<string, mixed> the new edge_nodes row
+     */
+    public function replace(int $oldId, ?int $actor): array
+    {
+        if ($why = self::unavailable()) {
+            throw new ValidationException(['edge' => $why]);
+        }
+        $old = $this->node($oldId);
+        if ($old['provider'] !== 'katapult' || $old['status'] === 'retired' || in_array($old['provider_state'], ['creating', 'building', 'installing', 'destroying', 'destroyed'], true)) {
+            throw new ValidationException(['edge' => "{$old['name']} can't be replaced from here."]);
+        }
+        if ($this->db->scalar("SELECT 1 FROM edge_nodes WHERE provider = 'katapult' AND provider_state IN ('creating','building','installing') LIMIT 1")) {
+            throw new ValidationException(['edge' => 'An edge server is being built already. Replace one at a time.']);
+        }
+        $dc = in_array((string) $old['data_center'], self::settings()['data_centers'], true) ? (string) $old['data_center'] : $this->quietestDataCenter();
+        $new = $this->newEdge($dc, true, $actor);
+        $this->db->update('edge_nodes', ['replaces_id' => $oldId], 'id = ?', [$new['id']]);
+        $this->system->log("edge {$new['name']} is replacing {$old['name']}");
+        return $this->node((int) $new['id']);
+    }
+
     /** The configured data centre with the fewest edges. */
     private function quietestDataCenter(): string
     {
@@ -269,6 +294,15 @@ final class EdgeCloud
         ], 'id = ?', [$e['id']]);
         if ((int) $e['put_in_service'] === 1) {
             (new EdgeNodes($this->db))->setStatus((int) $e['id'], 'active');
+            $old = $e['replaces_id'] ? $this->db->first("SELECT * FROM edge_nodes WHERE id = ? AND status <> 'retired'", [$e['replaces_id']]) : null;
+            if ($old !== null) {
+                // The new edge is in DNS in the same change that takes the old one out.
+                (new EdgeNodes($this->db))->setStatus((int) $old['id'], 'retired');
+                if ($old['provider'] === 'katapult') {
+                    $this->jobs->dispatch('edge.destroy', ['edge_id' => (int) $old['id']], null, delaySeconds: 900);
+                }
+                $this->system->log("edge {$old['name']} replaced by {$e['name']}: out of DNS, deleted in 15 minutes");
+            }
             (new EdgeSwitch($this->db, $this->jobs, $this->system))->edgesChanged(null);
         }
         $this->system->log("edge {$e['name']} is ready");

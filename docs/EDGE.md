@@ -166,3 +166,24 @@ The Let's Encrypt account key is kept at `paths.acme_key` (`/etc/managehost/acme
 - *Edge server … isn't checking in*: an edge in service hasn't fetched its config for 5 minutes.
 - *…: certificate expires …*: a Let's Encrypt certificate on a site's servers is within 14 days of expiring (critical within 3).
 - *… was put back on Cloudflare* / *… wasn't moved to the WILDYE firewall*: the roll-out rolled a site back after failed checks, or couldn't start it (shown for three days).
+
+## Edge server pages: performance, updates, what was stopped
+
+**What the WILDYE edge stopped.** The Edge servers page shows the same breakdown as Cloudflare's edge security view (Security › Edge security), for the WILDYE edges alone: blocks and challenges over time, by rule, address, country, network, host and path, and the latest events. It covers 24 hours to 90 days, in 15-minute buckets. Security › Edge security still shows both together, by zone.
+
+**Each server's page** (click its name) shows:
+
+- **Health** (from each report, every 30 seconds; builds from wildye-firewall 10ea3b9): CPU, load, memory, disk, network in and out, uptime, OS and kernel.
+- **Performance**: requests and requests stopped per second, and how quickly the origins answer through the edge (p50 and p95 to the first byte, plus 5xx and origin errors). Charts cover the last hour, 24 hours or 7 days. Measurements are kept 14 days (`edge_node_metrics`).
+- **Updates**: the firewall build compared with the newest one on the control server (`edge_firewall.katapult.build_dir/.source`), packages waiting (security ones counted, checked hourly with an apt simulation), and whether a restart is needed. Security fixes install by themselves each day (unattended-upgrades), without automatic restarts.
+
+**Replace with a fresh build** (Katapult edges) is how an edge takes a new firewall build, or a restart after kernel updates, without a gap:
+
+1. A new edge is built in the same data centre with the newest build.
+2. The old edge keeps serving until the new one is in service.
+3. In the same DNS change, the new edge goes in and the old one comes out.
+4. The old edge's server is deleted 15 minutes later, once resolvers stop handing out its address.
+
+One edge is built at a time.
+
+Older builds don't report health. Their page says so until they're replaced.

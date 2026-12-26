@@ -12,6 +12,7 @@ visitor ──HTTPS (post-quantum)──▶ edge nodes (2+, Katapult) ──HTTP
 
 ## What it does
 
+- **Reports its health.** Every report carries origin response times (p50/p95/p99, statuses, origin errors) and the server's own health: CPU, load, memory, disk, network, uptime, OS and kernel, pending apt updates (security ones counted) and whether a reboot is needed. Security fixes install by themselves (unattended-upgrades); reboots are left to ManageHost, one edge at a time.
 - **HTTPS for every site.** Let's Encrypt certificates, fetched and renewed by itself. A site can also bring its own (`cert_pem`/`key_pem` from ManageHost, or `cert_file`/`key_file`): a wildcard such as `*.desk.example.com` covers every name under it, which the edge can't get by itself. TLS 1.2 and 1.3 only. Post-quantum key exchange (X25519MLKEM768) is preferred for every browser that offers it; current Chrome, Edge, Firefox and Safari all do. HTTP/2. Port 80 redirects to HTTPS.
 - **Our own firewall rules.** [25 managed signatures](docs/RULES.md#the-managed-set) for the attacks that matter on PHP and MySQL sites: SQL injection, XSS, path traversal, PHP wrappers and code injection, shell injection, Log4Shell, Shellshock, XXE, template injection, secret files, attack tools. They are scored like OWASP CRS, so one weak signal on its own doesn't block. There are three paranoia levels, and per-site exclusions.
 - **Per-site rules.** Allow, block, challenge, log or rate-limit by address, path, method, query, header or user agent. See [docs/RULES.md](docs/RULES.md).

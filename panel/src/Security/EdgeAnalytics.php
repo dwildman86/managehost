@@ -498,7 +498,7 @@ final class EdgeAnalytics
      * Everything the edge views show, for one zone or all of them.
      * @return array<string, mixed>
      */
-    public function overview(?int $zoneId, string $range, ?int $now = null): array
+    public function overview(?int $zoneId, string $range, ?int $now = null, ?string $source = null): array
     {
         $now ??= time();
         $span = self::RANGES[$range] ?? 86400;
@@ -507,6 +507,12 @@ final class EdgeAnalytics
         $start = $end - (int) ceil($span / $step) * $step;
         $from = gmdate('Y-m-d H:i:s', $start);
         $zoneSql = $zoneId !== null ? ' AND e.zone_id = ' . (int) $zoneId : '';
+        // Only the WILDYE edges ('wildye') or only Cloudflare ('cloudflare'); both when null.
+        $zoneSql .= match ($source) {
+            'wildye' => " AND e.source = '" . \ManageHost\Edge\EdgeReports::SOURCE . "'",
+            'cloudflare' => " AND e.source <> '" . \ManageHost\Edge\EdgeReports::SOURCE . "'",
+            default => '',
+        };
 
         $series = ['times' => [], 'blocked' => [], 'challenged' => []];
         $slot = [];

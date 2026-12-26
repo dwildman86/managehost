@@ -1,0 +1,140 @@
+<?php
+declare(strict_types=1);
+
+use ManageHost\Core\Config;
+use ManageHost\Core\ValidationException;
+use ManageHost\Core\View;
+use ManageHost\Edge\EdgeCloud;
+use ManageHost\Edge\EdgeMetrics;
+use ManageHost\Edge\EdgeNodes;
+use ManageHost\Edge\EdgeReports;
+use ManageHost\Provisioning\DeferJob;
+use ManageHost\Provisioning\System;
+use ManageHost\Services\JobQueue;
+use ManageHost\Security\EdgeAnalytics;
+
+test('edge servers: reports keep the edge\'s performance, health and updates, for its page', function () {
+    if (!$db = wfw_db()) {
+        return;
+    }
+    [$node] = (new EdgeNodes($db))->add('edge-lon-1', '203.0.113.10');
+    $ids = wfw_site($db);
+    $t = 1798700000;
+    $sys = static fn (int $rx, float $cpu) => ['cpus' => 2, 'cpu_percent' => $cpu, 'load1' => 0.4, 'mem_total' => 2000, 'mem_available' => 500, 'disk_total' => 1000, 'disk_free' => 750,
+        'uptime_seconds' => 7200, 'rx_bytes' => $rx, 'tx_bytes' => 2 * $rx, 'os' => 'Ubuntu 24.04.1 LTS', 'kernel' => '6.8.0-45-generic', 'reboot_required' => true,
+        'updates' => 3, 'security_updates' => 1, 'update_packages' => ['libssl3t64', 'tzdata', 'curl'], 'nested' => ['x' => ['y' => 1]], 'Bad Key' => 1];
+    $reports = new EdgeReports($db);
+    $reports->receive($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']]), ['counts' => ['requests' => 1000, "{$ids['site']}|block" => 10], 'system' => $sys(1000000, 0), 'features' => ['cert_pem', 'system']], $t);
+    assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM edge_node_metrics'), 'the first report has no span to count over');
+    $reports->receive($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']]), [
+        'counts' => ['requests' => 1600, "{$ids['site']}|block" => 40, "{$ids['site']}|challenge" => 5, "{$ids['site']}|pass" => 500],
+        'perf' => ['responses' => 550, 'p50_ms' => 42.5, 'p95_ms' => 180.0, 'p99_ms' => 400.0, 'status' => ['2xx' => 540, '5xx' => 10], 'origin_errors' => 2],
+        'system' => $sys(1000000 + 30 * 125000, 37.5),
+    ], $t + 30);
+    $m = $db->first('SELECT * FROM edge_node_metrics');
+    assert_same([30, 600, 35, 550], [(int) $m['seconds'], (int) $m['requests'], (int) $m['stopped'], (int) $m['responses']]);
+    assert_same(['42.5', '180.0', '10', '2'], [$m['p50_ms'], $m['p95_ms'], (string) $m['errors_5xx'], (string) $m['origin_errors']]);
+    assert_same(['37.5', '75.0', '25.0', 1000000], [$m['cpu_percent'], $m['mem_percent'], $m['disk_percent'], (int) $m['rx_bps']], '125 kB/s is 1 Mbit/s');
+    $summary = json_decode((string) $db->scalar('SELECT report FROM edge_nodes WHERE id = ?', [$node['id']]), true);
+    assert_same(1, $summary['system']['security_updates']);
+    assert_true(!isset($summary['system']['Bad Key']) && $summary['system']['nested'] === ['x' => ''], 'only plain values are kept');
+
+    // The edge restarted: its counters start again, so they're taken as they are.
+    $reports->receive($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']]), ['counts' => ['requests' => 90]], $t + 60);
+    assert_same(90, (int) $db->scalar('SELECT requests FROM edge_node_metrics ORDER BY id DESC LIMIT 1'));
+
+    $metrics = new EdgeMetrics($db);
+    $s = $metrics->series((int) $node['id'], '1h', $t + 61);
+    assert_same(60, count($s['times']));
+    $i = array_search(intdiv($t + 30, 60) * 60, $s['times'], true);
+    assert_same(20.0, $s['rps'][$i], '600 requests in 30 seconds');
+    assert_same(['requests' => 690, 'stopped' => 35, 'p95' => 180.0, 'errors' => 12], $metrics->totals((int) $node['id'], '1h', $t + 61));
+    assert_same(0, $metrics->prune($t + 61));
+    assert_same(3, $metrics->prune($t + 15 * 86400) + 1, 'gone after 14 days');
+
+    // The page: health, updates and the newest build.
+    $db->update('edge_nodes', ['version' => 'f177b38aaaaa', 'report' => json_encode($summary)], 'id = ?', [$node['id']]);
+    $html = View::capture('edge_server', [
+        'node' => $db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']]), 'report' => $summary, 'range' => '24h',
+        'series' => $metrics->series((int) $node['id'], '24h', $t + 61), 'totals' => $metrics->totals((int) $node['id'], '24h', $t + 61),
+        'build' => '10ea3b9dbbbb', 'replacing' => null, 'replacement' => null, 'canReplace' => true,
+    ]);
+    foreach (['Update available', '3 waiting, 1 security', 'libssl3t64', 'Needed', 'Ubuntu 24.04.1 LTS', '/edge/servers/' . $node['id'] . '/replace', 'Origin response time'] as $want) {
+        assert_true(str_contains($html, $want), "the page shows {$want}");
+    }
+});
+
+test('edge servers: the edge page shows what the WILDYE edge stopped, apart from Cloudflare', function () {
+    if (!$db = wfw_db()) {
+        return;
+    }
+    $ids = wfw_site($db);
+    $at = gmdate('Y-m-d H:00:00');
+    foreach ([['wildye', 7], ['firewallCustom', 100]] as [$source, $n]) {
+        $db->insert('edge_counts', ['zone_id' => $ids['zone'], 'bucket' => $at, 'action' => 'block', 'source' => $source, 'rule' => "rule {$source}", 'client_ip' => '45.95.147.11', 'events' => $n]);
+    }
+    $a = new EdgeAnalytics($db);
+    assert_same(7, $a->overview(null, '24h', null, 'wildye')['totals']['blocked']);
+    assert_same(100, $a->overview(null, '24h', null, 'cloudflare')['totals']['blocked']);
+    assert_same(107, $a->overview(null, '24h')['totals']['blocked']);
+});
+
+test('edge servers: an edge is replaced by a fresh build without a gap', function () {
+    $db = wfw_db();
+    if ($db === null) {
+        return;
+    }
+    $saved = Config::all();
+    $tmp = sys_get_temp_dir() . '/mh-edgereplace-' . bin2hex(random_bytes(4));
+    mkdir("{$tmp}/build/dist", 0755, true);
+    mkdir("{$tmp}/build/deploy", 0755, true);
+    file_put_contents("{$tmp}/build/dist/wfw-linux-amd64", "binary\n");
+    file_put_contents("{$tmp}/build/deploy/install.sh", "#!/bin/sh\n");
+    file_put_contents("{$tmp}/build/.source", "10ea3b9dbbbb\n");
+    try {
+        Config::set(array_replace_recursive($saved, [
+            'app' => ['panel_domain' => 'panel.example.test'],
+            'katapult' => ['api_token' => 'test-token', 'organization' => 'org', 'web_group' => 'root'],
+            'paths' => ['enrol' => "{$tmp}/enrol"],
+            'edge_firewall' => ['acme_email' => 'ops@example.test', 'katapult' => ['data_centers' => ['uk-lon-01', 'uk-man-01'], 'memory_gb' => 2, 'security_groups' => ['sg_1'], 'address_lists' => ['adlst_1'], 'build_dir' => "{$tmp}/build"]],
+        ]));
+        assert_same('10ea3b9dbbbb', EdgeMetrics::currentBuild());
+        $fake = new FakeKatapult();
+        $fake->ips = [['address' => '198.51.100.60']];
+        $cloud = new EdgeCloud($db, new JobQueue($db), new System(static fn () => null), $fake->client());
+        $build = static function (array $e) use ($db, $cloud, $fake): void {
+            $fake->buildState = 'pending';
+            assert_throws(DeferJob::class, fn () => $cloud->step((int) $e['id']));
+            $fake->buildState = 'complete';
+            assert_throws(DeferJob::class, fn () => $cloud->step((int) $e['id']));
+            $db->update('edge_nodes', ['last_seen_at' => gmdate('Y-m-d H:i:s'), 'enrol_token_hash' => null], 'id = ?', [$e['id']]);
+            $cloud->step((int) $e['id']);
+        };
+        $old = $cloud->request('uk-man-01', true, 1);
+        $build($old);
+        wfw_site($db, 'edge-only.example', 'wildye');
+        assert_same('active', $db->scalar('SELECT status FROM edge_nodes WHERE id = ?', [$old['id']]));
+
+        $new = $cloud->replace((int) $old['id'], 1);
+        assert_same('uk-man-01', $new['data_center'], 'in the same data centre');
+        assert_same((int) $old['id'], (int) $new['replaces_id']);
+        assert_throws(ValidationException::class, fn () => $cloud->replace((int) $old['id'], 1), 'one at a time');
+        $fake->ips = [['address' => '198.51.100.61']];
+        $fake->buildState = 'pending';
+        assert_throws(DeferJob::class, fn () => $cloud->step((int) $new['id']));
+        assert_same('active', $db->scalar('SELECT status FROM edge_nodes WHERE id = ?', [$old['id']]), 'the old one serves while the new one builds');
+        $fake->buildState = 'complete';
+        assert_throws(DeferJob::class, fn () => $cloud->step((int) $new['id']));
+        $db->update('edge_nodes', ['last_seen_at' => gmdate('Y-m-d H:i:s'), 'enrol_token_hash' => null], 'id = ?', [$new['id']]);
+        $cloud->step((int) $new['id']);
+        assert_same('active', $db->scalar('SELECT status FROM edge_nodes WHERE id = ?', [$new['id']]));
+        assert_same('retired', $db->scalar('SELECT status FROM edge_nodes WHERE id = ?', [$old['id']]), 'out of DNS once the new one is in');
+        $job = $db->first("SELECT * FROM jobs WHERE type = 'edge.destroy' ORDER BY id DESC LIMIT 1");
+        assert_same(['edge_id' => (int) $old['id']], json_decode((string) $job['payload'], true));
+        assert_true(strtotime($job['run_after'] . ' UTC') >= time() + 800, 'deleted later, once resolvers have moved on');
+        assert_throws(ValidationException::class, fn () => $cloud->replace((int) $old['id'], 1), 'a retired edge isn\'t replaced');
+    } finally {
+        Config::set($saved);
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
+});

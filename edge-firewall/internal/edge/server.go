@@ -40,10 +40,12 @@ type Server struct {
 	Pools  Pools
 	Log    *log.Logger
 
-	cfg     atomic.Pointer[config.Config]
-	certs   atomic.Pointer[map[string]*tls.Certificate]
-	acme    *autocert.Manager
-	proxy   *httputil.ReverseProxy
+	cfg   atomic.Pointer[config.Config]
+	certs atomic.Pointer[map[string]*tls.Certificate]
+	acme  *autocert.Manager
+	proxy *httputil.ReverseProxy
+	// Perf: origin response times and statuses since the last report.
+	Perf    Perf
 	trusted atomic.Pointer[[]netip.Prefix]
 	// Now is the clock (tests move it).
 	Now func() time.Time
@@ -59,6 +61,7 @@ type reqInfo struct {
 	ip     netip.Addr
 	id     string
 	robots bool // robots.txt, to have the AI rules put in front
+	start  time.Time
 }
 
 // New makes a server from a checked config and the key shared by all edge nodes.
@@ -294,6 +297,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	info.robots = d.Site.RobotsAI && r.URL.Path == "/robots.txt" && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+	info.start = time.Now()
 	s.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, info)))
 }
 
@@ -431,6 +435,9 @@ func (s *Server) modifyResponse(resp *http.Response) error {
 	info, _ := resp.Request.Context().Value(ctxKey{}).(*reqInfo)
 	h := resp.Header
 	h.Set("Server", "WILDYE")
+	if info != nil && !info.start.IsZero() {
+		s.Perf.Observe(time.Since(info.start), resp.StatusCode)
+	}
 	if info != nil {
 		h.Set("X-WFW-Request-Id", info.id)
 		if info.site != nil && info.site.HSTS && h.Get("Strict-Transport-Security") == "" {
@@ -476,6 +483,7 @@ func addRobotsAI(resp *http.Response) error {
 
 func (s *Server) originError(w http.ResponseWriter, r *http.Request, err error) {
 	info, _ := r.Context().Value(ctxKey{}).(*reqInfo)
+	s.Perf.Error()
 	id, site := "", int64(0)
 	if info != nil {
 		id = info.id

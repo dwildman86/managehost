@@ -99,7 +99,13 @@ final class EdgeReports
             'counts' => array_filter((array) ($report['counts'] ?? []), static fn ($v) => is_int($v) || is_float($v)),
             // What the edge's build can load (EdgeCerts::FEATURE).
             'features' => array_values(array_filter(array_map('strval', (array) ($report['features'] ?? [])), static fn ($f) => (bool) preg_match('/^[a-z0-9_]{1,40}$/', $f))),
-        ];
+        ] + array_filter([
+            // Origin response times since the last report, and the server's health and updates (newer builds).
+            'perf' => self::plain($report['perf'] ?? null),
+            'system' => self::plain($report['system'] ?? null),
+        ], static fn ($v) => $v !== null);
+        $before = json_decode((string) ($node['report'] ?? ''), true);
+        (new EdgeMetrics($this->db))->record((int) $node['id'], is_array($before) ? $before : [], $summary, $now);
         $this->db->update('edge_nodes', [
             'version' => mb_substr((string) ($report['version'] ?? ''), 0, 40) ?: null,
             'report' => json_encode($summary, JSON_UNESCAPED_SLASHES),
@@ -111,10 +117,35 @@ final class EdgeReports
      * Every minute on the control server: bans to apply, and buckets that are over.
      * @return list<string>
      */
+    /** A report's perf or system block: scalars and short lists only, nothing nested deeper. */
+    private static function plain(mixed $v): ?array
+    {
+        if (!is_array($v)) {
+            return null;
+        }
+        $out = [];
+        foreach (array_slice($v, 0, 40, true) as $k => $x) {
+            if (!is_string($k) || !preg_match('/^[a-z0-9_]{1,40}$/', $k)) {
+                continue;
+            }
+            if (is_int($x) || is_float($x) || is_bool($x)) {
+                $out[$k] = $x;
+            } elseif (is_string($x)) {
+                $out[$k] = mb_substr($x, 0, 200);
+            } elseif (is_array($x)) {
+                $out[$k] = array_map(static fn ($y) => is_int($y) || is_float($y) ? $y : mb_substr((string) (is_scalar($y) ? $y : ''), 0, 100), array_slice($x, 0, 50, true));
+            }
+        }
+        return $out;
+    }
+
     public function tick(?Firewall $firewall, ?int $now = null): array
     {
         $now ??= time();
         $log = [];
+        if (($n = (new EdgeMetrics($this->db))->prune($now)) > 0) {
+            $log[] = "removed {$n} old edge server measurement(s)";
+        }
         if ($firewall !== null) {
             foreach ($this->db->all("SELECT client_ip, MAX(CAST(reason AS UNSIGNED)) AS ttl, MAX(rule) AS rule, COUNT(*) AS n FROM edge_pending WHERE verdict = 'ban' GROUP BY client_ip LIMIT 200") as $b) {
                 try {
