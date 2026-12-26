@@ -254,6 +254,19 @@ test('katapult dns: answers from a nameserver are read (A, MX, TXT, names compre
     assert_throws(\RuntimeException::class, fn () => DnsQuery::parse(pack('nnnnnn', $id, 0x8185, 1, 0, 0, 0), $id, 1));
 });
 
+test('katapult dns: the panel\'s pages use a DNS-only token from config.php when the full one is in secrets.php', function () {
+    $saved = Config::all();
+    Dns::useKatapult(null);
+    try {
+        Config::set(array_replace_recursive($saved, ['katapult' => ['api_token' => '', 'dns_token' => 'dns-only', 'organization' => 'wildye']]));
+        assert_true(Dns::katapult() instanceof KatapultClient, 'the DNS token is enough');
+        Config::set(array_replace_recursive($saved, ['katapult' => ['api_token' => 'full', 'dns_token' => '', 'organization' => 'wildye']]));
+        assert_true(Dns::katapult() instanceof KatapultClient, 'the full token still works where it can be read');
+    } finally {
+        Config::set($saved);
+    }
+});
+
 test('katapult dns: a zone moves to Katapult and back without a gap, and only when it can', function () {
     $db = wfw_db();
     if ($db === null) {
@@ -287,12 +300,19 @@ test('katapult dns: a zone moves to Katapult and back without a gap, and only wh
         assert_same('zone.dns_move', $db->scalar('SELECT type FROM jobs WHERE id = ?', [$job]));
         assert_throws(\ManageHost\Core\ValidationException::class, fn () => $move->request($zone(), 'katapult', null), 'one move at a time');
 
-        // Katapult's nameservers don't answer yet: the copy stops before anyone changes the registrar.
+        // Katapult serves nothing until it has verified the domain: the copy says which nameservers to set.
+        DnsMove::$publicNs = static fn () => ['ada.ns.cloudflare.com', 'bob.ns.cloudflare.com'];
         DnsQuery::$fake = static fn () => throw new \RuntimeException('the nameserver refused (it doesn\'t serve this zone)');
-        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $move->copy($ids['zone']));
+        $move->copy($ids['zone']);
         assert_same(null, $zone()['dns_target_ns']);
-        assert_true(str_contains((string) $zone()['dns_message'], 'don\'t change the nameservers yet'));
+        assert_true(str_contains((string) $zone()['dns_message'], 'katapultdns.com') && str_contains((string) $zone()['dns_message'], 'in place of Cloudflare'), (string) $zone()['dns_message']);
         assert_same('dnszone_1', $k->zones['shop.example']['id'], 'the zone was made at Katapult');
+        assert_same(false, $k->zones['shop.example']['verified']);
+        // Verified but still not answering: the copy stops before anyone changes the registrar.
+        $k->zones['shop.example']['verified'] = true;
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $move->copy($ids['zone']));
+        assert_true(str_contains((string) $zone()['dns_message'], 'don\'t change the nameservers yet'));
+        $k->zones['shop.example']['verified'] = false;
 
         // The periodic check tries again (not while the move's job is still queued).
         DnsQuery::$fake = kdns_answers($k, 'shop.example');
@@ -329,9 +349,15 @@ test('katapult dns: a zone moves to Katapult and back without a gap, and only wh
         DnsMove::$publicNs = static fn () => ['ada.ns.cloudflare.com', 'bob.ns.cloudflare.com'];
         assert_same([], $move->tick(time() + 1000));
         assert_same('cloudflare', $zone()['dns_provider']);
+        // The registrar lists the domain's own Katapult nameservers beside Cloudflare's: those are kept, Cloudflare's must go.
+        DnsMove::$publicNs = static fn () => ['ada.ns.cloudflare.com', 'joyous-captcha.katapultdns.com', 'playful-helicopter.katapultdns.com.'];
+        $log = $move->tick(time() + 1400);
+        assert_true(str_contains($log[0] ?? '', 'Remove ada.ns.cloudflare.com'), implode(' | ', $log));
+        assert_same(['joyous-captcha.katapultdns.com', 'playful-helicopter.katapultdns.com'], json_decode((string) $zone()['katapult_ns'], true));
+        assert_same('cloudflare', $zone()['dns_provider']);
         // The registrar changed.
-        DnsMove::$publicNs = static fn () => ['ns1.katapult.io', 'ns2.katapult.io'];
-        assert_same(['shop.example: DNS now answered by Katapult'], $move->tick(time() + 1400));
+        DnsMove::$publicNs = static fn () => ['joyous-captcha.katapultdns.com', 'playful-helicopter.katapultdns.com'];
+        assert_same(['shop.example: DNS now answered by Katapult'], $move->tick(time() + 1800));
         $z = $zone();
         assert_same(['katapult', null, null], [$z['dns_provider'], $z['dns_target'], $z['dns_target_ns']]);
         assert_true($k->zones['shop.example']['verified']);
