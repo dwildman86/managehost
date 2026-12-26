@@ -190,6 +190,13 @@ test('edge cloud: pages can\'t read secrets.php, so a token kept there doesn\'t 
         file_put_contents("{$dir}/secrets.php", "<?php return ['katapult' => ['api_token' => 'kt']];");
         Config::load("{$dir}/config.php");
         assert_true(Config::secretSetOrHidden('katapult.api_token'), 'readable and set');
+        // The panel's pool: open_basedir leaves secrets.php out, so it can't even see it's there.
+        $probe = "{$dir}/probe.php";
+        file_put_contents($probe, '<?php define("MH_ROOT", ' . var_export(MH_ROOT, true) . '); require MH_ROOT . "/src/Core/Config.php"; \\ManageHost\\Core\\Config::load($argv[1]); echo \\ManageHost\\Core\\Config::secretSetOrHidden("katapult.api_token") ? "hidden" : "missing";');
+        $run = static fn (string $basedir): string => (string) shell_exec(PHP_BINARY . ' -d open_basedir=' . escapeshellarg($basedir) . ' ' . escapeshellarg($probe) . ' ' . escapeshellarg("{$dir}/config.php") . ' 2>&1');
+        assert_same('hidden', $run("{$dir}/config.php:{$dir}/probe.php:" . MH_ROOT . '/'), 'secrets.php outside open_basedir: not reported missing');
+        unlink("{$dir}/secrets.php");
+        assert_same('missing', $run("{$dir}/config.php:{$dir}/probe.php:{$dir}/secrets.php:" . MH_ROOT . '/'), 'allowed to look, and no file: missing');
         if (posix_geteuid() !== 0) { // root reads anything; the panel's pool can't
             chmod("{$dir}/secrets.php", 0);
             Config::load("{$dir}/config.php");
@@ -202,5 +209,13 @@ test('edge cloud: pages can\'t read secrets.php, so a token kept there doesn\'t 
         Config::set($saved);
         exec('rm -rf ' . escapeshellarg($dir));
     }
+});
+
+test('edge cloud: the panel\'s pool may read the firewall build, so the page can tell it is there', function () {
+    $root = dirname(__DIR__, 2);
+    $pool = (string) file_get_contents("{$root}/installer/templates/php-fpm-panel.conf");
+    assert_true((bool) preg_match('/^php_admin_value\[open_basedir\] = .*:\{\{EDGE_BUILD_DIR\}\}\/:/m', $pool), 'build dir in open_basedir');
+    assert_true(str_contains((string) file_get_contents("{$root}/installer/lib.sh"), '"EDGE_BUILD_DIR=${edge_build%/}"'), 'and the installer fills it in');
+    assert_true(!str_contains($pool, 'secrets.php'), 'secrets.php stays out of reach');
 });
 

@@ -12,10 +12,14 @@ final class Config
 
     private static string $stamp = '';
 
+    /** Whether this process read secrets.php (the panel's PHP-FPM pool can't). */
+    private static bool $secretsRead = false;
+
     public static function load(string $path): void
     {
         self::$path = $path;
         self::$stamp = self::stamp($path);
+        self::$secretsRead = false;
         if (!is_file($path)) {
             // Allow the CLI "setup" commands and tests to run before a config exists.
             self::$items = [];
@@ -35,6 +39,7 @@ final class Config
             if (is_array($extra)) {
                 self::$items = self::merge(self::$items, $extra);
             }
+            self::$secretsRead = true;
         }
     }
 
@@ -118,11 +123,17 @@ final class Config
      */
     public static function secretKnown(string $key): bool
     {
-        if ((string) self::get($key, '') !== '') {
+        if ((string) self::get($key, '') !== '' || self::$secretsRead || self::$path === null) {
             return true;
         }
-        $secrets = self::$path !== null ? dirname(self::$path) . '/secrets.php' : null;
-        return $secrets === null || !@is_file($secrets) || @is_readable($secrets);
+        // Not read: known to be unset only if this process may look and the file isn't there.
+        // The panel's pool has open_basedir without secrets.php, so it can't even look.
+        $secrets = dirname(self::$path) . '/secrets.php';
+        $basedir = (string) ini_get('open_basedir');
+        if ($basedir !== '' && !in_array($secrets, explode(PATH_SEPARATOR, $basedir), true)) {
+            return false;
+        }
+        return !@file_exists($secrets);
     }
 
     /** True if the secret is set, or this process can't read secrets.php to tell. */
