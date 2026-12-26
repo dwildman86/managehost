@@ -97,6 +97,8 @@ final class EdgeReports
             'at' => gmdate('Y-m-d\TH:i:s\Z', $now),
             'sites' => array_values(array_filter((array) ($report['sites'] ?? []), 'is_array')),
             'counts' => array_filter((array) ($report['counts'] ?? []), static fn ($v) => is_int($v) || is_float($v)),
+            // What the edge's build can load (EdgeCerts::FEATURE).
+            'features' => array_values(array_filter(array_map('strval', (array) ($report['features'] ?? [])), static fn ($f) => (bool) preg_match('/^[a-z0-9_]{1,40}$/', $f))),
         ];
         $this->db->update('edge_nodes', [
             'version' => mb_substr((string) ($report['version'] ?? ''), 0, 40) ?: null,

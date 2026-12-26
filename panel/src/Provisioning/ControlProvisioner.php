@@ -74,6 +74,7 @@ final class ControlProvisioner
     {
         $site = $this->load($siteId);
         $this->certs->revokeId($site['cf_cert_id']);
+        \ManageHost\Edge\EdgeCerts::forget($siteId);
         $this->deleteDnsRecords($site);
         $this->deleteCustomHostnames($site);
         (new LoadBalancer($this->db, $this->cf, $this->system))->remove($site);
@@ -346,6 +347,10 @@ final class ControlProvisioner
             // Reached without Cloudflare (WILDYE firewall, direct): a certificate everyone trusts.
             $zone = $this->zoneFor($site) ?? throw new ProvisioningException('A Let\'s Encrypt certificate needs the site\'s DNS zone, and it has none yet');
             $m = (new \ManageHost\Edge\LetsEncrypt($this->cf, $this->system))->issueMaterial($hostnames, $this->dns($zone));
+            if (AppPresets::wildcardNames($site) !== []) {
+                // The edges serve it too: they can't get a wildcard themselves.
+                \ManageHost\Edge\EdgeCerts::save($this->system, (int) $site['id'], $m);
+            }
         } else {
             $m = $this->certs->issueMaterial($hostnames);
         }

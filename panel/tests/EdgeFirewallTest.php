@@ -235,6 +235,28 @@ test('edge firewall: Desk cloud moves without its own customers\' domains, every
     $out = (new EdgeConfig($db))->site($site);
     assert_same(['deskcloud.example', '*.deskcloud.example'], $out['hosts'], 'the edges answer for every organisation\'s address');
 
+    // The edges serve the panel's wildcard certificate, but only builds that say they can load it.
+    $saved = \ManageHost\Core\Config::all();
+    $dir = sys_get_temp_dir() . '/mh-edge-certs-' . getmypid();
+    @mkdir($dir, 0700, true);
+    \ManageHost\Core\Config::set(array_replace_recursive($saved, ['paths' => ['edge_certs' => $dir]]));
+    try {
+        file_put_contents(\ManageHost\Edge\EdgeCerts::path((int) $ids['site']), json_encode(['certificate' => "-----BEGIN CERTIFICATE-----\nx\n", 'private_key' => 'k']));
+        [$node] = (new \ManageHost\Edge\EdgeNodes($db))->add('edge-certs-' . getmypid() % 1000, '203.0.113.' . (20 + getmypid() % 200));
+        $siteIn = static fn (array $cfg) => array_values(array_filter($cfg['sites'], static fn ($s) => $s['id'] === (int) $ids['site']))[0] ?? [];
+        $db->update('sites', ['edge' => 'wildye', 'cert_issuer' => 'letsencrypt'], 'id = ?', [$ids['site']]);
+        assert_true(!isset($siteIn((new EdgeConfig($db))->build($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']])))['cert_pem']), 'an older build would refuse the field');
+        $db->update('edge_nodes', ['report' => json_encode(['features' => ['cert_pem']])], 'id = ?', [$node['id']]);
+        $s = $siteIn((new EdgeConfig($db))->build($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']])));
+        assert_same(["-----BEGIN CERTIFICATE-----\nx\n", 'k'], [$s['cert_pem'] ?? null, $s['key_pem'] ?? null]);
+        $db->query('DELETE FROM edge_nodes WHERE id = ?', [$node['id']]);
+        $db->update('sites', ['edge' => 'cloudflare', 'cert_issuer' => 'cloudflare'], 'id = ?', [$ids['site']]);
+    } finally {
+        \ManageHost\Core\Config::set($saved);
+        array_map('unlink', glob("{$dir}/*") ?: []);
+        @rmdir($dir);
+    }
+
     $db->insert('site_hostnames', ['site_id' => $ids['site'], 'hostname' => 'help.acme.test', 'status' => 'pending', 'ssl_status' => 'initializing', 'created_at' => gmdate('Y-m-d H:i:s')]);
     $why = (string) EdgeConfig::unsupported($site, 'wildye', $db);
     assert_true(str_contains($why, '1 organisation domain of their own'), $why);

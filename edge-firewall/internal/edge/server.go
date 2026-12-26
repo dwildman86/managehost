@@ -117,10 +117,16 @@ func (s *Server) Config() *config.Config { return s.cfg.Load() }
 func (s *Server) Apply(cfg *config.Config) error {
 	certs := map[string]*tls.Certificate{}
 	for _, site := range cfg.Sites {
-		if site.CertFile == "" {
+		if !site.OwnCert() {
 			continue
 		}
-		c, err := tls.LoadX509KeyPair(site.CertFile, site.KeyFile)
+		var c tls.Certificate
+		var err error
+		if site.CertPEM != "" {
+			c, err = tls.X509KeyPair([]byte(site.CertPEM), []byte(site.KeyPEM))
+		} else {
+			c, err = tls.LoadX509KeyPair(site.CertFile, site.KeyFile)
+		}
 		if err != nil {
 			return fmt.Errorf("site %d certificate: %w", site.ID, err)
 		}
@@ -176,7 +182,7 @@ func (s *Server) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 	if c := (*s.certs.Load())[host]; c != nil {
 		return c, nil
 	}
-	if site := s.Config().SiteFor(host); site != nil && site.CertFile != "" {
+	if site := s.Config().SiteFor(host); site != nil && site.OwnCert() {
 		for _, h := range site.Hosts {
 			if c := (*s.certs.Load())[h]; c != nil {
 				return c, nil
