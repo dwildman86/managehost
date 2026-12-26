@@ -19,9 +19,23 @@ final class Dns
         self::$katapult = $client;
     }
 
+    /**
+     * Katapult for DNS. katapult.dns_token (a token with only the dns scope) may sit in config.php, which the
+     * panel's pages can read; the full token (katapult.api_token, in root-only secrets.php) is only for the worker.
+     */
     public static function katapult(): KatapultClient
     {
-        return self::$katapult ?? KatapultClient::fromConfig();
+        if (self::$katapult !== null) {
+            return self::$katapult;
+        }
+        $token = (string) Config::get('katapult.dns_token', '');
+        if ($token === '') {
+            if ((string) Config::get('katapult.api_token', '') === '' && !Config::secretKnown('katapult.api_token')) {
+                throw new \ManageHost\Cloud\KatapultException('The panel can\'t read Katapult DNS: its token is in secrets.php, which the panel\'s pages can\'t read. Make a Katapult API token with only the dns scope and set it as katapult.dns_token in /etc/managehost/config.php.');
+            }
+            return KatapultClient::fromConfig();
+        }
+        return new KatapultClient($token, rtrim((string) Config::get('katapult.api_url', 'https://api.katapult.io/core/v1'), '/'));
     }
 
     public static function organization(): string

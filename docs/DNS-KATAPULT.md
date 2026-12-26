@@ -26,7 +26,7 @@ Once a zone is at Katapult:
 ManageHost can't change a domain's nameservers: they are set at its registrar. So a move has three steps, and nothing goes offline in any of them.
 
 1. **On the zone's DNS page, *DNS provider → Move DNS to Katapult*** (administrators). The control server makes the zone at Katapult if it isn't there, copies every record (A, AAAA, CNAME, MX, TXT, CAA, SRV and NS below the apex) and then asks Katapult's nameservers directly that they answer each one the same. If they don't, it stops and says what's wrong, before anyone touches the registrar.
-2. **The page shows Katapult's nameservers for this domain. Set them at the registrar.** Katapult can give each domain its own set, so they are read from the zone itself (its details, then its NS records at the apex); the organisation's list is only a last resort. They are written to the job log and saved on the zone (`katapult_ns`), and the zone's DNS page always shows them, with copy buttons. Zones already at Katapult are checked daily, which also corrects any saved by older versions. Until then every change (a site's records, a record added on the DNS page, a certificate check) is written to both providers, so whichever one a resolver asks has the same answer.
+2. **The page shows Katapult's nameservers for this domain. Set them at the registrar.** Katapult gives each domain its own pair (`something.katapultdns.com`), shown in its console but not by its API, and **serves nothing for a domain until it has verified it**. So if Katapult hasn't verified the zone, the page says to set the nameservers Katapult's console shows, in place of Cloudflare's (not beside them). Once public DNS shows them, the panel uses those, asks Katapult to verify the zone, checks its answers and finishes. If the registrar lists Cloudflare's beside Katapult's, the page says which to remove. Before then it uses what the API gives (the zone's details or apex NS records), and the organisation's list only as a last resort. They are written to the job log and saved on the zone (`katapult_ns`), and the zone's DNS page always shows them, with copy buttons. Zones already at Katapult are checked daily, which also corrects any saved by older versions. Until then every change (a site's records, a record added on the DNS page, a certificate check) is written to both providers, so whichever one a resolver asks has the same answer.
 3. **Every five minutes the control server copies the zone again and looks up the domain's nameservers in public DNS.** Once they are Katapult's, the move is done: the zone is written to Katapult alone, Katapult is asked to verify it, and each site's records are found again there.
 
 *Cancel the move* stops it at any point before step 3. If the registrar has already been changed, change it back first.
@@ -48,6 +48,14 @@ The time a move takes is mostly the registrar's and the TLD's: often an hour, up
    ],
    ```
    `katapult.enabled` isn't needed for DNS: it is for cloud servers.
+3. **A DNS-only token for the panel's pages.** `katapult.api_token` lives in root-only `secrets.php`, so the worker can use it but the DNS pages (records, the move) can't. Make a second Katapult API token with **only the `dns` scope** and put it in `config.php`:
+   ```php
+   'katapult' => [
+       'organization' => 'acme',
+       'dns_token' => '...',           // dns scope only: the panel reads and edits Katapult DNS with it
+   ],
+   ```
+   Everything DNS uses it (worker included); servers and edges keep using `api_token`. Without it, a zone at Katapult (or moving there) shows "The panel can't read Katapult DNS" on its page.
 
 ## Checks before production use
 
