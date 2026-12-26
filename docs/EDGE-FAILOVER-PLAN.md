@@ -57,7 +57,7 @@ The edges and the customer servers are all in Katapult's London data centre. If 
 - [ ] Katapult: confirm API rate limits for writing many records at once during a failover.
 - [ ] DNSSEC: none of our zones use it today. Signing with two providers needs both to support multi-signer DNSSEC, so leave it off for now.
 - [ ] Registrars: check each one accepts four nameservers from two providers.
-- [ ] Katapult certificates: Katapult also issues SSL certificates. Check whether they can be fetched through the API and installed on our edges and servers, or only used on Katapult's own services such as load balancers. If they can be fetched, they could replace Let's Encrypt or back it up, with the domain checks done at Katapult and none of it relying on Cloudflare.
+- [x] Katapult certificates: Katapult's SSL certificates only work on Katapult's own services, such as its load balancers. They can't be installed on our edges or servers, so Let's Encrypt stays the certificate source, with renewals checked through both DNS providers (stage 1).
 
 ### Stage 0.5: Katapult's allowlist lets the edges in (needed before any site moves)
 
