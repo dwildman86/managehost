@@ -1,0 +1,139 @@
+# Plan: sites stay up if Cloudflare or the WILDYE Firewall goes down
+
+Status: **plan only, not built.** Written for review before any code changes.
+
+## The goal
+
+No single provider outage should take our sites down. Each site can be reached by two independent paths:
+
+| Path | Visitors connect to | Fails when |
+| --- | --- | --- |
+| **WILDYE Firewall** (primary) | Our edge servers | Our edges fail: software, a bad config, an attack that fills them, or their data centre |
+| **Cloudflare** (standby) | Cloudflare's network | Cloudflare has an outage |
+
+If one path fails, the panel moves every affected site to the other within a couple of minutes. It moves them back once the failed path has been healthy for a while. Cloudflare stays only as the standby. Day to day, sites run on the WILDYE Firewall, in line with phasing Cloudflare out.
+
+## Why DNS is the hard part
+
+The switch between paths is a DNS change, and we answer the DNS ourselves. That makes DNS the one thing that must survive either outage.
+
+- **DNS only at Cloudflare:** a Cloudflare outage can take the DNS down with it. Sites on the WILDYE Firewall would also stop resolving, and we couldn't change records to fail over.
+- **DNS only at Katapult:** the edges also run at Katapult in London. One Katapult problem could take out both the DNS and the edges, and Cloudflare can't proxy a site whose DNS it doesn't answer.
+
+**So every zone is answered by both providers at once.** The registrar lists both sets of nameservers: two from Cloudflare and two from Katapult. Resolvers ask whichever answers, so either provider alone keeps every domain resolving. That includes mail (MX, SPF, DKIM), which keeps email flowing whichever side is down.
+
+The panel already writes every record to both providers while a zone moves between them (`Dns::forZone` during a move; see [DNS-KATAPULT.md](DNS-KATAPULT.md)). This plan makes that the permanent state, not just a step in a move.
+
+## How each failure plays out
+
+### Cloudflare goes down
+
+- Sites on the WILDYE Firewall carry on: their records point at our edges at both providers, and Katapult's nameservers keep answering.
+- Any site still on Cloudflare's proxy is moved to the WILDYE Firewall. The panel writes the edge addresses at Katapult. Cloudflare's nameservers may not accept writes during the outage, and that's fine: whichever of them still answers only serves for the record's short TTL.
+- Bans and security settings already apply on the edges ([EDGE.md](EDGE.md)), so nothing is lost in protection.
+
+### The WILDYE Firewall goes down
+
+The panel moves sites to Cloudflare's proxy:
+
+1. **At Cloudflare:** the site's records point at its servers again, with the proxy on.
+2. **At Katapult:** the records get the addresses Cloudflare's nameservers now give for the site. The panel reads them from Cloudflare's nameservers directly, so both providers answer the same. Proxied hostnames are served by Cloudflare's shared addresses, which still needs confirming (see the checks below).
+3. **The servers** already accept Cloudflare (stage 1), so visitors get through as soon as their resolvers pick up the change: within the record TTL of 60 seconds.
+
+### Katapult's DNS or Cloudflare's DNS goes down
+
+Nothing to do. The other provider's nameservers answer. The panel queues writes for the failed provider and replays them once it is back, then compares the two copies.
+
+### What this does not cover
+
+The edges and the customer servers are all in Katapult's London data centre. If that whole data centre goes down, the servers behind both paths are down too, and switching paths doesn't help. Covering that needs servers in a second location, which is a separate project (see stage 7).
+
+## Stages
+
+### Stage 0: checks before building (about a day)
+
+- [ ] Cloudflare: confirm our plan lets a zone keep **Cloudflare's nameservers alongside Katapult's**. Cloudflare calls this multi-provider DNS. Check which plans have it, and whether Universal SSL stays issued.
+- [ ] Cloudflare: confirm a proxied hostname is served on any of the addresses Cloudflare's nameservers give for the zone, so Katapult can answer with those addresses.
+- [ ] Katapult: confirm API rate limits for writing many records at once during a failover.
+- [ ] DNSSEC: none of our zones use it today. Signing with two providers needs both to support multi-signer DNSSEC, so leave it off for now.
+- [ ] Registrars: check each one accepts four nameservers from two providers.
+
+### Stage 1: servers accept both paths at all times
+
+At present a site's servers accept *either* Cloudflare *or* the edges, and switching rewrites the site's nginx config. For a failover that takes seconds, they must accept both all the time:
+
+- In each site's nginx config, a request passes if it carries the edge key (`X-WFW-Key`) **or** Cloudflare's client certificate (Authenticated Origin Pulls). Anything else gets a 403, as now.
+- Every site has a **Let's Encrypt** certificate, which both the edges and Cloudflare (Full strict) accept. Cloudflare Origin CA certificates are phased out.
+- The servers' firewall always allows Cloudflare's ranges and the edges, and never everyone. This already holds now that direct is retired.
+
+### Stage 2: every zone on both DNS providers
+
+- Each zone is created at both providers, and every record write goes to both. A write that fails at one provider is queued and retried, and raises an alert if it's still failing after 10 minutes.
+- A check every 15 minutes compares the two copies, record by record, and puts back any difference. This extends the drift check in the Cloudflare watch.
+- Site records use a **60-second TTL**. Mail and other records keep longer TTLs.
+- The **DNS** page in the panel shows both nameserver sets, with the instructions for the registrar.
+- Existing zones move to the new setup one at a time, copy first and check after, as zone moves work today.
+
+### Stage 3: watching both paths
+
+Each path is checked every 30 seconds by loading a test page on every site's servers through it:
+
+- **WILDYE path:** through each edge in service.
+- **Cloudflare path:** through Cloudflare, connecting to Cloudflare's addresses directly so the check doesn't depend on DNS.
+- **From two places:** the panel, plus a small independent checker outside Katapult (stage 5). This means one network blip, or a problem near the panel, doesn't trigger a failover.
+
+A path counts as **down** after 3 failed checks in a row from both places, for most of its sites. A problem with one site is a problem with that site, not with the path.
+
+### Stage 4: the failover itself
+
+- **Moves every site at once,** and only from a down path to a healthy one. If both paths look down, nothing moves and the engineers are alerted, because the problem is probably the servers or the checks.
+- **Moves back automatically** once the failed path has been healthy for 30 minutes, outside a flood, one site at a time as the roll-out does now. An engineer can hold it.
+- **No flapping:** at most one failover and one move back per hour without an engineer.
+- **One critical alert** each time (push, email and the second alert channel), and a line in each customer's security report.
+- A **Failover** page shows each path's health, which path every site is on, the history, and two buttons: *Move everything to Cloudflare* and *Move everything to the WILDYE Firewall*. These are for drills and for engineers who see a problem first.
+
+### Stage 5: a checker outside London
+
+The panel itself runs at Katapult. If Katapult has a problem, the panel may not be able to detect a failover or carry it out.
+
+- A small checker runs at a different provider, outside Katapult. It runs the stage 3 checks and holds API tokens limited to editing DNS records at both providers.
+- If the panel goes quiet *and* the WILDYE path is down from the checker's side, it carries out the move to Cloudflare by itself. It then records what it did for the panel to pick up when it's back.
+- The dead-man's switch ([ALERTS.md](ALERTS.md)) already covers telling a human that the panel has gone quiet.
+
+### Stage 6: drills, docs, then the default
+
+- **Monthly drill:** move a test site to each path and back. Record the time from failure to recovery; the target is under 3 minutes.
+- **Before switching it on for everyone:** a full drill on our own sites, then on one customer site with their agreement.
+- Then make the WILDYE Firewall the default for new sites, with Cloudflare as the standby.
+- Update [INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md), [EDGE.md](EDGE.md), [DNS-KATAPULT.md](DNS-KATAPULT.md), the website and the firewall overview.
+
+### Stage 7, later: a second location
+
+To cover the loss of the London data centre:
+
+- Edge servers in a second location: another Katapult region if one becomes available, or another UK provider.
+- Servers able to run every site there: the auto-recovery work ([RECOVERY.md](RECOVERY.md)) already restores a site onto another server.
+
+With a second location for the WILDYE Firewall, Cloudflare could be removed completely, because the two locations would cover each other.
+
+## Still to be decided
+
+1. **Cloudflare plan cost.** If multi-provider DNS needs a paid Cloudflare plan, the cost per zone and whether it's worth it, or whether to use a different second DNS provider and accept that Cloudflare can't be the standby.
+2. **The independent checker.** Where it runs (another provider, outside Katapult) and who can reach it.
+3. **Customer consent.** Whether customers are told before their site moves path automatically, or only told afterwards in their report.
+4. **Desk cloud.** It stays on Cloudflare for now, because customers' own domains depend on Cloudflare for SaaS. Moving it is a separate stage.
+
+## Order and rough effort
+
+| Stage | Effort | Can ship alone |
+| --- | --- | --- |
+| 0 Checks | 1 day | Yes |
+| 1 Servers accept both | 2 to 3 days | Yes: no visible change |
+| 2 Both DNS providers | 1 week | Yes: zones become resilient to one provider's DNS failing |
+| 3 Watching both paths | 3 to 4 days | Yes: alerts only |
+| 4 Failover | 1 week | After 1 to 3 |
+| 5 Outside checker | 3 to 4 days | After 4 |
+| 6 Drills, default | 2 to 3 days | After 5 |
+| 7 Second location | Separate project | |
+
+Stages 1 to 3 are worth doing on their own: they make DNS survive either provider and tell us the moment a path fails, before anything moves automatically.
