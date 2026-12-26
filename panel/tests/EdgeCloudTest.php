@@ -48,7 +48,7 @@ test('edge servers on Katapult: built, installed with a single-use token from th
         assert_throws(DeferJob::class, fn () => $cloud->step((int) $e['id']));
         $build = $fake->builds[0];
         assert_same('uk-lon-01', $build['data_center']['permalink']);
-        assert_same(['id' => 'vmpkg_2'], $build['package'], 'the 2 GB package');
+        assert_same(['id' => 'vmpkg_4'], $build['package'], 'no 2 GB package with 2 cores: the next one up');
         $script = (string) $build['cloud_init']['user_data'];
         assert_true(str_contains($script, "https://panel.example.test/enrol/edge/{$e['id']}/"));
         $path = "{$tmp}/boot.sh";
