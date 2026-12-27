@@ -27,6 +27,22 @@ final class EdgeTick
         if (($n = (new EdgeSwitch($this->db, $this->jobs, $this->system))->syncTrust()) > 0) {
             $log[] = "sent the edge servers' addresses to {$n} server(s)";
         }
+        // Edges that stop answering leave DNS; if every one does, sites go onto Cloudflare.
+        try {
+            foreach ((new EdgeFailover($this->db, $this->jobs, $this->system))->tick($now) as $line) {
+                $log[] = $line;
+            }
+        } catch (\Throwable $e) {
+            $log[] = "fallback check failed: {$e->getMessage()}";
+        }
+        // Sites on their owners' own DNS: still pointing at the edge?
+        try {
+            foreach ((new OwnDns())->tick($this->db, $now) as $line) {
+                $log[] = $line;
+            }
+        } catch (\Throwable $e) {
+            $log[] = "own-DNS check failed: {$e->getMessage()}";
+        }
         foreach ($this->renewals($now) as $line) {
             $log[] = $line;
         }
@@ -38,7 +54,7 @@ final class EdgeTick
     {
         $log = [];
         $due = $this->db->all(
-            "SELECT id, domain FROM sites WHERE cert_issuer = 'letsencrypt' AND status IN ('active','suspended')
+            "SELECT id, domain FROM sites WHERE cert_issuer IN ('letsencrypt','platform') AND status IN ('active','suspended')
                 AND cert_expires_at IS NOT NULL AND cert_expires_at < ? ORDER BY cert_expires_at LIMIT 5",
             [gmdate('Y-m-d H:i:s', $now + LetsEncrypt::RENEW_DAYS * 86400)],
         );

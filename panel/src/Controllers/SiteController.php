@@ -38,6 +38,7 @@ final class SiteController extends Controller
             'customers' => Auth::isAdmin() ? $this->db()->all("SELECT id, name, company, email FROM users WHERE role = 'customer' AND is_active = 1 ORDER BY COALESCE(company, name)") : [],
             'preselect' => $request->int('customer'),
             'networkStorage' => (bool) $this->db()->scalar("SELECT 1 FROM servers WHERE shared_storage_path IS NOT NULL AND shared_storage_ok = 1 AND status = 'active' LIMIT 1"),
+            'edgeInService' => (bool) $this->db()->scalar("SELECT 1 FROM edge_nodes WHERE status = 'active' LIMIT 1"),
         ]);
     }
 
@@ -60,7 +61,7 @@ final class SiteController extends Controller
         if ($wpNew && ($errors = \ManageHost\Services\WordPressService::installErrors($wpIn))) {
             throw new \ManageHost\Core\ValidationException($errors);
         }
-        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id(), $wordpress ? 'website' : $appType, [], $extra);
+        $id = $this->service()->create($owner, $request->string('domain'), $request->string('php_version'), $request->bool('include_www'), Auth::id(), $wordpress ? 'website' : $appType, [], $extra, $request->string('dns') === 'own');
         Auth::audit('site.create', $request->string('domain'));
         if (!$wordpress) {
             return $this->redirect("/sites/{$id}", 'Site queued. Provisioning usually takes under a minute.');
@@ -98,6 +99,7 @@ final class SiteController extends Controller
             'title' => $site['domain'],
             'site' => $site,
             'zone' => $zone,
+            'ownDnsRecords' => $zone !== null && $zone['dns_provider'] === 'external' ? \ManageHost\Edge\OwnDns::records($this->db(), $site) : [],
             'nameServers' => $zone ? (json_decode((string) $zone['name_servers'], true) ?: []) : [],
             'databases' => $this->db()->all('SELECT * FROM `databases` WHERE site_id = ? ORDER BY name', [$site['id']]),
             'decoys' => Auth::isAdmin() ? array_column($this->db()->all(

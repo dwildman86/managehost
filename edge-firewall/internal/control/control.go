@@ -234,7 +234,7 @@ type Report struct {
 }
 
 // Features: config fields older builds would refuse (they reject unknown fields).
-var Features = []string{"cert_pem", "system"}
+var Features = []string{"cert_pem", "system", "origin_ca_pem"}
 
 // Push sends a report. Events that couldn't be sent go back on the queue.
 func (c *Client) Push(ctx context.Context) error {

@@ -1,4 +1,4 @@
-<?php /** @var array $site @var array $nodes @var bool $anyNodes @var array $rules @var array $recent @var array $older @var string|null $unsupported @var bool $katapultDns @var array|null $rollout @var array $monitored @var bool $pending @var array $user @var array $errors @var array $old */
+<?php /** @var bool $ownDns @var array $ownDnsRecords @var array $site @var array $nodes @var bool $anyNodes @var array $rules @var array $recent @var array $older @var string|null $unsupported @var bool $katapultDns @var array|null $rollout @var array $monitored @var bool $pending @var array $user @var array $errors @var array $old */
 use ManageHost\Edge\EdgeRules;
 use ManageHost\Edge\EdgeSwitch;
 $id = (int) $site['id'];
@@ -41,17 +41,20 @@ $verdicts = ['block' => 'Blocked', 'rate_limited' => 'Rate limited', 'banned' =>
       default => 'monitor period over, waiting to be promoted.',
   }) ?></div>
 <?php endif; ?>
+<?php if (!empty($ownDns)): ?>
+  <?= \ManageHost\Core\View::capture('partials/own-dns', ['site' => $site, 'records' => $ownDnsRecords]) ?>
+<?php endif; ?>
 <?php if ($site['cert_renew_error']): ?>
   <div class="alert alert-warning">Certificate renewal failed: <?= e((string) $site['cert_renew_error']) ?></div>
 <?php endif; ?>
 
 <section class="card">
-  <header class="card-head"><h3><?= icon('globe') ?> In front of the site</h3><span class="muted small">certificate: <?= $site['cert_issuer'] === 'letsencrypt' ? "Let's Encrypt" : 'Cloudflare Origin CA' ?><?= $site['cert_expires_at'] ? ', until ' . e(substr((string) $site['cert_expires_at'], 0, 10)) : '' ?></span></header>
+  <header class="card-head"><h3><?= icon('globe') ?> In front of the site</h3><span class="muted small">certificate: <?= match ($site['cert_issuer']) { 'letsencrypt' => "Let's Encrypt", 'platform' => 'platform CA (edge to servers)', default => 'Cloudflare Origin CA' } ?><?= $site['cert_expires_at'] ? ', until ' . e(substr((string) $site['cert_expires_at'], 0, 10)) : '' ?></span></header>
   <div class="<?= count($choices) === 3 ? 'grid-3' : 'grid-2' ?>">
     <?php foreach ($choices as $key => [$label, $ic, $text]):
         $current = $key === $edge && $target === null;
         $blocked = $key !== 'cloudflare' && $unsupported !== null;
-        $noProxy = $key === 'cloudflare' && !empty($katapultDns);
+        $noProxy = $key === 'cloudflare' && (!empty($katapultDns) || !empty($ownDns));
         $noEdges = $key === 'wildye' && !$anyNodes; ?>
       <div class="card <?= $current ? 'card-selected' : '' ?>">
         <h4><?= icon($ic) ?> <?= e($label) ?> <?= $current ? status_badge('active', 'In use') : '' ?></h4>
@@ -60,7 +63,7 @@ $verdicts = ['block' => 'Blocked', 'rate_limited' => 'Rate limited', 'banned' =>
           <?php if ($blocked): ?>
             <p class="small muted"><?= e($unsupported) ?></p>
           <?php elseif ($noProxy): ?>
-            <p class="small muted">Katapult answers this domain's DNS, and only Cloudflare's DNS can proxy. <?php if (($user['role'] ?? '') === 'admin'): ?><a class="link" href="/dns/<?= (int) $site['zone_id'] ?>#dns-provider">Move the DNS back to Cloudflare</a> first.<?php endif; ?></p>
+            <p class="small muted"><?php if (!empty($ownDns)): ?>The customer keeps this domain's DNS and points it at the WILDYE edge: Cloudflare can only proxy DNS it answers.<?php else: ?>Katapult answers this domain's DNS, and only Cloudflare's DNS can proxy. <?php if (($user['role'] ?? '') === 'admin'): ?><a class="link" href="/dns/<?= (int) $site['zone_id'] ?>#dns-provider">Move the DNS back to Cloudflare</a> first.<?php endif; ?><?php endif; ?></p>
           <?php elseif ($noEdges): ?>
             <p class="small muted">No edge server is in service yet. <a class="link" href="/edge">Add one</a>.</p>
           <?php else: ?>
@@ -73,7 +76,7 @@ $verdicts = ['block' => 'Blocked', 'rate_limited' => 'Rate limited', 'banned' =>
       </div>
     <?php endforeach; ?>
   </div>
-  <p class="hint">DNS stays in the site's Cloudflare zone whichever you choose; only its records change. Records that don't go through Cloudflare last <?= (int) \ManageHost\Edge\EdgeNodes::config()['ttl'] ?> seconds, so switching back is quick. <?= ($site['dns_state'] ?? 'live') !== 'live' ? 'This site isn\'t live yet: the choice takes effect when it goes live.' : '' ?></p>
+  <p class="hint"><?php if (!empty($ownDns)): ?>The customer's DNS points at the edge servers' addresses, so the site stays on the WILDYE firewall. <?php else: ?>DNS stays in the site's Cloudflare zone whichever you choose; only its records change. Records that don't go through Cloudflare last <?= (int) \ManageHost\Edge\EdgeNodes::config()['ttl'] ?> seconds, so switching back is quick. <?= ($site['dns_state'] ?? 'live') !== 'live' ? 'This site isn\'t live yet: the choice takes effect when it goes live.' : '' ?><?php endif; ?></p>
 </section>
 
 <div class="grid-2">

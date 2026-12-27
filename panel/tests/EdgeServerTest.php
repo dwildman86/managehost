@@ -171,3 +171,90 @@ test('dns page: shows which sites are on the WILDYE edge, marks its records, and
     $edge = View::capture('dns/edge', ['zone' => $zone, 'range' => '7d', 'source' => 'wildye', 'o' => (new EdgeAnalytics($db))->overview(999, '7d', null, 'wildye')]);
     assert_true(str_contains($edge, 'Reported by our edge servers') && str_contains($edge, '?range=24h&amp;source=wildye'), 'the range links keep the WILDYE view');
 });
+
+test('edge fallback: an edge that stops answering leaves DNS, all down puts sites on Cloudflare, and they go back once healthy', function () {
+    if (!$db = wfw_db()) {
+        return;
+    }
+    $now = gmdate('Y-m-d H:i:s');
+    $a = $db->insert('edge_nodes', ['name' => 'edge-a', 'ipv4' => '203.0.113.1', 'ipv6' => '2001:db8::1', 'node_key' => str_repeat('a', 64), 'status' => 'active', 'last_seen_at' => $now, 'created_at' => $now]);
+    $b = $db->insert('edge_nodes', ['name' => 'edge-b', 'ipv4' => '203.0.113.2', 'ipv6' => '2001:db8::2', 'node_key' => str_repeat('b', 64), 'status' => 'active', 'last_seen_at' => $now, 'created_at' => $now]);
+    $shop = wfw_site($db, 'shop.example');
+    $db->update('zones', ['aop_enabled' => 1], 'id = ?', [$shop['zone']]);
+    $kept = wfw_site($db, 'own.example');
+    $db->update('zones', ['aop_enabled' => 1, 'dns_provider' => 'external'], 'id = ?', [$kept['zone']]);
+    $noAop = wfw_site($db, 'noaop.example');
+
+    $answers = ['203.0.113.1' => 200, '203.0.113.2' => 200];
+    \ManageHost\Edge\EdgeFailover::$probe = static function (array $checks, int $timeout) use (&$answers): array {
+        $out = [];
+        foreach ($checks as $c) {
+            $out[$c['key']] = $answers[$c['ip']];
+        }
+        return $out;
+    };
+    try {
+        $jobs = new JobQueue($db);
+        $f = new \ManageHost\Edge\EdgeFailover($db, $jobs, new System(static fn () => null));
+        $t = time();
+        $f->tick($t);
+        assert_same(2, count(\ManageHost\Edge\EdgeFailover::serving($db)));
+
+        // edge-b stops answering: after three misses in a row it leaves DNS.
+        $answers['203.0.113.2'] = 0;
+        $f->tick($t + 60);
+        $f->tick($t + 120);
+        assert_same(null, $db->scalar('SELECT down_since FROM edge_nodes WHERE id = ?', [$b]), 'two misses are not enough');
+        $syncs = (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'site.dns_sync'");
+        $log = $f->tick($t + 180);
+        assert_true(str_contains(implode("\n", $log), 'edge-b is down'));
+        assert_same(['edge-a'], array_column(\ManageHost\Edge\EdgeFailover::serving($db), 'name'), 'only the edge that answers stays in DNS');
+        assert_true((int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'site.dns_sync'") > $syncs, 'DNS of sites on the edge is resynced');
+        assert_same('wildye', $db->scalar('SELECT edge FROM sites WHERE id = ?', [$shop['site']]), 'one edge left: sites stay on it');
+        $alerts = (new \ManageHost\Alerts\Alerts($db, static fn () => true))->conditions($t + 180);
+        assert_true(in_array('edge.down.edge-b', array_column($alerts, 'key'), true));
+
+        // Both down: sites whose DNS is at Cloudflare (and accept its client certificate) go onto its proxy.
+        $answers['203.0.113.1'] = 0;
+        foreach ([240, 300, 360] as $s) {
+            $f->tick($t + $s);
+        }
+        assert_same(2, count(\ManageHost\Edge\EdgeFailover::serving($db)), 'none answering: all stay in DNS, no worse than before');
+        $site = $db->first('SELECT edge, edge_fallback_at FROM sites WHERE id = ?', [$shop['site']]);
+        assert_same('cloudflare', $site['edge']);
+        assert_true($site['edge_fallback_at'] !== null);
+        assert_true(in_array('shop.example', array_column((new \ManageHost\Edge\EdgeConfig($db))->sites(), 'domain'), true), 'still loaded on the edges, so they can be checked and the site can come back');
+        assert_same('wildye', $db->scalar('SELECT edge FROM sites WHERE id = ?', [$kept['site']]), 'the customer\'s own DNS can\'t fall back');
+        assert_same('wildye', $db->scalar('SELECT edge FROM sites WHERE id = ?', [$noAop['site']]), 'servers that refuse Cloudflare aren\'t moved onto it');
+        $alerts = (new \ManageHost\Alerts\Alerts($db, static fn () => true))->conditions($t + 360);
+        assert_true(in_array('edge.fallback', array_column($alerts, 'key'), true));
+
+        // Back up: sites stay on Cloudflare until every edge has answered for the wait, then switch back.
+        $answers = ['203.0.113.1' => 200, '203.0.113.2' => 503];
+        $f->tick($t + 420);
+        assert_same(null, $db->scalar('SELECT edge_target FROM sites WHERE id = ?', [$shop['site']]), 'not straight away');
+        $f->tick($t + 420 + 15 * 60);
+        assert_same('wildye', $db->scalar('SELECT edge_target FROM sites WHERE id = ?', [$shop['site']]), 'an error page still means the edge answers: going back');
+        assert_same(null, $db->scalar('SELECT edge_fallback_at FROM sites WHERE id = ?', [$shop['site']]));
+        assert_true((int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'site.edge_switch'") === 1);
+    } finally {
+        \ManageHost\Edge\EdgeFailover::$probe = null;
+    }
+});
+
+test('edge fallback: servers on the WILDYE edge let Cloudflare\'s origin pulls in too, so the fallback needs no change on them', function () {
+    $base = ['edgeOnly' => true, 'originPullCa' => '/etc/mh/cf-origin-pull-ca.pem'];
+    $render = static function (array $vars): string {
+        $src = (string) file_get_contents(MH_ROOT . '/templates/nginx-site.conf.php');
+        $start = strpos($src, '    set $mh_edge_ok $mh_edge_key_ok;');
+        $end = strpos($src, '<?php endif; ?>', $start) + strlen('<?php endif; ?>');
+        extract($vars);
+        ob_start();
+        eval('?>' . substr($src, $start, $end - $start));
+        return (string) ob_get_clean();
+    };
+    $on = $render($base + ['cloudflareBackup' => true]);
+    assert_true(str_contains($on, 'ssl_verify_client optional;') && str_contains($on, 'if ($ssl_client_verify = SUCCESS) { set $mh_edge_ok 1; }'));
+    $off = $render($base + ['cloudflareBackup' => false]);
+    assert_true(!str_contains($off, 'ssl_verify_client'), 'without origin pulls only the edge key gets in');
+});

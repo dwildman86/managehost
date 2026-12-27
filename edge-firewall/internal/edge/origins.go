@@ -2,8 +2,10 @@ package edge
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -32,7 +34,12 @@ type Pool struct {
 const downFor = 15 * time.Second
 
 func poolKey(s config.Site) string {
-	return fmt.Sprintf("%s|%s|%s|%s|%s", strings.Join(s.Origins, ","), s.OriginScheme, s.OriginServerName, s.OriginCAFile, strings.Join(s.Hosts, ","))
+	ca := ""
+	if s.OriginCAPEM != "" {
+		sum := sha256.Sum256([]byte(s.OriginCAPEM))
+		ca = hex.EncodeToString(sum[:8])
+	}
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%s", strings.Join(s.Origins, ","), s.OriginScheme, s.OriginServerName, s.OriginCAFile, ca, strings.Join(s.Hosts, ","))
 }
 
 func newPool(s config.Site, timeout time.Duration) (*Pool, error) {
@@ -55,14 +62,17 @@ func newPool(s config.Site, timeout time.Duration) (*Pool, error) {
 			name = strings.TrimPrefix(s.Hosts[0], "*.")
 		}
 		tc := &tls.Config{ServerName: name, MinVersion: tls.VersionTLS12}
-		if s.OriginCAFile != "" {
-			pem, err := os.ReadFile(s.OriginCAFile)
-			if err != nil {
-				return nil, err
+		if s.OriginCAFile != "" || s.OriginCAPEM != "" {
+			pem := []byte(s.OriginCAPEM)
+			if s.OriginCAFile != "" {
+				var err error
+				if pem, err = os.ReadFile(s.OriginCAFile); err != nil {
+					return nil, err
+				}
 			}
 			pool := x509.NewCertPool()
 			if !pool.AppendCertsFromPEM(pem) {
-				return nil, fmt.Errorf("site %d: no certificates in %s", s.ID, s.OriginCAFile)
+				return nil, fmt.Errorf("site %d: no certificates in its origin CA", s.ID)
 			}
 			tc.RootCAs = pool
 		}

@@ -135,6 +135,28 @@ While a site is in the roll-out, its zone's DNS can't be moved to Katapult: Clou
 
 Monitor-mode hits (and *Log* rules) are kept for 30 days and are also shown on the site's Edge page, under *Would have stopped*.
 
+## Automatic fallback when an edge goes down
+
+Every minute the control worker fetches a few of the sites on the WILDYE firewall through each edge server's own address. Any HTTP answer, even an error page, counts as up: a failing site is the site's problem, not the edge's. After `fallback_fail_after` misses in a row (3 by default) the edge is marked **not answering**:
+
+- **One edge down.** Its addresses leave DNS for every site whose DNS we host (Cloudflare or Katapult), so visitors only go to the edges that answer. Records last `ttl` seconds, so new visitors move within about two minutes. The edge stays in service, and its addresses go back into DNS on the first answer.
+- **Every edge down.** Sites whose DNS is at Cloudflare move onto Cloudflare's proxy straight away, with the zone's security settings. Their servers already accept Cloudflare: while a site is on the edge, its servers also let in requests carrying Cloudflare's origin-pull client certificate (when the zone has *authenticated origin pulls* on), so nothing on them has to change first. Sites on Katapult DNS, sites on a customer's own DNS, sites mid-switch or mid-roll-out, and zones without origin pulls stay where they are. While no edge answers, all of them stay in DNS, which is no worse than taking them out.
+- **Back.** Once every edge in service has answered for `failback_minutes` (15 by default), the sites the fallback moved go back to the WILDYE firewall through the normal switch, five a minute. The switch waits for the edges to load each site before DNS changes.
+
+Admins get an alert for each edge that isn't answering (*Edge server … isn't answering visitors*) and one listing the sites on Cloudflare. **Platform → Edge servers** shows *Not answering visitors* on the edge, and *on Cloudflare while the edge is down* next to those sites. Switching a site by hand at any point ends its fallback. Set `fallback_enabled` to false to keep the DNS part but never move sites to Cloudflare.
+
+## Sites on the customer's own DNS
+
+A customer can keep a domain's DNS with their own provider and point it at the WILDYE edge. When creating the site, choose **Keep my own DNS** (it needs an edge server in service). Then:
+
+- The site gets a zone with DNS provider *external* and no Cloudflare zone. It starts on the WILDYE firewall and can't move to Cloudflare, because Cloudflare can only proxy DNS it answers. The panel writes no records. Cloudflare's zone settings, security sync, analytics, drift checks and Under Attack switching skip the zone. The zone's security settings still apply on the edge.
+- The site's page and its Edge page list the records to set: an A and an AAAA record for each edge in service, for the domain and for `www` if the site serves it. Public DNS is looked up every 10 minutes from the control server, and on **Check now**. A name pointing anywhere but an edge in service raises an admin alert (*…: its DNS doesn't point at the WILDYE edge*). A missing edge address is only advised.
+- **Certificates.** The edges get the public certificate themselves from Let's Encrypt, with an HTTP check that reaches them through the customer's records and is shared between edges. The site's servers get a certificate from the platform's own CA (`paths.origin_ca`, default `/etc/managehost/origin-ca`, made on first use; the key is root-only). It lasts a year and is renewed with the Let's Encrypt ones. Only the edges trust it, and only for these sites: the panel sends the CA in each site's `origin_ca_pem`. Edges older than wildye-firewall 6ebafab don't report `origin_ca_pem` and are left without these sites until they're updated.
+- **Replacing an edge.** Our DNS changes in the same step, but the customer's can't. If any domain on its owner's DNS still resolves to the old edge, it is put *out of service* instead of retired: out of our DNS, still serving. Its owners are emailed the new records once, and the removal job checks again every hour. When nothing points at it, it is removed as usual. Removing an edge by hand works the same way. Admins see *Edge server … is kept running for customers' own DNS*.
+- **No Cloudflare fallback.** Automatic fallback needs DNS we host. On the customer's own DNS, the backup is the other edges: browsers try the next address when one doesn't answer.
+
+Apps that need a wildcard certificate (Desk cloud) can't use this.
+
 ## Settings
 
 ```php
@@ -148,6 +170,9 @@ Monitor-mode hits (and *Log* rules) are kept for 30 days and are also shown on t
     'rollout_check_minutes' => 5,      // roll-out: minutes between checks through every edge
     'rollout_fail_after' => 3,         // roll-out: failed checks in a row that put a site back on Cloudflare
     'rollout_auto_promote' => false,   // roll-out: promote a site by itself after a clean monitor period
+    'fallback_enabled' => true,        // every edge down: sites whose DNS is at Cloudflare go onto its proxy
+    'fallback_fail_after' => 3,        // missed checks in a row (one a minute) before an edge leaves DNS
+    'failback_minutes' => 15,          // minutes every edge must answer before sites go back
     'katapult' => [                    // edge servers created from the panel
         'data_centers' => ['uk-lon-01'],  // Katapult data centre permalinks; new edges go to the one with fewest
         'memory_gb' => 2,              // the smallest package with at least this much memory…
@@ -164,6 +189,8 @@ The Let's Encrypt account key is kept at `paths.acme_key` (`/etc/managehost/acme
 
 - *WILDYE firewall now blocks …* / *suggested edge rule: …*: a learned rule started blocking by itself, or is waiting for an administrator.
 - *Edge server … isn't checking in*: an edge in service hasn't fetched its config for 5 minutes.
+- *Edge server … isn't answering visitors*: fetching sites through it failed `fallback_fail_after` times in a row; its addresses were taken out of DNS.
+- *N site(s) moved to Cloudflare: the WILDYE edge is down*: every edge stopped answering and the fallback moved these sites; they go back on their own.
 - *…: certificate expires …*: a Let's Encrypt certificate on a site's servers is within 14 days of expiring (critical within 3).
 - *… was put back on Cloudflare* / *… wasn't moved to the WILDYE firewall*: the roll-out rolled a site back after failed checks, or couldn't start it (shown for three days).
 

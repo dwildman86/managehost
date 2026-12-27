@@ -147,6 +147,22 @@ final class Alerts
                         . ' Sites on the WILDYE firewall still point at it, so some visitors may not get through: check it, or take it out of service under Edge servers.', '/edge');
                 }
             }
+            // Edges that don't answer visitors (fetched every minute), and sites the fallback put on Cloudflare.
+            foreach ($this->db->all("SELECT name, down_since, probe_error FROM edge_nodes WHERE status = 'active' AND down_since IS NOT NULL") as $n) {
+                $add("edge.down.{$n['name']}", 'edge', 'critical', "Edge server {$n['name']} isn't answering visitors",
+                    'Since ' . $n['down_since'] . ' UTC: ' . ($n['probe_error'] ?? 'no answer') . '. Its addresses were taken out of DNS for sites whose DNS we host; sites on customers\' own DNS still point at it.', '/edge');
+            }
+            $fallen = $this->db->all("SELECT domain FROM sites WHERE edge_fallback_at IS NOT NULL ORDER BY domain LIMIT 20");
+            if ($fallen !== []) {
+                $add('edge.fallback', 'edge', 'critical', count($fallen) . ' site(s) moved to Cloudflare: the WILDYE edge is down',
+                    implode(', ', array_column($fallen, 'domain')) . '. They go back on their own once every edge server has answered for ' . \ManageHost\Edge\EdgeFailover::settings()['failback_minutes'] . ' minutes.', '/edge');
+            }
+            foreach ($this->db->all("SELECT name, held_reason FROM edge_nodes WHERE held_reason IS NOT NULL AND status <> 'retired'") as $n) {
+                $add("edge.held.{$n['name']}", 'edge', 'warning', "Edge server {$n['name']} is kept running for customers' own DNS", (string) $n['held_reason'], '/edge');
+            }
+            foreach ($this->db->all("SELECT id, domain, dns_check_message FROM sites WHERE dns_check_ok = 0 AND status = 'active' AND edge = 'wildye' AND created_at < ?", [gmdate('Y-m-d H:i:s', $now - 86400)]) as $s) {
+                $add("edge.own_dns.{$s['id']}", 'edge', 'warning', "{$s['domain']}: its DNS doesn't point at the WILDYE edge", (string) $s['dns_check_message'], "/sites/{$s['id']}/edge");
+            }
             foreach ($this->db->all("SELECT id, name, provider_message FROM edge_nodes WHERE provider = 'katapult' AND provider_state = 'failed' AND created_at >= ?", [gmdate('Y-m-d H:i:s', $now - 3 * 86400)]) as $n) {
                 $add("edge.create_failed.{$n['id']}", 'edge', 'warning', "Edge server {$n['name']} couldn't be created", (string) $n['provider_message'], '/edge');
             }
@@ -155,7 +171,7 @@ final class Alerts
                 $add("edge.rollout.{$r['id']}", 'edge', 'warning', $r['status'] === 'rolled_back' ? "{$r['domain']} was put back on Cloudflare" : "{$r['domain']} wasn't moved to the WILDYE firewall",
                     (string) $r['message'], '/edge/rollout');
             }
-            foreach ($this->db->all("SELECT id, domain, cert_expires_at, cert_renew_error FROM sites WHERE cert_issuer = 'letsencrypt' AND status <> 'deleting' AND cert_expires_at IS NOT NULL AND cert_expires_at < ?", [gmdate('Y-m-d H:i:s', $now + 14 * 86400)]) as $s) {
+            foreach ($this->db->all("SELECT id, domain, cert_expires_at, cert_renew_error FROM sites WHERE cert_issuer IN ('letsencrypt','platform') AND status <> 'deleting' AND cert_expires_at IS NOT NULL AND cert_expires_at < ?", [gmdate('Y-m-d H:i:s', $now + 14 * 86400)]) as $s) {
                 $add("cert.letsencrypt.{$s['id']}", 'certificate', strtotime($s['cert_expires_at'] . ' UTC') < $now + 3 * 86400 ? 'critical' : 'warning',
                     "{$s['domain']}: certificate expires " . substr((string) $s['cert_expires_at'], 0, 10),
                     'The Let\'s Encrypt certificate on its servers hasn\'t renewed' . ($s['cert_renew_error'] ? ': ' . $s['cert_renew_error'] : '.'), "/sites/{$s['id']}/edge");

@@ -40,6 +40,7 @@ final class App
         $r->post('/sites', [Controllers\SiteController::class, 'store']);
         $r->get('/sites/{id}', [Controllers\SiteController::class, 'show']);
         $r->post('/sites/{id}/php', [Controllers\SiteController::class, 'php']);
+        $r->post('/sites/{id}/dns-check', [Controllers\EdgeController::class, 'dnsCheck']);
         $r->post('/sites/{id}/action', [Controllers\SiteController::class, 'action']);
         $r->post('/sites/{id}/delete', [Controllers\SiteController::class, 'destroy'], $confirm);
         $r->post('/sites/{id}/storage/network', [Controllers\SiteController::class, 'moveToNetwork'], $admin);

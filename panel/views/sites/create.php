@@ -43,6 +43,12 @@ $selected = (int) ($old['user_id'] ?? $preselect);
       <input type="checkbox" name="include_www" value="1" <?= ($old === [] || !empty($old['include_www'])) ? 'checked' : '' ?>>
       <span>Also serve <code>www.</code> (adds a proxied CNAME and includes it on the certificate)</span>
     </label>
+    <fieldset class="stack tight bare-fieldset">
+      <legend class="small muted">DNS</legend>
+      <label class="check"><input type="radio" name="dns" value="platform" <?= ($old['dns'] ?? 'platform') !== 'own' ? 'checked' : '' ?>> <span><strong>We host the DNS</strong> (recommended): you point the domain's nameservers at us, and we keep its records right, including moving visitors to Cloudflare if our edge ever goes down.</span></label>
+      <label class="check"><input type="radio" name="dns" value="own" <?= ($old['dns'] ?? '') === 'own' ? 'checked' : '' ?> <?= empty($edgeInService) ? 'disabled' : '' ?>> <span><strong>Keep my own DNS</strong>: you set A and AAAA records at your own provider to the WILDYE edge servers' addresses, shown once the site is created. The site is always on the WILDYE firewall.<?= empty($edgeInService) ? ' <em>(Needs an edge server in service.)</em>' : '' ?></span></label>
+      <?= field_error($errors ?? [], 'dns') ?>
+    </fieldset>
     <?php if (($user['role'] ?? '') === 'admin'): ?>
     <label class="check">
       <input type="checkbox" name="prepare_first" value="1" <?= !empty($old['prepare_first']) ? 'checked' : '' ?>>

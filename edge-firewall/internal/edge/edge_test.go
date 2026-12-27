@@ -511,3 +511,33 @@ func TestOriginTimesAreMeasured(t *testing.T) {
 		t.Fatal("not started again")
 	}
 }
+
+func TestOriginCAFromTheConfig(t *testing.T) {
+	r := newRig(t, "")
+	caPEM, _ := os.ReadFile(r.srv.Config().Sites[0].OriginCAFile)
+	apply := func(pem string) {
+		cfg := *r.srv.Config()
+		cfg.Sites = append([]config.Site(nil), cfg.Sites...)
+		cfg.Sites[0].OriginCAFile = ""
+		cfg.Sites[0].OriginCAPEM = pem
+		b, _ := json.Marshal(cfg)
+		parsed, err := config.Parse(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.srv.Apply(parsed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(string(caPEM))
+	resp, body := r.get("/")
+	if resp.StatusCode != 200 || !strings.HasPrefix(body, "hello from the origin") {
+		t.Fatalf("origin CA sent in the config isn't trusted: %d %s", resp.StatusCode, body)
+	}
+	other, _, _ := certFor(t, t.TempDir(), "elsewhere.test")
+	otherPEM, _ := os.ReadFile(other)
+	apply(string(otherPEM))
+	if resp, _ := r.get("/"); resp.StatusCode < 500 {
+		t.Fatalf("an origin certificate from another CA was accepted: %d", resp.StatusCode)
+	}
+}

@@ -1,6 +1,6 @@
 # Plan: sites stay up if Cloudflare or the WILDYE Firewall goes down
 
-Status: **plan only, not built.** Written for review before any code changes.
+Status: **partly built.** The edge-down half is in (see *Automatic fallback when an edge goes down* in [EDGE.md](EDGE.md)): edges that stop answering leave DNS, and when every edge is down sites whose DNS is at Cloudflare move onto its proxy and come back on their own. The rest below is still a plan.
 
 ## The goal
 

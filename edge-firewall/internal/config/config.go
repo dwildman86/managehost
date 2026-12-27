@@ -115,6 +115,9 @@ type Site struct {
 	OriginScheme     string `json:"origin_scheme"`
 	OriginServerName string `json:"origin_server_name"`
 	OriginCAFile     string `json:"origin_ca_file"`
+	// OriginCAPEM: the CA the origins' certificates come from, sent by ManageHost
+	// (sites whose DNS the customer keeps). Trusted for this site only.
+	OriginCAPEM string `json:"origin_ca_pem"`
 
 	Mode    string     `json:"mode"`
 	Managed Managed    `json:"managed"`

@@ -180,11 +180,25 @@ final class EdgeController extends Controller
             'recent' => $recent,
             'older' => $older,
             'unsupported' => \ManageHost\Edge\EdgeConfig::unsupported($site, 'wildye', $this->db()),
+            'ownDns' => (bool) $db->scalar("SELECT 1 FROM zones WHERE id = ? AND dns_provider = 'external'", [(int) $site['zone_id']]),
+            'ownDnsRecords' => \ManageHost\Edge\OwnDns::records($db, $site),
             'katapultDns' => (bool) $db->scalar("SELECT 1 FROM zones WHERE id = ? AND (dns_provider = 'katapult' OR dns_target = 'katapult')", [(int) $site['zone_id']]),
             'rollout' => $db->first("SELECT * FROM edge_rollouts WHERE site_id = ? AND status IN ('queued','switching','monitoring','ready') ORDER BY id DESC LIMIT 1", [$site['id']]),
             'monitored' => $db->all('SELECT occurred_at, rule, reason, client_ip, method, uri FROM edge_monitor WHERE site_id = ? ORDER BY occurred_at DESC LIMIT 30', [$site['id']]),
             'pending' => (bool) $db->scalar("SELECT 1 FROM jobs WHERE site_id = ? AND type IN ('site.edge_switch','site.edge_settle','site.reissue_certificate') AND status IN ('queued','running') LIMIT 1", [$site['id']]),
         ]);
+    }
+
+    /** The site's own DNS: look it up now. */
+    public function dnsCheck(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $zone = $site['zone_id'] ? $this->db()->first('SELECT dns_provider FROM zones WHERE id = ?', [$site['zone_id']]) : null;
+        if (($zone['dns_provider'] ?? '') !== 'external') {
+            return $this->redirect("/sites/{$site['id']}", 'We host this site\'s DNS: its records are kept right by the panel.');
+        }
+        $r = (new \ManageHost\Edge\OwnDns())->check($this->db(), $site);
+        return $this->redirect("/sites/{$site['id']}#own-dns", $r['message'], $r['ok'] ? 'success' : 'error');
     }
 
     public function switch(Request $request): Response
@@ -288,7 +302,7 @@ final class EdgeController extends Controller
             'cloud' => \ManageHost\Edge\EdgeCloud::settings(),
             'cloudUnavailable' => \ManageHost\Edge\EdgeCloud::unavailable(),
             'config' => EdgeNodes::config(),
-            'sites' => $db->all("SELECT id, domain, edge, edge_target, edge_mode FROM sites WHERE edge <> 'cloudflare' OR edge_target IS NOT NULL ORDER BY domain"),
+            'sites' => $db->all("SELECT id, domain, edge, edge_target, edge_mode, edge_fallback_at FROM sites WHERE edge <> 'cloudflare' OR edge_target IS NOT NULL OR edge_fallback_at IS NOT NULL ORDER BY domain"),
         ]);
     }
 
