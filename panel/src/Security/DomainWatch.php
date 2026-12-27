@@ -227,6 +227,7 @@ final class DomainWatch
         $domain = (string) $w['domain'];
         $first = $w['ct_after'] === null;
         $after = $w['ct_after'];
+        $ours = $this->ownNames($w['zone_id'] !== null ? (int) $w['zone_id'] : null);
         $unexpected = [];
         for ($page = 0; $page < 10; $page++) {
             $url = 'https://api.certspotter.com/v1/issuances?domain=' . rawurlencode($domain) . '&include_subdomains=true&expand=dns_names&expand=issuer'
@@ -243,7 +244,7 @@ final class DomainWatch
             }
             foreach ($list as $c) {
                 $after = (string) ($c['id'] ?? $after);
-                if (!$first && !self::expected($c, $domain)) {
+                if (!$first && !self::expected($c, $domain, $ours)) {
                     $unexpected[] = $c;
                 }
             }
@@ -261,7 +262,7 @@ final class DomainWatch
             if ($events->record(Placements::localServerId(), null, 'certificate_issued', $cf ? 'warning' : 'critical',
                 "A certificate for " . ($names[0] ?? $domain) . " was issued outside Cloudflare (by {$issuer})",
                 'Names: ' . implode(', ', $names) . "\nValid " . substr((string) ($c['not_before'] ?? ''), 0, 10) . ' to ' . substr((string) ($c['not_after'] ?? ''), 0, 10)
-                    . "\nOur sites only use Cloudflare's certificates, so someone else proved control of this name: a DNS record pointing elsewhere, a hijacked domain, or the customer using another service (a mail host, a SaaS on a subdomain). If it isn't one of theirs, check the zone's DNS and the domain's registration, and revoke it with the CA. Details: https://crt.sh/?q=" . rawurlencode($names[0] ?? $domain),
+                    . "\nThe platform didn't ask for it (it isn't Cloudflare's, or one of ours for a site on the WILDYE edge), so someone else proved control of this name: a DNS record pointing elsewhere, a hijacked domain, or the customer using another service (a mail host, a SaaS on a subdomain). If it isn't one of theirs, check the zone's DNS and the domain's registration, and revoke it with the CA. Details: https://crt.sh/?q=" . rawurlencode($names[0] ?? $domain),
                 'ct:' . ($c['id'] ?? sha1(json_encode($c))), null, $now)) {
                 $recorded++;
             }
@@ -269,8 +270,38 @@ final class DomainWatch
         return $recorded;
     }
 
-    /** Cloudflare's own certificate: from its CAs, covering the zone's wildcard. @param array<string, mixed> $c */
-    public static function expected(array $c, string $zone): bool
+    /**
+     * Names the platform gets Let's Encrypt certificates for itself: sites on the
+     * WILDYE edge (or moving to it, or on Cloudflare while the edges are down),
+     * whose edges and servers ask Let's Encrypt for their names.
+     * @return list<string>
+     */
+    private function ownNames(?int $zoneId): array
+    {
+        if ($zoneId === null) {
+            return [];
+        }
+        $names = [];
+        foreach ($this->db->all(
+            "SELECT * FROM sites WHERE zone_id = ?
+                AND (edge = 'wildye' OR edge_target = 'wildye' OR edge_fallback_at IS NOT NULL OR cert_issuer IN ('letsencrypt','platform'))",
+            [$zoneId],
+        ) as $site) {
+            $names[] = strtolower((string) $site['domain']);
+            $names[] = 'www.' . strtolower((string) $site['domain']);
+            foreach (\ManageHost\Provisioning\AppPresets::wildcardNames($site) as $n) {
+                $names[] = strtolower($n);
+            }
+        }
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * Cloudflare's own certificate (from its CAs, covering the zone's wildcard), or
+     * one from Let's Encrypt for names the platform serves itself on the WILDYE edge.
+     * @param array<string, mixed> $c @param list<string> $ours
+     */
+    public static function expected(array $c, string $zone, array $ours = []): bool
     {
         $names = array_map(static fn ($n) => strtolower((string) $n), (array) ($c['dns_names'] ?? []));
         foreach ((array) Config::get('domains.ct_ignore', []) as $pattern) {
@@ -279,6 +310,9 @@ final class DomainWatch
                     return true;
                 }
             }
+        }
+        if ($ours !== [] && $names !== [] && preg_match('/Let\'?s Encrypt|\bISRG\b/i', self::issuer($c)) === 1 && array_diff($names, $ours) === []) {
+            return true;
         }
         return preg_match(self::CLOUDFLARE_CAS, self::issuer($c)) === 1 && in_array('*.' . strtolower($zone), $names, true);
     }

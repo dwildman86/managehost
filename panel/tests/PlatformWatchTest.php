@@ -99,6 +99,11 @@ test('domain watch: Cloudflare\'s own certificates are expected; anything else i
     assert_true(DomainWatch::expected(['issuer' => ['name' => 'C=US, O=Let\'s Encrypt, CN=E6'], 'dns_names' => ['*.example.com', 'example.com']], 'example.com'));
     assert_true(!DomainWatch::expected(['issuer' => ['friendly_name' => 'Let\'s Encrypt E6'], 'dns_names' => ['shop.example.com']], 'example.com'), 'a single name by HTTP validation');
     assert_true(!DomainWatch::expected(['issuer' => ['friendly_name' => 'ZeroSSL ECC Domain Secure Site CA'], 'dns_names' => ['example.com', '*.example.com']], 'example.com'));
+    // A site on the WILDYE edge: its edges get Let's Encrypt certificates for its names themselves.
+    $ours = ['example.com', 'www.example.com'];
+    assert_true(DomainWatch::expected(['issuer' => ['friendly_name' => 'Let\'s Encrypt E6'], 'dns_names' => ['example.com']], 'example.com', $ours), 'the edge\'s own certificate');
+    assert_true(!DomainWatch::expected(['issuer' => ['friendly_name' => 'Let\'s Encrypt E6'], 'dns_names' => ['example.com', 'admin.example.com']], 'example.com', $ours), 'not with a name the platform doesn\'t serve');
+    assert_true(!DomainWatch::expected(['issuer' => ['friendly_name' => 'ZeroSSL ECC Domain Secure Site CA'], 'dns_names' => ['example.com']], 'example.com', $ours), 'not from another CA');
     $saved = Config::all();
     Config::set(Config::merge($saved, ['domains' => ['ct_ignore' => ['mail.example.com']]]));
     assert_true(DomainWatch::expected(['issuer' => ['friendly_name' => 'Let\'s Encrypt R11'], 'dns_names' => ['mail.example.com']], 'example.com'), 'a name the customer uses elsewhere');
