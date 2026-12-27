@@ -288,7 +288,7 @@ final class EdgeController extends Controller
             'cloud' => \ManageHost\Edge\EdgeCloud::settings(),
             'cloudUnavailable' => \ManageHost\Edge\EdgeCloud::unavailable(),
             'config' => EdgeNodes::config(),
-            'sites' => $db->all("SELECT id, domain, edge, edge_target, edge_mode FROM sites WHERE edge <> 'cloudflare' OR edge_target IS NOT NULL ORDER BY domain"),
+            'sites' => $db->all("SELECT id, domain, edge, edge_target, edge_mode, edge_fallback_at FROM sites WHERE edge <> 'cloudflare' OR edge_target IS NOT NULL OR edge_fallback_at IS NOT NULL ORDER BY domain"),
         ]);
     }
 

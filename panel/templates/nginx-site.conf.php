@@ -9,6 +9,7 @@
  * @var string $logDir
  * @var bool $originPulls
  * @var bool $edgeOnly  WILDYE firewall: only requests carrying the edge's key (X-WFW-Key) are served
+ * @var bool $cloudflareBackup  with $edgeOnly: Cloudflare's authenticated origin pulls are let in too (automatic fallback)
  * @var string $originPullCa
  * @var bool $suspended
  * @var bool $http2Directive
@@ -128,6 +129,12 @@ server {
     # the site (and this server itself). Anyone going around the edge gets 403.
     set $mh_edge_ok $mh_edge_key_ok;
     if ($remote_addr = 127.0.0.1) { set $mh_edge_ok 1; }
+<?php if (!empty($cloudflareBackup)): ?>
+    # Cloudflare is the backup: requests with its origin-pull client certificate get in too.
+    ssl_client_certificate <?= $originPullCa ?>;
+    ssl_verify_client optional;
+    if ($ssl_client_verify = SUCCESS) { set $mh_edge_ok 1; }
+<?php endif; ?>
     if ($mh_edge_ok = 0) { return 403; }
 <?php endif; ?>
 

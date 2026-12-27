@@ -27,6 +27,14 @@ final class EdgeTick
         if (($n = (new EdgeSwitch($this->db, $this->jobs, $this->system))->syncTrust()) > 0) {
             $log[] = "sent the edge servers' addresses to {$n} server(s)";
         }
+        // Edges that stop answering leave DNS; if every one does, sites go onto Cloudflare.
+        try {
+            foreach ((new EdgeFailover($this->db, $this->jobs, $this->system))->tick($now) as $line) {
+                $log[] = $line;
+            }
+        } catch (\Throwable $e) {
+            $log[] = "fallback check failed: {$e->getMessage()}";
+        }
         foreach ($this->renewals($now) as $line) {
             $log[] = $line;
         }

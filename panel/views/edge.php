@@ -56,6 +56,7 @@ systemctl restart wildye-firewall</pre>
         <td><?php if ($n['provider'] === 'katapult' && in_array($n['provider_state'], ['creating', 'building', 'installing', 'failed', 'destroying'], true)): ?>
               <?= status_badge($n['provider_state'] === 'failed' ? 'failed' : 'provisioning', match ($n['provider_state']) { 'creating' => 'Creating', 'building' => 'Building', 'installing' => 'Installing', 'failed' => 'Failed', default => 'Removing' }) ?>
               <div class="small muted" <?= $n['provider_state'] !== 'failed' ? 'data-autorefresh="15000"' : '' ?>><?= e((string) $n['provider_message']) ?></div>
+            <?php elseif ($n['status'] === 'active' && !empty($n['down_since'])): ?><?= status_badge('error', 'Not answering visitors') ?><br><span class="small text-danger">Out of DNS since <?= e(substr((string) $n['down_since'], 0, 16)) ?> UTC</span>
             <?php elseif ($n['status'] === 'active'): ?><?= status_badge($online ? 'active' : 'error', $online ? 'In service' : 'In service, not heard from') ?>
             <?php elseif ($n['status'] === 'paused'): ?><?= status_badge('off', 'Out of service') ?>
             <?php else: ?><?= status_badge($online ? 'pending' : 'off', $online ? 'Connected, not in service' : 'Waiting to connect') ?><?php endif; ?></td>
@@ -148,7 +149,7 @@ systemctl restart wildye-firewall</pre>
     <?php if ($sites): ?>
       <ul class="plain-list">
         <?php foreach ($sites as $s): ?>
-          <li><a class="link" href="/sites/<?= (int) $s['id'] ?>/edge"><?= e($s['domain']) ?></a> – <?= e(EdgeSwitch::label((string) $s['edge'])) ?><?= $s['edge'] === 'wildye' && $s['edge_mode'] !== 'normal' ? ' <span class="badge">' . e(str_replace('_', ' ', (string) $s['edge_mode'])) . '</span>' : '' ?><?= $s['edge_target'] ? ' <span class="badge">moving to ' . e(EdgeSwitch::label((string) $s['edge_target'])) . '</span>' : '' ?></li>
+          <li><a class="link" href="/sites/<?= (int) $s['id'] ?>/edge"><?= e($s['domain']) ?></a> – <?= e(EdgeSwitch::label((string) $s['edge'])) ?><?= $s['edge'] === 'wildye' && $s['edge_mode'] !== 'normal' ? ' <span class="badge">' . e(str_replace('_', ' ', (string) $s['edge_mode'])) . '</span>' : '' ?><?= !empty($s['edge_fallback_at']) ? ' <span class="badge badge-warning">on Cloudflare while the edge is down</span>' : '' ?><?= $s['edge_target'] ? ' <span class="badge">moving to ' . e(EdgeSwitch::label((string) $s['edge_target'])) . '</span>' : '' ?></li>
         <?php endforeach; ?>
       </ul>
     <?php else: ?>

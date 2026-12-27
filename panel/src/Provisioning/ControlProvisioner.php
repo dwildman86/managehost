@@ -220,7 +220,7 @@ final class ControlProvisioner
         } else {
             $lb->remove($site);
             $want = [];
-            $targets = $edge === 'wildye' ? array_map(static fn ($n) => ['public_ipv4' => $n['ipv4'], 'public_ipv6' => $n['ipv6']], (new \ManageHost\Edge\EdgeNodes($this->db))->inService()) : $placements;
+            $targets = $edge === 'wildye' ? array_map(static fn ($n) => ['public_ipv4' => $n['ipv4'], 'public_ipv6' => $n['ipv6']], \ManageHost\Edge\EdgeFailover::serving($this->db)) : $placements;
             if ($edge === 'wildye' && $targets === []) {
                 throw new ProvisioningException('No WILDYE edge server is in service: add one (Edge servers) before pointing this site at the edge');
             }

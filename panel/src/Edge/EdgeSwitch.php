@@ -72,7 +72,8 @@ final class EdgeSwitch
                 throw new ValidationException(['edge' => "Katapult answers {$zone['name']}'s DNS" . ($zone['dns_provider'] === 'katapult' ? '' : ' (a move is under way)') . ', and only Cloudflare\'s DNS can proxy. Move the zone\'s DNS back to Cloudflare first (its DNS page).']);
             }
         }
-        $this->db->update('sites', ['edge_target' => $to, 'edge_message' => 'Starting the switch'], 'id = ?', [$site['id']]);
+        // Any switch, by hand or by the fallback moving it back, ends a fallback to Cloudflare.
+        $this->db->update('sites', ['edge_target' => $to, 'edge_message' => 'Starting the switch', 'edge_fallback_at' => null], 'id = ?', [$site['id']]);
         return $this->jobs->dispatch('site.edge_switch', ['site_id' => (int) $site['id'], 'step' => 'cert', 'started' => time()], $actor, (int) $site['id']);
     }
 

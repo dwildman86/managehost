@@ -64,6 +64,12 @@ return [
         'rollout_check_minutes' => 5,
         'rollout_fail_after' => 3,
         'rollout_auto_promote' => false,
+        // Automatic fallback: each edge is fetched every minute. After this many misses in a
+        // row it leaves DNS; when every edge is down, sites whose DNS is at Cloudflare go onto
+        // its proxy, and move back once every edge has answered for failback_minutes.
+        'fallback_enabled' => true,
+        'fallback_fail_after' => 3,
+        'failback_minutes' => 15,
         // Edge servers created from the panel on Katapult (Edge servers -> Create):
         // at least two, from a wildye-firewall build on this server. Katapult has one
         // data centre (London); list more here if it adds them, to spread the edges.
