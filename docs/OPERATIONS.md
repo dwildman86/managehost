@@ -90,6 +90,15 @@ mh panel-ssl --force                       # reissue the panel's Origin certific
 
 Configuration lives in `/etc/managehost/config.php` (owner `root:managehost`, mode `0640`). Restart the worker after editing it.
 
+## Web server speed and hardening
+
+Every server's nginx and PHP are set up the same way by the installer (and again by each update):
+
+- **Compression.** gzip for every text type (HTML, CSS, JavaScript, JSON, SVG, fonts, WebAssembly), and Brotli as well where Ubuntu has the nginx module (`libnginx-mod-http-brotli-*`, installed if available; `/etc/nginx/managehost/compression.conf`). Responses under 256 bytes aren't compressed. A site's own pre-compressed `.gz` (and `.br`) files are served when it ships them.
+- **Hardening.** Slow or stalled clients are cut off (15 s for headers, 30 s for a body or between writes), timed-out connections are reset, and `X-Powered-By` and the nginx version aren't sent.
+- **OPcache.** 256 MB, 60,000 files and 32 MB of interned strings per PHP version (`/etc/php/*/fpm/conf.d/90-managehost-opcache.ini`): all of a server's sites share it, and PHP's 128 MB default fills with a few WordPress sites. Timestamps are still checked every 2 seconds, so deploys are picked up.
+- **Already in place.** HTTP/2, TLS 1.3 with session caching, 30-day caching for static files, and static files skip the web application firewall.
+
 ## Adding a PHP version
 
 ```bash

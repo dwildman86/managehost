@@ -20,7 +20,7 @@
     <?php endforeach; ?>
     <?= $content ?>
   </div>
-  <p class="auth-foot">Protected by Cloudflare · Origin TLS</p>
+  <p class="auth-foot">Protected by WILDYE Firewall</p>
   <?php require __DIR__ . '/../partials/legal-links.php'; ?>
 </main>
 </body>
