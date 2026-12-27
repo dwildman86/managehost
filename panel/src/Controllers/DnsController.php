@@ -47,7 +47,8 @@ final class DnsController extends Controller
     {
         [$scope, $p] = Access::scope('z.user_id');
         $zones = $this->db()->all(
-            "SELECT z.*, u.email AS owner_email, (SELECT COUNT(*) FROM sites s WHERE s.zone_id = z.id) AS site_count
+            "SELECT z.*, u.email AS owner_email, (SELECT COUNT(*) FROM sites s WHERE s.zone_id = z.id) AS site_count,
+                    (SELECT COUNT(*) FROM sites s WHERE s.zone_id = z.id AND s.edge = 'wildye') AS wildye_count
                FROM zones z JOIN users u ON u.id = z.user_id WHERE {$scope} ORDER BY z.name",
             $p,
         );
@@ -80,24 +81,38 @@ final class DnsController extends Controller
             'managedIds' => $this->managedRecordIds((int) $zone['id']),
             'drift' => $this->db()->all("SELECT alert_key, severity, subject, detail FROM alerts WHERE status = 'open' AND alert_key IN (?, ?)", ["cloudflare.drift:{$zone['id']}", "cloudflare.exposed:{$zone['id']}"]),
             'security' => \ManageHost\Security\SecurityManager::settingsFor($zone),
-            'edge' => $this->db()->first(
-                "SELECT COALESCE(SUM(CASE WHEN action IN ('block','drop','connection_close','force_connection_close','deny') THEN events END), 0) AS blocked,
-                        COALESCE(SUM(CASE WHEN action LIKE '%challenge' THEN events END), 0) AS challenged
-                   FROM edge_counts WHERE zone_id = ? AND bucket >= ?",
-                [$zone['id'], gmdate('Y-m-d H:i:s', time() - 86400)],
-            ),
+            'edge' => $this->stopped((int) $zone['id'], false),
+            'wildyeStopped' => $this->stopped((int) $zone['id'], true),
+            'canRelease' => !$this->db()->scalar('SELECT 1 FROM sites WHERE zone_id = ? LIMIT 1', [$zone['id']]),
+            'edgeSites' => $this->db()->all('SELECT id, domain, edge, edge_target, edge_message FROM sites WHERE zone_id = ? ORDER BY domain', [$zone['id']]),
+            'edgeNodes' => (new \ManageHost\Edge\EdgeNodes($this->db()))->all(),
         ]);
     }
 
-    /** What Cloudflare's edge stopped on this zone. */
+    /** Requests blocked and challenged in the last day, at Cloudflare or at the WILDYE edge. @return array{blocked: int, challenged: int} */
+    private function stopped(int $zoneId, bool $wildye): array
+    {
+        $row = $this->db()->first(
+            "SELECT COALESCE(SUM(CASE WHEN action IN ('block','drop','connection_close','force_connection_close','deny','ban') THEN events END), 0) AS blocked,
+                    COALESCE(SUM(CASE WHEN action LIKE '%challenge' THEN events END), 0) AS challenged
+               FROM edge_counts WHERE zone_id = ? AND bucket >= ? AND " . ($wildye ? 'source = ?' : 'source <> ?'),
+            [$zoneId, gmdate('Y-m-d H:i:s', time() - 86400), \ManageHost\Edge\EdgeReports::SOURCE],
+        );
+        return ['blocked' => (int) ($row['blocked'] ?? 0), 'challenged' => (int) ($row['challenged'] ?? 0)];
+    }
+
+    /** What the WILDYE edge and Cloudflare stopped on this zone. */
     public function edge(Request $request): Response
     {
         $zone = Access::zone((int) $request->param('id'));
         $range = array_key_exists($request->string('range'), EdgeAnalytics::RANGES) ? $request->string('range') : '24h';
+        $source = in_array($request->string('source'), ['wildye', 'cloudflare'], true) ? $request->string('source') : null;
         return $this->view('dns/edge', [
             'title' => "Edge security · {$zone['name']}",
             'zone' => $zone,
-            'o' => (new EdgeAnalytics($this->db()))->overview((int) $zone['id'], $range),
+            'range' => $range,
+            'source' => $source,
+            'o' => (new EdgeAnalytics($this->db()))->overview((int) $zone['id'], $range, null, $source),
         ]);
     }
 

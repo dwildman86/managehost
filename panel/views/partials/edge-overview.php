@@ -26,7 +26,7 @@ $list = static function (string $title, array $rows, callable $label, string $em
 <div class="toolbar">
   <div class="segmented" role="tablist" aria-label="Time range">
     <?php foreach ($ranges as $k => $label): ?>
-      <a href="?range=<?= $k ?>" class="seg-link<?= $k === $o['range'] ? ' is-on' : '' ?>"<?= $k === $o['range'] ? ' aria-current="true"' : '' ?>><span><?= e($label) ?></span></a>
+      <a href="?range=<?= $k ?><?= !empty($source) ? '&amp;source=' . e((string) $source) : '' ?>" class="seg-link<?= $k === $o['range'] ? ' is-on' : '' ?>"<?= $k === $o['range'] ? ' aria-current="true"' : '' ?>><span><?= e($label) ?></span></a>
     <?php endforeach; ?>
   </div>
   <span class="muted small">Times in UTC · read from Cloudflare every 15 minutes</span>
