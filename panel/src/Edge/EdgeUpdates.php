@@ -274,8 +274,12 @@ final class EdgeUpdates
         $log = [];
         if ($s['auto']) {
             foreach ($this->db->all("SELECT * FROM edge_nodes WHERE status = 'active' AND update_state IS NULL ORDER BY id") as $node) {
-                if (self::supports($node) && (self::outdated($node) || self::needsRestart($node))) {
-                    $this->request((int) $node['id'], self::needsRestart($node), $now);
+                // A restart at most once a day by itself: if the server still says it needs one straight
+                // after (a package that keeps asking), restarting again wouldn't help.
+                $done = strtotime((string) ($node['update_done_at'] ?? '') . ' UTC') ?: 0;
+                $restart = self::needsRestart($node) && $now - $done >= 86400;
+                if (self::supports($node) && (self::outdated($node) || $restart)) {
+                    $this->request((int) $node['id'], $restart, $now);
                     $log[] = "edge server {$node['name']} queued for an update";
                 }
             }

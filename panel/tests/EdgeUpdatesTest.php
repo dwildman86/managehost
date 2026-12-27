@@ -31,7 +31,7 @@ function edge_update_setup(): string
 function edge_update_report($db, int $id, int $at, string $version, array $extra = []): void
 {
     $node = $db->first('SELECT * FROM edge_nodes WHERE id = ?', [$id]);
-    (new EdgeReports($db))->receive($node, ['version' => $version, 'features' => ['cert_pem', 'system', 'origin_ca_pem', 'self_update'], 'system' => ['uptime_seconds' => 86400]] + $extra, $at);
+    (new EdgeReports($db))->receive($node, array_replace(['version' => $version, 'features' => ['cert_pem', 'system', 'origin_ca_pem', 'self_update'], 'system' => ['uptime_seconds' => 86400]], $extra), $at);
 }
 
 test('edge updates: one edge at a time leaves DNS, takes a signed build, and comes back once sites answer through it', function () {
@@ -192,6 +192,16 @@ test('edge updates: automatic updates queue every edge that is behind, and one t
         assert_same(['edge-a', 'edge-b'], array_column(EdgeFailover::serving($db), 'name'));
         $u->tick($t + 2000);
         assert_same('failed', $state($a), 'a failure isn\'t retried by itself');
+
+        // A restart by itself at most once a day, however often the server says it needs one.
+        $db->update('edge_nodes', ['update_state' => null, 'update_done_at' => gmdate('Y-m-d H:i:s', $t + 1900)], 'id = ?', [$b]);
+        $db->update('edge_nodes', ['update_state' => null], 'id = ?', [$a]);
+        $db->query("UPDATE edge_nodes SET status = 'retired' WHERE id = ?", [$a]);
+        edge_update_report($db, $b, $t + 2000, 'newbuild1234', ['system' => ['uptime_seconds' => 60, 'reboot_required' => true]]);
+        $u->tick($t + 2100);
+        assert_same(null, $state($b), 'restarted an hour ago: not again');
+        $u->tick($t + 1900 + 86400);
+        assert_same('queued', $state($b), 'a day later it may');
     } finally {
         Config::set($old);
         exec('rm -rf ' . escapeshellarg($dir));

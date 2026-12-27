@@ -210,6 +210,8 @@ The Let's Encrypt account key is kept at `paths.acme_key` (`/etc/managehost/acme
 
 When an edge doesn't answer, its page and the alert say why (refused, timed out, or the TLS handshake failed).
 
+**Restarts are limited.** An edge restarts itself at most once an hour for update requests, and says why it refused one (the panel then marks that update failed). With `updates.auto` on, the panel asks an edge to restart by itself at most once a day, even if the server keeps saying it needs one.
+
 **Update in place** is how an edge takes a new firewall build, or a restart after kernel updates. The server and its addresses stay the same, so customers' own DNS never needs changing. It works on builds from wildye-firewall bf9dc85 that were installed with ManageHost's update key: edges built earlier need one fresh build (below) first, and the page says so.
 
 1. **Queued.** Use *Update in place* or *Update and restart* on the server's page, or *Update all in place* on Edge servers. Edges are updated one at a time, and only while another edge is in service and answering.

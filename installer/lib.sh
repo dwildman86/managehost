@@ -433,6 +433,11 @@ configure_ids() {
     install -d -m 0755 /etc/systemd/system/suricata.service.d
     install -m 0644 "${TEMPLATES}/suricata-managehost.service.conf" /etc/systemd/system/suricata.service.d/managehost.conf
     install -d -m 0750 /var/log/suricata
+    # The package's log rotation signals the PID in suricata.pid, which a foreground Suricata doesn't write:
+    # the reload failed and logrotate.service with it. Signal the unit's main process instead.
+    if [[ -f /etc/logrotate.d/suricata ]] && grep -q 'suricata\.pid' /etc/logrotate.d/suricata; then
+        sed -i '/suricata\.pid/c\                systemctl kill --kill-whom=main -s HUP suricata.service > /dev/null 2>\&1 || true' /etc/logrotate.d/suricata
+    fi
     suricata -T -c /etc/managehost/suricata.yaml > /dev/null 2>&1 || warn "Suricata rejected /etc/managehost/suricata.yaml: the network IDS won't start (suricata -T -c /etc/managehost/suricata.yaml)"
 }
 
