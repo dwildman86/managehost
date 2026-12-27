@@ -138,3 +138,36 @@ test('edge servers: an edge is replaced by a fresh build without a gap', functio
         exec('rm -rf ' . escapeshellarg($tmp));
     }
 });
+
+test('dns page: shows which sites are on the WILDYE edge, marks its records, and counts what each edge stopped', function () {
+    if (!$db = wfw_db()) {
+        return;
+    }
+    $zone = ['id' => 999, 'name' => 'example.test', 'status' => 'active', 'dns_target' => null, 'dns_message' => null, 'managed_settings' => 1, 'tls13_at' => null, 'tls13_message' => null,
+        'security_message' => null, 'security_synced_at' => null, 'attack_mode_since' => null, 'edge_message' => null, 'edge_synced_until' => '2026-12-27 04:00:00'];
+    $page = static fn (string $provider) => View::capture('dns/show', ['user' => ['role' => 'admin'], 'zone' => $zone, 'security' => \ManageHost\Security\SecurityManager::settingsFor($zone),
+        'records' => [
+            ['id' => 'r1', 'type' => 'A', 'name' => 'shop.example.test', 'content' => '203.0.113.10', 'ttl' => 60, 'proxied' => false, 'proxiable' => true],
+            ['id' => 'r2', 'type' => 'AAAA', 'name' => 'shop.example.test', 'content' => '2001:DB8::10', 'ttl' => 60, 'proxied' => false, 'proxiable' => true],
+            ['id' => 'r3', 'type' => 'A', 'name' => 'old.example.test', 'content' => '198.51.100.7', 'ttl' => 1, 'proxied' => true, 'proxiable' => true],
+        ],
+        'error' => null, 'nameServers' => [], 'types' => ['A'], 'managedIds' => ['r1', 'r2'], 'errors' => [], 'old' => [], 'dnsProvider' => $provider, 'canProxy' => $provider === 'cloudflare',
+        'moveTo' => 'katapult', 'moveBlocked' => null, 'drift' => [], 'edge' => ['blocked' => 3, 'challenged' => 1], 'wildyeStopped' => ['blocked' => 1234, 'challenged' => 9],
+        'edgeSites' => [
+            ['id' => 7, 'domain' => 'shop.example.test', 'edge' => 'wildye', 'edge_target' => null, 'edge_message' => null],
+            ['id' => 8, 'domain' => 'old.example.test', 'edge' => 'cloudflare', 'edge_target' => 'wildye', 'edge_message' => 'Waiting for the edge servers'],
+        ],
+        'edgeNodes' => [['name' => 'edge-lon-1', 'ipv4' => '203.0.113.10', 'ipv6' => '2001:db8::10', 'status' => 'active']]]);
+    $html = $page('cloudflare');
+    assert_true(str_contains($html, '1 of 2 sites on the WILDYE firewall'));
+    assert_true(str_contains($html, 'moving to WILDYE firewall'));
+    assert_same(2, substr_count($html, '> WILDYE edge</span>'), 'both records pointing at the edge are marked, IPv6 whatever its case');
+    assert_same(1, substr_count($html, 'Toggle Cloudflare proxy'), 'only the record still on Cloudflare can be proxied from here');
+    assert_true(str_contains($html, '1,234') && str_contains($html, 'Cloudflare (backup)'));
+    assert_true(str_contains($html, '/sites/7/edge'));
+    $k = $page('katapult');
+    assert_true(str_contains($k, '1,234') && !str_contains($k, 'Cloudflare (backup)'), 'a Katapult zone shows only the WILDYE edge');
+
+    $edge = View::capture('dns/edge', ['zone' => $zone, 'range' => '7d', 'source' => 'wildye', 'o' => (new EdgeAnalytics($db))->overview(999, '7d', null, 'wildye')]);
+    assert_true(str_contains($edge, 'Reported by our edge servers') && str_contains($edge, '?range=24h&amp;source=wildye'), 'the range links keep the WILDYE view');
+});
