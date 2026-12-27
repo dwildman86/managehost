@@ -84,6 +84,10 @@ final class EdgeConfig
         // Objects, not arrays, even when empty: the edge reads them as maps.
         $cfg['lists'] = (object) (new EdgeSecurity($this->db))->lists(array_values(array_unique($lists)), $now);
         $cfg['data'] = (object) EdgeData::sums();
+        // An update in place, once the edge is out of DNS (EdgeUpdates).
+        if (($update = EdgeUpdates::configFor($node)) !== null) {
+            $cfg['update'] = $update;
+        }
         return $cfg;
     }
 

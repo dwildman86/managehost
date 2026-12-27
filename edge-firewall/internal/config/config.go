@@ -47,6 +47,11 @@ type Config struct {
 
 	Sites []Site `json:"sites"`
 
+	// Update, when ManageHost sends one, asks this edge to install a new build
+	// and/or restart the server (see internal/update). It's only sent to an edge
+	// out of DNS, and only to builds that report the "self_update" feature.
+	Update *Update `json:"update,omitempty"`
+
 	// Lists are named sets of addresses rules can refer to ("list"), such as
 	// addresses with a recent history of attacks.
 	Lists map[string][]string `json:"lists"`
@@ -468,4 +473,16 @@ func (c *Config) SiteFor(host string) *Site {
 func (c *Config) HasHost(host string) bool {
 	s := c.SiteFor(host)
 	return s != nil && !s.OwnCert()
+}
+
+// Update is a request from ManageHost. Version, SHA256, SignedAt and Signature
+// describe a build package signed with ManageHost's update key; Reboot asks for a
+// restart after it (or on its own when Version is empty). ID tells requests apart.
+type Update struct {
+	ID        string `json:"id"`
+	Version   string `json:"version,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+	SignedAt  int64  `json:"signed_at,omitempty"`
+	Signature string `json:"signature,omitempty"`
+	Reboot    bool   `json:"reboot,omitempty"`
 }

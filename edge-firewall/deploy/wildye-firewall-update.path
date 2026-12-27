@@ -1,0 +1,10 @@
+[Unit]
+Description=WILDYE firewall: watch for update requests from ManageHost
+
+[Path]
+# The edge writes this after staging a signed build (or a restart request).
+PathChanged=/var/lib/wildye-firewall/update/request.json
+Unit=wildye-firewall-update.service
+
+[Install]
+WantedBy=multi-user.target

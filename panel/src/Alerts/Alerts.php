@@ -160,6 +160,9 @@ final class Alerts
             foreach ($this->db->all("SELECT name, held_reason FROM edge_nodes WHERE held_reason IS NOT NULL AND status <> 'retired'") as $n) {
                 $add("edge.held.{$n['name']}", 'edge', 'warning', "Edge server {$n['name']} is kept running for customers' own DNS", (string) $n['held_reason'], '/edge');
             }
+            foreach ($this->db->all("SELECT id, name, update_message FROM edge_nodes WHERE update_state = 'failed' AND status <> 'retired'") as $n) {
+                $add("edge.update_failed.{$n['name']}", 'edge', 'warning', "Edge server {$n['name']} couldn't be updated in place", (string) $n['update_message'], "/edge/servers/{$n['id']}");
+            }
             foreach ($this->db->all("SELECT id, domain, dns_check_message FROM sites WHERE dns_check_ok = 0 AND status = 'active' AND edge = 'wildye' AND created_at < ?", [gmdate('Y-m-d H:i:s', $now - 86400)]) as $s) {
                 $add("edge.own_dns.{$s['id']}", 'edge', 'warning', "{$s['domain']}: its DNS doesn't point at the WILDYE edge", (string) $s['dns_check_message'], "/sites/{$s['id']}/edge");
             }

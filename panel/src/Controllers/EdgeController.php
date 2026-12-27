@@ -76,6 +76,8 @@ final class EdgeController extends Controller
             'build' => \ManageHost\Edge\EdgeMetrics::currentBuild(),
             'replacing' => $replacing,
             'replacement' => $replacement,
+            'updateBlocked' => \ManageHost\Edge\EdgeUpdates::cannot($node),
+            'updateSettings' => \ManageHost\Edge\EdgeUpdates::settings(),
             'canReplace' => $node['provider'] === 'katapult' && $node['status'] !== 'retired' && !$building
                 && !in_array($node['provider_state'], ['creating', 'building', 'installing', 'destroying', 'destroyed', 'failed'], true)
                 && \ManageHost\Edge\EdgeCloud::unavailable() === null,
@@ -89,6 +91,36 @@ final class EdgeController extends Controller
         $new = (new \ManageHost\Edge\EdgeCloud($this->db(), $this->jobs(), new System()))->replace((int) $old['id'], Auth::id());
         Auth::audit('edge.replace', "{$old['name']} by {$new['name']}");
         return $this->redirect('/edge/servers/' . (int) $new['id'], "Building {$new['name']} in place of {$old['name']}. {$old['name']} keeps serving until it's ready, in about 5 minutes.");
+    }
+
+    /** Update in place: the newest build and/or a restart, out of DNS while it happens. */
+    public function update(Request $request): Response
+    {
+        $node = $this->node($request);
+        $reboot = $request->string('reboot') === '1';
+        $this->updates()->request((int) $node['id'], $reboot);
+        Auth::audit('edge.update', (string) $node['name'] . ($reboot ? ' with restart' : ''));
+        return $this->redirect('/edge/servers/' . (int) $node['id'], "{$node['name']} will leave DNS, " . ($reboot ? 'update if needed and restart' : 'take the newest build') . ', then come back once sites answer through it. Edges are updated one at a time.');
+    }
+
+    public function updateCancel(Request $request): Response
+    {
+        $node = $this->node($request);
+        $this->updates()->cancel((int) $node['id']);
+        Auth::audit('edge.update_cancel', (string) $node['name']);
+        return $this->redirect('/edge/servers/' . (int) $node['id'], 'Cleared.');
+    }
+
+    public function updateAll(Request $request): Response
+    {
+        $n = $this->updates()->requestAll();
+        Auth::audit('edge.update_all', (string) $n);
+        return $this->redirect('/edge', $n > 0 ? "{$n} edge server(s) queued. Each leaves DNS in turn, updates, and comes back before the next starts." : 'Every edge server that can update itself is up to date.');
+    }
+
+    private function updates(): \ManageHost\Edge\EdgeUpdates
+    {
+        return new \ManageHost\Edge\EdgeUpdates($this->db(), $this->jobs(), new System());
     }
 
     /** Remove an edge server the panel created: out of service, then its Katapult server deleted. */

@@ -41,6 +41,18 @@ curl -s localhost:9180/status       # each site, its mode and its origins
 
 [`deploy/config.example.json`](deploy/config.example.json) shows every setting. In production ManageHost writes the config; see [docs/PLAN.md](docs/PLAN.md#talking-to-managehost).
 
+## Updating in place
+
+ManageHost updates an edge without rebuilding the server. It takes the edge out of DNS first, then sends an `update` request in the edge's signed config:
+
+1. The edge (user `wfw`) downloads the build package from ManageHost (`/edge/v1/build`), checks it against the SHA-256 in the signed config, and stages it with the request in `/var/lib/wildye-firewall/update`.
+2. `wildye-firewall-update.path` notices the request and runs `wfw apply-update` as root. That checks the package's Ed25519 signature against ManageHost's update key in `/etc/wildye-firewall-update.pub` (root-owned), refuses a build signed earlier than the one installed, and checks the new program says it's the version signed. It then installs it with the package's own `deploy/install.sh`, and watches the service for 15 seconds. If the new build stops, the previous program goes back.
+3. The result goes to `/var/lib/wildye-firewall-update/result.json`, which only root can write. The edge sends it in its next report.
+
+A request can also ask for the server to restart, after a successful install or on its own (kernel updates). Each request is handled once, so a restart doesn't loop.
+
+The edge process can't install anything ManageHost didn't sign, and it can't go back to an older build, even if it's compromised. Edges installed before this need one last fresh install (or `WFW_UPDATE_PUB=<key> sh deploy/install.sh …`).
+
 ## Development
 
 ```sh

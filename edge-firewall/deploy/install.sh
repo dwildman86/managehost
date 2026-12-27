@@ -10,6 +10,14 @@ here=$(cd "$(dirname "$0")" && pwd)
 id wfw >/dev/null 2>&1 || useradd --system --home-dir /var/lib/wildye-firewall --shell /usr/sbin/nologin wfw
 install -d -o wfw -g wfw -m 0700 /var/lib/wildye-firewall
 install -d -o wfw -g wfw -m 0700 /etc/wildye-firewall
+# In-place updates: the edge stages requests here; root keeps results and state apart.
+install -d -o wfw -g wfw -m 0700 /var/lib/wildye-firewall/update
+install -d -o root -g root -m 0755 /var/lib/wildye-firewall-update
+# ManageHost's update key (base64 Ed25519), if given: WFW_UPDATE_PUB=... sh install.sh ...
+if [ -n "${WFW_UPDATE_PUB:-}" ]; then
+	printf '%s\n' "$WFW_UPDATE_PUB" > /etc/wildye-firewall-update.pub
+	chmod 0644 /etc/wildye-firewall-update.pub
+fi
 
 # Check the new program before swapping it in.
 "$bin" version >/dev/null
@@ -35,8 +43,11 @@ systemctl enable --now nftables >/dev/null
 nft -f /etc/nftables.conf
 
 install -m 0644 "$here/wildye-firewall.service" /etc/systemd/system/wildye-firewall.service
+install -m 0644 "$here/wildye-firewall-update.service" /etc/systemd/system/wildye-firewall-update.service
+install -m 0644 "$here/wildye-firewall-update.path" /etc/systemd/system/wildye-firewall-update.path
 systemctl daemon-reload
 systemctl enable wildye-firewall >/dev/null
+systemctl enable --now wildye-firewall-update.path >/dev/null
 if wfw check -config /etc/wildye-firewall/config.json >/dev/null 2>&1 && systemctl is-active -q wildye-firewall; then
 	systemctl restart wildye-firewall
 fi

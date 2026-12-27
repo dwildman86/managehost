@@ -58,8 +58,21 @@ test('edge servers: reports keep the edge\'s performance, health and updates, fo
         'node' => $db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']]), 'report' => $summary, 'range' => '24h',
         'series' => $metrics->series((int) $node['id'], '24h', $t + 61), 'totals' => $metrics->totals((int) $node['id'], '24h', $t + 61),
         'build' => '10ea3b9dbbbb', 'replacing' => null, 'replacement' => null, 'canReplace' => true,
+        'updateBlocked' => \ManageHost\Edge\EdgeUpdates::cannot($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']])), 'updateSettings' => \ManageHost\Edge\EdgeUpdates::settings(),
     ]);
     foreach (['Update available', '3 waiting, 1 security', 'libssl3t64', 'Needed', 'Ubuntu 24.04.1 LTS', '/edge/servers/' . $node['id'] . '/replace', 'Origin response time'] as $want) {
+        assert_true(str_contains($html, $want), "the page shows {$want}");
+    }
+    // A build that updates itself: buttons, and how the last attempt went.
+    $summary['features'][] = 'self_update';
+    $db->update('edge_nodes', ['status' => 'active', 'report' => json_encode($summary), 'update_state' => 'failed', 'update_message' => 'The edge refused or undid the update: boom'], 'id = ?', [$node['id']]);
+    $n = $db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']]);
+    $html = View::capture('edge_server', [
+        'node' => $n, 'report' => $summary, 'range' => '24h', 'series' => $metrics->series((int) $node['id'], '24h', $t + 61), 'totals' => $metrics->totals((int) $node['id'], '24h', $t + 61),
+        'build' => '10ea3b9dbbbb', 'replacing' => null, 'replacement' => null, 'canReplace' => false,
+        'updateBlocked' => \ManageHost\Edge\EdgeUpdates::cannot($n), 'updateSettings' => \ManageHost\Edge\EdgeUpdates::settings(),
+    ]);
+    foreach (['/edge/servers/' . $node['id'] . '/update', 'Update in place', 'Update and restart', 'refused or undid the update: boom', '/update/cancel'] as $want) {
         assert_true(str_contains($html, $want), "the page shows {$want}");
     }
 });
