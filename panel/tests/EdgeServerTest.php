@@ -223,6 +223,7 @@ test('edge fallback: an edge that stops answering leaves DNS, all down puts site
         $site = $db->first('SELECT edge, edge_fallback_at FROM sites WHERE id = ?', [$shop['site']]);
         assert_same('cloudflare', $site['edge']);
         assert_true($site['edge_fallback_at'] !== null);
+        assert_true(in_array('shop.example', array_column((new \ManageHost\Edge\EdgeConfig($db))->sites(), 'domain'), true), 'still loaded on the edges, so they can be checked and the site can come back');
         assert_same('wildye', $db->scalar('SELECT edge FROM sites WHERE id = ?', [$kept['site']]), 'the customer\'s own DNS can\'t fall back');
         assert_same('wildye', $db->scalar('SELECT edge FROM sites WHERE id = ?', [$noAop['site']]), 'servers that refuse Cloudflare aren\'t moved onto it');
         $alerts = (new \ManageHost\Alerts\Alerts($db, static fn () => true))->conditions($t + 360);

@@ -73,7 +73,7 @@ test('own DNS: public DNS is checked, and a wrong or old address is reported', f
     owndns_edges($db);
     $s = wfw_site($db, 'own.example');
     $db->update('zones', ['dns_provider' => 'external', 'cf_zone_id' => null], 'id = ?', [$s['zone']]);
-    $db->update('sites', ['include_www' => 0], 'id = ?', [$s['site']]);
+    $db->update('sites', ['include_www' => 0, 'created_at' => gmdate('Y-m-d H:i:s', time() - 2 * 86400)], 'id = ?', [$s['site']]);
     $site = $db->first('SELECT * FROM sites WHERE id = ?', [$s['site']]);
     $answers = [];
     OwnDns::$resolve = static function (string $name, string $type) use (&$answers): array {

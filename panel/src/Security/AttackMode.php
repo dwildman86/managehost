@@ -174,8 +174,11 @@ final class AttackMode
         $c = self::config();
         $at = gmdate('Y-m-d H:i:s', $now);
         $log = [];
-        $zones = $this->db->all("SELECT z.* FROM zones z WHERE z.status = 'active' AND z.dns_provider <> 'external' AND EXISTS (SELECT 1 FROM sites s WHERE s.zone_id = z.id AND s.status IN ('active','suspended'))");
+        $zones = $this->db->all("SELECT z.* FROM zones z WHERE z.status = 'active' AND EXISTS (SELECT 1 FROM sites s WHERE s.zone_id = z.id AND s.status IN ('active','suspended'))");
         foreach ($zones as $zone) {
+            if (($zone['dns_provider'] ?? 'cloudflare') === 'external') {
+                continue; // the customer's own DNS: the edge's own Under Attack mode covers it
+            }
             $siteIds = array_map('intval', array_column($this->db->all("SELECT id FROM sites WHERE zone_id = ? AND status IN ('active','suspended')", [$zone['id']]), 'id'));
             $reason = self::judge($this->signals($siteIds, $now, (int) $zone['id']), $c);
             $settings = SecurityManager::settingsFor($zone);

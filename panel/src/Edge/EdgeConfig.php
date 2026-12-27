@@ -27,7 +27,7 @@ final class EdgeConfig
     public function sites(): array
     {
         return $this->db->all(
-            "SELECT s.*, z.dns_provider AS zone_dns FROM sites s LEFT JOIN zones z ON z.id = s.zone_id WHERE (s.edge = 'wildye' OR s.edge_target = 'wildye')
+            "SELECT s.*, z.dns_provider AS zone_dns FROM sites s LEFT JOIN zones z ON z.id = s.zone_id WHERE (s.edge = 'wildye' OR s.edge_target = 'wildye' OR s.edge_fallback_at IS NOT NULL)
                 AND s.status IN ('active','pending','suspended','error') AND s.cert_issuer IN ('letsencrypt','platform') ORDER BY s.id",
         );
     }
