@@ -121,13 +121,72 @@ configure_connect_errors() {
 pin_nginx_conf() {
     local conf="${1:-/etc/nginx/nginx.conf}"
     [[ -f "${conf}" ]] || return 0
-    if grep -qE '^\s*server_tokens\s' "${conf}"; then
-        sed -i -E 's/^(\s*)server_tokens\s+[^;]*;.*/\1server_tokens off;/' "${conf}"
-    elif grep -qE '^\s*#\s*server_tokens\s' "${conf}"; then
-        sed -i -E '0,/^(\s*)#\s*server_tokens\s+[^;]*;/s//\1server_tokens off;/' "${conf}"
+    pin_nginx_directive "${conf}" server_tokens off
+    # Compression: the stock file turns it on; make sure (the details are in conf.d/managehost.conf).
+    pin_nginx_directive "${conf}" gzip on
+}
+
+# pin_nginx_directive <conf> <name> <value>: sets it where the file has it (or has it commented
+# out), or adds it at the top of the http block.
+pin_nginx_directive() {
+    local conf=$1 name=$2 value=$3
+    if grep -qE "^\s*${name}\s" "${conf}"; then
+        sed -i -E "s/^(\s*)${name}\s+[^;]*;.*/\1${name} ${value};/" "${conf}"
+    elif grep -qE "^\s*#\s*${name}\s" "${conf}"; then
+        sed -i -E "0,/^(\s*)#\s*${name}\s+[^;]*;/s//\1${name} ${value};/" "${conf}"
     else
-        sed -i -E '0,/^(\s*)http\s*\{/s//&\n\tserver_tokens off;/' "${conf}"
+        sed -i -E "0,/^(\s*)http\s*\{/s//&\n\t${name} ${value};/" "${conf}"
     fi
+}
+
+# Brotli where this nginx has the module (Ubuntu: libnginx-mod-http-brotli-*): smaller than gzip
+# for text, and every current browser asks for it. Without it the file is empty and gzip does the work.
+configure_compression() {
+    local conf=/etc/nginx/managehost/compression.conf
+    install -d -m 0755 /etc/nginx/managehost
+    if ! ls /etc/nginx/modules-enabled/*brotli* > /dev/null 2>&1; then
+        local p
+        for p in libnginx-mod-http-brotli-filter libnginx-mod-http-brotli-static; do
+            apt-cache show "${p}" > /dev/null 2>&1 && ensure_packages "${p}" || true
+        done
+    fi
+    printf '# Managed by ManageHost installer: no Brotli module in this nginx; gzip only.\n' > "${conf}"
+    if ls /etc/nginx/modules-enabled/*brotli* > /dev/null 2>&1; then
+        {
+            echo '# Managed by ManageHost installer: Brotli for text, then gzip for clients without it.'
+            echo 'brotli on;'
+            echo 'brotli_comp_level 5;'
+            echo 'brotli_min_length 256;'
+            echo 'brotli_types text/plain text/css text/xml text/javascript application/javascript application/json application/ld+json application/manifest+json application/xml application/rss+xml application/atom+xml application/xhtml+xml application/wasm image/svg+xml image/x-icon font/ttf font/otf application/vnd.ms-fontobject;'
+            ls /etc/nginx/modules-enabled/*brotli-static* > /dev/null 2>&1 && echo 'brotli_static on;'
+        } > "${conf}"
+        if ! nginx -t > /dev/null 2>&1; then
+            printf '# Managed by ManageHost installer: the Brotli module did not load; gzip only.\n' > "${conf}"
+            warn "Brotli didn't load in this nginx; compressing with gzip only"
+        else
+            ok "compression: Brotli and gzip"
+        fi
+    fi
+    return 0
+}
+
+# Larger OPcache than PHP's defaults: every site on a server shares one per PHP version, and a
+# few WordPress sites fill 128 MB, after which PHP compiles files again on every request.
+# Timestamps are still checked (every 2 seconds), so a deploy's new code is picked up.
+configure_opcache() {
+    local v dir
+    for v in "${PHP_LIST[@]}"; do
+        dir="/etc/php/${v}/fpm/conf.d"
+        [[ -d "${dir}" ]] || continue
+        printf '%s\n' '; Managed by ManageHost installer.' \
+            'opcache.enable = 1' \
+            'opcache.memory_consumption = 256' \
+            'opcache.interned_strings_buffer = 32' \
+            'opcache.max_accelerated_files = 60000' \
+            'opcache.validate_timestamps = 1' \
+            'opcache.revalidate_freq = 2' \
+            > "${dir}/90-managehost-opcache.ini"
+    done
 }
 
 php_quote() { # Escape a value for a single-quoted PHP string.
@@ -143,6 +202,7 @@ managed_paths() {
         /etc/nginx/managehost/default.conf \
         /etc/nginx/managehost/panel.conf \
         /etc/nginx/managehost/snippets/security-headers.conf \
+        /etc/nginx/managehost/compression.conf \
         /etc/ssh/sshd_config.d/10-managehost.conf \
         /etc/fail2ban/jail.d/managehost.conf \
         /etc/fail2ban/filter.d/managehost-panel.conf \
@@ -643,6 +703,8 @@ apply_system_config() {
     render security-headers.conf /etc/nginx/managehost/snippets/security-headers.conf
     configure_waf
     configure_tls
+    configure_compression
+    configure_opcache
 
     # PHP-FPM pool for the panel (only on the panel's PHP version)
     for v in "${PHP_LIST[@]}"; do
