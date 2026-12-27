@@ -204,6 +204,10 @@ The Let's Encrypt account key is kept at `paths.acme_key` (`/etc/managehost/acme
 - **Performance**: requests and requests stopped per second, and how quickly the origins answer through the edge (p50 and p95 to the first byte, plus 5xx and origin errors). Charts cover the last hour, 24 hours or 7 days. Measurements are kept 14 days (`edge_node_metrics`).
 - **Updates**: the firewall build compared with the newest one on the control server (`edge_firewall.katapult.build_dir/.source`), packages waiting (security ones counted, checked hourly with an apt simulation), and whether a restart is needed. Security fixes install by themselves each day (unattended-upgrades), without automatic restarts.
 
+**Site certificates.** The panel gets each site's Let's Encrypt certificate itself, by a DNS check, and sends it to every edge (`paths.edge_certs`). A new edge serves it from the start: it doesn't have to ask Let's Encrypt for each name, which waits on DNS pointing at it and counts against Let's Encrypt's limits (5 identical certificates a week). Certificates issued before this are fetched again, 5 sites a minute. Sites on the customer's own DNS are the exception: the edges still get those themselves.
+
+When an edge doesn't answer, its page and the alert say why (refused, timed out, or the TLS handshake failed).
+
 **Update in place** is how an edge takes a new firewall build, or a restart after kernel updates. The server and its addresses stay the same, so customers' own DNS never needs changing. It works on builds from wildye-firewall bf9dc85 that were installed with ManageHost's update key: edges built earlier need one fresh build (below) first, and the page says so.
 
 1. **Queued.** Use *Update in place* or *Update and restart* on the server's page, or *Update all in place* on Edge servers. Edges are updated one at a time, and only while another edge is in service and answering.

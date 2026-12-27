@@ -122,7 +122,7 @@ final class EdgeFailover
             $down = $n['down_since'] ?? ($failures >= $s['fail_after'] ? $at : null);
             $this->db->update('edge_nodes', [
                 'probe_failures' => min($failures, 65535), 'probe_checked_at' => $at, 'up_since' => null, 'down_since' => $down,
-                'probe_error' => "no answer from {$n['ipv4']} for " . implode(', ', $domains),
+                'probe_error' => mb_substr("no answer from {$n['ipv4']} for " . implode(', ', $domains) . self::why($n, array_keys($domains)), 0, 500),
             ], 'id = ?', [$n['id']]);
             if ($n['down_since'] === null && $down !== null) {
                 $changed = true;
@@ -208,8 +208,25 @@ final class EdgeFailover
      * @param list<array{key: string, host: string, ip: string}> $checks
      * @return array<string, int> HTTP status per key, 0 for no answer
      */
+    /** @var array<string, string> the last check's error per key (curl's message), for probe_error */
+    public static array $errors = [];
+
+    /** @param array<string, mixed> $n @param list<int> $keys */
+    private static function why(array $n, array $keys): string
+    {
+        $seen = [];
+        foreach ($keys as $i) {
+            $e = self::$errors["{$n['id']}|{$i}"] ?? '';
+            if ($e !== '') {
+                $seen[$e] = true;
+            }
+        }
+        return $seen !== [] ? ': ' . implode('; ', array_keys($seen)) : '';
+    }
+
     public static function fetchAll(array $checks, int $timeout = 5): array
     {
+        self::$errors = [];
         $mh = curl_multi_init();
         $handles = [];
         foreach ($checks as $c) {
@@ -236,9 +253,18 @@ final class EdgeFailover
                 curl_multi_select($mh, 1.0);
             }
         } while ($running && $status === CURLM_OK);
+        $results = [];
+        while (($info = curl_multi_info_read($mh)) !== false) {
+            $results[spl_object_id($info['handle'])] = (int) $info['result'];
+        }
         $out = [];
         foreach ($handles as $key => $ch) {
             $out[$key] = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            if ($out[$key] === 0) {
+                // Refused, timed out, or the TLS handshake failed (no certificate for the name, say).
+                $code = $results[spl_object_id($ch)] ?? 0;
+                self::$errors[$key] = mb_substr(curl_error($ch) ?: ($code ? curl_strerror($code) : 'no answer'), 0, 160);
+            }
             curl_multi_remove_handle($mh, $ch);
             curl_close($ch);
         }

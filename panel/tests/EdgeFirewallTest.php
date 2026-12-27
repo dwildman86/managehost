@@ -249,6 +249,13 @@ test('edge firewall: Desk cloud moves without its own customers\' domains, every
         $db->update('edge_nodes', ['report' => json_encode(['features' => ['cert_pem']])], 'id = ?', [$node['id']]);
         $s = $siteIn((new EdgeConfig($db))->build($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']])));
         assert_same(["-----BEGIN CERTIFICATE-----\nx\n", 'k'], [$s['cert_pem'] ?? null, $s['key_pem'] ?? null]);
+        // Any site, not only a wildcard: a new edge serves the panel's certificate from the start.
+        $plain = wfw_site($db, 'plain-cert.example');
+        $db->update('sites', ['edge' => 'wildye', 'cert_issuer' => 'letsencrypt'], 'id = ?', [$plain['site']]);
+        file_put_contents(\ManageHost\Edge\EdgeCerts::path((int) $plain['site']), json_encode(['certificate' => "-----BEGIN CERTIFICATE-----\ny\n", 'private_key' => 'k2']));
+        $cfg = (new EdgeConfig($db))->build($db->first('SELECT * FROM edge_nodes WHERE id = ?', [$node['id']]));
+        $p = array_values(array_filter($cfg['sites'], static fn ($x) => $x['id'] === (int) $plain['site']))[0] ?? [];
+        assert_same('k2', $p['key_pem'] ?? null, 'every site on the edge gets the panel\'s certificate');
         $db->query('DELETE FROM edge_nodes WHERE id = ?', [$node['id']]);
         $db->update('sites', ['edge' => 'cloudflare', 'cert_issuer' => 'cloudflare'], 'id = ?', [$ids['site']]);
     } finally {

@@ -66,10 +66,13 @@ final class EdgeTick
                 AND cert_expires_at IS NOT NULL AND cert_expires_at < ? ORDER BY cert_expires_at LIMIT 5",
             [gmdate('Y-m-d H:i:s', $now + LetsEncrypt::RENEW_DAYS * 86400)],
         );
-        // A wildcard the edges should serve but the panel has no copy of (issued before it kept one): get it again.
-        foreach ($this->db->all("SELECT * FROM sites WHERE cert_issuer = 'letsencrypt' AND status IN ('active','suspended') AND edge <> 'cloudflare'") as $s) {
-            if (\ManageHost\Provisioning\AppPresets::wildcardNames($s) !== [] && EdgeCerts::load((int) $s['id']) === null && !in_array((int) $s['id'], array_map('intval', array_column($due, 'id')), true)) {
+        // A certificate the edges should serve but the panel has no copy of (issued before it kept one
+        // for every site): get it again, a few at a time.
+        $missing = 0;
+        foreach ($this->db->all("SELECT * FROM sites WHERE cert_issuer = 'letsencrypt' AND status IN ('active','suspended') AND (edge <> 'cloudflare' OR edge_fallback_at IS NOT NULL) ORDER BY id") as $s) {
+            if ($missing < 5 && EdgeCerts::load((int) $s['id']) === null && !in_array((int) $s['id'], array_map('intval', array_column($due, 'id')), true)) {
                 $due[] = ['id' => $s['id'], 'domain' => $s['domain']];
+                $missing++;
             }
         }
         foreach ($due as $site) {

@@ -363,10 +363,10 @@ final class ControlProvisioner
             // Reached without Cloudflare (WILDYE firewall, direct): a certificate everyone trusts.
             $zone = $this->zoneFor($site) ?? throw new ProvisioningException('A Let\'s Encrypt certificate needs the site\'s DNS zone, and it has none yet');
             $m = (new \ManageHost\Edge\LetsEncrypt($this->cf, $this->system))->issueMaterial($hostnames, $this->dns($zone));
-            if (AppPresets::wildcardNames($site) !== []) {
-                // The edges serve it too: they can't get a wildcard themselves.
-                \ManageHost\Edge\EdgeCerts::save($this->system, (int) $site['id'], $m);
-            }
+            // The edges serve it too, so a new edge has it straight away: it needn't ask Let's Encrypt
+            // for each name itself (which waits on DNS pointing at it, and counts against rate limits).
+            // A wildcard (Desk cloud) the edges couldn't get at all.
+            \ManageHost\Edge\EdgeCerts::save($this->system, (int) $site['id'], $m);
         } else {
             $m = $this->certs->issueMaterial($hostnames);
         }

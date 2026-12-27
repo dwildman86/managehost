@@ -62,8 +62,9 @@ final class EdgeConfig
         $lists = [];
         foreach ($this->sites() as $site) {
             $s = $this->site($site, (float) $c['attack_rps']);
-            if ($s !== null && AppPresets::wildcardNames($site) !== [] && EdgeCerts::supported($node) && ($m = EdgeCerts::load((int) $site['id'])) !== null) {
-                // Every organisation's address under the site's wildcard: the edge can't get that itself.
+            if ($s !== null && ($site['zone_dns'] ?? '') !== 'external' && EdgeCerts::supported($node) && ($m = EdgeCerts::load((int) $site['id'])) !== null) {
+                // The site's certificate from the panel (a DNS check): every edge serves the same one from the
+                // start, without asking Let's Encrypt itself. A wildcard (Desk cloud) it couldn't get at all.
                 $s['cert_pem'] = $m['certificate'];
                 $s['key_pem'] = $m['private_key'];
             }
