@@ -21,6 +21,8 @@ final class FakeKatapult
     /** @var array<string, mixed> */
     public array $volume = ['id' => 'fsv_1', 'name' => 'uploads', 'associations' => ['vm_web1'], 'nfs_location' => '10.20.0.5:/exports/uploads', 'state' => 'ready'];
     /** @var array<string, mixed> */
+    /** @var array<string, array<string, mixed>> more security groups, by id */
+    public array $groups = ['sg_ULbidAC51vNqLHge' => ['id' => 'sg_ULbidAC51vNqLHge', 'associations' => []]];
     public array $group = ['id' => 'sg_1', 'name' => 'web', 'allow_all_inbound' => false, 'allow_all_outbound' => true, 'associations' => ['vm_web1']];
     /** @var list<array{id: string, address: string, name: string}> */
     public array $entries = [['id' => 'adle_1', 'address' => '203.0.113.9/32', 'name' => 'office']];
@@ -75,11 +77,18 @@ final class FakeKatapult
                 $this->volume['associations'] = $data['properties']['associations'];
                 return [200, json_encode(['file_storage_volume' => $this->volume])];
             })(),
-            'GET /security_groups/_' => ($q['security_group']['id'] ?? '') === $this->group['id']
+            'GET /security_groups/_' => isset($this->groups[$q['security_group']['id'] ?? ''])
+                ? $ok(['security_group' => $this->groups[$q['security_group']['id']]])
+                : (($q['security_group']['id'] ?? '') === $this->group['id']
                 ? $ok(['security_group' => $this->group])
-                : [404, json_encode(['code' => 'security_group_not_found', 'description' => 'No security group'])],
+                : [404, json_encode(['code' => 'security_group_not_found', 'description' => 'No security group'])]),
             'PATCH /security_groups/_' => (function () use ($data) {
                 assert_same(['associations'], array_keys($data['properties']), 'only the associations change');
+                $id = (string) ($data['security_group']['id'] ?? '');
+                if (isset($this->groups[$id])) {
+                    $this->groups[$id]['associations'] = $data['properties']['associations'];
+                    return [200, json_encode(['security_group' => $this->groups[$id]])];
+                }
                 $this->group['associations'] = $data['properties']['associations'];
                 return [200, json_encode(['security_group' => $this->group])];
             })(),

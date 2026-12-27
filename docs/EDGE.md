@@ -204,6 +204,8 @@ The Let's Encrypt account key is kept at `paths.acme_key` (`/etc/managehost/acme
 - **Performance**: requests and requests stopped per second, and how quickly the origins answer through the edge (p50 and p95 to the first byte, plus 5xx and origin errors). Charts cover the last hour, 24 hours or 7 days. Measurements are kept 14 days (`edge_node_metrics`).
 - **Updates**: the firewall build compared with the newest one on the control server (`edge_firewall.katapult.build_dir/.source`), packages waiting (security ones counted, checked hourly with an apt simulation), and whether a restart is needed. Security fixes install by themselves each day (unattended-upgrades), without automatic restarts.
 
+**Security group.** Edges go in the edges' own Katapult security group, `sg_ULbidAC51vNqLHge` (80/443 from anywhere), plus any in `edge_firewall.katapult.security_groups`. They never join the site servers' group (`katapult.security_groups`), which only lets the edges and admins in. Every 10 minutes the panel puts each edge in the edges' group and takes it out of the site servers' group if it's there.
+
 **Site certificates.** The panel gets each site's Let's Encrypt certificate itself, by a DNS check, and sends it to every edge (`paths.edge_certs`). A new edge serves it from the start: it doesn't have to ask Let's Encrypt for each name, which waits on DNS pointing at it and counts against Let's Encrypt's limits (5 identical certificates a week). Certificates issued before this are fetched again, 5 sites a minute. Sites on the customer's own DNS are the exception: the edges still get those themselves.
 
 When an edge doesn't answer, its page and the alert say why (refused, timed out, or the TLS handshake failed).

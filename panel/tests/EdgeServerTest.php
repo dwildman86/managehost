@@ -146,6 +146,22 @@ test('edge servers: an edge is replaced by a fresh build without a gap', functio
         assert_same(['edge_id' => (int) $old['id']], json_decode((string) $job['payload'], true));
         assert_true(strtotime($job['run_after'] . ' UTC') >= time() + 800, 'deleted later, once resolvers have moved on');
         assert_throws(ValidationException::class, fn () => $cloud->replace((int) $old['id'], 1), 'a retired edge isn\'t replaced');
+
+        // Edges belong in the edges' security group, never the site servers' (which keeps visitors out):
+        // an edge built into the wrong one is moved.
+        $all = Config::all();
+        Config::set(array_replace_recursive($all, ['katapult' => ['security_groups' => ['sg_1']]]));
+        assert_same(['sg_ULbidAC51vNqLHge'], EdgeCloud::edgeGroups(), 'the site servers\' group is never the edges\'');
+        Config::set(array_replace_recursive($all, ['katapult' => ['security_groups' => ['sg_servers']]]));
+        $all = Config::all();
+        $all['edge_firewall']['katapult']['security_groups'] = ['sg_edges'];
+        Config::set($all);
+        $fake->groups = ['sg_servers' => ['id' => 'sg_servers', 'associations' => ['vm_web1', 'vm_new']], 'sg_edges' => ['id' => 'sg_edges', 'associations' => []], 'sg_ULbidAC51vNqLHge' => ['id' => 'sg_ULbidAC51vNqLHge', 'associations' => ['vm_new']]];
+        $log = $cloud->reconcileGroups();
+        assert_same(['vm_new'], $fake->groups['sg_edges']['associations'], 'the edge joins the edges\' group');
+        assert_same(['vm_web1'], $fake->groups['sg_servers']['associations'], 'and leaves the site servers\' group, which keeps its servers');
+        assert_same(2, count($log), implode('; ', $log));
+        assert_same([], $cloud->reconcileGroups(), 'nothing to do the second time');
     } finally {
         Config::set($saved);
         exec('rm -rf ' . escapeshellarg($tmp));
