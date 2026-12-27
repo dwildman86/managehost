@@ -25,6 +25,7 @@ import (
 	"github.com/dwildman86/wildye-firewall/internal/config"
 	"github.com/dwildman86/wildye-firewall/internal/edge"
 	"github.com/dwildman86/wildye-firewall/internal/geo"
+	"github.com/dwildman86/wildye-firewall/internal/update"
 )
 
 // Sign is the signature over a message: method, path, unix time and the
@@ -59,10 +60,13 @@ type Client struct {
 	LastSync time.Time
 	LastErr  error
 	Sys      SystemReader
+	// Where update requests are staged for the root unit, and where it leaves results.
+	StageDir, UpdateStateDir string
+	staged                   string // the request ID staged last
 }
 
 func New(s *edge.Server, key []byte, cfgPath string) *Client {
-	return &Client{Server: s, Key: key, CfgPath: cfgPath, HTTP: &http.Client{Timeout: 20 * time.Second}, Now: time.Now}
+	return &Client{Server: s, Key: key, CfgPath: cfgPath, HTTP: &http.Client{Timeout: 20 * time.Second}, Now: time.Now, StageDir: update.StageDir, UpdateStateDir: update.StateDir}
 }
 
 // LoadKey reads the node's control key.
@@ -210,6 +214,45 @@ func (c *Client) SyncData(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// SyncUpdate stages ManageHost's update request for the root unit: the build
+// package (checked against the signed config's SHA-256) and the request. Each
+// request is staged once; one already handled is left alone.
+func (c *Client) SyncUpdate(ctx context.Context) error {
+	u := c.Server.Config().Update
+	if u == nil || u.ID == "" || u.ID == c.staged {
+		return nil
+	}
+	if r := update.ReadResult(c.UpdateStateDir); r != nil && r.ID == u.ID {
+		c.staged = u.ID
+		return nil
+	}
+	req := update.Request{ID: u.ID, Reboot: u.Reboot}
+	var pkg []byte
+	if u.Version != "" && u.Version != edge.Version {
+		resp, body, err := c.request(ctx, http.MethodGet, "/build", nil, "")
+		if err != nil {
+			return fmt.Errorf("build: %w", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("build: ManageHost answered %d", resp.StatusCode)
+		}
+		t, _ := strconv.ParseInt(resp.Header.Get("X-WFW-Time"), 10, 64)
+		if !Verify(c.Key, "200", "/build", t, body, resp.Header.Get("X-WFW-Signature"), c.Now()) || !strings.EqualFold(sha(body), u.SHA256) {
+			return errors.New("build: the signature or checksum doesn't match; ignored")
+		}
+		req.Version, req.SHA256, req.SignedAt, req.Signature, pkg = u.Version, u.SHA256, u.SignedAt, u.Signature, body
+	} else if !u.Reboot {
+		c.staged = u.ID // already on that build, nothing to restart
+		return nil
+	}
+	if err := update.Stage(c.StageDir, req, pkg); err != nil {
+		return err
+	}
+	c.staged = u.ID
+	c.Server.Log.Printf("control: update %s staged (build %q, restart %v)", u.ID, req.Version, req.Reboot)
+	return nil
+}
+
 func sha(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
@@ -231,10 +274,12 @@ type Report struct {
 	// Perf: origin response times since the last report. System: the server's health and pending updates.
 	Perf   *edge.PerfReport `json:"perf,omitempty"`
 	System *System          `json:"system,omitempty"`
+	// Update: what happened to the last update request.
+	Update *update.Result `json:"update,omitempty"`
 }
 
 // Features: config fields older builds would refuse (they reject unknown fields).
-var Features = []string{"cert_pem", "system", "origin_ca_pem"}
+var Features = []string{"cert_pem", "system", "origin_ca_pem", "self_update"}
 
 // Push sends a report. Events that couldn't be sent go back on the queue.
 func (c *Client) Push(ctx context.Context) error {
@@ -242,6 +287,7 @@ func (c *Client) Push(ctx context.Context) error {
 	rep := Report{Node: c.Server.Config().Node, Version: edge.Version, At: c.Now().UTC(), Events: ev, Counts: c.Server.Events.Counts(), Sites: c.Server.Status(), Geo: c.Server.Engine.Geo.Loaded(), Features: Features}
 	perf, sys := c.Server.Perf.Take(), c.Sys.Read()
 	rep.Perf, rep.System = &perf, &sys
+	rep.Update = update.ReadResult(c.UpdateStateDir)
 	body, err := json.Marshal(rep)
 	if err != nil {
 		return err
@@ -262,6 +308,9 @@ func (c *Client) Run(ctx context.Context) {
 		changed, err := c.Pull(ctx)
 		if derr := c.SyncData(ctx); derr != nil {
 			c.Server.Log.Printf("control: data: %v", derr)
+		}
+		if uerr := c.SyncUpdate(ctx); uerr != nil {
+			c.Server.Log.Printf("control: update: %v", uerr)
 		}
 		if err == nil {
 			err = c.Push(ctx)

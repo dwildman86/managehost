@@ -103,6 +103,8 @@ final class EdgeReports
             // Origin response times since the last report, and the server's health and updates (newer builds).
             'perf' => self::plain($report['perf'] ?? null),
             'system' => self::plain($report['system'] ?? null),
+            // What happened to its last update in place (EdgeUpdates).
+            'update' => self::plain($report['update'] ?? null),
         ], static fn ($v) => $v !== null);
         $before = json_decode((string) ($node['report'] ?? ''), true);
         (new EdgeMetrics($this->db))->record((int) $node['id'], is_array($before) ? $before : [], $summary, $now);

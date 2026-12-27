@@ -66,7 +66,7 @@ $current = $build !== null && $version !== '' && (str_starts_with($build, $versi
       <td><code><?= e($version ?: 'unknown') ?></code>
         <?php if ($build === null): ?><span class="muted small">· no build on the control server to compare with</span>
         <?php elseif ($current): ?> <?= status_badge('active', 'Up to date') ?>
-        <?php else: ?> <?= status_badge('pending', 'Update available') ?> <span class="muted small">newest build <code><?= e($build) ?></code>. Edges take a new build by being replaced.</span><?php endif; ?></td></tr>
+        <?php else: ?> <?= status_badge('pending', 'Update available') ?> <span class="muted small">newest build <code><?= e($build) ?></code>. <?= $updateBlocked === null ? 'Update it in place below.' : 'Edges on this build take a new one by being replaced once.' ?></span><?php endif; ?></td></tr>
     <tr><th>Operating system</th><td><?= $sys ? e((string) $sys['os']) . ' · kernel <code>' . e((string) $sys['kernel']) . '</code>' : '<span class="muted">not reported</span>' ?></td></tr>
     <tr><th>Packages</th><td><?php if (!$sys): ?><span class="muted">not reported</span>
       <?php elseif ((int) $sys['updates'] < 0): ?><span class="muted">checking (each hour)</span>
@@ -75,8 +75,40 @@ $current = $build !== null && $version !== '' && (str_starts_with($build, $versi
         <?php if (!empty($sys['update_packages'])): ?><details><summary class="small muted">Packages</summary><small class="mono"><?= e(implode(', ', (array) $sys['update_packages'])) ?></small></details><?php endif; ?>
       <?php endif; ?>
       <?php if ($sys): ?><div class="small muted">Security fixes install by themselves each day. Checked <?= !empty($sys['updates_checked']) ? e(time_ago(str_replace(['T', 'Z'], [' ', ''], (string) $sys['updates_checked']))) : 'not yet' ?>.</div><?php endif; ?></td></tr>
-    <tr><th>Restart</th><td><?= $sys ? ($sys['reboot_required'] ? status_badge('pending', 'Needed') . ' <span class="muted small">an update (often the kernel) takes effect after a restart. Replacing the edge does it without a gap.</span>' : status_badge('active', 'Not needed')) : '<span class="muted">not reported</span>' ?></td></tr>
+    <tr><th>Restart</th><td><?= $sys ? ($sys['reboot_required'] ? status_badge('pending', 'Needed') . ' <span class="muted small">an update (often the kernel) takes effect after a restart. Restarting it below takes it out of DNS first, so there\'s no gap.</span>' : status_badge('active', 'Not needed')) : '<span class="muted">not reported</span>' ?></td></tr>
+    <?php if (!empty($node['update_state']) || !empty($node['update_message'])): ?>
+    <tr><th>Update in place</th><td>
+      <?= match ((string) $node['update_state']) {
+          'queued' => status_badge('pending', 'Waiting its turn'),
+          'draining' => status_badge('pending', 'Out of DNS'),
+          'updating' => status_badge('pending', 'Updating'),
+          'checking' => status_badge('pending', 'Checking'),
+          'failed' => status_badge('error', 'Failed'),
+          default => status_badge('active', 'Done'),
+      } ?>
+      <span class="small"><?= e((string) $node['update_message']) ?></span>
+      <?php if (empty($node['update_state']) && !empty($node['update_done_at'])): ?><span class="muted small">· <?= e(time_ago((string) $node['update_done_at'])) ?></span><?php endif; ?>
+      <?php if (in_array($node['update_state'], ['queued', 'failed'], true)): ?>
+        <form method="post" action="/edge/servers/<?= (int) $node['id'] ?>/update/cancel" class="inline"><?= csrf_field() ?><button class="btn btn-sm btn-ghost"><?= $node['update_state'] === 'failed' ? 'Clear' : 'Cancel' ?></button></form>
+      <?php endif; ?>
+    </td></tr>
+    <?php endif; ?>
   </tbody></table></div>
+  <?php if ($updateBlocked === null): ?>
+    <div class="pad row gap">
+      <?php if (!$current && $build !== null): ?>
+        <form method="post" action="/edge/servers/<?= (int) $node['id'] ?>/update" data-confirm="Update <?= e($node['name']) ?> to <?= e($build) ?> in place? It leaves DNS, waits <?= (int) ceil($updateSettings['drain_seconds'] / 60) ?> minutes for visitors to move to the other edges, installs the build (it checks our signature first, and goes back to the old build if the new one doesn't stay up), and comes back once sites answer through it. Its addresses don't change."><?= csrf_field() ?><input type="hidden" name="reboot" value="0">
+          <button class="btn btn-sm btn-primary"><?= icon('download') ?> Update in place</button>
+        </form>
+      <?php endif; ?>
+      <form method="post" action="/edge/servers/<?= (int) $node['id'] ?>/update" data-confirm="Restart <?= e($node['name']) ?><?= !$current && $build !== null ? ' (after installing ' . e($build) . ')' : '' ?>? It leaves DNS first and comes back once sites answer through it. Its addresses don't change."><?= csrf_field() ?><input type="hidden" name="reboot" value="1">
+        <button class="btn btn-sm"><?= icon('refresh') ?> <?= !$current && $build !== null ? 'Update and restart' : 'Restart the server' ?></button>
+      </form>
+      <span class="muted small">One edge at a time, and only while another serves. About <?= (int) ceil($updateSettings['drain_seconds'] / 60) + 2 ?> minutes.<?= $updateSettings['auto'] ? ' Automatic updates are on: edges take new builds and restarts by themselves.' : '' ?></span>
+    </div>
+  <?php elseif (!in_array($node['update_state'], \ManageHost\Edge\EdgeUpdates::ACTIVE, true) && $node['status'] === 'active'): ?>
+    <p class="pad muted small"><?= e($updateBlocked) ?></p>
+  <?php endif; ?>
   <?php if ($canReplace): ?>
     <form method="post" action="/edge/servers/<?= (int) $node['id'] ?>/replace" class="pad" data-confirm="Replace <?= e($node['name']) ?> with a fresh build? A new edge is built in <?= e((string) $node['data_center']) ?> with the newest firewall and an up-to-date system. Once it's in service, <?= e($node['name']) ?> leaves DNS, and its server is deleted 15 minutes later. Sites keep being served throughout."><?= csrf_field() ?>
       <button class="btn btn-sm"><?= icon('refresh') ?> Replace with a fresh build</button>

@@ -53,6 +53,10 @@ final class EdgeFailover
     public static function serving(Database $db): array
     {
         $nodes = $db->all("SELECT * FROM edge_nodes WHERE status = 'active' ORDER BY name");
+        // One being updated in place is out of DNS while it happens (EdgeUpdates), unless it's the only one.
+        $updating = static fn ($n) => in_array($n['update_state'] ?? null, EdgeUpdates::OUT_OF_DNS, true);
+        $kept = array_values(array_filter($nodes, static fn ($n) => !$updating($n)));
+        $nodes = $kept !== [] ? $kept : $nodes;
         $up = array_values(array_filter($nodes, static fn ($n) => ($n['down_since'] ?? null) === null));
         // None answering: keep them all in DNS. Some visitors may still get through, and it's no worse.
         return $up !== [] ? $up : $nodes;

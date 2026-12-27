@@ -36,7 +36,13 @@ systemctl restart wildye-firewall</pre>
 <?php endif; ?>
 
 <section class="card">
-  <header class="card-head"><h3><?= icon('server') ?> Servers</h3><span class="muted small"><?= count($inService) ?> in service</span></header>
+  <header class="card-head"><h3><?= icon('server') ?> Servers</h3><span class="muted small"><?= count($inService) ?> in service</span>
+    <?php $behind = array_filter($nodes, static fn ($n) => \ManageHost\Edge\EdgeUpdates::cannot($n) === null && (\ManageHost\Edge\EdgeUpdates::outdated($n, $build) || \ManageHost\Edge\EdgeUpdates::needsRestart($n))); ?>
+    <?php if ($behind !== []): ?>
+      <form method="post" action="/edge/servers/update-all" class="inline" data-confirm="Update <?= count($behind) ?> edge server(s) in place, one at a time? Each leaves DNS, takes the newest build (and restarts if it needs to), and comes back once sites answer through it before the next one starts. Addresses don't change."><?= csrf_field() ?>
+        <button class="btn btn-sm"><?= icon('download') ?> Update all in place (<?= count($behind) ?>)</button>
+      </form>
+    <?php endif; ?></header>
   <div class="table-wrap"><table class="table">
     <thead><tr><th>Name</th><th>Address</th><th>State</th><th>Last heard</th><th>Version</th><th>Sites loaded</th><th>Requests</th><th></th></tr></thead>
     <tbody>
@@ -56,6 +62,7 @@ systemctl restart wildye-firewall</pre>
         <td><?php if ($n['provider'] === 'katapult' && in_array($n['provider_state'], ['creating', 'building', 'installing', 'failed', 'destroying'], true)): ?>
               <?= status_badge($n['provider_state'] === 'failed' ? 'failed' : 'provisioning', match ($n['provider_state']) { 'creating' => 'Creating', 'building' => 'Building', 'installing' => 'Installing', 'failed' => 'Failed', default => 'Removing' }) ?>
               <div class="small muted" <?= $n['provider_state'] !== 'failed' ? 'data-autorefresh="15000"' : '' ?>><?= e((string) $n['provider_message']) ?></div>
+            <?php elseif ($n['status'] === 'active' && in_array($n['update_state'] ?? null, \ManageHost\Edge\EdgeUpdates::OUT_OF_DNS, true)): ?><?= status_badge('provisioning', 'Updating in place') ?><div class="small muted" data-autorefresh="30000"><?= e((string) $n['update_message']) ?></div>
             <?php elseif ($n['status'] === 'active' && !empty($n['down_since'])): ?><?= status_badge('error', 'Not answering visitors') ?><br><span class="small text-danger">Out of DNS since <?= e(substr((string) $n['down_since'], 0, 16)) ?> UTC</span>
             <?php elseif ($n['status'] === 'active'): ?><?= status_badge($online ? 'active' : 'error', $online ? 'In service' : 'In service, not heard from') ?>
             <?php elseif ($n['status'] === 'paused'): ?><?= status_badge('off', 'Out of service') ?>

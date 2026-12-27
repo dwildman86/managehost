@@ -1,0 +1,11 @@
+[Unit]
+Description=WILDYE firewall: install an update ManageHost signed
+Documentation=https://github.com/dwildman86/wildye-firewall
+
+[Service]
+Type=oneshot
+# Runs as root: the edge can't replace its own program. The program in use
+# checks the package against /etc/wildye-firewall-update.pub before anything
+# is installed, and puts itself back if the new build doesn't stay up.
+ExecStart=/usr/local/bin/wfw apply-update
+TimeoutStartSec=10min

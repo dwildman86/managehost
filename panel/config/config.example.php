@@ -70,6 +70,15 @@ return [
         'fallback_enabled' => true,
         'fallback_fail_after' => 3,
         'failback_minutes' => 15,
+        // Updating edges in place (Edge servers -> a server -> Update in place): one at a time,
+        // out of DNS for drain_seconds before the build is installed or the server restarts.
+        // auto: edges take each new build, and restarts after kernel updates, by themselves.
+        'updates' => [
+            'auto' => false,
+            'drain_seconds' => 240,
+            'timeout_minutes' => 15,
+            'check_minutes' => 10,
+        ],
         // Edge servers created from the panel on Katapult (Edge servers -> Create):
         // at least two, from a wildye-firewall build on this server. Katapult has one
         // data centre (London); list more here if it adds them, to spread the edges.

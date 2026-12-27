@@ -204,7 +204,21 @@ The Let's Encrypt account key is kept at `paths.acme_key` (`/etc/managehost/acme
 - **Performance**: requests and requests stopped per second, and how quickly the origins answer through the edge (p50 and p95 to the first byte, plus 5xx and origin errors). Charts cover the last hour, 24 hours or 7 days. Measurements are kept 14 days (`edge_node_metrics`).
 - **Updates**: the firewall build compared with the newest one on the control server (`edge_firewall.katapult.build_dir/.source`), packages waiting (security ones counted, checked hourly with an apt simulation), and whether a restart is needed. Security fixes install by themselves each day (unattended-upgrades), without automatic restarts.
 
-**Replace with a fresh build** (Katapult edges) is how an edge takes a new firewall build, or a restart after kernel updates, without a gap:
+**Update in place** is how an edge takes a new firewall build, or a restart after kernel updates. The server and its addresses stay the same, so customers' own DNS never needs changing. It works on builds from wildye-firewall bf9dc85 that were installed with ManageHost's update key: edges built earlier need one fresh build (below) first, and the page says so.
+
+1. **Queued.** Use *Update in place* or *Update and restart* on the server's page, or *Update all in place* on Edge servers. Edges are updated one at a time, and only while another edge is in service and answering.
+2. **Out of DNS.** The edge leaves DNS (sites whose DNS we host), and the panel waits `updates.drain_seconds` (twice the TTL by default) for resolvers to let go. Customers' own DNS still points at it. The restart takes a few seconds, and browsers try the other edge meanwhile.
+3. **Updating.** The edge's config carries the request. The edge downloads the build package from `/edge/v1/build` and checks it against the config. A root-only unit on the edge then checks the package's signature against the platform's update key. It refuses builds signed before the one installed, installs the package with its own `deploy/install.sh`, and watches the service for 15 seconds. If the new build stops, the previous one goes back. If a restart was asked for, the server restarts once the install has worked.
+4. **Checking.** The edge must report the new build (or a fresh boot), and the minute-by-minute fallback check must reach sites through it.
+5. **Back into DNS.**
+
+If the edge refuses the package, puts its old build back, or doesn't finish within `updates.timeout_minutes`, it goes back into DNS on its old build. The alert *Edge server … couldn't be updated in place* says why. *Clear* on its page dismisses it. If it doesn't answer at all, the fallback check keeps it out of DNS.
+
+**The update key.** Packages are signed with an Ed25519 key that the control server makes the first time it's needed: `paths.edge_update_key`, default `/etc/managehost/edge-update`. `sign.key` there is root-only. Each new edge is given the public half when it's built, in `/etc/wildye-firewall-update.pub`. The edge process itself can't install anything: even if it were compromised, it couldn't install a build we didn't sign, or go back to an older one. For an edge you set up yourself, install with `WFW_UPDATE_PUB="$(cat /etc/managehost/edge-update/sign.pub)" sh deploy/install.sh …`.
+
+**Automatic updates.** With `updates.auto` on, edges that are behind the control server's build, or need a restart, are queued by themselves. That happens after each panel update that brings a new firewall build, and after kernel updates. It's off by default.
+
+**Replace with a fresh build** (Katapult edges) is still there for an edge that's broken, needs a new operating system, or predates updates in place. It builds a new server, so the addresses change:
 
 1. A new edge is built in the same data centre with the newest build.
 2. The old edge keeps serving until the new one is in service.

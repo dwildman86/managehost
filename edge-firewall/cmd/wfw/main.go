@@ -3,6 +3,7 @@
 //	wfw run   [-config /etc/wildye-firewall/config.json]   serve
 //	wfw check [-config …]                                   check a config and exit
 //	wfw version
+//	wfw apply-update                                        install a staged update (root, from wildye-firewall-update.service)
 package main
 
 import (
@@ -16,6 +17,7 @@ import (
 	"github.com/dwildman86/wildye-firewall/internal/config"
 	"github.com/dwildman86/wildye-firewall/internal/control"
 	"github.com/dwildman86/wildye-firewall/internal/edge"
+	"github.com/dwildman86/wildye-firewall/internal/update"
 )
 
 func main() {
@@ -36,6 +38,19 @@ func main() {
 		fmt.Printf("ok: node %q, %d sites\n", cfg.Node, len(cfg.Sites))
 	case "run":
 		run(*path)
+	case "apply-update":
+		res, err := update.NewApplier().Apply()
+		if err != nil {
+			fail(err)
+		}
+		switch {
+		case res == nil:
+			fmt.Println("nothing to do")
+		case res.OK:
+			fmt.Printf("update %s: done (build %q, restart %v)\n", res.ID, res.Version, res.Reboot)
+		default:
+			fmt.Printf("update %s: %s\n", res.ID, res.Error)
+		}
 	default:
 		usage()
 	}
@@ -87,7 +102,7 @@ func run(path string) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: wfw run|check|version [-config path]")
+	fmt.Fprintln(os.Stderr, "usage: wfw run|check|version|apply-update [-config path]")
 	os.Exit(2)
 }
 

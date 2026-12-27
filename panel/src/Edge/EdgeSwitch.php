@@ -237,6 +237,12 @@ final class EdgeSwitch
         (new EdgeNodes($this->db))->settings();
         $this->db->query('UPDATE edge_settings SET trust_version = trust_version + 1, updated_at = ? WHERE id = 1', [gmdate('Y-m-d H:i:s')]);
         $this->syncTrust($actor);
+        $this->resyncDns($actor);
+    }
+
+    /** DNS of every site on the WILDYE firewall follows the edges in service (EdgeFailover::serving). */
+    public function resyncDns(?int $actor): void
+    {
         foreach ($this->db->all("SELECT id FROM sites WHERE edge = 'wildye' AND edge_target IS NULL AND dns_state = 'live'") as $s) {
             $this->jobs->dispatch('site.dns_sync', ['site_id' => (int) $s['id']], $actor, (int) $s['id']);
         }

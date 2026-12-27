@@ -154,6 +154,9 @@ final class App
         $r->post('/edge/servers/katapult/build', [Controllers\EdgeController::class, 'buildSet'], $adminConfirm);
         $r->get('/edge/servers/{id}', [Controllers\EdgeController::class, 'show'], $admin);
         $r->post('/edge/servers/{id}/replace', [Controllers\EdgeController::class, 'replace'], $adminConfirm);
+        $r->post('/edge/servers/{id}/update', [Controllers\EdgeController::class, 'update'], $adminConfirm);
+        $r->post('/edge/servers/{id}/update/cancel', [Controllers\EdgeController::class, 'updateCancel'], $admin);
+        $r->post('/edge/servers/update-all', [Controllers\EdgeController::class, 'updateAll'], $adminConfirm);
         $r->post('/edge/servers/{id}/destroy', [Controllers\EdgeController::class, 'destroy'], $adminConfirm);
         $r->post('/edge/servers/{id}/key', [Controllers\EdgeController::class, 'rotate'], $adminConfirm);
         $r->post('/edge/servers/{id}/status', [Controllers\EdgeController::class, 'status'], $adminConfirm);
@@ -262,6 +265,7 @@ final class App
         $r->get('/edge/v1/config', [Controllers\EdgeController::class, 'api'], $open);
         $r->post('/edge/v1/report', [Controllers\EdgeController::class, 'api'], $open);
         $r->get('/edge/v1/data/{name}', [Controllers\EdgeController::class, 'api'], $open);
+        $r->get('/edge/v1/build', [Controllers\EdgeController::class, 'api'], $open);
         // Attacks stopped platform-wide in the last 7 days, totals only, for the public website.
         $r->get('/public/attack-stats', [Controllers\PublicStatsController::class, 'attacks'], $open);
         // Attacks in the hour to 15 minutes ago, by country and rounded, for the website's map.

@@ -481,7 +481,12 @@ final class EdgeCloud
         if ($acme !== '') {
             $config['acme'] = ['email' => $acme];
         }
-        return ['key' => (string) $e['node_key'], 'config' => (string) json_encode($config, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT)];
+        return [
+            'key' => (string) $e['node_key'],
+            'config' => (string) json_encode($config, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT),
+            // The key update packages are signed with: the edge installs only what it checks.
+            'update_pub' => EdgeUpdates::publicKey() ?? '',
+        ];
     }
 
     /**
@@ -519,6 +524,10 @@ umask 077
 jq -r .key <<< "\$CREDS" > /etc/wildye-firewall/control.key
 jq -r .config <<< "\$CREDS" > /etc/wildye-firewall/config.json
 chown wfw:wfw /etc/wildye-firewall/control.key /etc/wildye-firewall/config.json
+umask 022
+PUB="\$(jq -r '.update_pub // empty' <<< "\$CREDS")"
+if [ -n "\$PUB" ]; then printf '%s\\n' "\$PUB" > /etc/wildye-firewall-update.pub; chmod 0644 /etc/wildye-firewall-update.pub; fi
+umask 077
 systemctl restart wildye-firewall
 rm -f /root/wildye-firewall.tar.gz
 echo "== \$(date -u) installed: \$(wfw version)"
@@ -542,6 +551,7 @@ SH;
         $dir = CloudNodes::enrolDir();
         $this->system->ensureDir($dir, 0750, 'root', (string) Config::get('katapult.web_group', 'managehost'));
         $this->system->run(['tar', '-czf', self::packagePath($id), '-C', $build, 'dist/wfw-linux-amd64', 'deploy']);
+        EdgeUpdates::ensureKey(); // the new edge is given its public half, for updates in place
         @chmod(self::packagePath($id), 0640);
         @chgrp(self::packagePath($id), (string) Config::get('katapult.web_group', 'managehost'));
     }

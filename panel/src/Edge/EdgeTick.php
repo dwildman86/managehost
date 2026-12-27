@@ -35,6 +35,14 @@ final class EdgeTick
         } catch (\Throwable $e) {
             $log[] = "fallback check failed: {$e->getMessage()}";
         }
+        // Edges updated in place, one at a time, out of DNS while it happens.
+        try {
+            foreach ((new EdgeUpdates($this->db, $this->jobs, $this->system))->tick($now) as $line) {
+                $log[] = $line;
+            }
+        } catch (\Throwable $e) {
+            $log[] = "edge update failed: {$e->getMessage()}";
+        }
         // Sites on their owners' own DNS: still pointing at the edge?
         try {
             foreach ((new OwnDns())->tick($this->db, $now) as $line) {

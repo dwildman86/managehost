@@ -65,6 +65,23 @@ final class EdgeApi
                 'X-WFW-Signature' => Signature::sign((string) $node['node_key'], '200', '/data/' . $m[1], $now, $bytes),
             ]);
         }
+        if ($method === 'GET' && str_ends_with($path, '/build')) {
+            // The build package of an update in place: only while this edge is asked to install it.
+            $update = EdgeUpdates::configFor($node);
+            if ($update === null || !isset($update['version'])) {
+                return self::json(['error' => 'not available'], 404);
+            }
+            $bytes = (string) @file_get_contents(EdgeUpdates::packagePath());
+            if ($bytes === '' || hash('sha256', $bytes) !== $update['sha256']) {
+                return self::json(['error' => 'not available'], 404);
+            }
+            return new Response($bytes, 200, [
+                'Content-Type' => 'application/gzip',
+                'Cache-Control' => 'no-store',
+                'X-WFW-Time' => (string) $now,
+                'X-WFW-Signature' => Signature::sign((string) $node['node_key'], '200', '/build', $now, $bytes),
+            ]);
+        }
         if ($method === 'POST' && str_ends_with($path, '/report')) {
             $report = json_decode($body, true);
             if (!is_array($report)) {

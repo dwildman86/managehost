@@ -32,6 +32,8 @@ type fakePanel struct {
 	fail    bool
 	data    map[string][]byte
 	served  int
+	build   []byte
+	builds  int
 }
 
 func (p *fakePanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +73,12 @@ func (p *fakePanel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-WFW-Time", strconv.FormatInt(now, 10))
 		w.Header().Set("X-WFW-Signature", Sign(key, "200", "/data/"+name, now, p.data[name]))
 		w.Write(p.data[name])
+	case "/edge/v1/build":
+		p.builds++
+		now := time.Now().Unix()
+		w.Header().Set("X-WFW-Time", strconv.FormatInt(now, 10))
+		w.Header().Set("X-WFW-Signature", Sign(key, "200", "/build", now, p.build))
+		w.Write(p.build)
 	case "/edge/v1/report":
 		var rep Report
 		json.Unmarshal(body, &rep)
