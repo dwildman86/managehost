@@ -48,6 +48,8 @@ final class EdgeCloud
 
     /** Katapult address list the servers' security group lets in on 80 and 443 (Cloudflare and the edges). */
     public const WEB_ADDRESS_LIST = 'adlst_BoYUifyZeUNG8Dhl';
+    /** The edges' own Katapult security group: 80/443 from anywhere (never the site servers' group). */
+    public const EDGE_SECURITY_GROUP = 'sg_ULbidAC51vNqLHge';
 
     /** @return array{data_centers: list<string>, package: string, memory_gb: float, cpu_cores: int, security_groups: list<string>, address_lists: list<string>, count: int, build_dir: string} */
     public static function settings(): array
@@ -63,7 +65,7 @@ final class EdgeCloud
             'package' => (string) ($c['package'] ?? ''),
             'memory_gb' => (float) ($c['memory_gb'] ?? 2),     // at least: the smallest package with this much
             'cpu_cores' => max(1, (int) ($c['cpu_cores'] ?? 2)), // and at least this many cores
-            'security_groups' => $list($c['security_groups'] ?? []),
+            'security_groups' => $list($c['security_groups'] ?? self::EDGE_SECURITY_GROUP),
             // each edge's IPv4 and IPv6 go on these, so the servers' security group lets the edges in
             'address_lists' => $list($c['address_lists'] ?? self::WEB_ADDRESS_LIST),
             // "Build edge firewalls" builds up to this many edges
@@ -266,7 +268,7 @@ final class EdgeCloud
         if ($ipv4 === null) {
             throw new DeferJob(20, 'the server has no public IPv4 address yet');
         }
-        foreach (self::settings()['security_groups'] as $group) {
+        foreach (self::edgeGroups() as $group) {
             $g = $api->securityGroup($group);
             $api->setSecurityGroupAssociations($group, [...array_map('strval', (array) ($g['associations'] ?? [])), $vmId]);
         }
@@ -374,7 +376,7 @@ final class EdgeCloud
         $this->removePackage($id);
         if ($e['provider_vm_id']) {
             $api = $this->api();
-            foreach (self::settings()['security_groups'] as $group) {
+            foreach (array_unique([...self::edgeGroups(), ...self::settings()['security_groups']]) as $group) {
                 try {
                     $g = $api->securityGroup($group);
                     $api->setSecurityGroupAssociations($group, array_values(array_diff(array_map('strval', (array) ($g['associations'] ?? [])), [(string) $e['provider_vm_id']])));
@@ -532,6 +534,55 @@ systemctl restart wildye-firewall
 rm -f /root/wildye-firewall.tar.gz
 echo "== \$(date -u) installed: \$(wfw version)"
 SH;
+    }
+
+    /**
+     * The groups edges join: the configured ones, never a site servers' group (that one only lets
+     * the edges and admins in, so visitors couldn't reach an edge in it). @return list<string>
+     */
+    public static function edgeGroups(): array
+    {
+        return array_values(array_unique([self::EDGE_SECURITY_GROUP, ...array_diff(self::settings()['security_groups'], CloudNodes::securityGroups())]));
+    }
+
+    /**
+     * Keeps each Katapult edge in the edges' security groups, and out of the site
+     * servers' groups (katapult.security_groups), which don't let visitors in.
+     * Runs every 10 minutes from EdgeTick. @return list<string>
+     */
+    public function reconcileGroups(): array
+    {
+        $edges = $this->db->all("SELECT name, provider_vm_id FROM edge_nodes WHERE provider = 'katapult' AND provider_vm_id IS NOT NULL
+            AND status <> 'retired' AND (provider_state IS NULL OR provider_state NOT IN ('destroying','destroyed'))");
+        $vms = array_column($edges, 'name', 'provider_vm_id');
+        if ($vms === [] || self::unavailable() !== null) {
+            return [];
+        }
+        $want = self::edgeGroups();
+        $log = [];
+        $api = $this->api();
+        foreach (array_unique([...$want, ...CloudNodes::securityGroups()]) as $group) {
+            $member = in_array($group, $want, true);
+            try {
+                $now = array_map('strval', (array) ($api->securityGroup($group)['associations'] ?? []));
+                $next = $member ? array_values(array_unique([...$now, ...array_map('strval', array_keys($vms))])) : array_values(array_diff($now, array_map('strval', array_keys($vms))));
+                sort($now);
+                $sorted = $next;
+                sort($sorted);
+                if ($sorted !== $now) {
+                    $api->setSecurityGroupAssociations($group, $next);
+                    $changed = $member ? array_diff($next, $now) : array_diff($now, $next);
+                    $names = implode(', ', array_map(static fn ($id) => $vms[$id] ?? $id, $changed));
+                    $log[] = $member ? "edge server(s) {$names} put in security group {$group}" : "edge server(s) {$names} taken out of the site servers' security group {$group}";
+                }
+            } catch (KatapultException $x) {
+                $log[] = "security group {$group}: {$x->getMessage()}";
+            }
+        }
+        foreach ($log as $line) {
+            $this->system->log($line);
+        }
+        return $log;
     }
 
     // ------------------------------------------------------------ helpers

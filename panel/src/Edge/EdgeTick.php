@@ -43,6 +43,16 @@ final class EdgeTick
         } catch (\Throwable $e) {
             $log[] = "edge update failed: {$e->getMessage()}";
         }
+        // Katapult edges in the edges' security group, not the site servers' (every 10 minutes).
+        if ((int) gmdate('i', $now) % 10 === 0) {
+            try {
+                foreach ((new EdgeCloud($this->db, $this->jobs, $this->system))->reconcileGroups() as $line) {
+                    $log[] = $line;
+                }
+            } catch (\Throwable $e) {
+                $log[] = "edge security groups: {$e->getMessage()}";
+            }
+        }
         // Sites on their owners' own DNS: still pointing at the edge?
         try {
             foreach ((new OwnDns())->tick($this->db, $now) as $line) {

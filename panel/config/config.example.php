@@ -86,7 +86,7 @@ return [
         //     'data_centers' => ['uk-lon-01'],
         //     'memory_gb' => 2,             // the smallest package with at least this much memory
         //     'cpu_cores' => 2,             // and at least this many cores (or 'package' => '<permalink>')
-        //     'security_groups' => ['sg_...'],   // the edges' own group: 80/443 from anywhere (not the site servers' group)
+        //     'security_groups' => ['sg_ULbidAC51vNqLHge'], // the edges' own group (the default): 80/443 from anywhere, never the site servers' group
         //     'address_lists' => ['adlst_BoYUifyZeUNG8Dhl'], // each edge's IPv4 and IPv6 go here: the list the servers' group lets in on 80/443
         //     'count' => 2,                  // "Build edge firewalls" builds up to this many
         //     'build_dir' => '/opt/wildye-firewall',
