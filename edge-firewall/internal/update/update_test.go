@@ -206,6 +206,19 @@ func TestRestartsTheServerWhenAsked(t *testing.T) {
 	if res, _ := a.Apply(); res != nil {
 		t.Fatal("once: no restart loop after it comes back")
 	}
+	// A new request soon after doesn't restart it again; one an hour later does.
+	f.calls = nil
+	stage(t, a, Request{ID: "r2", Reboot: true}, nil)
+	res, _ = a.Apply()
+	if res == nil || res.OK || res.Reboot || f.did("systemctl --no-block reboot") || !strings.Contains(res.Error, "won't restart again") {
+		t.Fatalf("restarted again within the hour: %+v %v", res, f.calls)
+	}
+	later := time.Now().Add(MinReboot + time.Minute)
+	a.Now = func() time.Time { return later }
+	stage(t, a, Request{ID: "r3", Reboot: true}, nil)
+	if res, _ := a.Apply(); res == nil || !res.OK || !f.did("systemctl --no-block reboot") {
+		t.Fatalf("restarts once the hour has passed: %+v", res)
+	}
 }
 
 func TestRefusesALinkInPlaceOfTheRequest(t *testing.T) {

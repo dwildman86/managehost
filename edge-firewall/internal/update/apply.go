@@ -44,7 +44,13 @@ type state struct {
 	Done     []string `json:"done"`      // request IDs already handled, newest last
 	SignedAt int64    `json:"signed_at"` // of the build installed, so older ones are refused
 	Version  string   `json:"version"`
+	// RebootAt is when this unit last restarted the server: it won't again within MinReboot.
+	RebootAt int64 `json:"reboot_at,omitempty"`
 }
+
+// MinReboot is the least time between two restarts this unit asks for, so a
+// request that keeps coming back can't keep the server restarting.
+const MinReboot = time.Hour
 
 func (a *Applier) loadState() state {
 	var s state
@@ -94,9 +100,15 @@ func (a *Applier) Apply() (*Result, error) {
 			st.SignedAt, st.Version = signedAt, req.Version
 		}
 	}
+	if res.Error == "" && req.Reboot && st.RebootAt > 0 && a.Now().Unix()-st.RebootAt < int64(MinReboot/time.Second) {
+		res.Error = fmt.Sprintf("it restarted %s ago; it won't restart again within %s", a.Now().Sub(time.Unix(st.RebootAt, 0)).Round(time.Minute), MinReboot)
+	}
 	res.OK = res.Error == ""
 	if !res.OK {
 		res.Reboot = false // a failed install doesn't go on to restart the server
+	}
+	if res.Reboot {
+		st.RebootAt = a.Now().Unix()
 	}
 	if err := a.saveState(st); err != nil {
 		return res, err
