@@ -27,8 +27,8 @@ final class EdgeConfig
     public function sites(): array
     {
         return $this->db->all(
-            "SELECT * FROM sites WHERE (edge = 'wildye' OR edge_target = 'wildye')
-                AND status IN ('active','pending','suspended','error') AND cert_issuer = 'letsencrypt' ORDER BY id",
+            "SELECT s.*, z.dns_provider AS zone_dns FROM sites s LEFT JOIN zones z ON z.id = s.zone_id WHERE (s.edge = 'wildye' OR s.edge_target = 'wildye')
+                AND s.status IN ('active','pending','suspended','error') AND s.cert_issuer IN ('letsencrypt','platform') ORDER BY s.id",
         );
     }
 
@@ -66,6 +66,13 @@ final class EdgeConfig
                 // Every organisation's address under the site's wildcard: the edge can't get that itself.
                 $s['cert_pem'] = $m['certificate'];
                 $s['key_pem'] = $m['private_key'];
+            }
+            if ($s !== null && ($site['zone_dns'] ?? '') === 'external') {
+                // The customer's own DNS: the site's servers hold a certificate from the platform's CA.
+                if (!OwnDns::edgeSupports($node)) {
+                    continue; // this edge can't check those servers yet: update it
+                }
+                $s['origin_ca_pem'] = OriginCa::certificateIfExists() ?? '';
             }
             if ($s !== null) {
                 $cfg['sites'][] = $s;

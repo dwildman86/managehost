@@ -20,7 +20,7 @@ final class SiteService
      */
     /** @param list<int> $serverIds nodes to place the site on (default: the owner's dedicated node, else the control server) */
     /** @param array<string, mixed> $extra further columns set atomically with the insert (staging copies) */
-    public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId, string $appType = 'website', array $serverIds = [], array $extra = []): int
+    public function create(array $owner, string $domainInput, string $phpVersion, bool $includeWww, int $actorId, string $appType = 'website', array $serverIds = [], array $extra = [], bool $ownDns = false): int
     {
         $errors = [];
         $domain = Validator::domain($domainInput);
@@ -44,6 +44,9 @@ final class SiteService
         if (!$this->actorIsAdmin($actorId) && ($extra['environment'] ?? '') !== 'restore_test' && $count >= (int) $owner['max_sites']) {
             $errors['domain'] = "This account has reached its limit of {$owner['max_sites']} sites.";
         }
+        if ($ownDns && !isset($errors['domain']) && ($why = \ManageHost\Edge\OwnDns::cannot($this->db, (string) $domain, (int) $owner['id']))) {
+            $errors['dns'] = $why;
+        }
         if ($errors) {
             throw new ValidationException($errors);
         }
@@ -56,8 +59,15 @@ final class SiteService
             }
         }
 
-        return $this->db->transaction(function (Database $db) use ($owner, $domain, $phpVersion, $includeWww, $actorId, $appType, $serverIds, $placements, $extra): int {
+        return $this->db->transaction(function (Database $db) use ($owner, $domain, $phpVersion, $includeWww, $actorId, $appType, $serverIds, $placements, $extra, $ownDns): int {
+            if ($ownDns) {
+                // The customer's own DNS points at the WILDYE edge: no Cloudflare zone, no records written.
+                $extra = ['zone_id' => \ManageHost\Edge\OwnDns::zone($db, (string) $domain, (int) $owner['id']), 'edge' => 'wildye', 'cert_issuer' => 'platform'] + $extra;
+            }
             $extra = array_diff_key($extra, array_flip(['id', 'user_id', 'domain', 'include_www', 'app_type', 'php_version', 'status', 'system_user', 'created_at']));
+            if ($ownDns) {
+                unset($extra['dns_state'], $extra['dns_message']); // nothing of ours to hold back
+            }
             $siteId = $db->insert('sites', $extra + [
                 'user_id' => $owner['id'],
                 'domain' => $domain,

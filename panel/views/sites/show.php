@@ -99,7 +99,11 @@ $isAdmin = $user['role'] === 'admin';
 <?php if ($busy): ?>
   <div class="alert alert-info" data-autorefresh="4000">A change to this site is in progress. This page refreshes automatically.</div>
 <?php endif; ?>
-<?php if ($zone && $zone['status'] === 'pending' && $nameServers): ?>
+<?php $ownDns = $zone !== null && ($zone['dns_provider'] ?? '') === 'external'; ?>
+<?php if ($ownDns): ?>
+  <?= \ManageHost\Core\View::capture('partials/own-dns', ['site' => $site, 'records' => $ownDnsRecords ?? []]) ?>
+<?php endif; ?>
+<?php if ($zone && !$ownDns && $zone['status'] === 'pending' && $nameServers): ?>
   <div class="alert alert-warning">
     <strong>Point <?= e($zone['name']) ?> at Cloudflare.</strong> At your domain registrar, set the nameservers to:
     <span class="ns-list"><?php foreach ($nameServers as $ns): ?><code class="copyable" data-copy="<?= e($ns) ?>"><?= e($ns) ?></code><?php endforeach; ?></span>
@@ -153,8 +157,14 @@ $isAdmin = $user['role'] === 'admin';
   </section>
 
   <section class="card">
-    <header class="card-head"><h3><?= icon('cloud') ?> Cloudflare</h3></header>
-    <?php if ($zone): ?>
+    <header class="card-head"><h3><?= icon('cloud') ?> <?= $ownDns ? 'DNS' : 'Cloudflare' ?></h3></header>
+    <?php if ($ownDns): ?>
+      <dl class="kv">
+        <dt>DNS</dt><dd>Your own provider</dd>
+        <dt>In front</dt><dd><span class="chip chip-ok">WILDYE firewall</span></dd>
+      </dl>
+      <a class="btn btn-sm" href="#own-dns">Records to set</a>
+    <?php elseif ($zone): ?>
       <dl class="kv">
         <dt>Zone</dt><dd><?= e($zone['name']) ?></dd>
         <dt>Status</dt><dd><?= status_badge($zone['status']) ?></dd>

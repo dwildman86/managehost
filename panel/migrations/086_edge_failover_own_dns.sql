@@ -21,5 +21,11 @@ ALTER TABLE sites
 
 -- external: the customer's own DNS provider answers the zone. The panel writes
 -- no records there, shows the customer what to set and checks public DNS.
+-- Such a zone has no Cloudflare zone. The site's servers get a certificate from
+-- the platform's own CA (platform), which only the edges trust.
 ALTER TABLE zones
-    MODIFY COLUMN dns_provider ENUM('cloudflare','katapult','external') NOT NULL DEFAULT 'cloudflare';
+    MODIFY COLUMN dns_provider ENUM('cloudflare','katapult','external') NOT NULL DEFAULT 'cloudflare',
+    MODIFY COLUMN cf_zone_id VARCHAR(64) NULL;
+
+ALTER TABLE sites
+    MODIFY COLUMN cert_issuer ENUM('cloudflare','letsencrypt','platform') NOT NULL DEFAULT 'cloudflare';

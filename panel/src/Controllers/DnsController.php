@@ -29,6 +29,9 @@ final class DnsController extends Controller
     /** Where the zone's records live (Cloudflare or Katapult; both during a move). @param array<string, mixed> $zone */
     private function provider(array $zone): DnsProvider
     {
+        if (($zone['dns_provider'] ?? '') === 'external') {
+            throw new \ManageHost\Core\HttpException(422, "{$zone['name']}'s DNS is with the customer's own provider: records are set there, not here.");
+        }
         return Dns::forZone($this->db(), static fn (): Client => Client::fromConfig(), $zone);
     }
 
@@ -60,8 +63,9 @@ final class DnsController extends Controller
         $zone = Access::zone((int) $request->param('id'));
         $records = [];
         $error = null;
+        $external = ($zone['dns_provider'] ?? 'cloudflare') === 'external';
         try {
-            $records = $this->service()->records($this->provider($zone));
+            $records = $external ? [] : $this->service()->records($this->provider($zone));
         } catch (CloudflareException | KatapultException $e) {
             $error = $e->getMessage();
         }
@@ -73,10 +77,10 @@ final class DnsController extends Controller
             'records' => $records,
             'error' => $error,
             'nameServers' => json_decode((string) ($katapult ? $zone['katapult_ns'] : $zone['name_servers']), true) ?: [],
-            'dnsProvider' => $katapult ? 'katapult' : 'cloudflare',
+            'dnsProvider' => $external ? 'external' : ($katapult ? 'katapult' : 'cloudflare'),
             'canProxy' => self::cloudflareOnly($zone),
             'moveTo' => $other,
-            'moveBlocked' => $zone['dns_target'] === null ? DnsMove::blockedIn($this->db(), $zone, $other) : null,
+            'moveBlocked' => $zone['dns_target'] === null && !$external ? DnsMove::blockedIn($this->db(), $zone, $other) : null,
             'types' => DnsService::TYPES,
             'managedIds' => $this->managedRecordIds((int) $zone['id']),
             'drift' => $this->db()->all("SELECT alert_key, severity, subject, detail FROM alerts WHERE status = 'open' AND alert_key IN (?, ?)", ["cloudflare.drift:{$zone['id']}", "cloudflare.exposed:{$zone['id']}"]),

@@ -198,6 +198,11 @@ final class ControlProvisioner
             return;
         }
         $zone = $this->zoneFor($site) ?? throw new ProvisioningException('The site has no DNS zone yet');
+        if (($zone['dns_provider'] ?? '') === 'external') {
+            // The customer's own DNS: they point it at the edges, and the panel checks it.
+            $this->system->log('DNS is with the customer\'s own provider: nothing to write (see the site\'s Edge page for the records)');
+            return;
+        }
         $placements = array_values(array_filter($this->placements->forSite($siteId), static fn ($p) => (int) $p['in_rotation'] === 1));
         if ($placements === []) {
             throw new ProvisioningException('No node is in rotation for this site');
@@ -343,6 +348,17 @@ final class ControlProvisioner
         }
         // Desk cloud: one certificate covers every organisation's address (custom domains are Cloudflare's).
         $hostnames = [...$hostnames, ...AppPresets::wildcardNames($site)];
+        $zone = $this->zoneFor($site);
+        if ($zone !== null && ($zone['dns_provider'] ?? '') === 'external') {
+            // The customer's own DNS: the edge gets the public certificate itself (HTTP check through their
+            // records); the site's servers get one from the platform's CA, which only the edges trust.
+            if ($why = \ManageHost\Edge\OwnDns::wildcardRefused($site)) {
+                throw new ProvisioningException($why);
+            }
+            $m = \ManageHost\Edge\OriginCa::issueMaterial($hostnames);
+            $this->db->update('sites', ['cf_cert_id' => null, 'cert_issuer' => 'platform', 'cert_expires_at' => gmdate('Y-m-d H:i:s', strtotime($m['expires_on'])), 'cert_renew_error' => null], 'id = ?', [$site['id']]);
+            return $m;
+        }
         if (self::wantsLetsEncrypt($site)) {
             // Reached without Cloudflare (WILDYE firewall, direct): a certificate everyone trusts.
             $zone = $this->zoneFor($site) ?? throw new ProvisioningException('A Let\'s Encrypt certificate needs the site\'s DNS zone, and it has none yet');
@@ -401,7 +417,7 @@ final class ControlProvisioner
     private function deleteDnsRecords(array $site): void
     {
         $zone = $this->zoneFor($site);
-        if ($zone === null) {
+        if ($zone === null || ($zone['dns_provider'] ?? '') === 'external') {
             return;
         }
         $ids = array_map('strval', json_decode((string) $site['dns_record_ids'], true) ?: []);
@@ -496,8 +512,8 @@ final class ControlProvisioner
         if ((int) $site['zone_id'] !== (int) $zone['id']) {
             $this->db->update('sites', ['zone_id' => $zone['id']], 'id = ?', [$site['id']]);
         }
-        if (($zone['dns_provider'] ?? 'cloudflare') === 'katapult') {
-            // Katapult answers the zone's DNS: Cloudflare's settings wait until it moves back.
+        if (in_array($zone['dns_provider'] ?? 'cloudflare', ['katapult', 'external'], true)) {
+            // Katapult or the customer's own provider answers the zone's DNS: Cloudflare's settings don't apply.
             return $zone;
         }
         if (Config::get('cloudflare.authenticated_origin_pulls', true) && !(int) $zone['aop_enabled']) {
@@ -552,7 +568,7 @@ final class ControlProvisioner
     /** Apply Cloudflare WAF rules the first time a zone is linked; plan limits only warn. */
     private function ensureSecurity(array $zone, string $appType = 'website'): void
     {
-        if (($zone['security_synced_at'] ?? null) || !(int) ($zone['managed_settings'] ?? 1) || ($zone['dns_provider'] ?? 'cloudflare') === 'katapult') {
+        if (($zone['security_synced_at'] ?? null) || !(int) ($zone['managed_settings'] ?? 1) || in_array($zone['dns_provider'] ?? 'cloudflare', ['katapult', 'external'], true)) {
             return;
         }
         $profile = $appType === 'api' ? 'api' : 'website';

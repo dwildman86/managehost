@@ -6,7 +6,8 @@ $short = static function (string $name) use ($zone): string {
 <section class="card zone-head">
   <div>
     <h2><?= e($zone['name']) ?> <?= status_badge($zone['status']) ?></h2>
-    <p class="muted"><?= $dnsProvider === 'katapult' ? 'Katapult' : 'Cloudflare' ?> nameservers: <?php foreach ($nameServers as $ns): ?><code class="copyable" data-copy="<?= e($ns) ?>"><?= e($ns) ?></code> <?php endforeach; ?></p>
+    <?php if ($dnsProvider === 'external'): ?><p class="muted">DNS with the customer's own provider, pointed at the WILDYE edge</p><?php else: ?>
+    <p class="muted"><?= $dnsProvider === 'katapult' ? 'Katapult' : 'Cloudflare' ?> nameservers: <?php foreach ($nameServers as $ns): ?><code class="copyable" data-copy="<?= e($ns) ?>"><?= e($ns) ?></code> <?php endforeach; ?></p><?php endif; ?>
   </div>
   <div class="site-actions">
     <?php if ($dnsProvider === 'cloudflare'): ?><form method="post" action="/dns/<?= (int) $zone['id'] ?>/refresh"><?= csrf_field() ?><button class="btn"><?= icon('refresh') ?> Check status</button></form><?php endif; ?>
@@ -20,7 +21,7 @@ $short = static function (string $name) use ($zone): string {
 <?php if ($error): ?><div class="alert alert-error"><?= e($error) ?></div><?php endif; ?>
 
 <?php $isAdmin = ($user['role'] ?? '') === 'admin'; $target = $zone['dns_target'] ?? null; $label = static fn (string $p): string => $p === 'katapult' ? 'Katapult' : 'Cloudflare'; ?>
-<?php if ($target !== null || $isAdmin): ?>
+<?php if ($dnsProvider !== 'external' && ($target !== null || $isAdmin)): ?>
 <section class="card" id="dns-provider">
   <h3><?= icon('globe') ?> DNS provider</h3>
   <?php if ($target !== null): $ns = json_decode((string) ($zone['dns_target_ns'] ?? ''), true) ?: []; ?>
@@ -62,9 +63,11 @@ $edgeName = static fn (?string $e): string => match ($e) { 'wildye' => 'WILDYE f
 <section class="card flush" id="wildye-edge">
   <header class="card-head pad"><h3><?= icon('shield') ?> WILDYE edge</h3>
     <span class="badge <?= $onWildye === count($edgeSites) ? 'badge-success' : ($onWildye ? 'badge-warning' : 'badge-neutral') ?>"><?= $onWildye ?> of <?= count($edgeSites) ?> site<?= count($edgeSites) === 1 ? '' : 's' ?> on the WILDYE firewall</span></header>
-  <p class="small muted pad"><?= $dnsProvider === 'katapult'
+  <p class="small muted pad"><?= $dnsProvider === 'external'
+      ? 'The customer keeps this domain\'s DNS with their own provider and points it at our edge servers\' addresses. The panel writes nothing there: each site\'s page lists the records to set and checks public DNS every 10 minutes. The security settings below apply on the WILDYE firewall.'
+      : ($dnsProvider === 'katapult'
       ? 'Katapult answers this domain, so Cloudflare isn\'t in the path: visitors reach its sites through our own edge servers, the WILDYE firewall.'
-      : 'Sites on the WILDYE firewall have their records pointed at our edge servers with Cloudflare\'s proxy off (DNS only). Cloudflare stays as the backup, with this zone\'s settings kept in place: moving a site back onto Cloudflare is one DNS change, made from the site\'s Edge page. Records the panel manages for a site are changed for you; don\'t edit them here.' ?></p>
+      : 'Sites on the WILDYE firewall have their records pointed at our edge servers with Cloudflare\'s proxy off (DNS only). Cloudflare stays as the backup, with this zone\'s settings kept in place: moving a site back onto Cloudflare is one DNS change, made from the site\'s Edge page. Records the panel manages for a site are changed for you; don\'t edit them here.') ?></p>
   <div class="table-wrap"><table class="table">
     <thead><tr><th>Site</th><th>Visitors arrive through</th><th></th></tr></thead>
     <tbody><?php foreach ($edgeSites as $s): ?>
@@ -88,7 +91,7 @@ $edgeName = static fn (?string $e): string => match ($e) { 'wildye' => 'WILDYE f
   </div>
 <?php endforeach; ?>
 
-<?php $onKatapult = $dnsProvider === 'katapult'; ?>
+<?php $onKatapult = in_array($dnsProvider, ['katapult', 'external'], true); ?>
 <?php if (!$onKatapult): ?>
 <?php if (!(int) ($zone['managed_settings'] ?? 1)):
     $others = [];
@@ -203,6 +206,7 @@ $edgeName = static fn (?string $e): string => match ($e) { 'wildye' => 'WILDYE f
   <p class="small muted">Last 24 hours. Cloudflare only sees traffic for sites still on it.</p>
 </section>
 
+<?php if ($dnsProvider !== 'external'): ?>
 <section class="card">
   <header class="card-head"><h3>Add record</h3></header>
   <form method="post" action="/dns/<?= (int) $zone['id'] ?>/records" class="record-form" data-record-form>
@@ -258,3 +262,4 @@ $edgeName = static fn (?string $e): string => match ($e) { 'wildye' => 'WILDYE f
   </table>
   </div>
 </section>
+<?php endif; ?>

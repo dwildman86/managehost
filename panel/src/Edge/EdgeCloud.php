@@ -296,8 +296,17 @@ final class EdgeCloud
             (new EdgeNodes($this->db))->setStatus((int) $e['id'], 'active');
             $old = $e['replaces_id'] ? $this->db->first("SELECT * FROM edge_nodes WHERE id = ? AND status <> 'retired'", [$e['replaces_id']]) : null;
             if ($old !== null) {
-                // The new edge is in DNS in the same change that takes the old one out.
-                (new EdgeNodes($this->db))->setStatus((int) $old['id'], 'retired');
+                // The new edge is in DNS in the same change that takes the old one out. Customers whose own
+                // DNS points at the old one can't be changed by us: it keeps serving (out of our DNS) until they move.
+                $own = new OwnDns();
+                $pointing = $own->pointingAt($this->db, $old);
+                if ($pointing !== []) {
+                    (new EdgeNodes($this->db))->setStatus((int) $old['id'], 'paused');
+                    $this->db->update('edge_nodes', ['held_reason' => self::heldReason($pointing)], 'id = ?', [$old['id']]);
+                    $own->tellCustomers($this->db, $old, $pointing);
+                } else {
+                    (new EdgeNodes($this->db))->setStatus((int) $old['id'], 'retired');
+                }
                 if ($old['provider'] === 'katapult') {
                     $this->jobs->dispatch('edge.destroy', ['edge_id' => (int) $old['id']], null, delaySeconds: 900);
                 }
@@ -325,12 +334,37 @@ final class EdgeCloud
         }
     }
 
+    /** @param list<array<string, mixed>> $sites */
+    private static function heldReason(array $sites): string
+    {
+        $names = array_column($sites, 'domain');
+        return mb_substr(count($names) . ' domain(s) on their owners\' own DNS still point at it (' . implode(', ', array_slice($names, 0, 5)) . (count($names) > 5 ? ', …' : '')
+            . '). Their owners have been emailed the new records; it is removed once none points at it.', 0, 500);
+    }
+
     /** Take an edge out of service (if it can be) and delete its VM: `edge.destroy`. */
     public function destroy(int $id): void
     {
         $e = $this->node($id);
         if ($e['provider_state'] === 'destroyed') {
             return;
+        }
+        if ($e['status'] !== 'new' && $e['provider_state'] !== 'failed') {
+            // Domains on their owners' own DNS still pointing at it: it keeps serving them until they move.
+            $own = new OwnDns();
+            $pointing = $own->pointingAt($this->db, $e);
+            if ($pointing !== []) {
+                if ($e['held_reason'] === null) {
+                    $own->tellCustomers($this->db, $e, $pointing);
+                }
+                if ($e['status'] === 'active') {
+                    (new EdgeNodes($this->db))->setStatus($id, 'paused');
+                    (new EdgeSwitch($this->db, $this->jobs, $this->system))->edgesChanged(null);
+                }
+                $this->db->update('edge_nodes', ['held_reason' => self::heldReason($pointing)], 'id = ?', [$id]);
+                throw new DeferJob(3600, 'kept running: ' . self::heldReason($pointing));
+            }
+            $this->db->update('edge_nodes', ['held_reason' => null], 'id = ?', [$id]);
         }
         if ($e['status'] !== 'retired') {
             (new EdgeNodes($this->db))->setStatus($id, 'retired'); // refuses if it's the last one sites rely on

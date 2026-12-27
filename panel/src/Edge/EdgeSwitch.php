@@ -68,6 +68,9 @@ final class EdgeSwitch
         }
         if ($to === 'cloudflare') {
             $zone = $this->db->first('SELECT name, dns_provider, dns_target FROM zones WHERE id = ?', [$site['zone_id']]);
+            if ($zone !== null && $zone['dns_provider'] === 'external') {
+                throw new ValidationException(['edge' => "{$zone['name']}'s DNS is with the customer's own provider and points at the WILDYE edge. Cloudflare can only proxy a zone whose DNS it answers."]);
+            }
             if ($zone !== null && ($zone['dns_provider'] === 'katapult' || $zone['dns_target'] === 'katapult')) {
                 throw new ValidationException(['edge' => "Katapult answers {$zone['name']}'s DNS" . ($zone['dns_provider'] === 'katapult' ? '' : ' (a move is under way)') . ', and only Cloudflare\'s DNS can proxy. Move the zone\'s DNS back to Cloudflare first (its DNS page).']);
             }

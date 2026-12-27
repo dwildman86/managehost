@@ -171,7 +171,7 @@ final class Alerts
                 $add("edge.rollout.{$r['id']}", 'edge', 'warning', $r['status'] === 'rolled_back' ? "{$r['domain']} was put back on Cloudflare" : "{$r['domain']} wasn't moved to the WILDYE firewall",
                     (string) $r['message'], '/edge/rollout');
             }
-            foreach ($this->db->all("SELECT id, domain, cert_expires_at, cert_renew_error FROM sites WHERE cert_issuer = 'letsencrypt' AND status <> 'deleting' AND cert_expires_at IS NOT NULL AND cert_expires_at < ?", [gmdate('Y-m-d H:i:s', $now + 14 * 86400)]) as $s) {
+            foreach ($this->db->all("SELECT id, domain, cert_expires_at, cert_renew_error FROM sites WHERE cert_issuer IN ('letsencrypt','platform') AND status <> 'deleting' AND cert_expires_at IS NOT NULL AND cert_expires_at < ?", [gmdate('Y-m-d H:i:s', $now + 14 * 86400)]) as $s) {
                 $add("cert.letsencrypt.{$s['id']}", 'certificate', strtotime($s['cert_expires_at'] . ' UTC') < $now + 3 * 86400 ? 'critical' : 'warning',
                     "{$s['domain']}: certificate expires " . substr((string) $s['cert_expires_at'], 0, 10),
                     'The Let\'s Encrypt certificate on its servers hasn\'t renewed' . ($s['cert_renew_error'] ? ': ' . $s['cert_renew_error'] : '.'), "/sites/{$s['id']}/edge");

@@ -64,7 +64,7 @@
   <div class="wrap docs">
     <nav class="docs-nav" aria-label="Guides"><a class="docs-home" href="docs.html">All guides</a><p class="docs-group">Start here</p><ul><li><a href="docs-getting-started.html">Getting started</a></li><li><a href="docs-panel-tour.html">Finding your way around</a></li></ul><p class="docs-group">Sites</p><ul><li><a href="docs-sites.html">Sites and domains</a></li><li><a href="docs-deploying.html">Deploying from git</a></li><li><a href="docs-environment.html">Environment variables, workers and staging</a></li><li><a href="docs-sftp.html">SFTP access</a></li><li><a href="docs-databases.html">Databases</a></li><li><a href="docs-backups.html">Backups and restores</a></li><li><a href="docs-dns.html" aria-current="page">DNS and Cloudflare</a></li><li><a href="docs-wordpress.html">WordPress</a></li></ul><p class="docs-group">Email</p><ul><li><a href="docs-email.html">Sending email</a></li></ul><p class="docs-group">Watching your sites</p><ul><li><a href="docs-monitoring.html">Metrics, logs, errors and traces</a></li><li><a href="docs-security.html">Security</a></li><li><a href="docs-reports.html">Monthly reports</a></li></ul><p class="docs-group">Account and billing</p><ul><li><a href="docs-account.html">Your account and sign-in</a></li><li><a href="docs-billing.html">Billing and add-ons</a></li></ul></nav>
     <article class="prose doc">
-      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#zones">Your zones</a></li><li><a href="#records">Adding records</a></li><li><a href="#proxy">The orange cloud</a></li><li><a href="#purge">Clearing the cache</a></li><li><a href="#security">Edge security</a></li></ol></nav>
+      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#zones">Your zones</a></li><li><a href="#records">Adding records</a></li><li><a href="#proxy">The orange cloud</a></li><li><a href="#purge">Clearing the cache</a></li><li><a href="#security">Edge security</a></li><li><a href="#own-dns">Keeping your own DNS</a></li></ol></nav>
 
       <h2 id="zones">Your zones</h2>
 <p><strong>DNS &amp; Cloudflare</strong> lists your domains. A domain is added automatically when you create its first site. Open one to see its records and settings.</p>
@@ -95,6 +95,16 @@
   <li>Blocking or challenging particular countries or networks.</li>
 </ul>
 <p>The defaults suit most sites. If a legitimate service is being blocked, untick the matching protection or ask us.</p>
+
+      <h2 id="own-dns">Keeping your own DNS</h2>
+<p>You can keep a domain's DNS with your own provider instead. When you create the site, choose <strong>Keep my own DNS</strong>. The site's page then lists the records to set at your provider: an A record and an AAAA record for each of our edge servers, for the domain and for <code>www</code> if the site serves it. Remove any other A, AAAA or CNAME record for those names.</p>
+<ul>
+  <li>Set every record listed. If one edge server fails, browsers use the others.</li>
+  <li>The page checks public DNS every 10 minutes and shows whether the records are right. <strong>Check now</strong> checks straight away.</li>
+  <li>The site's certificate is issued by itself once the records point at us. Email and other records stay with you.</li>
+  <li>If we ever replace an edge server, we email you the new addresses and keep the old server running until your records have changed.</li>
+</ul>
+<p>With DNS we host, we can also move your site onto Cloudflare's network on our own if our edge servers stop answering. With your own DNS, that move isn't possible, so the backup is our other edge servers.</p>
 
       <div class="doc-help">
         <h2>Still stuck?</h2>

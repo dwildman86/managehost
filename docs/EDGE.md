@@ -145,6 +145,18 @@ Every minute the control worker fetches a few of the sites on the WILDYE firewal
 
 Admins get an alert for each edge that isn't answering (*Edge server … isn't answering visitors*) and one listing the sites on Cloudflare. **Platform → Edge servers** shows *Not answering visitors* on the edge, and *on Cloudflare while the edge is down* next to those sites. Switching a site by hand at any point ends its fallback. Set `fallback_enabled` to false to keep the DNS part but never move sites to Cloudflare.
 
+## Sites on the customer's own DNS
+
+A customer can keep a domain's DNS with their own provider and point it at the WILDYE edge. When creating the site, choose **Keep my own DNS** (it needs an edge server in service). Then:
+
+- The site gets a zone with DNS provider *external* and no Cloudflare zone. It starts on the WILDYE firewall and can't move to Cloudflare, because Cloudflare can only proxy DNS it answers. The panel writes no records. Cloudflare's zone settings, security sync, analytics, drift checks and Under Attack switching skip the zone. The zone's security settings still apply on the edge.
+- The site's page and its Edge page list the records to set: an A and an AAAA record for each edge in service, for the domain and for `www` if the site serves it. Public DNS is looked up every 10 minutes from the control server, and on **Check now**. A name pointing anywhere but an edge in service raises an admin alert (*…: its DNS doesn't point at the WILDYE edge*). A missing edge address is only advised.
+- **Certificates.** The edges get the public certificate themselves from Let's Encrypt, with an HTTP check that reaches them through the customer's records and is shared between edges. The site's servers get a certificate from the platform's own CA (`paths.origin_ca`, default `/etc/managehost/origin-ca`, made on first use; the key is root-only). It lasts a year and is renewed with the Let's Encrypt ones. Only the edges trust it, and only for these sites: the panel sends the CA in each site's `origin_ca_pem`. Edges older than wildye-firewall 6ebafab don't report `origin_ca_pem` and are left without these sites until they're updated.
+- **Replacing an edge.** Our DNS changes in the same step, but the customer's can't. If any domain on its owner's DNS still resolves to the old edge, it is put *out of service* instead of retired: out of our DNS, still serving. Its owners are emailed the new records once, and the removal job checks again every hour. When nothing points at it, it is removed as usual. Removing an edge by hand works the same way. Admins see *Edge server … is kept running for customers' own DNS*.
+- **No Cloudflare fallback.** Automatic fallback needs DNS we host. On the customer's own DNS, the backup is the other edges: browsers try the next address when one doesn't answer.
+
+Apps that need a wildcard certificate (Desk cloud) can't use this.
+
 ## Settings
 
 ```php

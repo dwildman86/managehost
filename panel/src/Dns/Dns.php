@@ -58,6 +58,9 @@ final class Dns
      */
     public static function at(Client|\Closure $cf, array $zone, string $provider): DnsProvider
     {
+        if ($provider === 'external') {
+            throw new \ManageHost\Provisioning\ProvisioningException("{$zone['name']}'s DNS is with the customer's own provider: the panel doesn't write records there.");
+        }
         return $provider === 'katapult'
             ? new KatapultDns(self::katapult(), strtolower((string) $zone['name']), self::defaultTtl())
             : new CloudflareDns($cf instanceof Client ? $cf : $cf(), (string) $zone['cf_zone_id']);
