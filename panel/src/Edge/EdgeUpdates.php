@@ -69,15 +69,29 @@ final class EdgeUpdates
     /** The public key edges check packages with (base64), or null before the control server made one. */
     public static function publicKey(): ?string
     {
-        $v = @file_get_contents(self::keyDir() . '/sign.pub');
-        return is_string($v) && trim($v) !== '' ? trim($v) : null;
+        // The panel's pages can't read the key's directory on older installs (open_basedir): the worker
+        // keeps a copy where they can.
+        foreach ([self::keyDir() . '/sign.pub', self::publicCopy()] as $path) {
+            $v = @file_get_contents($path);
+            if (is_string($v) && trim($v) !== '') {
+                return trim($v);
+            }
+        }
+        return null;
+    }
+
+    /** Where the worker copies the public key for the panel's pages. */
+    public static function publicCopy(): string
+    {
+        return \ManageHost\Cloud\CloudNodes::enrolDir() . '/edge-update.pub';
     }
 
     /** Makes the key pair the first time (on the control server, as root). Returns the public key. */
     public static function ensureKey(): string
     {
         $dir = self::keyDir();
-        if (is_file("{$dir}/sign.key") && ($pub = self::publicKey()) !== null) {
+        if (is_file("{$dir}/sign.key") && ($pub = trim((string) @file_get_contents("{$dir}/sign.pub"))) !== '') {
+            self::copyPublic($pub);
             return $pub;
         }
         if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
@@ -96,7 +110,17 @@ final class EdgeUpdates
         $pub = base64_encode(sodium_crypto_sign_publickey($pair));
         file_put_contents("{$dir}/sign.pub", $pub . "\n");
         @chmod("{$dir}/sign.pub", 0644);
+        self::copyPublic($pub);
         return $pub;
+    }
+
+    private static function copyPublic(string $pub): void
+    {
+        $path = self::publicCopy();
+        if (trim((string) @file_get_contents($path)) !== $pub && is_dir(dirname($path))) {
+            @file_put_contents($path, $pub . "\n");
+            @chmod($path, 0644);
+        }
     }
 
     public static function packagePath(): string
@@ -272,6 +296,9 @@ final class EdgeUpdates
         $now ??= time();
         $s = self::settings();
         $log = [];
+        if (is_file(self::keyDir() . '/sign.key') && !is_file(self::publicCopy())) {
+            self::ensureKey(); // the copy the panel's pages hand to new edges
+        }
         if ($s['auto']) {
             foreach ($this->db->all("SELECT * FROM edge_nodes WHERE status = 'active' AND update_state IS NULL ORDER BY id") as $node) {
                 // A restart at most once a day by itself: if the server still says it needs one straight

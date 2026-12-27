@@ -207,3 +207,19 @@ test('edge updates: automatic updates queue every edge that is behind, and one t
         exec('rm -rf ' . escapeshellarg($dir));
     }
 });
+
+test('edge updates: new edges get the update key even where the panel\'s pages can\'t read its directory', function () {
+    $old = Config::all();
+    $dir = edge_update_setup();
+    try {
+        mkdir("{$dir}/enrol", 0755, true);
+        $pub = EdgeUpdates::ensureKey();
+        assert_same($pub, trim((string) file_get_contents(EdgeUpdates::publicCopy())), 'a copy where the pages can read it');
+        unlink("{$dir}/key/sign.pub"); // as the pages see it under open_basedir
+        assert_same($pub, EdgeUpdates::publicKey());
+        assert_true(!str_contains((string) file_get_contents(EdgeUpdates::publicCopy()), 'PRIVATE'), 'only the public half');
+    } finally {
+        Config::set($old);
+        exec('rm -rf ' . escapeshellarg($dir));
+    }
+});
