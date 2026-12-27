@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -539,5 +540,36 @@ func TestOriginCAFromTheConfig(t *testing.T) {
 	apply(string(otherPEM))
 	if resp, _ := r.get("/"); resp.StatusCode < 500 {
 		t.Fatalf("an origin certificate from another CA was accepted: %d", resp.StatusCode)
+	}
+}
+
+// nginx answers 421 when a request for www.shop.test arrives on a connection
+// opened for shop.test and they're separate servers: each name gets its own.
+func TestOriginConnectionsNameTheHostAsked(t *testing.T) {
+	r := newRig(t, "")
+	var mu sync.Mutex
+	var sni []string
+	r.origin.Config.ConnState = nil
+	r.origin.TLS.GetConfigForClient = func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		mu.Lock()
+		sni = append(sni, h.ServerName)
+		mu.Unlock()
+		return nil, nil
+	}
+	for _, host := range []string{"shop.test", "www.shop.test", "shop.test", "www.shop.test"} {
+		req, _ := http.NewRequest("GET", "https://"+host+"/", nil)
+		req.Header.Set("User-Agent", "Mozilla/5.0 test browser")
+		resp, _ := r.do(req)
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s: %d", host, resp.StatusCode)
+		}
+		if got := (<-r.seen).Host; got != host {
+			t.Fatalf("origin got Host %q for %s", got, host)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(sni, ",") != "shop.test,www.shop.test" {
+		t.Fatalf("connections named %v: one each, reused", sni)
 	}
 }

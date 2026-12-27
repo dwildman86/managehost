@@ -29,7 +29,16 @@ type Pool struct {
 	next      atomic.Uint32
 	transport *http.Transport
 	key       string // what the pool was built from, to reuse it across reloads
+
+	// HTTPS origins: one transport per name visitors ask for, each connecting
+	// with that name (SNI). nginx refuses a request for www.example.com on a
+	// connection opened for example.com (421) when they're separate servers.
+	mu     sync.Mutex
+	byHost map[string]*http.Transport
 }
+
+// maxHostTransports bounds the per-name transports (a wildcard site has a name per organisation).
+const maxHostTransports = 256
 
 const downFor = 15 * time.Second
 
@@ -129,7 +138,68 @@ func (p *Pool) RoundTrip(r *http.Request) (*http.Response, error) {
 func (p *Pool) try(r *http.Request, i int) (*http.Response, error) {
 	r.URL.Scheme = p.scheme
 	r.URL.Host = p.addrs[i]
-	return p.transport.RoundTrip(r)
+	return p.transportFor(r.Host).RoundTrip(r)
+}
+
+// transportFor is the transport that connects to the origins with this name.
+func (p *Pool) transportFor(host string) *http.Transport {
+	tc := p.transport.TLSClientConfig
+	host = config.NormalHost(host)
+	if tc == nil || host == "" || host == tc.ServerName || net.ParseIP(host) != nil {
+		return p.transport
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if t := p.byHost[host]; t != nil {
+		return t
+	}
+	if p.byHost == nil || len(p.byHost) >= maxHostTransports {
+		for _, t := range p.byHost {
+			t.CloseIdleConnections()
+		}
+		p.byHost = map[string]*http.Transport{}
+	}
+	t := p.transport.Clone()
+	t.TLSClientConfig.ServerName = host
+	// The certificate is checked as before, for the site's main name, or for this one.
+	fallback, roots := tc.ServerName, tc.RootCAs
+	t.TLSClientConfig.InsecureSkipVerify = true
+	t.TLSClientConfig.VerifyConnection = func(cs tls.ConnectionState) error {
+		return verifyOrigin(cs, roots, host, fallback)
+	}
+	p.byHost[host] = t
+	return t
+}
+
+// verifyOrigin checks the origin's certificate chain, for any of the names given.
+func verifyOrigin(cs tls.ConnectionState, roots *x509.CertPool, names ...string) error {
+	if len(cs.PeerCertificates) == 0 {
+		return errors.New("the origin sent no certificate")
+	}
+	inter := x509.NewCertPool()
+	for _, c := range cs.PeerCertificates[1:] {
+		inter.AddCert(c)
+	}
+	var err error
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if _, err = cs.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, DNSName: name}); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// closeIdle closes every transport's idle connections (the pool is no longer used).
+func (p *Pool) closeIdle() {
+	p.transport.CloseIdleConnections()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, t := range p.byHost {
+		t.CloseIdleConnections()
+	}
 }
 
 func (p *Pool) markDown(i int) { p.down[i].Store(time.Now().Add(downFor).UnixNano()) }
@@ -191,7 +261,7 @@ func (ps *Pools) Load(cfg *config.Config) error {
 	ps.mu.Unlock()
 	for id, p := range old {
 		if next[id] != p {
-			p.transport.CloseIdleConnections()
+			p.closeIdle()
 		}
 	}
 	return nil
