@@ -188,3 +188,15 @@ test('own DNS: an edge customers still point at keeps running, and they are told
         OwnDns::$resolve = null;
     }
 });
+
+test('site page: the SSL and DNS cards say WILDYE Firewall for sites behind it, and Cloudflare otherwise', function () {
+    $base = ['id' => 1, 'status' => 'active', 'cf_cert_id' => null, 'cert_expires_at' => '2027-03-27 00:00:00', 'edge_target' => null, 'edge_fallback_at' => null];
+    $zone = ['id' => 1, 'name' => 'example.org', 'status' => 'active', 'dns_provider' => 'katapult', 'aop_enabled' => 0];
+    $html = View::capture('partials/site-edge-cards', ['site' => ['edge' => 'wildye', 'cert_issuer' => 'letsencrypt'] + $base, 'zone' => $zone, 'ownDns' => false, 'busy' => false]);
+    assert_true(str_contains($html, 'WILDYE Firewall') && str_contains($html, 'Let&#039;s Encrypt') && str_contains($html, 'The edges only'));
+    assert_true(!str_contains($html, 'Cloudflare Universal SSL') && !str_contains($html, 'Origin pulls'), 'no Cloudflare wording for a WILDYE site');
+    $html = View::capture('partials/site-edge-cards', ['site' => ['edge' => 'wildye', 'cert_issuer' => 'letsencrypt', 'edge_fallback_at' => '2026-12-28 08:00:00'] + $base, 'zone' => $zone, 'ownDns' => false, 'busy' => false]);
+    assert_true(str_contains($html, 'Cloudflare standing in') && !str_contains($html, 'The edges only'));
+    $html = View::capture('partials/site-edge-cards', ['site' => ['edge' => 'cloudflare', 'cert_issuer' => 'cloudflare', 'cf_cert_id' => 'c1'] + $base, 'zone' => ['dns_provider' => 'cloudflare'] + $zone, 'ownDns' => false, 'busy' => false]);
+    assert_true(str_contains($html, 'Cloudflare Universal SSL') && str_contains($html, 'Cloudflare Origin CA') && str_contains($html, 'Proxied by Cloudflare'));
+});
