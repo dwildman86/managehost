@@ -108,6 +108,22 @@ ManageHost's own site backups cover the registry database (as for any site's dat
 them: its code comes from its repository, its settings and platform key are kept (sealed) by the panel, and the
 organisations' files are in desk-cloud's own backups.
 
+## When a customer leaves with their email
+
+Desk isn't a mailbox server, so another provider can't copy email out of it with IMAP. The customer's administrators
+can download each mailbox's folders as .mbox files themselves (Desk → Settings → Export email), or you can write the
+whole organisation out for them, on the desk-cloud server, as the platform account:
+
+```
+desk-cloud org:export-mail <slug> /var/tmp/<slug>-email             # every mailbox
+desk-cloud org:export-mail <slug> /var/tmp/<slug>-email sales@…     # one
+```
+
+It writes `<address>/Inbox.mbox`, `Sent.mbox` and so on (empty folders are skipped), readable only by that account,
+and notes it in the organisation's history (`org:show`) and in Desk's own list of exports. Hand the files over the
+way you'd hand over a backup, then delete them. Google Workspace, Microsoft 365, Thunderbird and Apple Mail import
+.mbox. This needs Desk 1.49.0 or newer. Terms 4.3 and 8.3 promise this export.
+
 ## Alerts
 
 desk-cloud emails `mail.notify` when something needs looking at, once and then daily while it lasts, and again when

@@ -46,6 +46,9 @@ final class DeskController extends Controller
 
     public function store(Request $request): Response
     {
+        if (!$request->bool('understand')) {
+            throw new ValidationException(['understand' => 'Tick the box to confirm Desk is for business use, and that its email works only in Desk.']);
+        }
         $customer = $this->customerFor($request->int('user_id'));
         $in = $this->planFields($request) + [
             'slug' => $request->string('slug'), 'name' => $request->string('name'),

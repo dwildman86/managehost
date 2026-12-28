@@ -39,7 +39,7 @@ $chosen = $old['plan'] ?? $plan;
   <div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
   <label class="check">
     <input type="checkbox" name="terms" value="1" required>
-    <span>I agree to the <?= $terms !== '' ? '<a class="link" href="' . e($terms) . '" target="_blank" rel="noopener">terms</a>' : 'terms' ?>. Plans are monthly; cancel by contacting us.</span>
+    <span>I agree to the <?= $terms !== '' ? '<a class="link" href="' . e($terms) . '" target="_blank" rel="noopener">terms</a>' : 'terms' ?>, and this hosting is for business use. Plans are monthly; cancel by contacting us.</span>
   </label>
   <?= field_error($errors, 'terms') ?>
   <button class="btn btn-primary btn-block"<?= human_check_wait($human ?? null) ?>>Continue</button>

@@ -18,7 +18,7 @@ function preset_vhost(array $site): string
 test('presets: GhostParse Desk serves its top folder with its private files blocked and its app shell never cached', function () {
     $vhost = preset_vhost(['app_preset' => AppPresets::DESK]);
     assert_true(str_contains($vhost, 'location ~ ^/(?:app|storage|tests|vendor|dist|node_modules)(?:/|$) { deny all; }'), $vhost);
-    assert_true(str_contains($vhost, '(?:config\.php|config\.php\.tmp|setup-preset\.php|install-cli\.php|security-reset\.php|composer\.json'), 'private files');
+    assert_true(str_contains($vhost, '(?:config\.php|config\.php\.tmp|setup-preset\.php|install-cli\.php|security-reset\.php|reseal\.php|export-mail\.php|composer\.json'), 'private files');
     assert_true(strpos($vhost, 'deny all; }') < strpos($vhost, 'location ~ \.php$'), 'blocked before PHP runs anything');
     assert_true(str_contains($vhost, "location = /sw.js {\n        include /etc/nginx/managehost/snippets/security-headers.conf;\n        add_header Cache-Control \"no-cache\" always;"), $vhost);
     assert_true(str_contains($vhost, 'location = /manifest.php {') && substr_count($vhost, 'fastcgi_pass unix:/run/php/mh_site7.sock;') === 2);
