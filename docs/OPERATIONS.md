@@ -467,6 +467,15 @@ A customer can have several people who sign in. Add them under **People who can 
 
 ## Sign-in security and lockouts
 
+### The browser check on public forms
+
+Sign-in, sign-up, the website's contact form and Desk sign-up check that a browser, not a script, sent them. There's no third party and nothing loads from Cloudflare. Each form carries a puzzle: find a number that, after a random salt, gives a SHA-256 hash starting with 18 zero bits. The browser solves it in the background, which takes about a tenth of a second on a laptop and under a second on an older phone, and only then turns the form's button on. A script sending thousands of attempts has to do that work for every one.
+
+- **One use.** Each puzzle can be answered once and lasts 30 minutes. The panel keeps puzzles in the `human_checks` table, the website signs them, and Desk keeps them in the visitor's session.
+- **Harder after failures.** In the panel, an address with 3 or more failed sign-ins in 15 minutes gets puzzles 4 times harder, and with 10 or more, 16 times harder.
+- **Settings.** `human_check.enabled` and `human_check.bits` in the panel's config, and `signup.human_check` in Desk's.
+- **Without JavaScript.** The form says so and can't be sent. Passkey sign-in doesn't need the check: a passkey already proves there's a person with a device.
+
 - Every administrator must set up a **passkey** or an **authenticator app** at their first sign-in; the panel allows nothing else until they do. Encourage two passkeys (for example, laptop and phone) so losing one device doesn't lock anyone out.
 - Passkeys are tied to the panel's domain (`app.panel_domain`). If you move the panel to a new domain, admins sign in with password + authenticator app (or after `mh reset-2fa`) and register new passkeys. To keep the old ones working, list the old origin in `security.webauthn_origins` and keep `security.webauthn_rp_id` at the old registrable domain.
 - **Locked out** (lost every device): from SSH, `sudo mh reset-2fa admin@example.com` removes their authenticator app and passkeys. They can then sign in with their password and must set up a new second factor straight away. Another admin can do the same from *Team → Edit → Reset two-factor authentication*.

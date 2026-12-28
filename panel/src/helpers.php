@@ -49,3 +49,34 @@ function time_ago(?string $datetime): string
         default => intdiv($diff, 86400) . 'd ago',
     };
 }
+
+/**
+ * The browser check's fields and status line, for a form marked with human_check_attrs().
+ * @param array{salt: string, bits: int}|null $check
+ */
+function human_check_field(?array $check, array $errors = []): string
+{
+    if ($check === null) {
+        return '';
+    }
+    return '<input type="hidden" name="hc_salt" value="' . e($check['salt']) . '">'
+        . '<input type="hidden" name="hc_nonce" value="">'
+        . '<p class="human-check" data-human-check-status data-state="working" role="status" aria-live="polite">Checking your browser…</p>'
+        . '<noscript><p class="field-error">Turn on JavaScript to continue: it runs a quick check that you\'re not a bot.</p></noscript>'
+        . field_error($errors, 'human');
+}
+
+/** @param array{salt: string, bits: int}|null $check */
+function human_check_attrs(?array $check): string
+{
+    if ($check === null) {
+        return '';
+    }
+    return ' data-human-check data-salt="' . e($check['salt']) . '" data-bits="' . (int) $check['bits'] . '" data-worker="/assets/human-check-worker.js?v=' . e(MH_VERSION) . '"';
+}
+
+/** `disabled` for a form's buttons while the browser check runs (the script turns them on). */
+function human_check_wait(?array $check): string
+{
+    return $check === null ? '' : ' disabled';
+}

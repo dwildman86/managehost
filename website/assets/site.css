@@ -764,3 +764,13 @@ input[type="radio"] { accent-color: var(--signal); }
 .threat-top li { display: inline-flex; gap: 8px; padding: 6px 12px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 13px; color: var(--muted); }
 .threat-top .tm-top-n { color: var(--text); font-variant-numeric: tabular-nums; }
 .threat .tm-swatch { width: 10px; height: 10px; }
+
+/* The browser check on the contact form (human-check.js). */
+.human-check { margin: 10px 0 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.human-check::before { content: ""; width: 11px; height: 11px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: hc-spin .8s linear infinite; flex: none; }
+.human-check[data-state="done"]::before { content: "✓"; border: 0; width: auto; height: auto; animation: none; color: #5ee0a0; font-weight: 600; }
+.human-check[data-state="error"] { color: #ff8a8a; }
+.human-check[data-state="error"]::before { display: none; }
+.enquiry button:disabled { opacity: .55; cursor: not-allowed; }
+@keyframes hc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .human-check::before { animation: none; border-right-color: currentColor; opacity: .5; } }

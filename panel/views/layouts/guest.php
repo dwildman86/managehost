@@ -10,6 +10,7 @@
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <?php require __DIR__ . '/../partials/pwa-head.php'; ?>
 <script src="/assets/app.js?v=<?= MH_VERSION ?>" defer></script>
+<script src="/assets/human-check.js?v=<?= MH_VERSION ?>" defer></script>
 </head>
 <body class="guest">
 <main class="auth-wrap">

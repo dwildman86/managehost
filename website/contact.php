@@ -59,9 +59,95 @@ function field(string $name, int $max): string
     return mb_substr($value, 0, $max);
 }
 
+/*
+ * The browser check (our own, no third party; the same as the panel's sign-in). GET
+ * contact.php?check=1 hands out a puzzle: find a number that, after the salt, gives a SHA-256
+ * hash starting with `bits` zero bits. The page's script solves it in the background
+ * (assets/human-check-worker.js) and only then turns the Send button on. The puzzle is signed
+ * with a key kept beside the rate limits, lasts 30 minutes and is accepted once.
+ */
+const CHECK_BITS = 18;
+const CHECK_TTL = 1800;
+
+function check_dir(): string
+{
+    $dir = sys_get_temp_dir() . '/wildye-contact';
+    @mkdir($dir, 0700, true);
+    return $dir;
+}
+
+function check_key(): string
+{
+    $file = check_dir() . '/check.key';
+    $key = is_readable($file) ? (string) file_get_contents($file) : '';
+    if (strlen($key) !== 64) {
+        $key = bin2hex(random_bytes(32));
+        file_put_contents($file, $key, LOCK_EX);
+        @chmod($file, 0600);
+    }
+    return $key;
+}
+
+function check_sign(string $salt, int $exp, int $bits): string
+{
+    return hash_hmac('sha256', "{$salt}.{$exp}.{$bits}", check_key());
+}
+
+function check_zero_bits(string $raw): int
+{
+    $n = 0;
+    foreach (str_split($raw) as $c) {
+        $b = ord($c);
+        if ($b === 0) {
+            $n += 8;
+            continue;
+        }
+        for ($m = 0x80; ($b & $m) === 0; $m >>= 1) {
+            $n++;
+        }
+        break;
+    }
+    return $n;
+}
+
+function check_passes(string $token, string $nonce): bool
+{
+    if (!preg_match('/^([0-9a-f]{32})\.([0-9]{10})\.([0-9]{1,2})\.([0-9a-f]{64})$/', $token, $m) || !preg_match('/^[0-9]{1,12}$/', $nonce)) {
+        return false;
+    }
+    [, $salt, $exp, $bits, $sig] = $m;
+    if (!hash_equals(check_sign($salt, (int) $exp, (int) $bits), $sig) || (int) $exp < time() || (int) $bits < CHECK_BITS) {
+        return false;
+    }
+    if (check_zero_bits(hash('sha256', $salt . ':' . $nonce, true)) < (int) $bits) {
+        return false;
+    }
+    // Once only: the used salt is remembered until well after it expires (cleared after 2 hours below).
+    $used = check_dir() . '/used-' . $salt;
+    $h = @fopen($used, 'x');
+    if ($h === false) {
+        return false;
+    }
+    fclose($h);
+    return true;
+}
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['check'])) {
+    $salt = bin2hex(random_bytes(16));
+    $exp = time() + CHECK_TTL;
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    echo json_encode(['salt' => $salt, 'bits' => CHECK_BITS, 'token' => $salt . '.' . $exp . '.' . CHECK_BITS . '.' . check_sign($salt, $exp, CHECK_BITS)]);
+    exit;
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     header('Location: contact.html', true, 303);
     exit;
+}
+
+if (!check_passes(is_string($_POST['hc_token'] ?? null) ? $_POST['hc_token'] : '', is_string($_POST['hc_nonce'] ?? null) ? $_POST['hc_nonce'] : '')) {
+    back('check');
 }
 
 // Spam traps: a hidden field people never see, and a form filled in under three seconds.
@@ -86,8 +172,7 @@ if ($name === '' || $email === '' || mb_strlen($message) < 5) {
 }
 
 // Hourly limit per visitor (IP stored only as a hash, in the system temp directory).
-$dir = sys_get_temp_dir() . '/wildye-contact';
-@mkdir($dir, 0700, true);
+$dir = check_dir();
 $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
 $bucket = $dir . '/' . hash('sha256', $ip . gmdate('YmdH'));
 $count = (int) @file_get_contents($bucket);
@@ -96,7 +181,7 @@ if ($count >= (int) $config['per_hour']) {
 }
 file_put_contents($bucket, (string) ($count + 1), LOCK_EX);
 foreach (glob($dir . '/*') ?: [] as $old) {
-    if (filemtime($old) < time() - 7200) {
+    if (basename($old) !== 'check.key' && filemtime($old) < time() - 7200) {
         @unlink($old);
     }
 }

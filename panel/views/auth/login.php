@@ -6,7 +6,7 @@
 </div>
 <div data-password-login>
 <h2 class="auth-title">Sign in to your panel</h2>
-<form method="post" action="/login" class="stack">
+<form method="post" action="/login" class="stack"<?= human_check_attrs($human ?? null) ?>>
   <?= csrf_field() ?>
   <label class="field">
     <span>Email</span>
@@ -17,7 +17,8 @@
     <input type="password" name="password" autocomplete="current-password" required>
   </label>
   <?= field_error($errors, 'email') ?>
-  <button class="btn btn-primary btn-block">Sign in</button>
+  <button class="btn btn-primary btn-block"<?= human_check_wait($human ?? null) ?>>Sign in</button>
+  <?= human_check_field($human ?? null, $errors) ?>
 </form>
 <?php if (!empty($signup)): ?>
   <p class="hint center mt">New here? <a class="link" href="/signup">Create an account</a></p>

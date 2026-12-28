@@ -18,7 +18,11 @@ final class AuthController extends Controller
         if (Auth::check()) {
             return Response::redirect('/');
         }
-        return Response::html(View::render('auth/login', ['title' => 'Sign in', 'signup' => \ManageHost\Billing\Signup::enabled()], 'layouts/guest'));
+        return Response::html(View::render('auth/login', [
+            'title' => 'Sign in',
+            'signup' => \ManageHost\Billing\Signup::enabled(),
+            'human' => \ManageHost\Security\HumanCheck::issue($this->db(), 'login', $request->ip()),
+        ], 'layouts/guest'));
     }
 
     public function login(Request $request): Response
@@ -31,6 +35,10 @@ final class AuthController extends Controller
         }
         if (Auth::tooManyAttempts($email, $request->ip())) {
             throw new HttpException(429);
+        }
+        // The browser check (HumanCheck): no answer, or a wrong or reused one, and the password isn't tried.
+        if (!\ManageHost\Security\HumanCheck::verify($this->db(), 'login', $request->string('hc_salt'), $request->string('hc_nonce'))) {
+            throw new ValidationException(['human' => "The browser check didn't finish. Wait for it, then sign in again."]);
         }
         $user = Auth::attempt($email, $password, $request->ip());
         // With customers let in from anywhere, an admin outside the gate fails like a wrong password.

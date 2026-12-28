@@ -48,6 +48,7 @@ final class SignupController extends Controller
             'plans' => Signup::plans(),
             'plan' => in_array($plan, Signup::plans(), true) ? $plan : (Signup::plans()[0] ?? ''),
             'terms' => (string) config('legal.terms_url', ''),
+            'human' => \ManageHost\Security\HumanCheck::issue($this->db(), 'signup', $request->ip()),
         ]);
     }
 
@@ -55,6 +56,9 @@ final class SignupController extends Controller
     {
         $signup = $this->guard();
         // A field people never see: bots fill it in. Answer as if it worked.
+        if (!\ManageHost\Security\HumanCheck::verify($this->db(), 'signup', $request->string('hc_salt'), $request->string('hc_nonce'))) {
+            throw new ValidationException(['human' => "The browser check didn't finish. Wait for it, then continue."]);
+        }
         if ($request->string('website') !== '') {
             Session::put('_signup_sent', true);
             return Response::redirect('/signup');

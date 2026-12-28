@@ -4,7 +4,7 @@ use ManageHost\Billing\Catalogue;
 $chosen = $old['plan'] ?? $plan;
 ?>
 <h2 class="auth-title">Create your account</h2>
-<form method="post" action="/signup" class="stack">
+<form method="post" action="/signup" class="stack"<?= human_check_attrs($human ?? null) ?>>
   <?= csrf_field() ?>
   <fieldset class="bare-fieldset stack plan-choice">
     <legend class="sr-only">Plan</legend>
@@ -42,7 +42,8 @@ $chosen = $old['plan'] ?? $plan;
     <span>I agree to the <?= $terms !== '' ? '<a class="link" href="' . e($terms) . '" target="_blank" rel="noopener">terms</a>' : 'terms' ?>. Plans are monthly; cancel by contacting us.</span>
   </label>
   <?= field_error($errors, 'terms') ?>
-  <button class="btn btn-primary btn-block">Continue</button>
+  <button class="btn btn-primary btn-block"<?= human_check_wait($human ?? null) ?>>Continue</button>
+  <?= human_check_field($human ?? null, $errors) ?>
   <p class="hint">We'll email you a link to confirm your address. Then you set up payment by Direct Debit or card on Stripe's secure page. Your account opens as soon as the first payment clears: straight away by card, a few working days by Direct Debit.</p>
 </form>
 <p class="hint center mt">Already have an account? <a class="link" href="/login">Sign in</a></p>
