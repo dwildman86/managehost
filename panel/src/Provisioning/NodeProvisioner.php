@@ -716,18 +716,16 @@ final class NodeProvisioner
     }
 
     /**
-     * Customers' own domains the site answers for (Desk cloud, Cloudflare for SaaS): only live ones, and
-     * only names nginx can take as they are.
+     * The site's extra domains (and Desk cloud organisations' own) that nginx answers for: only live ones, and
+     * only names nginx can take as they are. $mode 'redirect' gives just those that send visitors to the domain.
      * @param array<string, mixed> $site
      * @return list<string>
      */
-    public static function liveHostnames(\ManageHost\Core\Database $db, array $site): array
+    public static function liveHostnames(\ManageHost\Core\Database $db, array $site, ?string $mode = null): array
     {
-        if (AppPresets::of($site) !== AppPresets::DESK_CLOUD) {
-            return [];
-        }
         $names = [];
-        foreach ($db->all('SELECT hostname FROM site_hostnames WHERE site_id = ? AND active_at IS NOT NULL ORDER BY hostname', [$site['id']]) as $r) {
+        $sql = 'SELECT hostname FROM site_hostnames WHERE site_id = ? AND active_at IS NOT NULL' . ($mode !== null ? ' AND mode = ?' : '') . ' ORDER BY hostname';
+        foreach ($db->all($sql, $mode !== null ? [$site['id'], $mode] : [$site['id']]) as $r) {
             $h = strtolower((string) $r['hostname']);
             if (preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/', $h) && strlen($h) <= 253) {
                 $names[] = $h;
@@ -751,8 +749,9 @@ final class NodeProvisioner
         if ((int) $site['include_www']) {
             $names[] = 'www.' . $site['domain'];
         }
-        // Desk cloud: every organisation's address, and organisations' own domains once Cloudflare has them live.
+        // Desk cloud: every organisation's address. Then extra domains (and organisations' own) once live.
         $names = [...$names, ...AppPresets::wildcardNames($site), ...self::liveHostnames($this->db, $site)];
+        $redirect = self::liveHostnames($this->db, $site, 'redirect');
         $zone = $site['zone_id'] ? $this->db->first('SELECT aop_enabled, cf_zone_id FROM zones WHERE id = ?', [$site['zone_id']]) : null;
         // Cloudflare's client certificate only once a site is settled on Cloudflare, and the edge's
         // key only once it is settled on the WILDYE edge: while a switch is under way (and visitors'
@@ -789,6 +788,7 @@ final class NodeProvisioner
         $config = Templates::render('nginx-site.conf', [
             'domain' => $site['domain'],
             'serverNames' => $names,
+            'redirectNames' => $redirect,
             'root' => self::documentRoot($site),
             'socket' => Paths::fpmSocket($user),
             'certificate' => Paths::certificate($site['domain']),

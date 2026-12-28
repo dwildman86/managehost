@@ -126,6 +126,7 @@ final class Itest
         copy("{$tpl}/nginx-default.conf", '/etc/nginx/managehost/default.conf');
         copy("{$tpl}/security-headers.conf", '/etc/nginx/managehost/snippets/security-headers.conf');
         file_put_contents('/etc/nginx/managehost/tls.conf', "ssl_ecdh_curve X25519:prime256v1:secp384r1;\n");
+        file_put_contents('/etc/nginx/managehost/compression.conf', "# gzip only (installer: configure_compression)\n");
         file_put_contents('/etc/nginx/managehost/probe-throttle.map', "# none\n");
         @mkdir('/var/log/managehost-probe', 0750, true);
         @mkdir('/var/log/managehost-otel', 0750, true);

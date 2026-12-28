@@ -167,7 +167,7 @@ test('edge firewall: edge servers, their config and the signed endpoints', funct
         assert_same(401, $api->handle('GET', '/edge/v1/config', wfw_headers('edge-lon-1', $key, 'GET', '/edge/v1/config', $t), '', $t)->status);
         assert_same(200, $api->handle('GET', '/edge/v1/config', wfw_headers('edge-lon-1', $newKey, 'GET', '/edge/v1/config', $t), '', $t)->status);
         assert_throws(ValidationException::class, fn () => $nodes->setStatus((int) $node['id'], 'paused'), 'the last edge in service can\'t be taken out while sites use it');
-        assert_same(null, EdgeConfig::unsupported($db->first('SELECT * FROM sites WHERE id = ?', [$cf['site']]), 'wildye'));
+        assert_same(null, EdgeConfig::unsupported($db->first('SELECT * FROM sites WHERE id = ?', [$cf['site']]), 'wildye', $db));
 
         // Alerts: an edge in service that stops checking in, and a certificate that hasn't renewed.
         $db->update('sites', ['cert_expires_at' => gmdate('Y-m-d H:i:s', $t + 2 * 86400), 'cert_renew_error' => 'rateLimited'], 'id = ?', [$ids['site']]);

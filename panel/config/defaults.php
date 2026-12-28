@@ -448,6 +448,10 @@ return [
     'custom_hostnames' => [
         'max_per_site' => 1000,
     ],
+    // Other domains a site answers for, redirecting to it or serving it (docs/DOMAINS.md).
+    'extra_domains' => [
+        'max_per_site' => 20,
+    ],
     'resources' => [
         'ignore_units' => [],         // failed systemd units to ignore, e.g. 'cloud-init*.service'
         'inode_percent' => 85,        // inodes used on any filesystem (critical from 95)

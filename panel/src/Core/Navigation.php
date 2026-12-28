@@ -160,7 +160,7 @@ final class Navigation
         if (!$admin) {
             array_push($hide, 'console', 'incident', 'desk-cloud', 'hostnames', 'edge');
         } elseif (AppPresets::of($site) !== AppPresets::DESK_CLOUD) {
-            array_push($hide, 'desk-cloud', 'hostnames');
+            $hide[] = 'desk-cloud'; // every site has Domains (extra domains); Desk cloud's lists organisations' own too
         }
         $out = [];
         foreach (self::SECTIONS as $key => $label) {

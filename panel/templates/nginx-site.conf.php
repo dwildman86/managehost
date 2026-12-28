@@ -2,6 +2,7 @@
 /**
  * @var string $domain
  * @var list<string> $serverNames
+ * @var list<string> $redirectNames  extra domains (in $serverNames) that send visitors to $domain
  * @var string $root
  * @var string $socket
  * @var string $certificate
@@ -61,6 +62,12 @@ foreach ($serverNames as $n) {
     }
 }
 $names = implode(' ', $serverNames);
+$redirectNames = array_values(array_intersect($redirectNames ?? [], $serverNames));
+foreach ([$domain, ...$redirectNames] as $n) {
+    if (!preg_match('/^[a-z0-9.-]+$/', $n)) {
+        throw new \InvalidArgumentException('bad redirect name');
+    }
+}
 ?>
 # Managed by ManageHost — changes will be overwritten.
 # Site: <?= $domain ?>
@@ -136,6 +143,13 @@ server {
     if ($ssl_client_verify = SUCCESS) { set $mh_edge_ok 1; }
 <?php endif; ?>
     if ($mh_edge_ok = 0) { return 403; }
+<?php endif; ?>
+<?php if ($redirectNames !== []): ?>
+
+    # Extra domains that send visitors to <?= $domain ?>, keeping the page they asked for.
+    if ($host ~* "^(?:<?= implode('|', array_map(static fn ($n) => str_replace('.', '\\.', $n), $redirectNames)) ?>)$") {
+        return 301 https://<?= $domain ?>$request_uri;
+    }
 <?php endif; ?>
 
     root  <?= $root ?>;

@@ -573,3 +573,41 @@ func TestOriginConnectionsNameTheHostAsked(t *testing.T) {
 		t.Fatalf("connections named %v: one each, reused", sni)
 	}
 }
+
+// A site's extra domain that its own certificate doesn't cover: the edge never
+// serves the wrong certificate for it, and may ask Let's Encrypt for its own.
+func TestExtraHostsGetTheirOwnCertificate(t *testing.T) {
+	dir := t.TempDir()
+	certFile, keyFile, _ := certFor(t, dir, "shop.test", "www.shop.test")
+	cfg, err := config.Parse([]byte(fmt.Sprintf(`{
+	  "node": "edge-test-1", "state_dir": %q, "origin_key": "origin-key-123",
+	  "acme": {"email": "ops@example.test", "directory": "http://127.0.0.1:1/directory"},
+	  "sites": [{"id": 7, "hosts": ["shop.test", "www.shop.test", "shop-old.test"], "origins": ["127.0.0.1:1"],
+	    "cert_file": %q, "key_file": %q}]
+	}`, dir, certFile, keyFile)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(cfg, []byte("0123456789abcdef0123456789abcdef"), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := srv.getCertificate(&tls.ClientHelloInfo{ServerName: "www.shop.test"})
+	if err != nil || c.Leaf.VerifyHostname("www.shop.test") != nil {
+		t.Fatalf("the site's own certificate for its own name: %v", err)
+	}
+	for host, want := range map[string]bool{"shop-old.test": true, "shop.test": false, "elsewhere.test": false} {
+		if got := srv.acme.HostPolicy(context.Background(), host) == nil; got != want {
+			t.Fatalf("Let's Encrypt for %s: %v, want %v", host, got, want)
+		}
+	}
+	// Without Let's Encrypt (a test edge), no certificate rather than one for another name.
+	cfg.ACME.Disabled = true
+	srv2, err := New(cfg, []byte("0123456789abcdef0123456789abcdef"), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := srv2.getCertificate(&tls.ClientHelloInfo{ServerName: "shop-old.test"}); err == nil {
+		t.Fatalf("served %v for shop-old.test", c.Leaf.DNSNames)
+	}
+}
