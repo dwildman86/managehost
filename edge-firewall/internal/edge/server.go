@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,8 +43,11 @@ type Server struct {
 
 	cfg   atomic.Pointer[config.Config]
 	certs atomic.Pointer[map[string]*tls.Certificate]
-	acme  *autocert.Manager
-	proxy *httputil.ReverseProxy
+	// Hosts of sites with their own certificate that it doesn't cover (a site's
+	// extra domains): the edge gets theirs from Let's Encrypt, like any other.
+	acmeHosts atomic.Pointer[map[string]bool]
+	acme      *autocert.Manager
+	proxy     *httputil.ReverseProxy
 	// Perf: origin response times and statuses since the last report.
 	Perf    Perf
 	trusted atomic.Pointer[[]netip.Prefix]
@@ -82,7 +86,7 @@ func New(cfg *config.Config, secret []byte, events io.Writer) (*Server, error) {
 			Cache:  autocert.DirCache(filepath.Join(cfg.StateDir, "acme")),
 			Email:  cfg.ACME.Email,
 			HostPolicy: func(_ context.Context, host string) error {
-				if s.Config().HasHost(host) {
+				if s.Config().HasHost(host) || (*s.acmeHosts.Load())[config.NormalHost(host)] {
 					return nil
 				}
 				return fmt.Errorf("wfw: %s isn't a site on this edge", host)
@@ -119,6 +123,7 @@ func (s *Server) Config() *config.Config { return s.cfg.Load() }
 // changes and the old config stays in force.
 func (s *Server) Apply(cfg *config.Config) error {
 	certs := map[string]*tls.Certificate{}
+	acmeHosts := map[string]bool{}
 	for _, site := range cfg.Sites {
 		if !site.OwnCert() {
 			continue
@@ -133,8 +138,16 @@ func (s *Server) Apply(cfg *config.Config) error {
 		if err != nil {
 			return fmt.Errorf("site %d certificate: %w", site.ID, err)
 		}
+		leaf := c.Leaf
+		if leaf == nil && len(c.Certificate) > 0 {
+			leaf, _ = x509.ParseCertificate(c.Certificate[0])
+		}
 		for _, h := range site.Hosts {
-			certs[h] = &c
+			if strings.HasPrefix(h, "*.") || leaf == nil || leaf.VerifyHostname(h) == nil {
+				certs[h] = &c
+			} else {
+				acmeHosts[config.NormalHost(h)] = true
+			}
 		}
 	}
 	var trusted []netip.Prefix
@@ -152,6 +165,7 @@ func (s *Server) Apply(cfg *config.Config) error {
 		return err
 	}
 	s.certs.Store(&certs)
+	s.acmeHosts.Store(&acmeHosts)
 	s.trusted.Store(&trusted)
 	s.cfg.Store(cfg)
 	s.loaded.Store(s.Now().Unix())
@@ -185,9 +199,10 @@ func (s *Server) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 	if c := (*s.certs.Load())[host]; c != nil {
 		return c, nil
 	}
-	if site := s.Config().SiteFor(host); site != nil && site.OwnCert() {
+	if site := s.Config().SiteFor(host); site != nil && site.OwnCert() && !(*s.acmeHosts.Load())[host] {
+		// A name under one of the site's wildcards: the certificate that covers it.
 		for _, h := range site.Hosts {
-			if c := (*s.certs.Load())[h]; c != nil {
+			if c := (*s.certs.Load())[h]; c != nil && (c.Leaf == nil || c.Leaf.VerifyHostname(host) == nil) {
 				return c, nil
 			}
 		}

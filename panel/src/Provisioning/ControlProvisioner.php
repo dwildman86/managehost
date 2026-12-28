@@ -398,12 +398,13 @@ final class ControlProvisioner
         $this->jobs->fanOut($children, $then, $actor);
     }
 
-    /** Desk cloud: organisations' own domains stop reaching the platform (Cloudflare for SaaS). @param array<string, mixed> $site */
+    /** Extra domains (and Desk cloud organisations' own) stop reaching the platform: Cloudflare for SaaS, and records we wrote. @param array<string, mixed> $site */
     private function deleteCustomHostnames(array $site): void
     {
         $zone = $this->zoneFor($site);
-        foreach ($this->db->all('SELECT id, hostname, cf_id FROM site_hostnames WHERE site_id = ?', [$site['id']]) as $h) {
+        foreach ($this->db->all('SELECT id, hostname, cf_id, zone_id, record_ids FROM site_hostnames WHERE site_id = ?', [$site['id']]) as $h) {
             try {
+                \ManageHost\Services\ExtraDomains::deleteRecords($this->db, $this->cf, $h);
                 if ($zone !== null && $h['cf_id']) {
                     $this->cf->deleteCustomHostname((string) $zone['cf_zone_id'], (string) $h['cf_id']);
                 }

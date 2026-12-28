@@ -920,13 +920,13 @@ final class Worker
                 }
                 if ((int) gmdate('i') % 2 === 1 && $this->db->scalar('SELECT 1 FROM site_hostnames LIMIT 1')) {
                     try {
-                        // Customers' own domains (Desk cloud): waiting ones until Cloudflare says they're live.
-                        $n = (new \ManageHost\Services\CustomHostnames($this->db, $this->cf(), $this->queue))->checkDue();
+                        // Extra domains (and Desk cloud organisations' own): waiting ones until they're live, live ones daily.
+                        $n = (new \ManageHost\Services\ExtraDomains($this->db, $this->cf(), $this->queue))->checkDue();
                         if ($n > 0) {
-                            fwrite(STDOUT, "custom hostnames: {$n} checked\n");
+                            fwrite(STDOUT, "extra domains: {$n} checked\n");
                         }
                     } catch (\Throwable $e) {
-                        fwrite(STDERR, "custom hostnames: {$e->getMessage()}\n");
+                        fwrite(STDERR, "extra domains: {$e->getMessage()}\n");
                     }
                 }
                 if (\ManageHost\Security\DomainWatch::enabled()) {

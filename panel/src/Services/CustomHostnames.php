@@ -35,10 +35,16 @@ final class CustomHostnames
     {
     }
 
-    /** @param array<string, mixed> $site */
+    /** Desk cloud: organisations' own domains (any other site has extra domains: ExtraDomains). @param array<string, mixed> $site */
     public static function supported(array $site): bool
     {
         return AppPresets::of($site) === AppPresets::DESK_CLOUD;
+    }
+
+    /** Where customers' CNAMEs point: Desk cloud's customers.{domain}, or domains.{domain} on any other site. @param array<string, mixed> $site */
+    public static function fallback(array $site): string
+    {
+        return AppPresets::saasFallback($site) ?? 'domains.' . strtolower((string) $site['domain']);
     }
 
     /** @return list<array<string, mixed>> */
@@ -77,11 +83,8 @@ final class CustomHostnames
      * @param array<string, mixed> $site
      * @return array<string, mixed> the new row
      */
-    public function add(array $site, string $hostname, ?string $note, ?int $actor): array
+    public function add(array $site, string $hostname, ?string $note, ?int $actor, string $mode = 'serve'): array
     {
-        if (!self::supported($site)) {
-            throw new ValidationException(['hostname' => 'Custom domains are for GhostParse Desk cloud sites.']);
-        }
         if (($site['edge'] ?? 'cloudflare') !== 'cloudflare' || !in_array($site['edge_target'] ?? null, [null, 'cloudflare'], true)
             || $this->db->scalar("SELECT 1 FROM edge_rollouts WHERE site_id = ? AND status IN ('queued','switching','monitoring','ready') LIMIT 1", [$site['id']])) {
             throw new ValidationException(['hostname' => 'Organisations\' own domains only work through Cloudflare for SaaS so far, and this site is on the WILDYE firewall (or being moved to it). Move it back to Cloudflare to add one.']);
@@ -94,7 +97,7 @@ final class CustomHostnames
             $errors['hostname'] = 'A domain name such as desk.example.com.';
         } elseif ($h === $domain || str_ends_with($h, '.' . $domain)) {
             $errors['hostname'] = "Names under {$domain} already reach the site.";
-        } elseif ($this->db->scalar('SELECT 1 FROM zones WHERE name IN (' . implode(',', array_fill(0, count(self::suffixes($h)), '?')) . ')', self::suffixes($h))) {
+        } elseif ($this->db->scalar('SELECT 1 FROM zones WHERE name IN (' . implode(',', array_fill(0, count(self::suffixes($h)), '?')) . ") AND (dns_provider = 'cloudflare' OR user_id <> ?)", [...self::suffixes($h), (int) ($site['user_id'] ?? 0)])) {
             $errors['hostname'] = 'That name is in a zone this platform manages: it can\'t also be a customer\'s domain.';
         } elseif ($this->db->scalar('SELECT 1 FROM site_hostnames WHERE hostname = ?', [$h])) {
             $errors['hostname'] = 'That domain is already added.';
@@ -125,6 +128,8 @@ final class CustomHostnames
         $id = $this->db->insert('site_hostnames', [
             'site_id' => (int) $site['id'],
             'hostname' => $h,
+            'mode' => in_array($mode, ['serve', 'redirect'], true) ? $mode : 'serve',
+            'route' => 'cloudflare',
             'note' => $note !== '' ? $note : null,
             'created_by' => $actor,
             'created_at' => gmdate('Y-m-d H:i:s'),
@@ -168,8 +173,8 @@ final class CustomHostnames
     {
         $now ??= time();
         $rows = $this->db->all(
-            "SELECT * FROM site_hostnames WHERE (active_at IS NULL AND created_at > ? AND (checked_at IS NULL OR checked_at < ?))
-                OR (active_at IS NOT NULL AND (checked_at IS NULL OR checked_at < ?)) ORDER BY checked_at LIMIT 50",
+            "SELECT * FROM site_hostnames WHERE route = 'cloudflare' AND ((active_at IS NULL AND created_at > ? AND (checked_at IS NULL OR checked_at < ?))
+                OR (active_at IS NOT NULL AND (checked_at IS NULL OR checked_at < ?))) ORDER BY checked_at LIMIT 50",
             [gmdate('Y-m-d H:i:s', $now - 14 * 86400), gmdate('Y-m-d H:i:s', $now - 110), gmdate('Y-m-d H:i:s', $now - 86400)],
         );
         $n = 0;
@@ -206,8 +211,13 @@ final class CustomHostnames
      */
     public function ensureFallback(array $site, array $zone): void
     {
-        $fallback = (string) AppPresets::saasFallback($site);
+        $fallback = self::fallback($site);
         $zoneId = (string) $zone['cf_zone_id'];
+        if (AppPresets::saasFallback($site) === null) {
+            // Desk cloud keeps customers.{domain} with the site's other records; any other site gets it here.
+            \ManageHost\Dns\Dns::forZone($this->db, $this->cf, $zone)->upsert(['type' => 'CNAME', 'name' => $fallback, 'content' => strtolower((string) $site['domain']),
+                'proxied' => true, 'ttl' => 1, 'comment' => 'ManageHost: where extra domains point (Cloudflare for SaaS)']);
+        }
         if (($zone['saas_fallback'] ?? null) !== $fallback) {
             $this->cf->setFallbackOrigin($zoneId, $fallback);
             $this->db->update('zones', ['saas_fallback' => $fallback], 'id = ?', [$zone['id']]);
@@ -243,7 +253,7 @@ final class CustomHostnames
      */
     private function fromCloudflare(array $cf, array $site): array
     {
-        $records = [['type' => 'CNAME', 'name' => (string) ($cf['hostname'] ?? ''), 'value' => (string) AppPresets::saasFallback($site), 'purpose' => 'traffic']];
+        $records = [['type' => 'CNAME', 'name' => (string) ($cf['hostname'] ?? ''), 'value' => self::fallback($site), 'purpose' => 'traffic']];
         $own = $cf['ownership_verification'] ?? null;
         if (is_array($own) && ($own['name'] ?? '') !== '' && ($cf['status'] ?? '') !== 'active') {
             $records[] = ['type' => strtoupper((string) ($own['type'] ?? 'txt')), 'name' => (string) $own['name'], 'value' => (string) $own['value'], 'purpose' => 'ownership'];
@@ -263,6 +273,21 @@ final class CustomHostnames
             'records' => json_encode($records, JSON_THROW_ON_ERROR),
             'error' => $errors ? mb_substr(implode('; ', $errors), 0, 500) : null,
         ];
+    }
+
+    /** The last extra domain through Cloudflare is gone: so is domains.{domain} (not Desk cloud's customers.{domain}). */
+    public function dropFallbackIfUnused(int $siteId): void
+    {
+        $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+        if ($site === null || AppPresets::saasFallback($site) !== null || !$site['zone_id']
+            || $this->db->scalar("SELECT 1 FROM site_hostnames WHERE site_id = ? AND route = 'cloudflare' LIMIT 1", [$siteId])) {
+            return;
+        }
+        $zone = $this->zone($site);
+        $dns = \ManageHost\Dns\Dns::forZone($this->db, $this->cf, $zone);
+        foreach ($dns->list(['name' => self::fallback($site), 'type' => 'CNAME']) as $r) {
+            $dns->delete((string) $r['id']);
+        }
     }
 
     /** @param array<string, mixed> $site @return array<string, mixed> */

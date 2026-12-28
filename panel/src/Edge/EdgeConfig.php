@@ -68,6 +68,12 @@ final class EdgeConfig
                 $s['cert_pem'] = $m['certificate'];
                 $s['key_pem'] = $m['private_key'];
             }
+            if ($s !== null && ($extra = \ManageHost\Services\ExtraDomains::edgeHosts($this->db, (int) $site['id'])) !== []
+                && (!isset($s['cert_pem']) || in_array(\ManageHost\Services\ExtraDomains::EDGE_FEATURE, self::features($node), true))) {
+                // Extra domains: the edge gets their certificates from Let's Encrypt itself. One that serves the
+                // site's own certificate needs to know not to use it for them (host_acme).
+                $s['hosts'] = array_values(array_unique([...$s['hosts'], ...$extra]));
+            }
             if ($s !== null && ($site['zone_dns'] ?? '') === 'external') {
                 // The customer's own DNS: the site's servers hold a certificate from the platform's CA.
                 if (!OwnDns::edgeSupports($node)) {
@@ -150,6 +156,13 @@ final class EdgeConfig
         return $out;
     }
 
+    /** What an edge's build says it understands. @param array<string, mixed> $node @return list<string> */
+    public static function features(array $node): array
+    {
+        $r = json_decode((string) ($node['report'] ?? ''), true);
+        return is_array($r) ? array_values(array_map('strval', (array) ($r['features'] ?? []))) : [];
+    }
+
     /** @return list<array<string, mixed>> */
     public function rules(int $siteId): array
     {
@@ -221,6 +234,9 @@ final class EdgeConfig
     /** Sites whose preset can't go behind the WILDYE edge, and why. @param array<string, mixed> $site */
     public static function unsupported(array $site, string $edge, ?Database $db = null): ?string
     {
+        if (isset($site['id']) && ($why = \ManageHost\Services\ExtraDomains::blocksMove($db ?? Database::connection(), $site, $edge)) !== null) {
+            return $why;
+        }
         if ($edge === 'cloudflare') {
             return null;
         }

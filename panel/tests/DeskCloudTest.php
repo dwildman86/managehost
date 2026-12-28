@@ -10,13 +10,13 @@ use ManageHost\Services\CustomHostnames;
 function cloud_db(): \ManageHost\Core\Database
 {
     $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-    $pdo->exec('CREATE TABLE zones (id INTEGER PRIMARY KEY, name TEXT, cf_zone_id TEXT, saas_fallback TEXT)');
+    $pdo->exec('CREATE TABLE zones (id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT, cf_zone_id TEXT, saas_fallback TEXT, dns_provider TEXT DEFAULT \'cloudflare\', dns_target TEXT)');
     $pdo->exec('CREATE TABLE edge_rollouts (id INTEGER PRIMARY KEY, site_id INTEGER, status TEXT)');
     $pdo->exec('CREATE TABLE sites (id INTEGER PRIMARY KEY, domain TEXT, zone_id INTEGER, app_preset TEXT, system_user TEXT, desk_cloud_repo TEXT, desk_cloud_branch TEXT,
         desk_cloud_key_public TEXT, desk_cloud_key_sealed TEXT, desk_cloud_config TEXT, desk_cloud_admin_sealed TEXT, desk_cloud_platform_key_sealed TEXT, desk_cloud_settings_at TEXT)');
     $pdo->exec('CREATE TABLE jobs (id INTEGER PRIMARY KEY, type TEXT, payload TEXT, status TEXT DEFAULT \'queued\', attempts INTEGER DEFAULT 0, log TEXT, created_by INTEGER, site_id INTEGER,
         database_id INTEGER, server_id INTEGER, next_jobs TEXT, barrier_id INTEGER, run_after TEXT, priority INTEGER DEFAULT 0, created_at TEXT, started_at TEXT, finished_at TEXT)');
-    $pdo->exec('CREATE TABLE site_hostnames (id INTEGER PRIMARY KEY, site_id INTEGER, hostname TEXT UNIQUE, cf_id TEXT, status TEXT, ssl_status TEXT, records TEXT,
+    $pdo->exec('CREATE TABLE site_hostnames (id INTEGER PRIMARY KEY, site_id INTEGER, hostname TEXT UNIQUE, mode TEXT DEFAULT \'serve\', route TEXT DEFAULT \'cloudflare\', verify_token TEXT, zone_id INTEGER, cf_id TEXT, status TEXT, ssl_status TEXT, records TEXT, record_ids TEXT,
         error TEXT, note TEXT, created_by INTEGER, created_at TEXT, checked_at TEXT, active_at TEXT)');
     return new \ManageHost\Core\Database($pdo);
 }
@@ -82,7 +82,7 @@ test('desk cloud: nginx answers for the wildcard and live domains, and billing.{
     $db->insert('site_hostnames', ['site_id' => 7, 'hostname' => 'desk.acme.test', 'status' => 'active', 'ssl_status' => 'active', 'created_at' => '2026-01-01 00:00:00', 'active_at' => '2026-01-01 00:10:00']);
     $db->insert('site_hostnames', ['site_id' => 7, 'hostname' => 'mail.waiting.test', 'status' => 'pending', 'ssl_status' => 'pending_validation', 'created_at' => '2026-01-01 00:00:00']);
     assert_same(['desk.acme.test'], NodeProvisioner::liveHostnames($db, ['id' => 7] + $site), 'only live names');
-    assert_same([], NodeProvisioner::liveHostnames($db, ['id' => 7, 'app_preset' => AppPresets::DESK, 'domain' => 'desk.example']));
+    assert_same([], NodeProvisioner::liveHostnames($db, ['id' => 7] + $site, 'redirect'), 'organisations\' own domains are served, not redirected');
 });
 
 test('desk cloud: a customer\'s domain is added at Cloudflare, shown with its records, and goes live once checked', function () {
@@ -98,7 +98,6 @@ test('desk cloud: a customer\'s domain is added at Cloudflare, shown with its re
     foreach (['not a name', 'acme.desk.example', 'desk.example', 'shop.other.example'] as $bad) {
         assert_throws(ValidationException::class, fn () => $svc->add($site, $bad, null, 1), $bad);
     }
-    assert_throws(ValidationException::class, fn () => $svc->add(['app_preset' => AppPresets::DESK] + $site, 'desk.acme.test', null, 1), 'Desk cloud only');
     // On the WILDYE firewall, or being moved to it: organisations' own domains need Cloudflare for SaaS.
     assert_throws(ValidationException::class, fn () => $svc->add(['edge' => 'wildye'] + $site, 'desk.acme.test', null, 1), 'on the WILDYE firewall');
     assert_throws(ValidationException::class, fn () => $svc->add(['edge_target' => 'wildye'] + $site, 'desk.acme.test', null, 1), 'moving to it');
