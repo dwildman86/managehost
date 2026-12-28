@@ -177,7 +177,7 @@ final class AppPresets
         return match (self::of($site)) {
             self::DESK, self::DESK_CLOUD => [
                 'deny_dirs' => ['app', 'storage', 'tests', 'vendor', 'dist', 'node_modules'],
-                'deny_files' => ['config.php', 'config.php.tmp', 'setup-preset.php', 'install-cli.php', 'security-reset.php', 'composer.json', 'composer.lock',
+                'deny_files' => ['config.php', 'config.php.tmp', 'setup-preset.php', 'install-cli.php', 'security-reset.php', 'reseal.php', 'export-mail.php', 'composer.json', 'composer.lock',
                     'phpunit.xml', 'README.md', 'CHANGELOG.md', 'build.sh', 'package.json', 'package-lock.json'],
                 'nocache_static' => ['sw.js'],
                 'nocache_php' => ['manifest.php'],

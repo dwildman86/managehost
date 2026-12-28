@@ -11,7 +11,7 @@ Choose **Application → GhostParse Desk** on the site's **Deployments** tab. Sa
 
 | | |
 | --- | --- |
-| Web root | The repository's top folder (`.`). nginx refuses `app/`, `storage/`, `tests/`, `vendor/`, `dist/`, `node_modules/`, dotfiles, `config.php`, `install-cli.php`, `security-reset.php`, `composer.*`, `phpunit.xml`, `build.sh`, `package*.json`, `README.md` and `CHANGELOG.md` with a 403 |
+| Web root | The repository's top folder (`.`). nginx refuses `app/`, `storage/`, `tests/`, `vendor/`, `dist/`, `node_modules/`, dotfiles, `config.php`, `install-cli.php`, `security-reset.php`, `reseal.php`, `export-mail.php`, `composer.*`, `phpunit.xml`, `build.sh`, `package*.json`, `README.md` and `CHANGELOG.md` with a 403 |
 | Settings file | `WEBMAIL_CONFIG=~/shared/desk/config.php`: outside every release, `0640`, owned by the site user, and in the site's backups. It holds the encryption key: **lose it and every stored message is unreadable** |
 | Files | `storage/` is a shared path, so Files, imports and attachments survive deploys (and live on network storage when the site uses it) |
 | Updates | `DESK_UPDATES=git`: Desk still says when a release is out, but its one-click updater is switched off. Update by deploying the new version, so every server gets the same files |
