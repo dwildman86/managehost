@@ -104,3 +104,11 @@ test('confirm: dangerous routes ask again; everyday ones don\'t', function () {
         assert_true(!in_array($route, $confirm, true), "{$route}: containment and signing in never wait");
     }
 });
+
+test('back-redirects stay inside the panel, backslash tricks included', function () {
+    $back = static fn (string $ref) => \ManageHost\Core\App::back(new \ManageHost\Core\Request('POST', '/x', [], [], ['HTTP_REFERER' => $ref, 'HTTP_HOST' => 'panel.example']));
+    assert_same('/sites/3', $back('https://panel.example/sites/3'));
+    assert_same('/', $back('https://evil.example/sites/3'));
+    assert_same('/', $back('https://panel.example//evil.example'));
+    assert_same('/', $back('https://panel.example/\\evil.example'));
+});

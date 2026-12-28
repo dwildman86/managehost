@@ -6,5 +6,6 @@ CREATE TABLE human_checks (
     bits       TINYINT UNSIGNED NOT NULL,
     ip         VARCHAR(45) NOT NULL,
     expires_at DATETIME    NOT NULL,
-    KEY human_checks_expires (expires_at)
+    KEY human_checks_expires (expires_at),
+    KEY human_checks_ip (ip, expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

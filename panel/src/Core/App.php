@@ -523,8 +523,8 @@ final class App
         $host = parse_url($referer, PHP_URL_HOST);
         $port = parse_url($referer, PHP_URL_PORT);
         $origin = $host === null ? null : $host . ($port ? ":{$port}" : '');
-        // Only redirect back within the panel.
-        if (is_string($path) && str_starts_with($path, '/') && !str_starts_with($path, '//') && ($origin === null || $origin === ($request->server['HTTP_HOST'] ?? ''))) {
+        // Only redirect back within the panel. No backslashes: browsers read one as a slash, so /\host would leave it.
+        if (is_string($path) && str_starts_with($path, '/') && !str_starts_with($path, '//') && !str_contains($path, '\\') && ($origin === null || $origin === ($request->server['HTTP_HOST'] ?? ''))) {
             return $path;
         }
         return '/';

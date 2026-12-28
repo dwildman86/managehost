@@ -53,6 +53,13 @@ test('human check: a solved puzzle passes once; wrong, reused, expired or other-
         assert_same(16, HumanCheck::bits($db, '203.0.113.9'));
         assert_same(12, HumanCheck::bits($db, '198.51.100.7'));
 
+        // One address can't pile up puzzles: the oldest go first.
+        for ($i = 0; $i < HumanCheck::PER_IP + 5; $i++) {
+            $last = HumanCheck::issue($db, 'login', '192.0.2.77');
+        }
+        assert_same(HumanCheck::PER_IP, (int) $db->scalar('SELECT COUNT(*) FROM human_checks WHERE ip = ?', ['192.0.2.77']));
+        assert_true(HumanCheck::verify($db, 'login', $last['salt'], HumanCheck::solve($last['salt'], 12)), 'the newest still works');
+
         Config::set(array_replace_recursive(Config::all(), ['human_check' => ['enabled' => false]]));
         assert_same(null, HumanCheck::issue($db, 'login', '198.51.100.7'));
         assert_true(HumanCheck::verify($db, 'login', '', ''), 'off: nothing to check');

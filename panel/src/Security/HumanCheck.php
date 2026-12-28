@@ -20,6 +20,9 @@ final class HumanCheck
 {
     public const TTL = 1800;
 
+    /** Puzzles one address can hold at once: reloading the sign-in page in a loop can't fill the table. */
+    public const PER_IP = 20;
+
     public static ?int $now = null;
 
     public static function enabled(): bool
@@ -48,9 +51,14 @@ final class HumanCheck
         if (random_int(1, 50) === 1) {
             $db->query('DELETE FROM human_checks WHERE expires_at < ? LIMIT 1000', [gmdate('Y-m-d H:i:s', self::now())]);
         }
+        $ip = substr($ip, 0, 45);
+        $held = (int) $db->scalar('SELECT COUNT(*) FROM human_checks WHERE ip = ?', [$ip]);
+        if ($held >= self::PER_IP) {
+            $db->query('DELETE FROM human_checks WHERE ip = ? ORDER BY expires_at LIMIT ' . ($held - self::PER_IP + 1), [$ip]);
+        }
         $salt = bin2hex(random_bytes(16));
         $bits = self::bits($db, $ip);
-        $db->insert('human_checks', ['salt' => $salt, 'form' => $form, 'bits' => $bits, 'ip' => substr($ip, 0, 45), 'expires_at' => gmdate('Y-m-d H:i:s', self::now() + self::TTL)]);
+        $db->insert('human_checks', ['salt' => $salt, 'form' => $form, 'bits' => $bits, 'ip' => $ip, 'expires_at' => gmdate('Y-m-d H:i:s', self::now() + self::TTL)]);
         return ['salt' => $salt, 'bits' => $bits];
     }
 
