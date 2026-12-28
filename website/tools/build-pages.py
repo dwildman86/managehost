@@ -614,7 +614,7 @@ page("firewall.html",
       </div>
       <div class="grid-3">
         <article class="card reveal" data-spotlight><div class="icon" aria-hidden="true">🧭</div><h3>Your choice, per site</h3><p>Keep a site on Cloudflare, move it to the WILDYE Firewall, or serve it directly with our own firewall on its servers. Switching is a setting in your panel, and switching back is just as quick.</p></article>
-        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🌍</div><h3>DNS that isn't tied to it</h3><p>A site on the WILDYE Firewall or direct can have its DNS answered by Katapult's DNS service instead of Cloudflare's, moved without a gap: records are copied and checked before anything changes.</p></article>
+        <article class="card reveal reveal-d1" data-spotlight><div class="icon" aria-hidden="true">🌍</div><h3>Your DNS, or ours</h3><p>Keep your domain's DNS with your own provider and point it at the WILDYE Firewall, or let us host it. If we host it, it can move between DNS services without a gap: records are copied and checked before anything changes.</p></article>
         <article class="card reveal reveal-d2" data-spotlight><div class="icon" aria-hidden="true">🛠️</div><h3>Rules we can add</h3><p>Our rule set is ours to change. When a new attack appears, we can write a rule and have it on every edge within a minute, without waiting for anyone else's release, and without a plan upgrade.</p></article>
       </div>
     </div>
@@ -797,12 +797,29 @@ from      Amira Rahman</pre>
     </div>
   </section>
 
+  <section class="band" aria-labelledby="eknow-title">
+    <div class="wrap narrow">
+      <div class="notice reveal">
+        <h2 id="eknow-title" style="font-size: 1.25rem; margin: 0 0 8px;">Before you switch: Desk isn't traditional email hosting</h2>
+        <ul style="margin: 0; padding-left: 1.2em;">
+          <li>Email is stored, encrypted, in Desk's database, not in mailboxes on a mail server.</li>
+          <li>There's no IMAP, POP or SMTP access, so Outlook, Apple Mail, Thunderbird and phone mail apps can't connect. You use Desk in a browser or as an installed app.</li>
+          <li>Email can't be moved to another provider as mailboxes later. You can download it as files, and contacts and calendars in standard formats.</li>
+          <li>For business use only.</li>
+        </ul>
+        <p class="small" style="margin: 10px 0 0;">The details are in clauses 4.2, 4.3 and 8.3 of our <a href="terms.html#email">Terms of Service</a>.</p>
+      </div>
+    </div>
+  </section>
+
   <section class="band" aria-labelledby="efaq-title">
     <div class="wrap narrow">
       <div class="section-head center"><p class="label">Questions</p><h2 id="efaq-title" class="reveal">Email <span class="hl">questions</span>.</h2></div>
       <div class="faq">
         <details><summary>Does it work on phones?</summary><div><p>Yes. Desk installs from the browser as an app on iPhone, iPad, Android, Windows, Mac and Chrome OS, with new-mail notifications. On Chrome and Edge you can reply straight from the notification.</p></div></details>
-        <details><summary>Can we keep using Outlook or Apple Mail?</summary><div><p>Desk is a web app rather than an IMAP server, so it's designed to be used directly. Calendars can be subscribed to from Apple Calendar, Google Calendar or Outlook, and invitations from them land in Desk.</p></div></details>
+        <details><summary>Can we keep using Outlook or Apple Mail?</summary><div><p>No. Desk isn't traditional email hosting. Your email is stored, encrypted, in Desk's database rather than in mailboxes on a mail server, and there's no IMAP, POP or SMTP access. So Outlook, Apple Mail, Thunderbird, Gmail and the mail apps on phones can't connect to it. Your team uses Desk itself, in a browser or installed as an app on phones and computers. Calendars can still be subscribed to from Apple Calendar, Google Calendar or Outlook.</p></div></details>
+        <details><summary>Can we move our email to another provider later?</summary><div><p>Not as mailboxes. Because Desk doesn't keep email as standard mailboxes, the tools that copy mailboxes between providers can't read it, and it can't be opened in another email program. Administrators can download the email for any address as files (each message's text and HTML versions with its attachments), and contacts and calendars as standard .vcf and .ics files that other services import. Moving in is easier: Desk imports from Google, Microsoft 365, any IMAP mailbox or an .mbox file.</p></div></details>
+        <details><summary>Is Desk for personal email?</summary><div><p>No. Desk and our hosting are for business use only, including sole traders. They can't be used for personal or family email or websites.</p></div></details>
         <details><summary>Can several people share a mailbox?</summary><div><p>Yes. A shared mailbox such as support@ can belong to several people, with shared labels, rules and templates, and the customer panel shows who's handling each conversation.</p></div></details>
         <details><summary>Who handles the email itself?</summary><div><p>Our own mail service sends and receives the email for your domain. It checks incoming mail for spam and authenticity and delivers each message to Desk as a signed event. The sites and applications we host send through it too: <a href="email-api.html">sending</a> is included with your hosting.</p></div></details>
         <details><summary>Can we take phone calls in Desk?</summary><div><p>Yes, on Desk Business. Connect your phone provider's SIP trunk and calls to your numbers ring in Desk; your people can call out showing your number. We charge 1p a minute for the calls we carry. See <a href="phone.html">calls and meetings</a>.</p></div></details>
@@ -987,6 +1004,7 @@ page("pricing.html",
       <div class="faq">
         <details><summary>Why don't you charge per site or per gigabyte?</summary><div><p>Because the cost of looking after an application is mostly engineering time, not disk. You pay for the environment and how quickly we respond, and the number of sites inside it is up to you.</p></div></details>
         <details><summary>How is autoscaling billed?</summary><div><p>The add-on covers having it switched on. Hours your site spends on extra servers are measured each day and shown to you, so you can see exactly what a busy week cost.</p></div></details>
+        <details><summary>Do we have to move our DNS to you?</summary><div><p>No. Keep your domain's DNS with your own provider if you prefer, and point the site at our edges: the site page lists the records to add, and we check them every 10 minutes. Or we host your DNS and copy your records across for you. Email and other records stay exactly where they are either way.</p></div></details>
         <details><summary>How do we pay?</summary><div><p>Monthly or annually through Stripe, by Bacs Direct Debit or card, with UK VAT added. You can see your invoices and manage payment details yourself.</p></div></details>
         <details><summary>What if we outgrow our plan?</summary><div><p>Moving up is a conversation, not a migration: we add servers behind your sites on the same platform, with no change to how you deploy.</p></div></details>
       </div>
@@ -1271,6 +1289,7 @@ page("moving.html",
         <details><summary>What does it cost?</summary><div><p>A one-off £500 to £2,500 plus VAT, depending on what needs untangling first. It's fixed in your quote before we start.</p></div></details>
         <details><summary>Do we need to change our code?</summary><div><p>Rarely. The things that usually need a tweak, such as a hard-coded file path or a cron entry, are found during testing and we'll tell you exactly what and why.</p></div></details>
         <details><summary>Do we have to use your email?</summary><div><p>No. Plenty of customers keep Microsoft 365 or Google Workspace. We carry your email records across exactly, so nothing changes for your team.</p></div></details>
+        <details><summary>Do we have to move our DNS to you?</summary><div><p>No. You can keep your DNS with your current provider and change just the website's records to point at us, so your email and other records are never touched. Or we can host your DNS and copy every record across for you, checked before anything switches.</p></div></details>
         <details><summary>Can we move our email at the same time?</summary><div><p>Yes, if you'd like to. We set up Desk as part of your onboarding and copy email from Gmail, Microsoft 365 and other providers with folders and read marks, then check again for new mail after the switch. Tick the email option on the contact form, or mention it on the call.</p></div></details>
         <details><summary>Will email stop working during the move?</summary><div><p>No. If your email stays where it is, its records are copied and checked before your domain moves, so mail never stops. If you move to Desk, the old mailbox keeps receiving until the records change, and Desk copies anything that arrived in between.</p></div></details>
       </div>

@@ -2,7 +2,7 @@
 # Have a solicitor review these before relying on them, and fill in the [bracketed] company details in
 # COMPANY at the top of build-pages.py.
 
-EFFECTIVE = "22 December 2026"
+EFFECTIVE = "28 December 2026"
 CO = COMPANY["name"]
 EMAIL = COMPANY["email"]
 MAILTO = f'<a href="mailto:{EMAIL}">{EMAIL}</a>'
@@ -88,7 +88,7 @@ legal_page("terms.html", "Terms of Service",
     ("about", "1. About these terms", f"""
 <p>1.1 These terms apply to every service provided by <strong>{CO}</strong> (company number {COMPANY["number"]}, registered office {COMPANY["address"]}), trading as WILDYE (<strong>we</strong>, <strong>us</strong>), to the business named in an Order (<strong>you</strong>).</p>
 <p>1.2 The <strong>Agreement</strong> is made up of: your Order (the quote, proposal or order form you accept, including anything you choose in the control panel's Billing page); these terms; the <a href="acceptable-use.html">Acceptable Use Policy</a>; the <a href="sla.html">Support and service levels</a>; and the <a href="dpa.html">Data Processing Agreement</a>. If they conflict, they take priority in that order, except that the Data Processing Agreement wins on anything about personal data.</p>
-<p>1.3 Our services are for businesses only. By accepting an Order you confirm you're acting for a business and not as a consumer, and that you have authority to bind it.</p>
+<p>1.3 <strong>Business use only.</strong> Our hosting, email and other Services are for business use only. By accepting an Order you confirm that you're acting for a business (such as a company, partnership, sole trader, charity or public body) and not as a consumer, and that you have authority to bind it. You mustn't use the Services for personal, family or household purposes, such as a personal website or personal email, and you must make sure your Users don't either. If they're used that way, we may end the affected Services by giving you 30 days' notice.</p>
 <p>1.4 The Agreement starts when you accept an Order in writing (including by email, by signing, or by setting up payment in the control panel), or when we first provide a service, whichever is first.</p>
 """),
     ("definitions", "2. Words we use", """
@@ -109,13 +109,15 @@ legal_page("terms.html", "Terms of Service",
 """),
     ("email", "4. Email, calls and meetings", """
 <p>4.1 Business email (Desk) is optional and only provided where your Order includes it. Hosting with us doesn't require you to use our email; where you keep another provider, we'll carry your email DNS records across as part of a migration.</p>
-<p>4.2 You're responsible for how your Users use mailboxes, for keeping sign-in methods (passkeys, authenticators) safe, and for complying with the law on sending email, including the Privacy and Electronic Communications Regulations. Bulk or unsolicited email is not allowed (see the Acceptable Use Policy).</p>
-<p>4.3 We may hold or refuse to deliver outgoing email that we reasonably believe is spam, malicious or likely to harm the reputation of our sending infrastructure, and will tell you when we do.</p>
-<p>4.4 Desk encrypts mail, contacts and files in its database with a key held in its settings. If you hold that key yourself and lose it, stored messages can't be recovered by anyone, including us.</p>
-<p>4.5 <strong>Sending email.</strong> Sending email from the sites and applications we host, through our email API, is included with hosting plans, for transactional and one-to-one email only (such as receipts, password resets, notifications and replies), up to 250,000 emails a month for each account unless your Order says otherwise. If you regularly need more, we'll agree a charge with you before applying it. Email you send is passed on for delivery and isn't kept by us. Email your domains receive is delivered to Desk; we don't offer receiving email into your own applications unless your Order says so. New accounts may send a limited number of emails a day for their first month, and we may pause an account's sending automatically if too many of its emails bounce, draw complaints or are refused by our checks. Receiving carries on while sending is paused, and we'll tell you why.</p>
-<p>4.6 <strong>Calls on your own SIP trunk.</strong> If you connect a SIP trunk to Desk, your SIP provider supplies your phone numbers and carries your calls under your own agreement with them; we are not your telephone provider. You're responsible for everything your provider charges you, including for every call made from Desk through your trunk (whoever in your organisation makes it, and whether or not you authorised it); for keeping your provider account and SIP password secure; for who in your organisation may make calls; for showing only caller ID numbers that are yours; and for complying with the law on calls, including the Privacy and Electronic Communications Regulations, Ofcom's rules on nuisance and silent calls and caller ID, and the law on recording calls. We charge per minute for calls we pass to and from Desk, at the price in your Order or on our <a href="pricing.html#email">pricing page</a>, whether or not a call reached who you meant it to. Calls stop when your monthly minutes limit is reached, and you can change that limit. We may block numbers or destinations commonly used for fraud (such as premium-rate and satellite numbers), limit how many calls are made, and turn off a trunk or calls out without notice if we suspect fraud, misuse or a risk to our service or others.</p>
-<p>4.7 <strong>Emergency calls.</strong> We pass calls to emergency numbers (such as 999 and 112) to your provider and never charge for them, but whether they connect, and the location they give, depends on your provider and your internet connection, and they won't work if our service or your connection is down. Desk is not a replacement for a phone line: keep another way to call the emergency services.</p>
-<p>4.8 <strong>Meetings.</strong> Meetings of up to 6 people in Desk are included. Larger meetings are charged per person-minute at the price in your Order or on our pricing page, up to a monthly spending limit you can change.</p>
+<p>4.2 <strong>Desk is not traditional email hosting.</strong> Email your domains receive is processed by our mail service and stored, encrypted, in Desk's database. It isn't kept in mailboxes on a mail server. Desk doesn't provide IMAP, POP3, Exchange or SMTP access to mailboxes, so it can't be used with Outlook, Apple Mail, Thunderbird, Gmail, the mail apps on phones, or any other software that connects to a mailbox. Your Users read and send email in Desk itself, in a web browser or as an app installed from it on phones and computers. Calendars can be subscribed to from other calendar apps.</p>
+<p>4.3 <strong>Moving email out of Desk.</strong> Because stored email isn't held as standard mailboxes, it can't be moved to another email provider with mailbox migration tools (such as IMAP sync), and it can't be opened in another email program. You can download copies of stored email as files, and contacts and calendars in standard formats, as set out in clause 8.3. Before you choose Desk, check that this suits your business, including any duty you have to keep email records or hand them over.</p>
+<p>4.4 You're responsible for how your Users use mailboxes, for keeping sign-in methods (passkeys, authenticators) safe, and for complying with the law on sending email, including the Privacy and Electronic Communications Regulations. Bulk or unsolicited email is not allowed (see the Acceptable Use Policy).</p>
+<p>4.5 We may hold or refuse to deliver outgoing email that we reasonably believe is spam, malicious or likely to harm the reputation of our sending infrastructure, and will tell you when we do.</p>
+<p>4.6 Desk encrypts mail, contacts and files in its database with a key held in its settings. If you hold that key yourself and lose it, stored messages can't be recovered by anyone, including us.</p>
+<p>4.7 <strong>Sending email.</strong> Sending email from the sites and applications we host, through our email API, is included with hosting plans, for transactional and one-to-one email only (such as receipts, password resets, notifications and replies), up to 250,000 emails a month for each account unless your Order says otherwise. If you regularly need more, we'll agree a charge with you before applying it. Email you send is passed on for delivery and isn't kept by us. Email your domains receive is delivered to Desk; we don't offer receiving email into your own applications unless your Order says so. New accounts may send a limited number of emails a day for their first month, and we may pause an account's sending automatically if too many of its emails bounce, draw complaints or are refused by our checks. Receiving carries on while sending is paused, and we'll tell you why.</p>
+<p>4.8 <strong>Calls on your own SIP trunk.</strong> If you connect a SIP trunk to Desk, your SIP provider supplies your phone numbers and carries your calls under your own agreement with them; we are not your telephone provider. You're responsible for everything your provider charges you, including for every call made from Desk through your trunk (whoever in your organisation makes it, and whether or not you authorised it); for keeping your provider account and SIP password secure; for who in your organisation may make calls; for showing only caller ID numbers that are yours; and for complying with the law on calls, including the Privacy and Electronic Communications Regulations, Ofcom's rules on nuisance and silent calls and caller ID, and the law on recording calls. We charge per minute for calls we pass to and from Desk, at the price in your Order or on our <a href="pricing.html#email">pricing page</a>, whether or not a call reached who you meant it to. Calls stop when your monthly minutes limit is reached, and you can change that limit. We may block numbers or destinations commonly used for fraud (such as premium-rate and satellite numbers), limit how many calls are made, and turn off a trunk or calls out without notice if we suspect fraud, misuse or a risk to our service or others.</p>
+<p>4.9 <strong>Emergency calls.</strong> We pass calls to emergency numbers (such as 999 and 112) to your provider and never charge for them, but whether they connect, and the location they give, depends on your provider and your internet connection, and they won't work if our service or your connection is down. Desk is not a replacement for a phone line: keep another way to call the emergency services.</p>
+<p>4.10 <strong>Meetings.</strong> Meetings of up to 6 people in Desk are included. Larger meetings are charged per person-minute at the price in your Order or on our pricing page, up to a monthly spending limit you can change.</p>
 """),
     ("your-obligations", "5. What we need from you", """
 <p>5.1 You'll:</p>
@@ -147,7 +149,7 @@ legal_page("terms.html", "Terms of Service",
     ("data", "8. Your data, backups and leaving", """
 <p>8.1 Customer Data belongs to you. You give us the right to host, copy, transmit and process it only as needed to provide the Services, and as set out in the <a href="dpa.html">Data Processing Agreement</a>.</p>
 <p>8.2 We back up Customer Data on the schedule for your plan and keep backups for the retention period your plan or add-ons provide. Backups are encrypted before they leave the server. Backups are a safeguard, not a guarantee: we can't promise a backup will contain every change up to a given moment, so keep your own copy of anything critical.</p>
-<p>8.3 When the Agreement ends, you can download your code, databases, files and email for 30 days, and we'll help with the move out at our standard engineering rates if you'd like. After that we'll delete Customer Data from the Platform, and remaining copies in backups expire on their normal retention schedule. If you ask us to delete data sooner, we will.</p>
+<p>8.3 When the Agreement ends, you can download your code, databases and files for 30 days. For Desk, during those 30 days your administrators can download stored email as files (each message's text and HTML versions with its attachments, and a list of messages), contacts as .vcf files and calendars as .ics files. Email downloaded this way is a record for you to keep. It can't be imported into another email service as a working mailbox (see clause 4.3). We'll help with the move out at our standard engineering rates if you'd like. After that we'll delete Customer Data from the Platform, and remaining copies in backups expire on their normal retention schedule. If you ask us to delete data sooner, we will.</p>
 """),
     ("suspension", "9. Suspension", """
 <p>9.1 We may suspend all or part of the Services without notice if we reasonably believe it's needed to: protect the Platform, other customers or the public from a security threat or an attack; stop a serious breach of the Acceptable Use Policy; or comply with the law or a court or regulator.</p>
@@ -194,7 +196,10 @@ legal_page("acceptable-use.html", "Acceptable Use Policy",
     "Acceptable Use <em>Policy</em>.",
     "Our platform is shared infrastructure with a reputation to keep. This policy applies to you, your users and anyone using your applications or mailboxes.",
     [
-    ("illegal", "1. Nothing unlawful", """
+    ("business", "1. Business use only", """
+<p>Our hosting and email are for business use only. Personal, family and household use isn't allowed: no personal websites, blogs or personal email accounts, and no mailboxes for family members or friends. Sole traders and small businesses are welcome, as long as the services are used for the business.</p>
+"""),
+    ("illegal", "2. Nothing unlawful", """
 <p>You may not use the Services to store, send, publish or link to anything that is unlawful in the UK or where it's accessed, including:</p>
 <ul>
 <li>child sexual abuse material (which we report to the police and the Internet Watch Foundation without notice);</li>
@@ -204,7 +209,7 @@ legal_page("acceptable-use.html", "Acceptable Use Policy",
 <li>personal data processed in breach of data protection law.</li>
 </ul>
 """),
-    ("security", "2. Security and abuse", """
+    ("security", "3. Security and abuse", """
 <p>You may not use the Services to:</p>
 <ul>
 <li>gain or attempt to gain unauthorised access to any system, account or data, including ours and other customers';</li>
@@ -214,7 +219,7 @@ legal_page("acceptable-use.html", "Acceptable Use Policy",
 <li>work around our firewall, rate limits, resource limits or billing measurement.</li>
 </ul>
 """),
-    ("email", "3. Email", """
+    ("email", "4. Email", """
 <ul>
 <li>No unsolicited bulk or commercial email (spam), and no email to purchased or harvested lists.</li>
 <li>Marketing email only to people who have agreed to receive it, with a working unsubscribe, as the Privacy and Electronic Communications Regulations require.</li>
@@ -225,7 +230,7 @@ legal_page("acceptable-use.html", "Acceptable Use Policy",
 </ul>
 <p>Email you send is checked automatically before it leaves, by software on our own servers (no person reads it): we refuse email that looks like spam, links to sites on phishing or spam blocklists, or contains malware, and we compare a fingerprint of each email's content (not the content itself) to notice the same email going to many people. We look at metadata such as volumes, bounces and complaints to enforce this policy, and read the content of email only to investigate abuse reported to us or where the law requires.</p>
 """),
-    ("calls", "4. Calls", """
+    ("calls", "5. Calls", """
 <ul>
 <li>No nuisance, silent or abandoned calls, robocalls or automated dialling, and no calls that break Ofcom's rules or the Privacy and Electronic Communications Regulations.</li>
 <li>Only show caller ID numbers that belong to you.</li>
@@ -233,16 +238,16 @@ legal_page("acceptable-use.html", "Acceptable Use Policy",
 <li>Record calls only where the law allows, and tell people when you do.</li>
 </ul>
 """),
-    ("resources", "5. Fair use of resources", """
+    ("resources", "6. Fair use of resources", """
 <ul>
 <li>No cryptocurrency mining, and no use of the Platform as general file storage, a backup target for other systems, or a content distribution network for large media files unless your Order includes it.</li>
 <li>Applications should not degrade the Platform for others. If yours does, for example through runaway processes or abnormal disk use, we'll contact you to agree a fix, and may restrict the part causing the problem in the meantime.</li>
 </ul>
 """),
-    ("reporting", "6. Reporting abuse", f"""
+    ("reporting", "7. Reporting abuse", f"""
 <p>Report abuse to {MAILTO} with as much detail as you can: URLs, full email headers, times and IP addresses. We look at every report and act on genuine ones promptly. For copyright complaints, include the work concerned, where it appears, and a statement that you own it or are authorised to act for the owner.</p>
 """),
-    ("enforcement", "7. What happens if the policy is broken", """
+    ("enforcement", "8. What happens if the policy is broken", """
 <p>If we become aware of a breach, we'll normally contact you and give you a reasonable time to fix it. Where the breach is serious, illegal, or puts the Platform, other customers or the public at risk, we may remove the content or suspend the affected service immediately and tell you afterwards. Repeated or serious breaches may lead us to end the Agreement. We co-operate with law enforcement where the law requires.</p>
 """),
     ])

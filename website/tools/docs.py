@@ -53,7 +53,7 @@ guide("getting-started", "Getting started", "Create your account, set up payment
   <li>Choose a PHP version and whether to serve <code>www.</code> as well.</li>
   <li>Choose <strong>Create site</strong>.</li>
 </ol>
-<p>The site is ready in a minute or two. If the domain isn't on Cloudflare yet, the site page shows two nameservers: set them at your domain registrar. Full details are in <a href="docs-sites.html">Sites and domains</a>.</p>
+<p>The site is ready in a minute or two. If the domain isn't on Cloudflare yet, the site page shows two nameservers: set them at your domain registrar. Keeping your DNS with your own provider instead? Choose <strong>Keep my own DNS</strong>, and the site page lists the records to add there. Full details are in <a href="docs-sites.html">Sites and domains</a>.</p>
 """),
     ("code", "Put your code on it", """
 <p>There are two ways:</p>
@@ -117,12 +117,20 @@ guide("sites", "Sites and domains", "Creating sites, pointing your domain, certi
   </li>
   <li><strong>Also serve www.</strong> to answer on <code>www.example.com</code> too.</li>
   <li><strong>PHP version.</strong></li>
+  <li><strong>DNS:</strong> hosted by us, or <strong>Keep my own DNS</strong> to leave your domain with your current DNS provider (see below).</li>
 </ul>
-<p>Behind the scenes the site gets its own Linux user and PHP pool, DNS records at Cloudflare, certificates for the edge and for the connection to our servers, and a web server configuration that's tested before it's switched on.</p>
+<p>Behind the scenes the site gets its own Linux user and PHP pool, DNS records (when we host your DNS), certificates for the edge and for the connection to our servers, and a web server configuration that's tested before it's switched on.</p>
 """),
     ("domain", "Pointing your domain", """
-<p>Every site sits behind an edge that hides its servers: our own, the <a href="firewall.html">WILDYE Firewall</a>, with Cloudflare kept ready as the backup. New sites start on Cloudflare and we move them onto the WILDYE Firewall after checking them. Your domain's DNS stays at Cloudflare either way. If the domain isn't on Cloudflare yet, it's added to our account and the site page shows <strong>two nameservers</strong>. At your domain registrar, replace the existing nameservers with these. It usually takes minutes, occasionally up to a day.</p>
+<p>Every site sits behind an edge that hides its servers: our own, the <a href="firewall.html">WILDYE Firewall</a>, with Cloudflare kept ready as the backup. New sites start on Cloudflare and we move them onto the WILDYE Firewall after checking them. If we host your DNS, it stays with us either way. If the domain isn't on Cloudflare yet, it's added to our account and the site page shows <strong>two nameservers</strong>. At your domain registrar, replace the existing nameservers with these. It usually takes minutes, occasionally up to a day.</p>
 <p>Before you switch, copy across any records you still need (email especially) on <a href="docs-dns.html">DNS &amp; Cloudflare</a>.</p>
+<p><strong>Keeping your own DNS.</strong> If you'd rather your domain's DNS stayed with your own provider, choose <strong>Keep my own DNS</strong> when you create the site. Nothing else in your DNS changes: your email and other records stay as they are. The site page lists the records to add at your provider, an A and an AAAA record for each of our edges, for the domain and for <code>www</code> if the site serves it. Then:</p>
+<ul>
+  <li>We check your public DNS every 10 minutes, or straight away with <strong>Check now</strong>, and tell you if a record stops pointing at our edges.</li>
+  <li>Certificates are issued and renewed for you, as for any other site.</li>
+  <li>If we ever replace an edge, we email you the new records to set, and keep the old edge serving until nothing points at it.</li>
+  <li>The site is served through the WILDYE Firewall. Cloudflare can only stand in for domains whose DNS we host, so on your own DNS the backup is our other edges: browsers move to the next one if one doesn't answer.</li>
+</ul>
 <p>Moving a live site from another host? We'll plan the switch with you so there's no downtime: <a href="moving.html">moving to us</a>.</p>
 """),
     ("ssl", "Certificates", """

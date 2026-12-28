@@ -112,3 +112,13 @@ test('back-redirects stay inside the panel, backslash tricks included', function
     assert_same('/', $back('https://panel.example//evil.example'));
     assert_same('/', $back('https://panel.example/\\evil.example'));
 });
+
+test('ordering Desk needs the business-use and how-email-works acknowledgement', function () {
+    $e = null;
+    try {
+        (new \ManageHost\Controllers\DeskController())->store(new \ManageHost\Core\Request('POST', '/desk', [], ['slug' => 'acme', 'name' => 'Acme']));
+    } catch (\ManageHost\Core\ValidationException $e) {
+    }
+    assert_true($e instanceof \ManageHost\Core\ValidationException, 'refused without the box ticked');
+    assert_true(str_contains((string) ($e->errors['understand'] ?? ''), 'business use'));
+});
