@@ -141,40 +141,7 @@ $isAdmin = $user['role'] === 'admin';
     </form>
   </section>
 
-  <section class="card">
-    <header class="card-head"><h3><?= icon('lock') ?> SSL / TLS</h3></header>
-    <dl class="kv">
-      <dt>Edge</dt><dd>Cloudflare Universal SSL</dd>
-      <dt>Mode</dt><dd><?= $zone ? '<span class="chip chip-ok">Full (strict)</span>' : '<span class="muted">set during provisioning</span>' ?></dd>
-      <dt>Origin cert</dt><dd><?= $site['cf_cert_id'] ? 'Cloudflare Origin CA' : '<span class="muted">not issued</span>' ?></dd>
-      <dt>Expires</dt><dd><?= $site['cert_expires_at'] ? e(date('M j, Y', strtotime($site['cert_expires_at']))) : '—' ?></dd>
-      <dt>Origin pulls</dt><dd><?= ($zone['aop_enabled'] ?? 0) ? '<span class="chip chip-ok">Authenticated</span>' : '<span class="muted">off</span>' ?></dd>
-    </dl>
-    <form method="post" action="/sites/<?= (int) $site['id'] ?>/action" data-confirm="Issue a new Origin CA certificate and revoke the current one?">
-      <?= csrf_field() ?><input type="hidden" name="action" value="reissue">
-      <button class="btn btn-sm" <?= $busy || $site['status'] === 'pending' ? 'disabled' : '' ?>><?= icon('refresh') ?> Reissue certificate</button>
-    </form>
-  </section>
-
-  <section class="card">
-    <header class="card-head"><h3><?= icon('cloud') ?> <?= $ownDns ? 'DNS' : 'Cloudflare' ?></h3></header>
-    <?php if ($ownDns): ?>
-      <dl class="kv">
-        <dt>DNS</dt><dd>Your own provider</dd>
-        <dt>In front</dt><dd><span class="chip chip-ok">WILDYE firewall</span></dd>
-      </dl>
-      <a class="btn btn-sm" href="#own-dns">Records to set</a>
-    <?php elseif ($zone): ?>
-      <dl class="kv">
-        <dt>Zone</dt><dd><?= e($zone['name']) ?></dd>
-        <dt>Status</dt><dd><?= status_badge($zone['status']) ?></dd>
-        <dt>Proxy</dt><dd><span class="chip chip-cf">Proxied</span></dd>
-      </dl>
-      <a class="btn btn-sm" href="/dns/<?= (int) $zone['id'] ?>">Manage DNS</a>
-    <?php else: ?>
-      <p class="muted">The zone is linked during provisioning.</p>
-    <?php endif; ?>
-  </section>
+  <?= \ManageHost\Core\View::capture('partials/site-edge-cards', ['site' => $site, 'zone' => $zone, 'ownDns' => $ownDns, 'busy' => $busy]) ?>
 </div>
 
 <div class="grid-2">

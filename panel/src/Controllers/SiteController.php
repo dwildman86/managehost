@@ -144,7 +144,7 @@ final class SiteController extends Controller
         $site = Access::site((int) $request->param('id'));
         $action = $request->string('action');
         $map = [
-            'reissue' => ['site.reissue_certificate', 'A new Origin CA certificate is being issued.'],
+            'reissue' => ['site.reissue_certificate', 'A new certificate is being issued.'],
             'retry' => ['site.create', 'Provisioning restarted.'],
         ];
         if (Auth::isAdmin()) {
