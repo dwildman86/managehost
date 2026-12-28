@@ -48,7 +48,8 @@ a name in a zone of another account, and more than `extra_domains.max_per_site` 
   vhost on every server serving the site (`site.vhost`).
 - **WILDYE edges** (`EdgeConfig::build`): live edge-route names join the site's `hosts`. An edge that serves the
   panel's certificate for the site (`cert_pem`) needs the `host_acme` feature (wildye-firewall 6707232). It then
-  gets names that certificate doesn't cover from Let's Encrypt. Older builds don't get the names until replaced.
+  gets names that certificate doesn't cover from Let's Encrypt. Older builds don't get the names until they're
+  updated: *Update all in place* on Edge servers, after a panel update brings this build ([EDGE.md](EDGE.md)).
   The edge sends the extra name as SNI to the origin and accepts the site's certificate there.
 - **Cloudflare** (`CustomHostnames`): the custom hostname, the `domains.{domain}` fallback (removed with the
   last one) and the `managehost_saas_ssl` configuration rule that sets SSL to Full for names outside the zone.
