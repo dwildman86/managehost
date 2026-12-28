@@ -31,6 +31,7 @@
 <link rel="preload" href="assets/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/site.css?v=2f12b2a2">
 <script src="assets/site.js?v=c773856c" defer></script>
+<script src="assets/human-check.js?v=1" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -78,10 +79,11 @@
     <div id="form">
       <div class="notice" data-notice="sent" hidden role="status"><strong>Thanks, that's with us.</strong> We'll be in touch to arrange a call.</div>
       <div class="notice error" data-notice="invalid" hidden role="alert">Please fill in your name, a valid email address and a short message.</div>
+      <div class="notice error" data-notice="check" hidden role="alert">The browser check didn't finish before the form was sent. Please wait for it, then send again.</div>
       <div class="notice error" data-notice="busy" hidden role="alert">We've had several messages from your connection in a short time. Please try again a little later, or email us.</div>
       <div class="notice error" data-notice="failed" hidden role="alert">Sorry, your message didn't send. Please email us at <a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a> instead.</div>
 
-      <form class="enquiry" method="post" action="contact.php">
+      <form class="enquiry" method="post" action="contact.php" data-human-check data-human-check-src="contact.php?check=1">
         <div class="row">
           <div class="field"><label for="name">Your name</label><input type="text" id="name" name="name" autocomplete="name" required maxlength="120"></div>
           <div class="field"><label for="email">Work email</label><input type="email" id="email" name="email" autocomplete="email" required maxlength="190"></div>
@@ -132,7 +134,11 @@
           <label for="fax">Leave this empty</label><input type="text" id="fax" name="fax" tabindex="-1" autocomplete="off">
         </div>
         <input type="hidden" name="started" value="">
-        <div><button class="btn btn-solid" type="submit">Send <span class="arrow" aria-hidden="true">→</span></button></div>
+        <input type="hidden" name="hc_token" value="">
+        <input type="hidden" name="hc_nonce" value="">
+        <div><button class="btn btn-solid" type="submit" disabled>Send <span class="arrow" aria-hidden="true">→</span></button></div>
+        <p class="human-check" data-human-check-status data-state="working" role="status" aria-live="polite">Checking your browser…</p>
+        <noscript><p class="human-check" data-state="error">Turn on JavaScript to send this form: it runs a quick check that you're not a bot. Or email us.</p></noscript>
         <p class="small">We'll only use these details to reply to you. See our <a href="privacy.html">privacy notice</a>.</p>
       </form>
     </div>

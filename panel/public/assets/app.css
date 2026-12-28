@@ -994,3 +994,12 @@ a.kpi:active { transform: scale(.985); }
 .push-device-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; }
 .push-device-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .push-device-actions form { margin: 0; }
+
+/* The browser check on sign-in and sign-up (human-check.js). */
+.human-check { margin: 0 0 .5rem; font-size: .8125rem; color: var(--muted); display: flex; align-items: center; gap: .5rem; justify-content: center; min-height: 1.25rem; }
+.human-check::before { content: ""; width: .75rem; height: .75rem; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: hc-spin .8s linear infinite; flex: none; }
+.human-check[data-state="done"]::before { border: 0; width: auto; height: auto; content: "✓"; animation: none; color: var(--success); font-weight: 600; }
+.human-check[data-state="error"] { color: var(--danger); }
+.human-check[data-state="error"]::before { display: none; }
+@keyframes hc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .human-check::before { animation: none; border-right-color: currentColor; opacity: .5; } }

@@ -37,6 +37,14 @@ return [
         'mysql_user' => 'root',
         'mysql_password' => '',
     ],
+    // The browser check on sign-in and sign-up (HumanCheck): a puzzle the browser solves in the
+    // background, with no third party. bits: 18 is about 0.1 s on a laptop, under a second on an
+    // older phone; addresses with recent failed sign-ins get 2 or 4 more (4 and 16 times the work).
+    'human_check' => [
+        'enabled' => true,
+        'bits' => 18,
+    ],
+
     'security' => [
         // Administrators must have a second factor (authenticator app or passkey)
         // before they can use the panel. Customers can opt in.
