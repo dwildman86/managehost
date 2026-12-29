@@ -1,4 +1,7 @@
-<?php /** @var array $customers @var array $errors @var array $old */ ?>
+<?php /** @var array $customers @var array $errors @var array $old @var int $waitingSignups */ ?>
+<?php if (!empty($waitingSignups)): ?>
+<section class="card"><p><?= status_badge('pending', $waitingSignups . ' waiting') ?> <a class="link" href="/customers/signups"><?= $waitingSignups === 1 ? 'A sign-up is' : $waitingSignups . ' sign-ups are' ?> waiting for review</a>.</p></section>
+<?php endif; ?>
 <div class="grid-side">
   <section class="card flush">
     <div class="toolbar pad"><input type="search" class="search" placeholder="Filter customers…" data-filter="#customers-table"></div>

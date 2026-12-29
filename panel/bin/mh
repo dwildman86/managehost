@@ -894,6 +894,12 @@ try {
             $ipv4 = (string) Config::get('server.ipv4', '');
             Validator::ipv4($ipv4) || fail('server.ipv4 is not a valid IPv4 address');
             $system = new System(static fn (string $l) => out("  {$l}"));
+            // The customers' own address (panel.customer_host) is served by the same vhost and certificate.
+            $customerHost = \ManageHost\Security\CustomerHost::host();
+            $covers = static function (string $name) use ($domain): bool {
+                $cert = @openssl_x509_parse((string) @file_get_contents(Paths::certificate($domain)));
+                return is_array($cert) && in_array("DNS:{$name}", array_map('trim', explode(',', (string) ($cert['extensions']['subjectAltName'] ?? ''))), true);
+            };
             if (isset($opts['vhost-only'])) {
                 // Used by updates: re-render the vhost from the current template, no Cloudflare calls.
                 if (!is_file(Paths::certificate($domain))) {
@@ -918,14 +924,36 @@ try {
                     $cf->ensureAuthenticatedOriginPulls($zone['id']);
                     out('Authenticated Origin Pulls enabled on the zone (confirmed)');
                 }
+                if ($customerHost !== '') {
+                    $czone = $cf->findZoneForHost($customerHost) ?? fail("no zone for {$customerHost} in the Cloudflare account — add the zone in Cloudflare first");
+                    $cf->upsertDnsRecord($czone['id'], ['type' => 'A', 'name' => $customerHost, 'content' => $ipv4, 'proxied' => true, 'ttl' => 1, 'comment' => 'ManageHost customers']);
+                    if ($ipv6 !== '' && Validator::ipv6($ipv6)) {
+                        $cf->upsertDnsRecord($czone['id'], ['type' => 'AAAA', 'name' => $customerHost, 'content' => $ipv6, 'proxied' => true, 'ttl' => 1, 'comment' => 'ManageHost customers']);
+                    }
+                    if ($czone['id'] !== $zone['id']) {
+                        $cf->setZoneSetting($czone['id'], 'ssl', 'strict');
+                        if ($aop) {
+                            $cf->ensureAuthenticatedOriginPulls($czone['id']);
+                        }
+                    }
+                    out("DNS record points {$customerHost} (customers) at this server (proxied)");
+                }
                 $certs = new OriginCertificates($cf, $system);
-                if (!$certs->exists($domain) || isset($opts['force'])) {
-                    $certs->issue($domain, [$domain]);
+                if (!$certs->exists($domain) || isset($opts['force']) || ($customerHost !== '' && !$covers($customerHost))) {
+                    $certs->issue($domain, array_values(array_filter([$domain, $customerHost])));
+                }
+            }
+            $names = $domain;
+            if ($customerHost !== '') {
+                if ($covers($customerHost)) {
+                    $names .= ' ' . $customerHost;
+                } else {
+                    out("the panel's certificate doesn't cover {$customerHost} yet: run `sudo mh panel-ssl` to add it");
                 }
             }
             $vhost = str_replace(
                 ['{{PANEL_DOMAIN}}', '{{PANEL_ROOT}}', '{{CERT}}', '{{KEY}}', '{{ORIGIN_PULL_CA}}'],
-                [$domain, MH_ROOT . '/public', Paths::certificate($domain), Paths::privateKey($domain), Paths::originPullCa()],
+                [$names, MH_ROOT . '/public', Paths::certificate($domain), Paths::privateKey($domain), Paths::originPullCa()],
                 (string) file_get_contents(MH_ROOT . '/templates/nginx-panel.conf'),
             );
             if (!$system->nginxHasHttp2Directive()) {
@@ -942,7 +970,7 @@ try {
             if (!isset($opts['vhost-only'])) {
                 $system->reloadService('nginx');
             }
-            out("panel is served at https://{$domain}");
+            out("panel is served at https://{$domain}" . ($names !== $domain ? ", and to customers at https://{$customerHost}" : ''));
             break;
 
         case 'cloudflare-ips':

@@ -398,7 +398,8 @@ final class ValueReport
 
     private static function panelUrl(): string
     {
-        $domain = (string) Config::get('app.panel_domain', '');
+        // Sent to customers, so their own address when there is one.
+        $domain = \ManageHost\Security\CustomerHost::host() ?: (string) Config::get('app.panel_domain', '');
         return $domain !== '' ? "https://{$domain}" : '';
     }
 

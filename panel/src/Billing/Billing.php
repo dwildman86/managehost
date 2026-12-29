@@ -1240,8 +1240,9 @@ final class Billing
         $billing->retryFailedSyncs();
     }
 
+    /** Links for customers (emails, Stripe's return addresses): their own address when panel.customer_host is set. */
     public static function panelUrl(string $path): string
     {
-        return 'https://' . Config::get('app.panel_domain', 'localhost') . $path;
+        return \ManageHost\Security\CustomerHost::url($path);
     }
 }

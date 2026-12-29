@@ -30,6 +30,7 @@ final class UserController extends Controller
     {
         return $this->view('customers/index', [
             'title' => 'Customers',
+            'waitingSignups' => (int) $this->db()->scalar('SELECT COUNT(*) FROM signups WHERE confirmed_at IS NOT NULL AND decision IS NULL'),
             'customers' => $this->db()->all(
                 "SELECT u.*, (SELECT COUNT(*) FROM sites s WHERE s.user_id = u.id) AS site_count,
                         (SELECT COUNT(*) FROM `databases` d WHERE d.user_id = u.id) AS db_count

@@ -101,6 +101,9 @@ return [
         // Self-service sign-up with the gate on: customers sign up and sign in from anywhere, while admin
         // pages and admin accounts still only answer inside the gate (docs/OPERATIONS.md, Panel access gate).
         'customers_anywhere' => false,
+        // The customers' own address, e.g. 'my.example.com': outside the gate and Cloudflare Access, customer
+        // pages only. Run `sudo mh panel-ssl` after setting it (docs/OPERATIONS.md, The customers' address).
+        'customer_host' => '',
     ],
     // Adding up probing across every site and server (docs/OPERATIONS.md, Security).
     'correlation' => [
@@ -239,6 +242,8 @@ return [
             'max_sites' => 5,
             'max_databases' => 10,
             'per_ip_per_day' => 5,
+            // An admin approves each confirmed sign-up before its account is made (Customers → Sign-ups).
+            'review' => true,
         ],
     ],
     'php' => [

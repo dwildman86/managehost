@@ -6552,7 +6552,7 @@ test('integration: self-service sign-up confirms the email, stays closed until t
     $db = Itest::$db;
     $saved = Config::all();
     Config::set(Config::merge($saved, [
-        'billing' => ['enabled' => true, 'email_failed_payments' => false, 'stripe' => ['secret_key' => 'rk_test_fake', 'webhook_secret' => 'whsec_test'], 'signup' => ['enabled' => true, 'per_ip_per_day' => 3]],
+        'billing' => ['enabled' => true, 'email_failed_payments' => false, 'stripe' => ['secret_key' => 'rk_test_fake', 'webhook_secret' => 'whsec_test'], 'signup' => ['enabled' => true, 'per_ip_per_day' => 3, 'review' => false]],
         'mail' => ['ghostparse' => ['api_key' => 'gp_test']], 'alerts' => ['from' => 'panel@example.test'],
         'app' => ['panel_domain' => 'panel.example.test'],
     ]));
@@ -6670,6 +6670,109 @@ test('integration: self-service sign-up confirms the email, stays closed until t
         // 11. Old sign-ups are cleared after a week.
         assert_true(\ManageHost\Billing\Signup::prune($db, time() + 8 * 86400) >= 3);
     } finally {
+        Config::set($saved);
+        $cleanup();
+    }
+});
+
+test('integration: sign-ups wait for an admin, and customers use their own address outside the gate', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    $savedServer = $_SERVER;
+    Config::set(Config::merge($saved, [
+        'billing' => ['enabled' => true, 'email_failed_payments' => false, 'stripe' => ['secret_key' => 'rk_test_fake', 'webhook_secret' => 'whsec_test'], 'signup' => ['enabled' => true, 'per_ip_per_day' => 5, 'review' => true]],
+        'mail' => ['ghostparse' => ['api_key' => 'gp_test']], 'alerts' => ['from' => 'panel@example.test'],
+        'app' => ['panel_domain' => 'panel.example.test'],
+        'panel' => ['customer_host' => 'my.example.test'],
+    ]));
+    $mails = [];
+    $signup = new \ManageHost\Billing\Signup($db, function (string $to, string $subject, string $text, string $key) use (&$mails): void {
+        $mails[] = compact('to', 'subject', 'text', 'key');
+    });
+    $fake = new FakeStripe();
+    $billing = new \ManageHost\Billing\Billing($db, $fake->client(), null, $signup);
+    $form = ['name' => 'Rey View', 'company' => 'Review Ltd', 'email' => 'review@example.test', 'password' => 'correct horse battery', 'plan' => 'production', 'terms' => true, 'country' => 'GB'];
+    $cleanup = function () use ($db): void {
+        $db->query("DELETE FROM signups WHERE email LIKE '%@example.test' OR ip IN ('198.51.100.9','198.51.100.10')");
+        foreach ($db->all("SELECT id FROM users WHERE email IN ('review@example.test','declined@example.test')") as $u) {
+            $db->query('DELETE FROM billing_events WHERE user_id = ?', [$u['id']]);
+            $db->query('DELETE FROM users WHERE id = ?', [$u['id']]);
+        }
+    };
+    $cleanup();
+    $token = static function (array $mail): string {
+        assert_true(preg_match('#https://my\.example\.test/signup/verify\?t=([0-9a-f]{64})#', $mail['text'], $m) === 1, 'links go to the customers\' address: ' . $mail['text']);
+        return $m[1];
+    };
+    $admin = ['id' => null, 'role' => 'admin'];
+    try {
+        // 1. Confirming the email doesn't make an account: it waits for an admin, who is alerted.
+        $signup->start($form, '198.51.100.9');
+        assert_same(null, $signup->confirm($token($mails[0]), $billing));
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM users WHERE email = 'review@example.test'"));
+        $waiting = array_values(array_filter($signup->waiting(), fn ($w) => $w['email'] === 'review@example.test'));
+        assert_same(1, count($waiting));
+        assert_same(['GB', []], [$waiting[0]['country'], $waiting[0]['notes']]);
+        $id = (int) $waiting[0]['id'];
+        $alert = array_values(array_filter((new \ManageHost\Alerts\Alerts($db))->events(time()), fn ($a) => $a['key'] === "signup.review:{$id}"));
+        assert_same(1, count($alert));
+        assert_true(str_contains($alert[0]['subject'], 'Review Ltd (' . \ManageHost\Billing\Catalogue::PLANS['production']['name'] . ')'), json_encode($alert[0]));
+
+        // 2. Approving makes the closed account and emails a sign-in link on the customers' address. Once only.
+        $user = $signup->approve($id, $admin, $billing);
+        assert_same(['customer', 'awaiting_payment', 'production'], [$user['role'], $user['signup_status'], $user['billing_plan']]);
+        assert_true(password_verify('correct horse battery', (string) $user['password_hash']), 'their own password');
+        $ready = end($mails);
+        assert_true(str_contains($ready['subject'], 'ready') && str_contains($ready['text'], 'https://my.example.test/login'), json_encode($ready));
+        assert_same(['approved', (int) $user['id'], ''], array_map(fn ($v) => is_numeric($v) ? (int) $v : $v, array_values($db->first('SELECT decision, user_id, password_hash FROM signups WHERE id = ?', [$id]))));
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $signup->approve($id, $admin, $billing), 'approved once');
+        assert_same([], array_values(array_filter($signup->waiting(), fn ($w) => $w['email'] === 'review@example.test')));
+
+        // 3. Declining tells them and keeps the request, so a repeat is flagged.
+        $signup->start(['email' => 'declined@example.test', 'company' => ''] + $form, '198.51.100.10');
+        assert_same(null, $signup->confirm($token(end($mails)), $billing));
+        $d = (int) $db->scalar("SELECT id FROM signups WHERE email = 'declined@example.test' AND confirmed_at IS NOT NULL");
+        $signup->decline($d, $admin);
+        assert_true(str_contains(end($mails)['text'], 'aren\'t able to open an account'), end($mails)['text']);
+        assert_same(['declined', ''], array_values($db->first('SELECT decision, password_hash FROM signups WHERE id = ?', [$d])));
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM users WHERE email = 'declined@example.test'"));
+        $signup->start(['email' => 'declined@example.test', 'company' => ''] + $form, '198.51.100.10');
+        $signup->confirm($token(end($mails)), $billing);
+        $again = array_values(array_filter($signup->waiting(), fn ($w) => $w['email'] === 'declined@example.test'))[0];
+        assert_true((bool) preg_grep('/^Declined before/', $again['notes']), json_encode($again['notes']));
+        assert_true(in_array('No company given.', $again['notes'], true));
+
+        // 4. Waiting sign-ups aren't pruned; decided ones go after 90 days.
+        \ManageHost\Billing\Signup::prune($db, time() + 30 * 86400);
+        assert_same(1, (int) $db->scalar('SELECT COUNT(*) FROM signups WHERE id = ?', [$again['id']]));
+        assert_same(1, (int) $db->scalar('SELECT COUNT(*) FROM signups WHERE id = ?', [$d]));
+        \ManageHost\Billing\Signup::prune($db, time() + 91 * 86400);
+        assert_same(0, (int) $db->scalar('SELECT COUNT(*) FROM signups WHERE id = ?', [$d]));
+
+        // 5. The customers' address: outside the gate, customer pages only. Machines and admins only on the panel's.
+        Config::set(Config::merge(Config::all(), ['panel' => ['allowed_ips' => ['203.0.113.7']]]));
+        $get = fn (string $path, string $host, string $ip = '81.2.69.5') => \ManageHost\Core\App::handle(new \ManageHost\Core\Request('GET', $path, [], [], ['REMOTE_ADDR' => $ip, 'HTTP_HOST' => $host]));
+        assert_same(200, $get('/signup', 'my.example.test')->status);
+        assert_same(200, $get('/login', 'my.example.test')->status);
+        assert_same(200, $get('/login', 'MY.example.test:443')->status, 'case and port');
+        assert_same(404, $get('/login', 'panel.example.test')->status, 'the panel itself stays gated');
+        assert_same(404, $get('/servers', 'my.example.test')->status, 'admin pages');
+        assert_same(404, $get('/customers/signups', 'my.example.test', '203.0.113.7')->status, 'admin pages, even from inside the gate');
+        assert_same(404, $get('/edge/v1/config', 'my.example.test')->status, 'machine routes');
+        assert_same(404, $get('/imports/1/download', 'my.example.test')->status);
+        assert_true($get('/public/attack-stats', 'my.example.test')->status !== 404, 'the website\'s figures answer on both');
+        assert_true(!\ManageHost\Security\PanelGate::staffMaySignIn(['role' => 'admin'], '203.0.113.7', ['HTTP_HOST' => 'my.example.test']), 'no admin sign-in there');
+        assert_true(\ManageHost\Security\PanelGate::staffMaySignIn(['role' => 'admin'], '203.0.113.7', ['HTTP_HOST' => 'panel.example.test']));
+        assert_true(\ManageHost\Security\PanelGate::staffMaySignIn(['role' => 'customer'], '81.2.69.5', ['HTTP_HOST' => 'my.example.test']));
+        assert_same('https://my.example.test/billing', \ManageHost\Billing\Billing::panelUrl('/billing'), 'Stripe sends them back there');
+        $_SERVER['HTTP_HOST'] = 'my.example.test';
+        assert_same('my.example.test', \ManageHost\Core\WebAuthn::fromConfig()->rpId, 'their passkeys belong to their address');
+        $_SERVER['HTTP_HOST'] = 'panel.example.test';
+        assert_same('panel.example.test', \ManageHost\Core\WebAuthn::fromConfig()->rpId);
+        Config::set(Config::merge(Config::all(), ['panel' => ['customer_host' => 'panel.example.test']]));
+        assert_same('', \ManageHost\Security\CustomerHost::host(), 'never the panel\'s own address');
+    } finally {
+        $_SERVER = $savedServer;
         Config::set($saved);
         $cleanup();
     }

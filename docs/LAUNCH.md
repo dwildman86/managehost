@@ -8,7 +8,7 @@ Everything reachable from the internet without signing in:
 
 | Entry point | How it's protected |
 | --- | --- |
-| Sign-in, sign-up (`/login`, `/signup`) | Cloudflare Access in front of the whole panel (OPERATIONS.md); the browser check (`HumanCheck`); the CSRF token; a lockout after repeated failures per email and per address; breached-password checks; the panel access gate for staff |
+| Sign-in, sign-up (`/login`, `/signup`) | Cloudflare Access in front of the panel for staff; customers use their own address, which answers customer pages only (OPERATIONS.md); every sign-up is approved by an admin; the browser check (`HumanCheck`); the CSRF token; a lockout after repeated failures per email and per address; breached-password checks; the panel access gate for staff |
 | Two-factor and passkeys (`/login/2fa`, `/webauthn/login*`) | Only after a password (or a passkey challenge from this session); attempt limits; single-use challenges |
 | Git deploy webhook (`/hooks/deploy/{id}`) | HMAC-SHA256 with the site's own secret (GitHub, or ManageHost's header), or GitLab's token, compared in constant time; 1 MB limit |
 | Stripe webhook (`/hooks/stripe`) | Stripe's signature, with a 5-minute window; events recorded once |

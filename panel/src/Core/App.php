@@ -303,6 +303,10 @@ final class App
         $r->post('/account/passkeys/{id}/delete', [Controllers\PasskeyController::class, 'delete'], $setup + ['confirm' => true]);
 
         $r->get('/customers', [Controllers\UserController::class, 'customers'], $admin);
+        // Sign-ups waiting for an admin (billing.signup.review), before /customers/{id}.
+        $r->get('/customers/signups', [Controllers\SignupController::class, 'review'], $admin);
+        $r->post('/customers/signups/{id}/approve', [Controllers\SignupController::class, 'approve'], $admin);
+        $r->post('/customers/signups/{id}/decline', [Controllers\SignupController::class, 'decline'], $admin);
         $r->get('/customers/{id}', [Controllers\UserController::class, 'customer'], $admin);
         $r->post('/customers/{id}/members', [Controllers\UserController::class, 'addMember'], $admin);
         $r->post('/customers/{id}/members/{member}/remove', [Controllers\UserController::class, 'removeMember'], $admin);
@@ -432,14 +436,21 @@ final class App
 
     public static function handle(Request $request): Response
     {
-        $outside = !\ManageHost\Security\PanelGate::admits($request->ip(), $request->server);
+        $customerHost = \ManageHost\Security\CustomerHost::is($request->server);
+        $outside = !$customerHost && !\ManageHost\Security\PanelGate::admits($request->ip(), $request->server);
         // panel.customers_anywhere: customers sign up and sign in from anywhere, admins still only from inside the gate.
-        $staffOnly = false;
+        // The customers' own address (panel.customer_host) always works that way.
+        $staffOnly = $customerHost;
         if ($outside && \ManageHost\Security\PanelGate::customersAnywhere()) {
             [$outside, $staffOnly] = [false, true];
         }
         try {
             [$handler, $opts] = self::routes()->match($request);
+            // Machines (webhooks, edges, enrolment) only ever use the panel's own address. The website's
+            // public figures (/public/*) answer on both, since PANEL_URL may be the customers' address.
+            if ($customerHost && !($opts['gate'] ?? true) && !str_starts_with($request->path, '/public/')) {
+                return self::notHere();
+            }
             if ($outside && ($opts['gate'] ?? true)) {
                 return self::notHere();
             }
