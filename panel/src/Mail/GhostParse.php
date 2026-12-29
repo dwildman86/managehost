@@ -20,18 +20,24 @@ final class GhostParse
         private readonly string $apiKey,
         private readonly string $baseUrl = 'https://ghostparse.com',
         ?callable $transport = null,
+        private readonly bool $queue = false,
     ) {
         $this->transport = $transport;
     }
 
     public static function configured(): bool
     {
-        return (string) Config::get('mail.ghostparse.api_key', '') !== '' && (string) Config::get('alerts.from', '') !== '';
+        // The web process can't see the key in secrets.php; it queues mail for the worker (Outbox).
+        return ((string) Config::get('mail.ghostparse.api_key', '') !== '' || Config::secretsHidden()) && (string) Config::get('alerts.from', '') !== '';
     }
 
     public static function fromConfig(?callable $transport = null): self
     {
         $key = (string) Config::get('mail.ghostparse.api_key', '');
+        if ($key === '' && Config::secretsHidden() && $transport === null) {
+            // The panel's web process: the control worker sends it within a minute.
+            return new self('', '', null, true);
+        }
         if ($key === '') {
             throw new MailException('GhostParse is not configured: set mail.ghostparse.api_key in /etc/managehost/secrets.php');
         }
@@ -50,6 +56,9 @@ final class GhostParse
         }
         if (count($to) > 50) {
             throw new MailException('GhostParse allows at most 50 recipients per email');
+        }
+        if ($this->queue) {
+            return Outbox::queue($from, $fromName, $to, $subject, $text, $html, $idempotencyKey);
         }
         $body = [
             'from' => $fromName !== '' ? ['address' => $from, 'name' => $fromName] : $from,

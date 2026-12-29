@@ -91,7 +91,7 @@ final class ReportController extends Controller
                 return $this->redirect("/reports/{$period}?account={$customer['id']}", "Report made, but the email failed: {$e->getMessage()}", 'error');
             }
             Auth::audit('reports.send', "account #{$customer['id']} {$period} to {$sent}");
-            return $this->redirect("/reports/{$period}?account={$customer['id']}", $sent > 0 ? "Report made and emailed to {$sent} " . ($sent === 1 ? 'person' : 'people') . '.' : 'Report made. Nobody on the account wants it by email.');
+            return $this->redirect("/reports/{$period}?account={$customer['id']}", $sent > 0 ? "Report made and on its way by email to {$sent} " . ($sent === 1 ? 'person' : 'people') . '.' : 'Report made. Nobody on the account wants it by email.');
         }
         return $this->redirect("/reports/{$period}?account={$customer['id']}", 'Report made.');
     }

@@ -6778,6 +6778,49 @@ test('integration: sign-ups wait for an admin, and customers use their own addre
     }
 });
 
+test('integration: the web process queues email for the worker, which sends it with the key from secrets.php', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    $db->query("DELETE FROM mail_outbox WHERE subject LIKE 'Outbox test%'");
+    Config::set(Config::merge($saved, ['alerts' => ['from' => 'panel@example.test'], 'mail' => ['ghostparse' => ['api_key' => '']]]));
+    Config::$secretsHiddenForTest = true;
+    try {
+        // 1. The web process: no key, but mail still counts as set up, and sending queues it.
+        assert_true(\ManageHost\Mail\GhostParse::configured(), 'the key is in secrets.php, out of sight');
+        $id = \ManageHost\Mail\GhostParse::fromConfig()->send('panel@example.test', 'X', ['a@example.test'], 'Outbox test 1', 'text', '<p>html</p>', 'outbox-test-1');
+        assert_true(str_starts_with($id, 'queued:'), $id);
+        assert_same($id, \ManageHost\Mail\GhostParse::fromConfig()->send('panel@example.test', 'X', ['a@example.test'], 'Outbox test 1', 'text', '<p>html</p>', 'outbox-test-1'), 'once per key');
+        \ManageHost\Mail\GhostParse::fromConfig()->send('panel@example.test', 'X', ['b@example.test'], 'Outbox test 2', 'text', '<p>html</p>', 'outbox-test-2');
+        assert_same(2, (int) $db->scalar("SELECT COUNT(*) FROM mail_outbox WHERE subject LIKE 'Outbox test%' AND status = 'queued'"));
+
+        // 2. The worker has the key: it sends them. GhostParse refusing one marks it failed; being down leaves it queued.
+        Config::$secretsHiddenForTest = false;
+        Config::set(Config::merge(Config::all(), ['mail' => ['ghostparse' => ['api_key' => 'gp_test']]]));
+        $calls = [];
+        $down = fn () => [503, '{"message":"down"}'];
+        assert_same(0, \ManageHost\Mail\Outbox::flush($db, $down));
+        assert_same(2, (int) $db->scalar("SELECT COUNT(*) FROM mail_outbox WHERE subject LIKE 'Outbox test%' AND status = 'queued'"), 'kept for next minute');
+        $ok = function (string $m, string $url, array $headers, string $body) use (&$calls): array {
+            $calls[] = json_decode($body, true) + ['auth' => $headers[0]];
+            return str_contains($body, 'b@example.test') ? [422, '{"message":"bad"}'] : [200, '{"id":"m1"}'];
+        };
+        assert_same(1, \ManageHost\Mail\Outbox::flush($db, $ok));
+        assert_same('Authorization: Bearer gp_test', $calls[0]['auth']);
+        assert_same(['a@example.test'], $calls[0]['to']);
+        assert_same(['sent', ''], array_values($db->first("SELECT status, html_body FROM mail_outbox WHERE subject = 'Outbox test 1'")));
+        assert_same('failed', $db->scalar("SELECT status FROM mail_outbox WHERE subject = 'Outbox test 2'"));
+        assert_same(0, \ManageHost\Mail\Outbox::flush($db, $ok), 'nothing left');
+
+        // 3. Old ones go.
+        \ManageHost\Mail\Outbox::prune($db, time() + 31 * 86400);
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM mail_outbox WHERE subject LIKE 'Outbox test%'"));
+    } finally {
+        Config::$secretsHiddenForTest = null;
+        Config::set($saved);
+        $db->query("DELETE FROM mail_outbox WHERE subject LIKE 'Outbox test%'");
+    }
+});
+
 test('integration: shared hosting spreads new sites over the hosts with room, and grows at Katapult within its limit', function () {
     $db = Itest::$db;
     $saved = Config::all();

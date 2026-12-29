@@ -168,6 +168,8 @@ The *Alerts* page shows how many devices are subscribed and the last delivery pr
    ```php
    'mail' => ['ghostparse' => ['api_key' => 'ek_live_…']],
    ```
+
+   The panel's web process can't read `secrets.php`, so email it sends (sign-up, account ready, failed payments, a report sent from the Reports page) is queued in `mail_outbox` and the control worker sends it within a minute. One GhostParse refuses is marked failed; one not sent within 3 days is dropped.
 5. **Set the sender and any extra recipients** in `/etc/managehost/config.php`:
 
    ```php

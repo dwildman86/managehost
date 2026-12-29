@@ -15,6 +15,18 @@ final class Config
     /** Whether this process read secrets.php (the panel's PHP-FPM pool can't). */
     private static bool $secretsRead = false;
 
+    /** Tests: pretend to be the web process, which can't read secrets.php. */
+    public static ?bool $secretsHiddenForTest = null;
+
+    /**
+     * The panel's web process (PHP-FPM) never reads secrets.php: keys kept
+     * there (GhostParse's, for one) are only for the root worker and CLI.
+     */
+    public static function secretsHidden(): bool
+    {
+        return self::$secretsHiddenForTest ?? (PHP_SAPI !== 'cli' && self::$path !== null && !self::$secretsRead);
+    }
+
     public static function load(string $path): void
     {
         self::$path = $path;
