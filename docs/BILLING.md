@@ -83,7 +83,9 @@ On their customer page, admins see *Signed up online* with the date, and **Open 
 **To switch it on:**
 1. Billing must be working (below), and GhostParse set up for email (`mail.ghostparse.api_key` and `alerts.from`), which sends the confirmation and welcome emails.
 2. Set `billing.signup.enabled => true` and `legal.terms_url`.
-3. If the panel gate is on (`panel.allowed_ips` or Cloudflare Access), set `panel.customers_anywhere => true`, or customers outside your office can't reach the sign-up page. Admin pages and admin accounts still only work from inside the gate (docs/OPERATIONS.md, Panel access gate).
+3. If the panel gate is on, customers must be able to reach the sign-up page:
+   - With `panel.allowed_ips`, set `panel.customers_anywhere => true`. Admin pages and admin accounts still only work from inside the gate (docs/OPERATIONS.md, Panel access gate).
+   - **With Cloudflare Access, as WILDYE's panel has**, `customers_anywhere` isn't enough: Cloudflare stops customers before they reach the panel. Either take Access off the panel (empty `panel.access.aud`, delete the Access applications) and keep the team inside `allowed_ips`, or move sign-up and customers' pages to their own hostname outside Access. Decide this before switching sign-up on, and before setting `PANEL_URL` on the website.
 4. On the website, set `PANEL_URL` (for example `https://panel.example.com`) in the site's Environment tab. Until then, **Start now** opens the quote form.
 5. Stripe webhooks need `invoice.paid` and `checkout.session.completed`, which the setup below already includes.
 

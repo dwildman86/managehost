@@ -599,6 +599,23 @@ The panel fetches Access's public keys hourly and keeps the last good ones if Cl
 
 **Locked out?** Over SSH on the control server, empty `aud` (`'aud' => []`) in `/etc/managehost/config.php`; the panel stops asking for Access straight away.
 
+#### WILDYE's panel (live since 29 December 2026)
+
+`panel.wildye.com` is behind Cloudflare Access, with the panel checking Access's token on every request.
+
+| | |
+|---|---|
+| Team domain | `wildye.cloudflareaccess.com` (Cloudflare One, Zero Trust Free plan) |
+| Sign-in | One-time PIN (a code by email) |
+| Application **ManageHost panel** | `panel.wildye.com`, no path. Policy **Admins**: Allow, Include → Emails, one per administrator. Its AUD tag is in `panel.access.aud` on the control server |
+| Application **panel** (machine paths) | `panel.wildye.com` with the seven paths in step 3, `imports/*/download` included (not `imports/*`). Policy **Machines**: Bypass, Include → Everyone |
+
+- **A new administrator** needs adding to the **Admins** policy (Cloudflare One → Access controls → Policies) as well as in the panel, or they stop at Cloudflare's sign-in. Remove people from both when they leave.
+- **Customers can't reach the panel** while Access covers it: only the emails in **Admins** get past Cloudflare. That fits today (agency clients don't get panel logins). Self-service sign-up needs a decision first (docs/BILLING.md).
+- **Passkeys** are unaffected: the panel's address doesn't change. Sign-in is Cloudflare's code, then the panel's own passkey or authenticator code.
+- **The installed app (PWA)** works through Access. On an iPhone, the Home Screen app keeps its own cookies, so it asks for Cloudflare's code once inside the app. Push notifications don't pass through the panel, so they arrive regardless. A tab left open past Access's session stops updating live until it's reloaded.
+- **Never widen the bypass paths.** On a bypassed path Cloudflare sends no Access token, so the panel answers anything there that isn't a machine route with a 404. That is why the import row is `imports/*/download`: `imports/*` also covers administrators' own SQL uploads, which then fail.
+
 ## Security checkup
 
 **Security checkup** in the admin menu (`/security`) lists the platform's security gaps, most urgent first. It's worked out each time you open it, from what the panel already knows plus what each server reports.

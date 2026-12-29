@@ -8,7 +8,7 @@ Everything reachable from the internet without signing in:
 
 | Entry point | How it's protected |
 | --- | --- |
-| Sign-in, sign-up (`/login`, `/signup`) | The browser check (`HumanCheck`); the CSRF token; a lockout after repeated failures per email and per address; breached-password checks; the panel access gate for staff |
+| Sign-in, sign-up (`/login`, `/signup`) | Cloudflare Access in front of the whole panel (OPERATIONS.md); the browser check (`HumanCheck`); the CSRF token; a lockout after repeated failures per email and per address; breached-password checks; the panel access gate for staff |
 | Two-factor and passkeys (`/login/2fa`, `/webauthn/login*`) | Only after a password (or a passkey challenge from this session); attempt limits; single-use challenges |
 | Git deploy webhook (`/hooks/deploy/{id}`) | HMAC-SHA256 with the site's own secret (GitHub, or ManageHost's header), or GitLab's token, compared in constant time; 1 MB limit |
 | Stripe webhook (`/hooks/stripe`) | Stripe's signature, with a 5-minute window; events recorded once |
@@ -55,5 +55,5 @@ Run these on the control server:
    - Send a test alert from **Account → Notifications**, by email and push.
    - Check the dead-man's switch has had a ping in the last hour.
 9. Email: SPF, DKIM and DMARC pass for the domains alerts and sign-up emails are sent from (send one to a Gmail address and read "Show original").
-10. Admins: every admin has two passkeys, or a passkey and an authenticator app. The panel access gate lists only your own addresses.
+10. Admins: every admin has two passkeys, or a passkey and an authenticator app. Cloudflare Access is on (done 29 December 2026): its **Admins** policy lists only current administrators, the machine-paths application bypasses exactly the seven paths in OPERATIONS.md (`imports/*/download`, not `imports/*`), and **Security checkup** shows *The panel is behind Cloudflare Access*.
 11. Integration tests: the full suite passes apart from the three known failures, which also fail on main: network storage, the GhostParse Desk preset, and self-service sign-up. They need servers the test container doesn't have. Run self-service sign-up once by hand (step 5) instead.
