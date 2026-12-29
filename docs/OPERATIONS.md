@@ -566,12 +566,12 @@ Set up Access **first**, then tell the panel. The other way round, the panel ans
 | `/hooks/*` | GitHub/GitLab deploy webhooks, Stripe |
 | `/enrol/*` | New servers joining |
 | `/edge/v1/*` | WILDYE edge servers fetching their config and reporting (every request is signed) |
-| `/imports/*` | Your database server fetching uploaded SQL files |
+| `/imports/*/download` | Your database server fetching uploaded SQL files. Not `/imports/*`: your own uploads use `/imports/…` too, and a bypassed path reaches the panel without Access's token, so they would get a 404 |
 | `/exports/*/upload` | Your database server sending a finished export |
 | `/c/*` | Decoy credentials (an intruder using them must reach the panel to be caught) |
 | `/public/*` | The website's attack statistics and threat map, which fetch rounded counts from the panel |
 
-Cloudflare uses the most specific path, so these bypass while everything else needs a sign-in.
+Cloudflare uses the most specific path, so these bypass while everything else needs a sign-in. Keep the paths exactly this narrow: on a bypassed path Cloudflare doesn't send Access's token, and the panel answers anything there that isn't one of these machine routes with a 404.
 
 **4. Check it.** In a private browser window, open the panel: you should get Cloudflare's sign-in page, and after signing in, the panel's own sign-in.
 
@@ -598,6 +598,23 @@ Reload the panel in your browser: it should still work. The **Security checkup**
 The panel fetches Access's public keys hourly and keeps the last good ones if Cloudflare can't be reached. The server itself is always let in, so `mh` and the health checks keep working.
 
 **Locked out?** Over SSH on the control server, empty `aud` (`'aud' => []`) in `/etc/managehost/config.php`; the panel stops asking for Access straight away.
+
+#### WILDYE's panel (live since 29 December 2026)
+
+`panel.wildye.com` is behind Cloudflare Access, with the panel checking Access's token on every request.
+
+| | |
+|---|---|
+| Team domain | `wildye.cloudflareaccess.com` (Cloudflare One, Zero Trust Free plan) |
+| Sign-in | One-time PIN (a code by email) |
+| Application **ManageHost panel** | `panel.wildye.com`, no path. Policy **Admins**: Allow, Include → Emails, one per administrator. Its AUD tag is in `panel.access.aud` on the control server |
+| Application **panel** (machine paths) | `panel.wildye.com` with the seven paths in step 3, `imports/*/download` included (not `imports/*`). Policy **Machines**: Bypass, Include → Everyone |
+
+- **A new administrator** needs adding to the **Admins** policy (Cloudflare One → Access controls → Policies) as well as in the panel, or they stop at Cloudflare's sign-in. Remove people from both when they leave.
+- **Customers can't reach the panel** while Access covers it: only the emails in **Admins** get past Cloudflare. That fits today (agency clients don't get panel logins). Self-service sign-up needs a decision first (docs/BILLING.md).
+- **Passkeys** are unaffected: the panel's address doesn't change. Sign-in is Cloudflare's code, then the panel's own passkey or authenticator code.
+- **The installed app (PWA)** works through Access. On an iPhone, the Home Screen app keeps its own cookies, so it asks for Cloudflare's code once inside the app. Push notifications don't pass through the panel, so they arrive regardless. A tab left open past Access's session stops updating live until it's reloaded.
+- **Never widen the bypass paths.** On a bypassed path Cloudflare sends no Access token, so the panel answers anything there that isn't a machine route with a 404. That is why the import row is `imports/*/download`: `imports/*` also covers administrators' own SQL uploads, which then fail.
 
 ## Security checkup
 
