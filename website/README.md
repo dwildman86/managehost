@@ -92,7 +92,7 @@ Fill in or check these placeholders:
    - `CONTACT_FROM`: the sender address. It must be on a domain verified in GhostParse.
    - `GHOSTPARSE_API_KEY`: a GhostParse sending key (mark it secret).
    - Optional: `CONTACT_PER_HOUR` (default 5 per visitor).
-   - Optional: `PANEL_URL`, the panel's address (`https://panel.example.com`). **Start now** on the pricing page goes to its sign-up form (`start.php`). Without it, those buttons open the quote form. The "attacks stopped" counter fetches `PANEL_URL/public/attack-stats` (or `https://panel.wildye.com` when `PANEL_URL` isn't set) (every 10 minutes at most), so if the site has an outbound allowlist, add the panel's hostname to it.
+   - Optional: `PANEL_URL`, the address customers use for the panel: the customers' address if the panel has one (`https://my.wildye.com`), otherwise the panel's (`https://panel.example.com`). **Start now** on the pricing page goes to its sign-up form (`start.php`). Without it, those buttons open the quote form. The "attacks stopped" counter fetches `PANEL_URL/public/attack-stats` (or `https://panel.wildye.com` when `PANEL_URL` isn't set) (every 10 minutes at most), so if the site has an outbound allowlist, add the panel's hostname to it.
 5. **Deploy**. Send a test enquiry from `/contact.html`. Failures are logged to the site's PHP error log as `contact form: GhostParse send failed`.
 
 `contact.php` reads the site's `.env` (which the Environment tab writes into each release) itself, because PHP-FPM doesn't pass it through `getenv()`. Without a GhostParse key it falls back to PHP's `mail()`.

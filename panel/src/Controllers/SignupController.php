@@ -70,6 +70,7 @@ final class SignupController extends Controller
             'password' => (string) ($request->post['password'] ?? ''),
             'plan' => $request->string('plan'),
             'terms' => $request->bool('terms'),
+            'country' => strtoupper((string) ($request->server['HTTP_CF_IPCOUNTRY'] ?? '')),
         ], $request->ip());
         Session::put('_signup_sent', true);
         return Response::redirect('/signup');
@@ -96,10 +97,53 @@ final class SignupController extends Controller
             Session::flash('error', implode(' ', $e->errors));
             return Response::redirect('/login');
         }
+        if ($user === null) {
+            // Waiting for an admin to look at it.
+            return $this->page('auth/signup-review', ['title' => 'Thank you']);
+        }
         Auth::login($user, false);
         Auth::audit('customer.signup', (string) $user['billing_plan'], $request->ip());
         \ManageHost\Security\SignIns::signedIn($user, 'new account', $request->ip());
         Session::flash('success', 'Welcome. Your email is confirmed. Set up payment to open your account.');
         return Response::redirect('/billing');
+    }
+
+    // ------------------------------------------------------------ admins: review
+
+    public function review(Request $request): Response
+    {
+        return $this->view('customers/signups', [
+            'title' => 'Sign-ups to review',
+            'waiting' => (new Signup($this->db()))->waiting(),
+            'reviewOn' => Signup::reviewed(),
+        ]);
+    }
+
+    public function approve(Request $request): Response
+    {
+        $admin = Auth::user();
+        try {
+            $user = (new Signup($this->db()))->approve((int) $request->param('id'), $admin);
+        } catch (ValidationException $e) {
+            Session::flash('error', implode(' ', $e->errors));
+            return Response::redirect('/customers/signups');
+        }
+        Auth::audit('customer.signup.approve', (string) $user['email'], $request->ip());
+        Session::flash('success', 'Account made for ' . ($user['company'] ?: $user['name']) . '. They\'ve been emailed to sign in and set up payment.');
+        return Response::redirect('/customers/' . (int) $user['id']);
+    }
+
+    public function decline(Request $request): Response
+    {
+        $id = (int) $request->param('id');
+        try {
+            (new Signup($this->db()))->decline($id, Auth::user());
+        } catch (ValidationException $e) {
+            Session::flash('error', implode(' ', $e->errors));
+            return Response::redirect('/customers/signups');
+        }
+        Auth::audit('customer.signup.decline', "signup #{$id}", $request->ip());
+        Session::flash('success', 'Sign-up declined. They\'ve been told by email.');
+        return Response::redirect('/customers/signups');
     }
 }

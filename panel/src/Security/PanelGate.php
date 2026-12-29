@@ -60,7 +60,11 @@ final class PanelGate
      */
     public static function staffMaySignIn(array $user, string $ip, array $server): bool
     {
-        return ($user['role'] ?? '') !== 'admin' || self::admits($ip, $server);
+        if (($user['role'] ?? '') !== 'admin') {
+            return true;
+        }
+        // Never on the customers' own address, whatever the gate says.
+        return !CustomerHost::is($server) && self::admits($ip, $server);
     }
 
     public static function allows(string $ip): bool

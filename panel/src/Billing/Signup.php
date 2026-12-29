@@ -12,7 +12,8 @@ use ManageHost\Mail\GhostParse;
 
 /**
  * Self-service sign-up (billing.signup). Someone picks a plan on the website,
- * gives their details and confirms their email address; only then is a
+ * gives their details and confirms their email address. With review on (the
+ * default) the sign-up then waits for an admin to approve it; only then is a
  * customer account made. The account stays closed (Billing page only) until
  * the first payment clears: at once by card, a few working days later by
  * Bacs Direct Debit. Nobody gets servers before we've been paid.
@@ -37,6 +38,12 @@ final class Signup
     public static function enabled(): bool
     {
         return Billing::enabled() && (bool) Config::get('billing.signup.enabled', false) && GhostParse::configured() && self::plans() !== [];
+    }
+
+    /** Each confirmed sign-up waits for an admin before an account is made. */
+    public static function reviewed(): bool
+    {
+        return (bool) Config::get('billing.signup.review', true);
     }
 
     /** @return list<string> the plans people can buy online */
@@ -98,6 +105,7 @@ final class Signup
             'password_hash' => Auth::hash($password), 'plan' => $plan,
             'token_hash' => $exists ? null : hash('sha256', $token),
             'ip' => mb_substr($ip, 0, 45), 'created_at' => gmdate('Y-m-d H:i:s', $now),
+            'country' => preg_match('/^[A-Z]{2}$/D', (string) ($in['country'] ?? '')) ? (string) $in['country'] : null,
         ]);
         if ($quiet) {
             return;
@@ -141,18 +149,41 @@ final class Signup
     }
 
     /**
-     * The email is confirmed: make the customer account, closed until the
-     * first payment clears. Their Stripe customer is made now when Stripe
-     * answers, otherwise when they go to pay.
-     * @return array<string, mixed> the new customer
+     * The email is confirmed. With review on, the sign-up waits for an admin
+     * and this returns null; otherwise the account is made now.
+     * @return array<string, mixed>|null the new customer, or null while it waits for review
      */
-    public function confirm(string $token, ?Billing $billing = null, ?int $now = null): array
+    public function confirm(string $token, ?Billing $billing = null, ?int $now = null): ?array
     {
         $now ??= time();
         $s = $this->pending($token, $now) ?? throw new ValidationException(['token' => 'That link has expired or was already used. Please sign up again.']);
         $at = gmdate('Y-m-d H:i:s', $now);
+        if (self::reviewed()) {
+            $this->db->transaction(function (Database $db) use ($s, $at): void {
+                $db->query('UPDATE signups SET used_at = ? WHERE email = ? AND used_at IS NULL', [$at, $s['email']]);
+                if ($db->scalar('SELECT 1 FROM users WHERE email = ?', [$s['email']])) {
+                    throw new ValidationException(['token' => 'This email address already has an account. Please sign in.']);
+                }
+                // One request per address waits at a time: the newest.
+                $db->query('UPDATE signups SET confirmed_at = NULL WHERE email = ? AND confirmed_at IS NOT NULL AND decision IS NULL', [$s['email']]);
+                $db->query('UPDATE signups SET confirmed_at = ? WHERE id = ?', [$at, $s['id']]);
+            });
+            return null;
+        }
+        $this->db->query('UPDATE signups SET used_at = ? WHERE email = ? AND used_at IS NULL', [$at, $s['email']]);
+        return $this->createAccount($s, $billing, $at);
+    }
+
+    /**
+     * Make the customer account from a sign-up, closed until the first
+     * payment clears. Their Stripe customer is made now when Stripe answers,
+     * otherwise when they go to pay.
+     * @param array<string, mixed> $s
+     * @return array<string, mixed>
+     */
+    private function createAccount(array $s, ?Billing $billing, string $at): array
+    {
         $id = $this->db->transaction(function (Database $db) use ($s, $at): int {
-            $db->query('UPDATE signups SET used_at = ? WHERE email = ? AND used_at IS NULL', [$at, $s['email']]);
             if ($db->scalar('SELECT 1 FROM users WHERE email = ?', [$s['email']])) {
                 throw new ValidationException(['token' => 'This email address already has an account. Please sign in.']);
             }
@@ -172,6 +203,115 @@ final class Signup
             error_log('signup: Stripe customer for #' . $id . ': ' . $e->getMessage());
         }
         return $this->db->first('SELECT * FROM users WHERE id = ?', [$id]);
+    }
+
+    // ------------------------------------------------------------ review
+
+    /**
+     * Confirmed sign-ups waiting for an admin, oldest first, each with the
+     * things worth a second look.
+     * @return list<array<string, mixed>>
+     */
+    public function waiting(?int $now = null): array
+    {
+        $now ??= time();
+        $rows = $this->db->all('SELECT * FROM signups WHERE confirmed_at IS NOT NULL AND decision IS NULL ORDER BY confirmed_at');
+        $week = gmdate('Y-m-d H:i:s', $now - 7 * 86400);
+        $season = gmdate('Y-m-d H:i:s', $now - 90 * 86400);
+        foreach ($rows as &$r) {
+            $notes = [];
+            if ($this->db->scalar('SELECT 1 FROM users WHERE email = ?', [$r['email']])) {
+                $notes[] = 'This email address has an account already.';
+            }
+            $declined = (int) $this->db->scalar("SELECT COUNT(*) FROM signups WHERE decision = 'declined' AND reviewed_at > ? AND (email = ? OR ip = ?)", [$season, $r['email'], $r['ip']]);
+            if ($declined > 0) {
+                $notes[] = "Declined before from this email or network address ({$declined} in 90 days).";
+            }
+            $others = (int) $this->db->scalar('SELECT COUNT(DISTINCT email) FROM signups WHERE ip = ? AND email <> ? AND created_at > ?', [$r['ip'], $r['email'], $week]);
+            if ($others > 0) {
+                $notes[] = "{$others} other email address" . ($others === 1 ? '' : 'es') . ' signed up from the same network address this week.';
+            }
+            $domain = strtolower((string) substr(strrchr((string) $r['email'], '@') ?: '', 1));
+            if (in_array($domain, self::FREE_MAIL, true) && trim((string) $r['company']) !== '') {
+                $notes[] = "A company, but a personal email address ({$domain}).";
+            }
+            if (trim((string) $r['company']) === '') {
+                $notes[] = 'No company given.';
+            }
+            $r['notes'] = $notes;
+        }
+        return $rows;
+    }
+
+    private const FREE_MAIL = ['gmail.com', 'googlemail.com', 'hotmail.com', 'hotmail.co.uk', 'outlook.com', 'live.com', 'live.co.uk', 'yahoo.com', 'yahoo.co.uk', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'mail.com'];
+
+    /** @return array<string, mixed> a sign-up still waiting for review */
+    private function waitingOne(int $id): array
+    {
+        return $this->db->first('SELECT * FROM signups WHERE id = ? AND confirmed_at IS NOT NULL AND decision IS NULL', [$id])
+            ?? throw new ValidationException(['signup' => 'That sign-up has already been dealt with.']);
+    }
+
+    /**
+     * Approve: make the account (closed until the first payment clears) and
+     * email them a link to sign in and set up payment.
+     * @param array<string, mixed> $admin
+     * @return array<string, mixed> the new customer
+     */
+    public function approve(int $id, array $admin, ?Billing $billing = null, ?int $now = null): array
+    {
+        $s = $this->waitingOne($id);
+        $at = gmdate('Y-m-d H:i:s', $now ?? time());
+        $claimed = $this->db->query("UPDATE signups SET decision = 'approved', reviewed_at = ?, reviewed_by = ? WHERE id = ? AND decision IS NULL", [$at, $admin['id'] ?? null, $id])->rowCount();
+        if ($claimed === 0) {
+            throw new ValidationException(['signup' => 'That sign-up has already been dealt with.']);
+        }
+        try {
+            $user = $this->createAccount($s, $billing, $at);
+        } catch (\Throwable $e) {
+            $this->db->query('UPDATE signups SET decision = NULL, reviewed_at = NULL, reviewed_by = NULL WHERE id = ?', [$id]);
+            throw $e;
+        }
+        // The password now lives with the account only.
+        $this->db->query("UPDATE signups SET user_id = ?, password_hash = '' WHERE id = ?", [$user['id'], $id]);
+        $app = (string) Config::get('app.name', 'ManageHost');
+        $planName = Catalogue::PLANS[$s['plan']]['name'] ?? $s['plan'];
+        try {
+            ($this->mail)((string) $user['email'], "Your {$app} account is ready",
+                "Hello {$user['name']},\n\nThank you for choosing {$app}. Your account ({$planName} plan) is ready.\n\n"
+                . "Sign in with the email address and password you chose, then set up payment to open it:\n" . Billing::panelUrl('/login') . "\n\n"
+                . "We'll set up your servers once the first payment clears. If you have any questions, just reply to this email.\n\n{$app}",
+                'mh-signup-approved-' . $id);
+        } catch (\Throwable $e) {
+            error_log('signup: approval email for #' . $user['id'] . ': ' . $e->getMessage());
+        }
+        return $user;
+    }
+
+    /**
+     * Decline: tell them politely and forget the password. The request is kept
+     * for 90 days so a repeat shows up in review.
+     * @param array<string, mixed> $admin
+     */
+    public function decline(int $id, array $admin, ?int $now = null): void
+    {
+        $s = $this->waitingOne($id);
+        $declined = $this->db->query(
+            "UPDATE signups SET decision = 'declined', reviewed_at = ?, reviewed_by = ?, password_hash = '' WHERE id = ? AND decision IS NULL",
+            [gmdate('Y-m-d H:i:s', $now ?? time()), $admin['id'] ?? null, $id],
+        )->rowCount();
+        if ($declined === 0) {
+            return;
+        }
+        $app = (string) Config::get('app.name', 'ManageHost');
+        try {
+            ($this->mail)((string) $s['email'], "Your {$app} sign-up",
+                "Hello {$s['name']},\n\nThank you for your interest in {$app}. We've looked at your sign-up and we aren't able to open an account for you online.\n\n"
+                . "If you think we've got this wrong, or you'd like to talk it through, just reply to this email.\n\n{$app}",
+                'mh-signup-declined-' . $id);
+        } catch (\Throwable $e) {
+            error_log('signup: decline email for sign-up #' . $id . ': ' . $e->getMessage());
+        }
     }
 
     /**
@@ -204,9 +344,17 @@ final class Signup
         return true;
     }
 
-    /** Sign-ups are kept a week, for the daily limits and to look into abuse. */
+    /**
+     * Sign-ups are kept a week, for the daily limits and to look into abuse.
+     * Ones waiting for review stay until an admin decides; decided ones are
+     * kept 90 days, so a repeat shows up in review.
+     */
     public static function prune(Database $db, ?int $now = null): int
     {
-        return $db->query('DELETE FROM signups WHERE created_at < ?', [gmdate('Y-m-d H:i:s', ($now ?? time()) - 7 * 86400)])->rowCount();
+        $now ??= time();
+        return $db->query(
+            'DELETE FROM signups WHERE (decision IS NULL AND confirmed_at IS NULL AND created_at < ?) OR (decision IS NOT NULL AND reviewed_at < ?)',
+            [gmdate('Y-m-d H:i:s', $now - 7 * 86400), gmdate('Y-m-d H:i:s', $now - 90 * 86400)],
+        )->rowCount();
     }
 }

@@ -37,6 +37,14 @@ final class WebAuthn
         $domain = (string) Config::get('app.panel_domain', 'localhost');
         $rpId = (string) (Config::get('security.webauthn_rp_id') ?: $domain);
         $origins = (array) (Config::get('security.webauthn_origins') ?: ["https://{$domain}"]);
+        // On the customers' own address, passkeys belong to that address (unless a shared parent domain is set).
+        if (\ManageHost\Security\CustomerHost::is($_SERVER)) {
+            $customer = \ManageHost\Security\CustomerHost::host();
+            if ($rpId !== $customer && !str_ends_with($customer, '.' . $rpId)) {
+                $rpId = $customer;
+            }
+            $origins = ["https://{$customer}"];
+        }
         return new self($rpId, (string) Config::get('app.name', 'ManageHost'), array_values(array_map('strval', $origins)));
     }
 

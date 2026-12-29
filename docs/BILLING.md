@@ -66,15 +66,21 @@ People can buy **PHP App**, **Production** or **Scale** online, with no call. Cr
 
 1. On the website they choose **Start now** on a plan. `start.php` sends them to the panel's `/signup?plan=…`.
 2. They give their name, company, email and a password, and accept the terms (`legal.terms_url`). Nothing is created yet. We email a link to confirm the address, which works for 24 hours.
-3. The link asks for one click (so a mail scanner opening it doesn't use it up). That creates their customer account with the plan chosen and signs them in, on their **Billing** page. Their Stripe customer is created then too.
-4. They press **Set up payment** and pay on Stripe Checkout. Until the first payment clears, the account is **closed**: they see only Billing and their own account settings, and every other page sends them back to Billing.
+3. The link asks for one click (so a mail scanner opening it doesn't use it up). That confirms the address, and the sign-up waits for review: they see *we look at every new account before it's opened, usually within one working day*, and admins get an alert, *Sign-up to review*.
+4. On **Customers → Sign-ups** (`/customers/signups`; the Customers page shows how many are waiting), an admin sees each request: name, company, email, plan, the network address and country, and anything worth a second look (declined before from this email or address, other emails from the same address this week, no company, or a company with a personal email address).
+   - **Create account** makes their customer account with the plan chosen, closed until the first payment clears, and their Stripe customer. They're emailed a link to sign in with the password they chose and set up payment.
+   - **Decline** emails them that we can't open an account online and to reply if they'd like to talk it through. Their password is forgotten; the request is kept 90 days so a repeat is flagged.
+
+   With `billing.signup.review => false` there's no review: confirming the email makes the account and signs them in on their **Billing** page.
+5. They press **Set up payment** and pay on Stripe Checkout. Until the first payment clears, the account is **closed**: they see only Billing and their own account settings, and every other page sends them back to Billing.
    - **Card:** the payment clears at once, and the account opens when they come back from Checkout.
    - **Bacs Direct Debit:** the account opens when the first collection clears (`invoice.paid`), usually a few working days later. A failed first payment leaves it closed and emails them, as with any failed payment.
-5. When it opens they get a welcome email, and admins get an alert: *New customer: Company (Plan)*. Their sites go on the shared hosts, which grow by themselves (docs/KATAPULT.md, Shared hosting that grows).
+6. When it opens they get a welcome email, and admins get an alert: *New customer: Company (Plan)*. Their sites go on the shared hosts, which grow by themselves (docs/KATAPULT.md, Shared hosting that grows).
 
 On their customer page, admins see *Signed up online* with the date, and **Open now** for an account still waiting (for example, when they paid some other way).
 
 **What stops abuse:**
+- An admin approves every account before it exists (unless review is switched off).
 - An address has to be confirmed before an account exists, so nobody can hold someone else's address. The form says the same thing whether or not the address already has an account (the email tells the owner to sign in instead), so it can't be used to find out who our customers are.
 - Five sign-ups a day per network address (`billing.signup.per_ip_per_day`), three emails a day to one address, and a hidden field that bots fill in.
 - Nobody gets servers until we've been paid. A card on the shared blocklist, or one stopped as fraud, keeps the account closed for an admin to look at.
@@ -83,13 +89,11 @@ On their customer page, admins see *Signed up online* with the date, and **Open 
 **To switch it on:**
 1. Billing must be working (below), and GhostParse set up for email (`mail.ghostparse.api_key` and `alerts.from`), which sends the confirmation and welcome emails.
 2. Set `billing.signup.enabled => true` and `legal.terms_url`.
-3. If the panel gate is on, customers must be able to reach the sign-up page:
-   - With `panel.allowed_ips`, set `panel.customers_anywhere => true`. Admin pages and admin accounts still only work from inside the gate (docs/OPERATIONS.md, Panel access gate).
-   - **With Cloudflare Access, as WILDYE's panel has**, `customers_anywhere` isn't enough: Cloudflare stops customers before they reach the panel. Either take Access off the panel (empty `panel.access.aud`, delete the Access applications) and keep the team inside `allowed_ips`, or move sign-up and customers' pages to their own hostname outside Access. Decide this before switching sign-up on, and before setting `PANEL_URL` on the website.
-4. On the website, set `PANEL_URL` (for example `https://panel.example.com`) in the site's Environment tab. Until then, **Start now** opens the quote form.
+3. If the panel gate is on (`panel.allowed_ips` or Cloudflare Access), give customers their own address: set `panel.customer_host` (WILDYE uses `my.wildye.com`) and run `sudo mh panel-ssl` (docs/OPERATIONS.md, The customers' address). Sign-up, sign-in and every customer page work there from anywhere; admin pages and admin accounts don't. Links in customer emails and Stripe's return addresses use it.
+4. On the website, set `PANEL_URL` to the customers' address (`https://my.wildye.com`), or the panel's if there's none, in the site's Environment tab. Until then, **Start now** opens the quote form.
 5. Stripe webhooks need `invoice.paid` and `checkout.session.completed`, which the setup below already includes.
 
-Sign-ups are kept for a week, then deleted.
+Unconfirmed sign-ups are kept for a week, then deleted. Ones waiting for review stay until an admin decides; decided ones are kept 90 days.
 
 ## Failed payments
 
@@ -198,6 +202,7 @@ The control worker reports usage (burst hours, and calls and meetings from Ghost
 | `billing.signup.plans` | `['essential', 'production']` | Plans people can buy online |
 | `billing.signup.max_sites` / `max_databases` | `5` / `10` | Limits for accounts made by signing up |
 | `billing.signup.per_ip_per_day` | `5` | Sign-ups a day from one network address |
+| `billing.signup.review` | `true` | An admin approves each confirmed sign-up before its account is made (Customers → Sign-ups) |
 | `billing.prices.<key>` | — | Price review: e.g. `'warm_standby' => 5900`, `'plan_production' => 62500`, `'burst_per_minute' => '0.3'` |
 
 **Price reviews** (twice a year): change `billing.prices`, then run `mh billing sync-catalogue`. A changed amount gets a new Stripe price that takes over the lookup key, and each subscription moves to it at its next sync (within a day, or straight away with `mh billing sync all`), prorated. Review add-ons, not plans.

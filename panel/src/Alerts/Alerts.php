@@ -516,6 +516,12 @@ final class Alerts
             $add("hosting.grow:{$h['id']}", 'capacity', 'info', "Shared hosting is growing: {$h['name']} is being built",
                 'Room for new sites was running low, so another host is being built at Katapult. New sites go to it once it is ready, in about ten minutes.', "/servers/{$h['id']}");
         }
+        foreach ($this->db->all('SELECT id, name, company, plan FROM signups WHERE confirmed_at >= ? AND decision IS NULL ORDER BY id', [$since]) as $s) {
+            $planName = \ManageHost\Billing\Catalogue::PLANS[$s['plan']]['name'] ?? $s['plan'];
+            $add("signup.review:{$s['id']}", 'billing', 'info', 'Sign-up to review: ' . ($s['company'] ?: $s['name']) . " ({$planName})",
+                'They confirmed their email address. Create their account, or decline it, on Customers → Sign-ups.',
+                '/customers/signups');
+        }
         foreach ($this->db->all("SELECT id, name, company, billing_plan FROM users WHERE signup_status = 'open' AND opened_at >= ? ORDER BY id", [$since]) as $u) {
             $plan = (string) ($u['billing_plan'] ?? '');
             $planName = \ManageHost\Billing\Catalogue::PLANS[$plan]['name'] ?? $plan;

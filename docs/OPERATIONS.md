@@ -611,10 +611,27 @@ The panel fetches Access's public keys hourly and keeps the last good ones if Cl
 | Application **panel** (machine paths) | `panel.wildye.com` with the seven paths in step 3, `imports/*/download` included (not `imports/*`). Policy **Machines**: Bypass, Include → Everyone |
 
 - **A new administrator** needs adding to the **Admins** policy (Cloudflare One → Access controls → Policies) as well as in the panel, or they stop at Cloudflare's sign-in. Remove people from both when they leave.
-- **Customers can't reach the panel** while Access covers it: only the emails in **Admins** get past Cloudflare. That fits today (agency clients don't get panel logins). Self-service sign-up needs a decision first (docs/BILLING.md).
+- **Customers don't use `panel.wildye.com`**: only the emails in **Admins** get past Cloudflare there. Customers sign up and sign in at `my.wildye.com` instead (below), which has no Access application. Don't add one, and don't make an Access application with a wildcard (`*.wildye.com`) that would cover it.
 - **Passkeys** are unaffected: the panel's address doesn't change. Sign-in is Cloudflare's code, then the panel's own passkey or authenticator code.
 - **The installed app (PWA)** works through Access. On an iPhone, the Home Screen app keeps its own cookies, so it asks for Cloudflare's code once inside the app. Push notifications don't pass through the panel, so they arrive regardless. A tab left open past Access's session stops updating live until it's reloaded.
 - **Never widen the bypass paths.** On a bypassed path Cloudflare sends no Access token, so the panel answers anything there that isn't a machine route with a 404. That is why the import row is `imports/*/download`: `imports/*` also covers administrators' own SQL uploads, which then fail.
+
+### The customers' address
+
+With the gate on (addresses or Cloudflare Access), customers get their own address for the panel, for example `my.wildye.com`. The same panel answers it, outside the gate, but only with customer pages:
+
+- Sign-up, sign-in, and everything a customer can see, from anywhere.
+- Admin pages, admin accounts (sign-in is refused, by password or passkey) and the routes other systems call (webhooks, edges, enrolment, SQL downloads, decoy credentials) get a bare 404 there. Those stay on the panel's own address. The website's public figures (`/public/*`) answer on both, so the website works whichever address `PANEL_URL` has.
+- Customers' passkeys belong to the customers' address. Sessions are separate: signing in on one address doesn't sign you in on the other.
+- Links in emails to customers (sign-up, account ready, welcome, invoices, the monthly report, Desk) and Stripe's return addresses use it.
+
+**To set it up:**
+1. In `/etc/managehost/config.php`, under `'panel'`: `'customer_host' => 'my.wildye.com',`
+2. `sudo mh panel-ssl`. It adds a proxied DNS record for the address (its zone must be in the Cloudflare account the panel uses), reissues the panel's origin certificate to cover it, and adds it to the panel's web server. Without that step, updates leave it out and say so.
+3. Open `https://my.wildye.com/login`: it should show the sign-in page with no Cloudflare Access step. `https://my.wildye.com/servers` should be a bare 404.
+4. On the website, set `PANEL_URL` to `https://my.wildye.com`.
+
+Leaving `customer_host` empty (the default) turns it off.
 
 ## Security checkup
 
