@@ -540,7 +540,7 @@ Set `panel.allowed_ips` to the addresses and ranges your team works from, and th
 'panel' => ['allowed_ips' => ['203.0.113.7', '198.51.100.0/24', '2001:db8:10::/48']],
 ```
 
-The server itself (and `127.0.0.1`) is always let in. What stays open, because other systems call it: deploy and Stripe webhooks, node enrolment, decoy credentials' endpoints, import downloads and export uploads. The security checkup warns while the list is empty. If you lock yourself out, edit `/etc/managehost/config.php` on the control server over SSH.
+The server itself (and `127.0.0.1`) is always let in. What stays open, because other systems call it: deploy and Stripe webhooks, node and edge enrolment, the edges' config and reports, decoy credentials' endpoints, import downloads, export uploads, and the website's attack statistics (`/public/*`). The security checkup warns while the list is empty. If you lock yourself out, edit `/etc/managehost/config.php` on the control server over SSH.
 
 **Customers from anywhere.** With self-service sign-up, customers have to reach the panel from wherever they are. Set `'customers_anywhere' => true` under `panel`. Then, from outside the gate, the sign-up and sign-in pages and customers' own pages answer as normal. Admin pages still answer with a bare 404. An admin account can't sign in from outside, with a password or a passkey: it fails like a wrong password, and is logged for fail2ban. An admin session used from outside gets the same 404. The gate still keeps your team's side of the panel to your own addresses. Cloudflare Access in front of the whole panel would stop customers too, so use `allowed_ips` for the team when customers sign in from anywhere.
 
@@ -553,7 +553,7 @@ Set up Access **first**, then tell the panel. The other way round, the panel ans
 **1. Choose how people sign in.** In the Cloudflare dashboard open **Zero Trust**. Under **Settings → Authentication**, *One-time PIN* (a code by email) works with no setup; add Google, Microsoft Entra, GitHub or another provider if you use one. Note your **team domain** under **Settings → Custom pages** (or **Team name**): `<team>.cloudflareaccess.com`.
 
 **2. Protect the panel.** **Access controls → Applications → Add an application → Self-hosted.**
-- Name: `ManageHost panel`. Public hostname: the panel's domain (`app.panel_domain`), no path.
+- Name: `ManageHost panel`. Public hostname: the panel's domain (`app.panel_domain`), no path. Access only works on a proxied (orange-cloud) hostname: check the panel's DNS record is proxied, or Access never sees the requests and step 5 locks everyone out.
 - Session duration: 24 hours is reasonable (the panel's own session ends after 12 hours anyway).
 - Policy: **Allow**, *Include → Emails* listing each administrator (or *Emails ending in* your domain).
 - Optional, stricter: add a *Require* rule such as *Country*, or *Valid certificate* to require a client certificate on your team's devices (upload your CA under **Settings → Resources/mTLS** and associate the panel's hostname first).
@@ -569,6 +569,7 @@ Set up Access **first**, then tell the panel. The other way round, the panel ans
 | `/imports/*` | Your database server fetching uploaded SQL files |
 | `/exports/*/upload` | Your database server sending a finished export |
 | `/c/*` | Decoy credentials (an intruder using them must reach the panel to be caught) |
+| `/public/*` | The website's attack statistics and threat map, which fetch rounded counts from the panel |
 
 Cloudflare uses the most specific path, so these bypass while everything else needs a sign-in.
 
