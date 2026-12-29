@@ -566,12 +566,12 @@ Set up Access **first**, then tell the panel. The other way round, the panel ans
 | `/hooks/*` | GitHub/GitLab deploy webhooks, Stripe |
 | `/enrol/*` | New servers joining |
 | `/edge/v1/*` | WILDYE edge servers fetching their config and reporting (every request is signed) |
-| `/imports/*` | Your database server fetching uploaded SQL files |
+| `/imports/*/download` | Your database server fetching uploaded SQL files. Not `/imports/*`: your own uploads use `/imports/…` too, and a bypassed path reaches the panel without Access's token, so they would get a 404 |
 | `/exports/*/upload` | Your database server sending a finished export |
 | `/c/*` | Decoy credentials (an intruder using them must reach the panel to be caught) |
 | `/public/*` | The website's attack statistics and threat map, which fetch rounded counts from the panel |
 
-Cloudflare uses the most specific path, so these bypass while everything else needs a sign-in.
+Cloudflare uses the most specific path, so these bypass while everything else needs a sign-in. Keep the paths exactly this narrow: on a bypassed path Cloudflare doesn't send Access's token, and the panel answers anything there that isn't one of these machine routes with a 404.
 
 **4. Check it.** In a private browser window, open the panel: you should get Cloudflare's sign-in page, and after signing in, the panel's own sign-in.
 
