@@ -1191,6 +1191,12 @@ final class Worker
                 fwrite(STDERR, "alerts: {$e->getMessage()}\n");
             }
             try {
+                // Email the panel's web process queued (it can't read the GhostParse key).
+                \ManageHost\Mail\Outbox::flush($this->db);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "mail outbox: {$e->getMessage()}\n");
+            }
+            try {
                 // Emails to people about their own account (new sign-ins, security changes, exports).
                 (new \ManageHost\Security\AccountNotices($this->db))->send();
             } catch (\Throwable $e) {
@@ -1238,6 +1244,7 @@ final class Worker
                 \ManageHost\Apm\Traces::prune($this->db);
                 \ManageHost\Billing\CardBlocklist::prune($this->db);
                 \ManageHost\Billing\Signup::prune($this->db);
+                \ManageHost\Mail\Outbox::prune($this->db);
                 ProbeMonitor::prune($this->db);
                 Egress::prune($this->db);
                 \ManageHost\Alerts\Alerts::prune($this->db);
