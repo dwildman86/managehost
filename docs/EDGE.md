@@ -187,7 +187,7 @@ That command works once, only from the edge's own address, for 24 hours. It inst
 
 **When an edge is retired,** its agent's server is retired too. The control worker takes away its database access and its MySQL firewall rule within a minute.
 
-To update the agent on an edge later: `sudo bash /opt/managehost/installer/edge-agent.sh --update` from a newer ManageHost copy on it.
+To update the agent on an edge to control's version, after updating control: run `sudo mh edge agent <name> --update` on control, then the one-line `curl … | sudo bash` it prints on the edge. It works once, only from that edge's addresses, for 24 hours. Only the agent restarts; the edge keeps serving. Do the edges one at a time.
 
 Edges built from now on by **Creating edge servers on Katapult** still need `mh edge agent` once they're in service. Adding the agent during the build is the next step.
 

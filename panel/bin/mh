@@ -872,7 +872,16 @@ try {
             requireRoot();
             requireConfig();
             if (($args[0] ?? '') !== 'agent' || !isset($args[1])) {
-                fail('usage: mh email agent <name> [--ipv4=<address>[,<address>…] --ipv6=<address>[,<address>…]]   (adds the ManageHost agent to the API email server in place)');
+                fail('usage: mh email agent <name> [--ipv4=<address>[,<address>…] --ipv6=<address>[,<address>…]]   (adds the ManageHost agent to the API email server in place)  |  mh email agent <name> --update');
+            }
+            if (isset($opts['update'])) {
+                $r = (new \ManageHost\Nodes\AgentEnrol(Database::connection(), new System(), adminPdo()))->update((string) $args[1], 'email');
+                out("{$r['name']}: on it, run this to update its agent to ManageHost " . MH_VERSION . ':');
+                out('');
+                out('  ' . $r['command']);
+                out('');
+                out('It works once, only from that server\'s address, for 24 hours. Only the agent restarts; mail keeps flowing.');
+                break;
             }
             $r = (new \ManageHost\Nodes\AgentEnrol(Database::connection(), new System(), adminPdo()))->email((string) $args[1], isset($opts['ipv4']) ? (string) $opts['ipv4'] : null, isset($opts['ipv6']) ? (string) $opts['ipv6'] : null);
             out("{$r['name']}: server #{$r['server_id']} ready to join. On the email server, run:");
@@ -887,7 +896,16 @@ try {
             requireConfig();
             $sub = $args[0] ?? '';
             if ($sub !== 'agent' || !isset($args[1])) {
-                fail('usage: mh edge agent <edge name>   (adds the ManageHost agent to an edge server in place)');
+                fail('usage: mh edge agent <edge name>   (adds the ManageHost agent to an edge server in place)  |  mh edge agent <edge name> --update');
+            }
+            if (isset($opts['update'])) {
+                $r = (new \ManageHost\Nodes\AgentEnrol(Database::connection(), new System(), adminPdo()))->update((string) $args[1], 'edge');
+                out("{$r['name']}: on it, run this to update its agent to ManageHost " . MH_VERSION . ':');
+                out('');
+                out('  ' . $r['command']);
+                out('');
+                out('It works once, only from that server\'s address, for 24 hours. Only the agent restarts; the edge keeps serving.');
+                break;
             }
             $r = (new \ManageHost\Nodes\AgentEnrol(Database::connection(), new System(), adminPdo()))->edge((string) $args[1]);
             out("{$r['name']}: server #{$r['server_id']} ready to join. On the edge server, run:");

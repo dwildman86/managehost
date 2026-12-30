@@ -55,7 +55,7 @@ By hand instead: `sudo mh node add --kind=email …` on control, then `sudo bash
 
 Administrators' own logins (Account → Server login) reach the email server too: an `mh-admins` account with keys only and sudo, nothing else on the server changed. If GhostParse's SSH setup limits who may sign in (`AllowUsers` or `AllowGroups` in sshd), add `mh-admins` there first.
 
-Update the agent later with `sudo bash installer/email-agent.sh --update` from a newer copy.
+To update the agent to control's version, after updating control: run `sudo mh email agent <name> --update` on control, then the one-line `curl … | sudo bash` it prints on the email server. Only the agent restarts; mail keeps flowing.
 
 ## Installing GhostParse releases
 

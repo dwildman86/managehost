@@ -43,18 +43,28 @@ final class Enrolment
 
     public function package(int $serverId, string $token, string $ip): string
     {
-        $this->verify($serverId, $token, $ip, true, ['enrolling', 'refreshing']);
+        $this->verify($serverId, $token, $ip, true, ['enrolling', 'refreshing', 'updating']);
         return $this->file("{$serverId}.tar.gz");
     }
 
     /** An edge's or email server's one-line install: the script that fetches the package and joins. */
     public function agentScript(int $serverId, string $token, string $ip): string
     {
-        $s = $this->verify($serverId, $token, $ip);
+        $s = $this->verify($serverId, $token, $ip, true, ['enrolling', 'updating']);
         if (!isset(\ManageHost\Nodes\AgentEnrol::INSTALLERS[$s['kind']]) || $s['provider'] === 'katapult') {
             throw new HttpException(404, 'Not found');
         }
-        return \ManageHost\Nodes\AgentEnrol::script($serverId, $token, (string) $s['kind']);
+        return $s['provider_state'] === 'updating'
+            ? \ManageHost\Nodes\AgentEnrol::updateScript($serverId, $token, (string) $s['kind'])
+            : \ManageHost\Nodes\AgentEnrol::script($serverId, $token, (string) $s['kind']);
+    }
+
+    /** An edge or email server reports its agent update finished: the token is spent. */
+    public function updated(int $serverId, string $token, string $ip): void
+    {
+        $this->verify($serverId, $token, $ip, true, ['updating']);
+        $this->db->update('servers', ['enrol_token_hash' => null, 'enrol_expires_at' => null, 'provider_state' => null], 'id = ?', [$serverId]);
+        @unlink(CloudNodes::enrolDir() . "/{$serverId}.tar.gz");
     }
 
     public function bundle(int $serverId, string $token, string $ip): string
