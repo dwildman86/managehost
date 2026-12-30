@@ -101,6 +101,7 @@ final class AppServices
         if (is_file(Paths::redisConf($user))) {
             $this->system->removeFile(Paths::redisConf($user));
         }
+        SiteLimits::removeSlice($this->system, $user);
     }
 
     /**
@@ -130,11 +131,17 @@ final class AppServices
             $env .= sprintf(',%s="%s"', $k, $v);
         }
 
+        // With systemd, each process starts in the site's own slice (SiteLimits), dropping to the site's user there.
+        $limits = SiteLimits::for($this->db, $site);
+        SiteLimits::writeSlice($this->system, $site, $limits);
+        $runAs = SiteLimits::runAs($user);
+        $as = $runAs === null ? "user={$user}\n" : '';
+        $prefix = $runAs === null ? '' : "{$runAs} ";
         $conf = "; Managed by ManageHost for {$site['domain']} – changes are overwritten.\n";
         if ($redis) {
             $conf .= "\n[program:" . Paths::programPrefix($user) . "-redis]\n"
-                . 'command=/usr/bin/redis-server ' . Paths::redisConf($user) . "\n"
-                . "user={$user}\ndirectory={$home}/tmp\npriority=100\nautostart=true\nautorestart=true\nstartsecs=2\nstopwaitsecs=30\n"
+                . "command={$prefix}/usr/bin/redis-server " . Paths::redisConf($user) . "\n"
+                . "{$as}directory={$home}/tmp\npriority=100\nautostart=true\nautorestart=true\nstartsecs=2\nstopwaitsecs=30\n"
                 . "stdout_logfile={$home}/logs/redis.log\nredirect_stderr=true\nstdout_logfile_maxbytes=5MB\nstdout_logfile_backups=2\n";
         }
         $programs = [];
@@ -146,10 +153,10 @@ final class AppServices
             $program = Paths::programPrefix($user) . "-w-{$name}";
             $programs[] = $program;
             $conf .= "\n[program:{$program}]\n"
-                . 'command=/bin/bash -c "exec ' . self::supervisorQuote(self::validCommand((string) $w['command'])) . "\"\n"
+                . "command={$prefix}" . '/bin/bash -c "exec ' . self::supervisorQuote(self::validCommand((string) $w['command'])) . "\"\n"
                 . "process_name=%(program_name)s_%(process_num)02d\n"
                 . 'numprocs=' . max(1, min(16, (int) $w['processes'])) . "\n"
-                . "directory={$directory}\nuser={$user}\nenvironment={$env}\n"
+                . "directory={$directory}\n{$as}environment={$env}\n"
                 . "priority=200\nautostart=true\nautorestart=true\nstartsecs=1\nstartretries=10\nstopwaitsecs=60\nstopasgroup=true\nkillasgroup=true\n"
                 . "stdout_logfile={$home}/logs/worker-{$name}.log\nredirect_stderr=true\nstdout_logfile_maxbytes=10MB\nstdout_logfile_backups=3\n";
         }
@@ -267,8 +274,18 @@ final class AppServices
         foreach (AppPresets::phpEnv($site, $home) + \ManageHost\Apm\Tracing::env($site) as $k => $v) {
             $presetEnv .= " {$k}={$v}";
         }
-        $line = "* * * * * {$user} PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin HOME={$home}/tmp{$presetEnv} /bin/bash -c "
-            . str_replace('%', '\%', escapeshellarg($script)) . " >> {$home}/logs/scheduler.log 2>&1; echo \"$(date +\\%s) $?\" > {$home}/logs/scheduler.state\n";
+        $runAs = SiteLimits::runAs($user);
+        if ($runAs === null) {
+            $line = "* * * * * {$user} PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin HOME={$home}/tmp{$presetEnv} /bin/bash -c "
+                . str_replace('%', '\%', escapeshellarg($script)) . " >> {$home}/logs/scheduler.log 2>&1; echo \"$(date +\\%s) $?\" > {$home}/logs/scheduler.state\n";
+        } else {
+            // Started by root into the site's slice as the site's user. Its log and state are written by that
+            // user's own shell, never by root (the site could point them anywhere with a symlink).
+            SiteLimits::writeSlice($this->system, $site, SiteLimits::for($this->db, $site));
+            $inner = '(' . $script . ') >> ' . escapeshellarg("{$home}/logs/scheduler.log") . ' 2>&1; echo "$(date +%s) $?" > ' . escapeshellarg("{$home}/logs/scheduler.state");
+            $line = "* * * * * root PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin HOME={$home}/tmp{$presetEnv} {$runAs} /bin/bash -c "
+                . str_replace('%', '\%', escapeshellarg($inner)) . "\n";
+        }
         $this->system->writeFile($path, "# Managed by ManageHost for {$site['domain']}\nSHELL=/bin/sh\n{$line}" . self::cloudCronLine($site, $home, $phpDir), 0600, 'root', 'root');
     }
 

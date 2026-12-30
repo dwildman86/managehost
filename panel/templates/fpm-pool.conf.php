@@ -12,6 +12,8 @@
  * @var string|null $openBasedir  the folders PHP may open, ':'-separated (default <home>/)
  * @var string|null $logs         its error and slow logs' folder (default <home>/logs), and the logs' name prefix
  * @var string|null $logPrefix
+ * @var int|null $phpMemoryMb   each PHP process's memory (default 256)
+ * @var bool|null $memoryLocked  shared hosts: the site can't raise it with ini_set (SiteLimits)
  */
 $env ??= [];
 $production ??= true;
@@ -19,6 +21,8 @@ $tmp ??= "{$home}/tmp";
 $openBasedir ??= "{$home}/";
 $logs ??= "{$home}/logs";
 $logPrefix ??= 'php';
+$phpMemoryMb = max(64, min(4096, (int) ($phpMemoryMb ?? 256)));
+$memoryLocked ??= false;
 foreach ([$tmp, $logs, ...explode(':', $openBasedir)] as $path) {
     if (!preg_match('#^/[A-Za-z0-9._/-]*$#', $path) || str_contains($path, '..')) {
         throw new \InvalidArgumentException('bad pool path');
@@ -92,7 +96,7 @@ php_admin_flag[display_startup_errors] = off
 <?php endif; ?>
 php_admin_flag[allow_url_include] = off
 
-php_value[memory_limit] = 256M
+<?= $memoryLocked ? 'php_admin_value' : 'php_value' ?>[memory_limit] = <?= $phpMemoryMb ?>M
 php_value[upload_max_filesize] = 64M
 php_value[post_max_size] = 64M
 php_value[max_execution_time] = 120

@@ -660,13 +660,16 @@ final class NodeProvisioner
     private function poolConfig(array $site, string $version): string
     {
         $user = $site['system_user'];
+        $limits = SiteLimits::for($this->db, $site);
         return Templates::render('fpm-pool.conf', [
             'domain' => $site['domain'],
             'user' => $user,
             'home' => Paths::siteHome($user),
             'socket' => Paths::fpmSocket($user),
             'phpVersion' => $version,
-            'maxChildren' => (int) Config::get('php.max_children', 10),
+            'maxChildren' => $limits['workers'],
+            'phpMemoryMb' => $limits['php_memory_mb'],
+            'memoryLocked' => $limits['shared'],
             'env' => AppPresets::phpEnv($site, Paths::siteHome($user)) + \ManageHost\Apm\Tracing::env($site),
             'production' => ($site['environment'] ?? 'production') === 'production',
         ]);
