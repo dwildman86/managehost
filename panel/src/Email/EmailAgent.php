@@ -38,7 +38,7 @@ final class EmailAgent
     /** What the panel may restart. */
     public const RESTARTABLE = ['emailparser', 'nginx', 'postfix', 'rspamd', 'clamav-daemon', 'fail2ban', 'ghostparse-turn', 'ghostparse-sfu', 'ghostparse-voice'];
     /** Jobs an email server runs; anything else is refused. */
-    public const JOBS = ['server.patch', 'server.patch_check', 'server.logins', 'email.update', 'email.restart', 'email.nginx_reload', 'email.check'];
+    public const JOBS = ['server.patch', 'server.patch_check', 'server.logins', 'node.db_tls', 'email.update', 'email.restart', 'email.nginx_reload', 'email.check'];
     public const QUEUE_WARN = 100;
     private const JOURNAL_MAX = 64 * 1048576;
 
@@ -382,6 +382,8 @@ final class EmailAgent
                 'server.patch_check' => (new Patching($this->db, $queue, $this->system))->check(),
                 // Administrators' own Linux logins (Account page): their accounts and keys only; mail isn't touched.
                 'server.logins' => \ManageHost\Security\ServerLogins::apply($this->system, (array) ($p['users'] ?? [])),
+                // mh db-tls setup: check the control database's certificate from here, and turn verification on only if it works.
+                'node.db_tls' => $queue->setOutput($id, \ManageHost\Nodes\DbTls::enableOnNode($this->system, (string) $p['ca'], getenv('MH_CONFIG') ?: '/etc/managehost/config.php')),
                 'email.update' => $this->update((int) $p['run_id']),
                 'email.restart' => $this->restart((string) ($p['service'] ?? '')),
                 'email.nginx_reload' => $this->reloadNginx(),
