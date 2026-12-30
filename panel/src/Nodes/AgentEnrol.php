@@ -28,6 +28,10 @@ use PDO;
  * The token works once, only from the server's own address, for a day. The server fetches the
  * ManageHost code and its join bundle, installs its agent (installer/edge-agent.sh or
  * installer/email-agent.sh) and registers its node key, which approves it.
+ *
+ * Updating the agent later works the same way (`mh edge agent <name> --update`, `mh email agent
+ * <name> --update`): one command on the server fetches this control server's ManageHost code and
+ * runs its installer with --update. Its key and database access stay as they are.
  */
 final class AgentEnrol
 {
@@ -110,7 +114,7 @@ final class AgentEnrol
     {
         $s = $this->db->first('SELECT * FROM servers WHERE id = ?', [$serverId]) ?? throw new ProvisioningException("No server #{$serverId}");
         if ($s['public_key'] !== null && $s['status'] === 'active') {
-            throw new ProvisioningException("{$label} already runs the agent (server #{$serverId}). To update it, run on it: bash /opt/managehost/installer/" . self::INSTALLERS[$s['kind']] . ' --update');
+            throw new ProvisioningException("{$label} already runs the agent (server #{$serverId}). To update it: mh {$s['kind']} agent {$label} --update");
         }
         $token = bin2hex(random_bytes(24));
         $this->db->update('servers', [
@@ -128,6 +132,59 @@ final class AgentEnrol
             }
         }
         return ['server_id' => $serverId, 'name' => $label, 'command' => 'curl -fsS ' . escapeshellarg(self::base($serverId, $token) . '/agent') . ' | sudo bash'];
+    }
+
+    /**
+     * Update the agent on an edge or email server that already runs it: a single-use, address-locked
+     * command that fetches this control server's code. @return array{server_id: int, command: string, name: string}
+     */
+    public function update(string $name, string $kind): array
+    {
+        $s = $kind === 'edge'
+            ? $this->db->first("SELECT s.* FROM servers s LEFT JOIN edge_nodes e ON e.server_id = s.id WHERE s.kind = 'edge' AND s.status <> 'retired' AND (s.name = ? OR e.name = ?) LIMIT 1", [$name, $name])
+            : $this->db->first("SELECT * FROM servers WHERE kind = 'email' AND status <> 'retired' AND name = ?", [strtolower(trim($name))]);
+        if ($s === null) {
+            throw new ProvisioningException("No {$kind} server called {$name}");
+        }
+        if ($s['public_key'] === null || $s['status'] !== 'active') {
+            throw new ProvisioningException("{$name} doesn't run the agent yet: run mh {$kind} agent {$name} to add it");
+        }
+        if ($s['provider_state'] !== null && $s['provider_state'] !== 'updating') {
+            throw new ProvisioningException("{$name} is busy ({$s['provider_state']}): try again later");
+        }
+        $token = bin2hex(random_bytes(24));
+        $this->db->update('servers', [
+            'enrol_token_hash' => hash('sha256', $token),
+            'enrol_expires_at' => gmdate('Y-m-d H:i:s', time() + self::TTL),
+            'provider_state' => 'updating',
+        ], 'id = ?', [$s['id']]);
+        (new CloudNodes($this->db, new JobQueue($this->db), $this->system, $this->admin))->writePackage((int) $s['id'], '', null);
+        return ['server_id' => (int) $s['id'], 'name' => $name, 'command' => 'curl -fsS ' . escapeshellarg(self::base((int) $s['id'], $token) . '/agent') . ' | sudo bash'];
+    }
+
+    /** The update script (the token's server is already running the agent). */
+    public static function updateScript(int $serverId, string $token, string $kind): string
+    {
+        $installer = self::INSTALLERS[$kind] ?? throw new \InvalidArgumentException("No agent for {$kind} servers");
+        $q = static fn (string $v) => "'" . str_replace("'", "'\\''", $v) . "'";
+        $base = self::base($serverId, $token);
+        $running = $kind === 'edge' ? 'wildye-firewall' : 'GhostParse';
+        return <<<SH
+#!/bin/bash
+# ManageHost: update the agent on this server (#{$serverId}) from the control server.
+# Only the agent restarts; {$running} keeps running.
+set -euo pipefail
+[[ \$EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }
+BASE={$q($base)}
+fetch() { curl -fsS --retry 3 --retry-delay 5 "\$@"; }
+umask 077
+rm -rf /root/managehost && mkdir -p /root/managehost
+fetch -o /root/managehost.tar.gz "\$BASE/package"
+tar -xzf /root/managehost.tar.gz -C /root/managehost
+bash /root/managehost/installer/{$installer} --update
+fetch -X POST "\$BASE/updated" > /dev/null || true
+rm -f /root/managehost.tar.gz
+SH;
     }
 
     public static function base(int $serverId, string $token): string

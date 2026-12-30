@@ -6867,6 +6867,19 @@ test('integration: an edge server takes on the ManageHost agent in place, and it
         assert_same(['active', $key, null, null], [$s['status'], $s['public_key'], $s['provider_state'], $s['enrol_token_hash']]);
         assert_same(404, $status(fn () => $enrol->agentScript($serverId, $token, '198.51.100.77')), 'the token works once');
         assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->edge('edge-agent-test'), 'already has the agent');
+        // Updating the agent later: one command again, its key and access untouched, the token spent when it reports back.
+        $key = $db->scalar('SELECT public_key FROM servers WHERE id = ?', [$serverId]);
+        $u = (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->update('edge-agent-test', 'edge');
+        assert_true(preg_match('#/enrol/' . $serverId . '/([0-9a-f]{48})/agent\' \| sudo bash$#', $u['command'], $um) === 1, $u['command']);
+        assert_same(403, $status(fn () => $enrol->agentScript($serverId, $um[1], '203.0.113.9')));
+        $upd = $enrol->agentScript($serverId, $um[1], '198.51.100.77');
+        assert_true(str_contains($upd, 'installer/edge-agent.sh --update') && str_contains($upd, '/updated') && !str_contains($upd, '--join') && !str_contains($upd, 'systemctl restart wildye'), $upd);
+        assert_true(is_file('/srv/mh-test/enrol/' . $serverId . '.tar.gz') && strlen($enrol->package($serverId, $um[1], '198.51.100.77')) > 1000, 'the code is served');
+        assert_same(404, $status(fn () => $enrol->bundle($serverId, 'f' . substr($um[1], 1), '198.51.100.77')));
+        $enrol->updated($serverId, $um[1], '198.51.100.77');
+        assert_same([null, null, 'active', $key], array_values($db->first('SELECT provider_state, enrol_token_hash, status, public_key FROM servers WHERE id = ?', [$serverId])));
+        assert_same(404, $status(fn () => $enrol->agentScript($serverId, $um[1], '198.51.100.77')), 'spent');
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->update('nope', 'edge'), 'No edge server');
 
         // 4. Edges get only their own jobs: logins and OS updates, never site work, scans or backups.
         $logins = new \ManageHost\Security\ServerLogins($db);

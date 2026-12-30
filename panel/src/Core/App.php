@@ -277,6 +277,7 @@ final class App
         $r->get('/enrol/{server}/{token}/edge-agent', [Controllers\EnrolController::class, 'agentScript'], $open); // 0.100.0's commands
         $r->get('/enrol/{server}/{token}/bundle', [Controllers\EnrolController::class, 'bundle'], $open);
         $r->post('/enrol/{server}/{token}/key', [Controllers\EnrolController::class, 'key'], $open);
+        $r->post('/enrol/{server}/{token}/updated', [Controllers\EnrolController::class, 'updated'], $open);
         $r->post('/enrol/{server}/{token}/refreshed', [Controllers\EnrolController::class, 'refreshed'], $open);
 
         $r->get('/jobs', [Controllers\JobController::class, 'index']);

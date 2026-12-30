@@ -42,6 +42,14 @@ final class EnrolController extends Controller
         return new Response("ok\n", 200, ['Content-Type' => 'text/plain']);
     }
 
+    public function updated(Request $request): Response
+    {
+        $id = (int) $request->param('server');
+        $this->enrolment()->updated($id, (string) $request->param('token'), $request->ip());
+        Auth::audit('server.agent_updated', "server #{$id}", $request->ip());
+        return new Response("ok\n", 200, ['Content-Type' => 'text/plain']);
+    }
+
     public function key(Request $request): Response
     {
         $id = (int) $request->param('server');
