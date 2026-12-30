@@ -64,7 +64,7 @@
   <div class="wrap docs">
     <nav class="docs-nav" aria-label="Guides"><a class="docs-home" href="docs.html">All guides</a><p class="docs-group">Start here</p><ul><li><a href="docs-getting-started.html">Getting started</a></li><li><a href="docs-panel-tour.html">Finding your way around</a></li></ul><p class="docs-group">Sites</p><ul><li><a href="docs-sites.html">Sites and domains</a></li><li><a href="docs-deploying.html">Deploying from git</a></li><li><a href="docs-environment.html">Environment variables, workers and staging</a></li><li><a href="docs-sftp.html">SFTP access</a></li><li><a href="docs-databases.html">Databases</a></li><li><a href="docs-backups.html">Backups and restores</a></li><li><a href="docs-dns.html">DNS and Cloudflare</a></li><li><a href="docs-wordpress.html">WordPress</a></li></ul><p class="docs-group">Email</p><ul><li><a href="docs-email.html">Sending email</a></li></ul><p class="docs-group">Watching your sites</p><ul><li><a href="docs-monitoring.html" aria-current="page">Metrics, logs, errors and traces</a></li><li><a href="docs-security.html">Security</a></li><li><a href="docs-reports.html">Monthly reports</a></li></ul><p class="docs-group">Account and billing</p><ul><li><a href="docs-account.html">Your account and sign-in</a></li><li><a href="docs-billing.html">Billing and add-ons</a></li></ul></nav>
     <article class="prose doc">
-      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#metrics">Metrics</a></li><li><a href="#endpoints">Slow pages and slow queries</a></li><li><a href="#errors">Errors</a></li><li><a href="#traces">Traces</a></li><li><a href="#packages">Vulnerable packages</a></li><li><a href="#logs">Logs</a></li></ol></nav>
+      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#metrics">Metrics</a></li><li><a href="#usage">Usage and fair shares</a></li><li><a href="#endpoints">Slow pages and slow queries</a></li><li><a href="#errors">Errors</a></li><li><a href="#traces">Traces</a></li><li><a href="#packages">Vulnerable packages</a></li><li><a href="#logs">Logs</a></li></ol></nav>
 
       <h2 id="metrics">Metrics</h2>
 <p>The <strong>Metrics</strong> tab shows, minute by minute, across all your servers:</p>
@@ -74,6 +74,16 @@
   <li>bandwidth, disk, CPU and memory for every process of the site.</li>
 </ul>
 <p>Choose the last hour, 24 hours, 7 days or 30 days. Times are in UTC. Each chart has a <strong>Data table</strong> link if you'd rather read the numbers.</p>
+
+      <h2 id="usage">Usage and fair shares</h2>
+<p><strong>Usage</strong> (in the main menu, under Hosting) lists each of your sites with its disk space, number of files, databases and traffic for the month so far. On a shared server it also shows how much of the site's fair share it's using, so one busy site can't slow its neighbours. Each site on a shared server has:</p>
+<ul>
+  <li>10 GB of disk;</li>
+  <li>4 PHP workers, with 256 MB of memory for each request;</li>
+  <li>20 database connections at once;</li>
+  <li>200 emails an hour sent through PHP's <code>mail()</code>.</li>
+</ul>
+<p>You and we are both told when a site nears its disk limit. If a site needs more of anything, ask us: we can raise it, or move it to a plan with servers of its own.</p>
 
       <h2 id="endpoints">Slow pages and slow queries</h2>
 <p>Under <strong>Endpoints</strong>, pages are grouped by route, so <code>/product/123</code> and <code>/product/456</code> count as <code>/product/{id}</code>. You see the slowest, the busiest and those with the most server errors. <em>In PHP</em> is how long your code took; a route slow in PHP but light on CPU is usually waiting for the database, an outside API or a free PHP worker.</p>

@@ -19,7 +19,7 @@ def note(html_: str) -> str:
 # ================================================================ Start here
 guide("getting-started", "Getting started", "Create your account, set up payment, secure your sign-in and put your first site live.", "Start here", [
     ("account", "Create your account", """
-<p>Choose <strong>Start now</strong> under Essential or Production on the <a href="pricing.html">pricing page</a>. You'll be asked for:</p>
+<p>Choose <strong>Start now</strong> under PHP App, Production or Scale on the <a href="pricing.html">pricing page</a>. You'll be asked for:</p>
 <ul>
   <li>your name, and your company if you have one;</li>
   <li>the email address you'll sign in with;</li>
@@ -27,6 +27,7 @@ guide("getting-started", "Getting started", "Create your account, set up payment
   <li>the plan, and agreement to our <a href="terms.html">terms</a>.</li>
 </ul>
 <p>We email you a link to confirm the address. Open it and choose <strong>Confirm and continue</strong>. The link works once and lasts 24 hours; if it has expired, simply sign up again.</p>
+<p>We look at every new account before it opens, usually within one working day, and email you as soon as it's ready.</p>
 <p>Want Critical, a migration or something bespoke? <a href="contact.html">Talk to us</a> and we'll set the account up for you.</p>
 """),
     ("payment", "Set up payment", """
@@ -73,6 +74,9 @@ guide("panel-tour", "Finding your way around", "What each part of the control pa
 <tr><td>Databases</td><td>Your MySQL databases (Percona Server) and their users.</td></tr>
 <tr><td>DNS &amp; Cloudflare</td><td>Your domains' DNS records, cache and edge security.</td></tr>
 <tr><td>Activity</td><td>Every job the platform has run for you, such as creating a site or a deploy, with its log.</td></tr>
+<tr><td>Usage</td><td>Each site's disk, databases and traffic against its fair share of a shared server.</td></tr>
+<tr><td>Email</td><td>Sending from your sites: domains, addresses, keys and the delivery log.</td></tr>
+<tr><td>Desk</td><td>Business email for your team, if you have it.</td></tr>
 <tr><td>Reports</td><td>Your monthly report.</td></tr>
 <tr><td>Billing</td><td>Your plan, add-ons, payment details and invoices.</td></tr>
 <tr><td>Account</td><td>Your password, passkeys and authenticator app.</td></tr>
@@ -132,6 +136,14 @@ guide("sites", "Sites and domains", "Creating sites, pointing your domain, certi
   <li>The site is served through the WILDYE Firewall. Cloudflare can only stand in for domains whose DNS we host, so on your own DNS the backup is our other edges: browsers move to the next one if one doesn't answer.</li>
 </ul>
 <p>Moving a live site from another host? We'll plan the switch with you so there's no downtime: <a href="moving.html">moving to us</a>.</p>
+"""),
+    ("extra", "Extra domains", """
+<p>Own another domain as well, such as an old name or a different spelling? We can point it at your site. By default it sends visitors to your main domain with a permanent redirect, keeping the page they asked for, which is what search engines prefer. It can also show the same site under its own name instead. Its <code>www</code> name can be added at the same time. Ask us and we set it up on the site's <strong>Domains</strong> tab.</p>
+<ul>
+  <li>If we host the extra domain's DNS, we add its records ourselves and it works within a couple of minutes.</li>
+  <li>If its DNS is elsewhere, the Domains tab lists the records to add at your provider. On the WILDYE Firewall that's an A and an AAAA record for each of our edges (a CNAME to your main domain also works for a name like <code>www.example.org.uk</code>) and a TXT record that proves the domain is yours. On Cloudflare it's a CNAME and two TXT records. We check every couple of minutes and switch it on once they're there.</li>
+  <li>Each extra domain gets its own certificate, issued and renewed for you.</li>
+</ul>
 """),
     ("ssl", "Certificates", """
 <p>Visitors get a certificate for your domain from our edge (Let's Encrypt on the WILDYE Firewall, Cloudflare's own on the backup), with TLS 1.3 and post-quantum key exchange. Between the edge and our servers, connections are encrypted and checked end to end, and only our edges or Cloudflare are let in. You never renew anything.</p>
@@ -285,7 +297,7 @@ guide("backups", "Backups and restores", "What's backed up and when, restoring, 
     ("what", "What's backed up", """
 <p>Every night, each site's files, shared folders and linked databases are backed up off-site, encrypted with a key that belongs to your account. Daily backups are kept for 14 days.</p>
 <table class="doc-table"><tbody>
-<tr><td>Frequent backups (add-on)</td><td>A full backup every 6 hours, plus the databases every other hour.</td></tr>
+<tr><td>Frequent backups (add-on)</td><td>A full backup every 6 hours, plus the databases every hour.</td></tr>
 <tr><td>Extended retention (add-on)</td><td>Also one a week for 12 weeks and one a month for 12 months.</td></tr>
 </tbody></table>
 <p>Our servers can't delete or change a backup once it's made, so an attacker on a server can't either. Your newest good backup is never deleted. Add-ons are switched on from <a href="docs-billing.html#addons">Billing</a>.</p>
@@ -334,6 +346,16 @@ guide("dns", "DNS and Cloudflare", "Records, the Cloudflare proxy, clearing the 
   <li>Blocking or challenging particular countries or networks.</li>
 </ul>
 <p>The defaults suit most sites. If a legitimate service is being blocked, untick the matching protection or ask us.</p>
+"""),
+    ("own-dns", "Keeping your own DNS", """
+<p>You can keep a domain's DNS with your own provider instead. When you create the site, choose <strong>Keep my own DNS</strong>. The site's page then lists the records to set at your provider: an A record and an AAAA record for each of our edge servers, for the domain and for <code>www</code> if the site serves it. Remove any other A, AAAA or CNAME record for those names.</p>
+<ul>
+  <li>Set every record listed. If one edge server fails, browsers use the others.</li>
+  <li>The page checks public DNS every 10 minutes and shows whether the records are right. <strong>Check now</strong> checks straight away.</li>
+  <li>The site's certificate is issued by itself once the records point at us. Email and other records stay with you.</li>
+  <li>If we ever replace an edge server, we email you the new addresses and keep the old server running until your records have changed.</li>
+</ul>
+<p>With DNS we host, we can also move your site onto Cloudflare's network on our own if our edge servers stop answering. With your own DNS, that move isn't possible, so the backup is our other edge servers.</p>
 """),
 ])
 
@@ -447,6 +469,16 @@ if (!res.ok) throw new Error(sent.message);</pre>
 }</pre>
 <p>Store the <code>id</code> if you need it later: we don't keep a copy of the email.</p>
 """),
+    ("mail", "PHP's mail() and sendmail", """
+<p>Code that calls PHP's <code>mail()</code>, or sends through <code>sendmail</code> (Laravel's and Symfony's sendmail mailers, PHPMailer's <code>isSendmail()</code>), works without changes. On our servers, sendmail hands each message to our email service, sent from your site with the site's own key.</p>
+<ul>
+  <li>On the site's <strong>Environment</strong> tab, add <code>GHOSTPARSE_API_KEY</code> (an API key from <strong>Email</strong>) and <code>GHOSTPARSE_FROM</code> (a sending address on your domain). Until they're there, nothing is sent.</li>
+  <li>Messages go out from <code>GHOSTPARSE_FROM</code>. If your code sets a different From, such as a contact form visitor's address, that becomes the Reply-To, so replies still reach the right person.</li>
+  <li>Each site can send 200 messages an hour this way. We can raise it if you need more.</li>
+  <li>The site's <code>logs/mail.log</code> records every message sent, and every one that wasn't, with the reason.</li>
+</ul>
+<p>Sites on shared servers can't connect out to port 25, so nothing can send mail directly from them. Apps that sign in to their own mail provider on port 587 or 465 still can.</p>
+"""),
     ("fields", "Request fields", """
 <p>An address is a string (<code>"sam@example.com"</code>) or an object (<code>{"address": "sam@example.com", "name": "Sam"}</code>). Recipient fields take one address or a list.</p>
 <div class="table-wrap"><table class="table">
@@ -521,6 +553,16 @@ guide("monitoring", "Metrics, logs, errors and traces", "Seeing how your site is
   <li>bandwidth, disk, CPU and memory for every process of the site.</li>
 </ul>
 <p>Choose the last hour, 24 hours, 7 days or 30 days. Times are in UTC. Each chart has a <strong>Data table</strong> link if you'd rather read the numbers.</p>
+"""),
+    ("usage", "Usage and fair shares", """
+<p><strong>Usage</strong> (in the main menu, under Hosting) lists each of your sites with its disk space, number of files, databases and traffic for the month so far. On a shared server it also shows how much of the site's fair share it's using, so one busy site can't slow its neighbours. Each site on a shared server has:</p>
+<ul>
+  <li>10 GB of disk;</li>
+  <li>4 PHP workers, with 256 MB of memory for each request;</li>
+  <li>20 database connections at once;</li>
+  <li>200 emails an hour sent through PHP's <code>mail()</code>.</li>
+</ul>
+<p>You and we are both told when a site nears its disk limit. If a site needs more of anything, ask us: we can raise it, or move it to a plan with servers of its own.</p>
 """),
     ("endpoints", "Slow pages and slow queries", """
 <p>Under <strong>Endpoints</strong>, pages are grouped by route, so <code>/product/123</code> and <code>/product/456</code> count as <code>/product/{id}</code>. You see the slowest, the busiest and those with the most server errors. <em>In PHP</em> is how long your code took; a route slow in PHP but light on CPU is usually waiting for the database, an outside API or a free PHP worker.</p>
@@ -642,7 +684,7 @@ guide("billing", "Billing and add-ons", "Your plan, per-site add-ons, payment de
 <p>Under <strong>Add-ons for each site</strong>, choose <strong>Add</strong> or <strong>Switch off</strong> next to a site. Before you confirm, you see the new monthly price and the amount for the rest of this month. You can add these yourself:</p>
 <ul>
   <li><strong>Frequent backups</strong> and <strong>extended retention</strong> (see <a href="docs-backups.html">Backups</a>);</li>
-  <li><strong>Warm standby</strong> (Production and Critical): a copy of the site kept ready on a second server.</li>
+  <li><strong>Warm standby</strong> (Scale and Critical): a copy of the site kept ready on a second server.</li>
 </ul>
 <p>Autoscaling, extra staging, load balancing and network storage need planning, so ask us.</p>
 """),
@@ -650,10 +692,12 @@ guide("billing", "Billing and add-ons", "Your plan, per-site add-ons, payment de
 <p>Choose <strong>Payment details &amp; invoices</strong> to open Stripe's secure billing page. There you can change your card or bank account, update your billing details, and download every invoice.</p>
 """),
     ("failed", "If a payment fails", """
-<p>We email you, and Stripe tries again over the following days. Update your payment details as soon as you can. If it still hasn't been paid after 14 days, warm standbys and frequent backups are paused (and credited) until it is. Security, daily backups and your sites themselves are never switched off without us talking to you first.</p>
+<p>We email you, and Stripe tries again over the following days. Update your payment details as soon as you can. If it still hasn't been paid after 14 days, your sites are suspended: visitors see a holding page, and your files, databases and backups are kept. Warm standbys and frequent backups pause too, and are credited. We email you a reminder at 7 days and before each step after it. Pay at any time and everything comes back by itself.</p>
+<p>If it's still unpaid after 30 days, we take a final backup of each site, then delete the sites and their databases. We email a final notice a week before, and keep the final backups for 90 days in case you need them. If something's wrong with an invoice, tell us: we pause all of this while we sort it out.</p>
 """),
     ("cancel", "Cancelling", """
 <p>Email {DOCS_EMAIL} from the address on the account. We'll agree a date, help you take your sites and data with you, and stop billing from then.</p>
+<p>Your sites stay live until the end of the period you've paid for, then they're suspended. Thirty days after that we take a final backup and delete them, after emailing you a final notice. Download anything you want to keep before then.</p>
 """.replace("{DOCS_EMAIL}", DOCS_EMAIL)),
 ])
 
