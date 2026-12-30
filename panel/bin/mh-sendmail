@@ -1,0 +1,91 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+// /usr/sbin/sendmail on ManageHost servers (SiteMail): run by PHP's mail() as the site's own user, it
+// sends the message through the GhostParse API with the site's key, and logs it in logs/mail.log.
+// Exit codes follow sendmail's: 0 sent, 67 (EX_NOUSER) no recipients, 69 (EX_UNAVAILABLE) refused,
+// 75 (EX_TEMPFAIL) try later, 78 (EX_CONFIG) mail isn't set up for the site.
+
+require dirname(__DIR__) . '/src/Provisioning/SiteMail.php';
+
+use ManageHost\Provisioning\SiteMail;
+
+$sitesRoot = '/home/sites';
+$perHour = 200;
+$recipients = [];
+$readTo = false;
+$args = array_slice($argv, 1);
+for ($i = 0; $i < count($args); $i++) {
+    $a = $args[$i];
+    if (str_starts_with($a, '--sites-root=')) {
+        $sitesRoot = rtrim(substr($a, 13), '/');
+    } elseif (str_starts_with($a, '--per-hour=')) {
+        $perHour = (int) substr($a, 11);
+    } elseif ($a === '-t') {
+        $readTo = true; // recipients come from the headers, as they always do here
+    } elseif (in_array($a, ['-f', '-F', '-o', '-B', '-N', '-R', '-V', '-X', '-O', '-C', '-L', '-h', '-p', '-q'], true)) {
+        $i++; // an option with a value: the envelope sender, a full name, … ignored
+    } elseif ($a !== '' && $a[0] === '-') {
+        continue; // -i, -oi, -odb, -fuser@host and the like
+    } else {
+        $recipients[] = $a;
+    }
+}
+
+$pw = posix_getpwuid(posix_geteuid());
+$user = is_array($pw) ? (string) $pw['name'] : '';
+$home = "{$sitesRoot}/{$user}";
+$log = static function (string $line) use ($home): void {
+    @file_put_contents("{$home}/logs/mail.log", gmdate('Y-m-d H:i:s') . " {$line}\n", FILE_APPEND | LOCK_EX);
+};
+if ($user === '' || !preg_match('/^mh_[a-z0-9_]+$/', $user) || !is_dir($home)) {
+    fwrite(STDERR, "sendmail: only sites send mail on this server\n");
+    exit(78);
+}
+
+$raw = stream_get_contents(STDIN, 30 * 1024 * 1024) ?: '';
+$env = SiteMail::env("{$home}/shared/.env");
+$key = $env['GHOSTPARSE_API_KEY'] ?? '';
+try {
+    if ($key === '') {
+        throw new RuntimeException('Mail isn\'t set up for this site: add GHOSTPARSE_API_KEY and GHOSTPARSE_FROM on its Environment tab');
+    }
+    $mail = SiteMail::toRequests($raw, $recipients, $env['GHOSTPARSE_FROM'] ?? '', $env['GHOSTPARSE_FROM_NAME'] ?? '');
+} catch (RuntimeException $e) {
+    $log('not sent: ' . $e->getMessage());
+    fwrite(STDERR, 'sendmail: ' . $e->getMessage() . "\n");
+    exit(str_starts_with($e->getMessage(), 'No valid') ? 67 : 78);
+}
+if (!SiteMail::underLimit("{$home}/logs/mail.count", $perHour)) {
+    $log("not sent: over this site's {$perHour} messages an hour (to " . implode(', ', array_slice($mail['to'], 0, 5)) . ')');
+    fwrite(STDERR, "sendmail: this site has sent {$perHour} messages this hour; try again later\n");
+    exit(75);
+}
+
+$base = $env['GHOSTPARSE_API_URL'] ?? '';
+$base = $base !== '' && preg_match('#^https://[A-Za-z0-9.-]+(?::\d+)?/?$#', $base) ? rtrim($base, '/') : 'https://ghostparse.com';
+foreach ($mail['requests'] as $body) {
+    $ch = curl_init($base . '/v1/emails');
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $key, 'Content-Type: application/json', 'Accept: application/json', 'User-Agent: ManageHost-sendmail'],
+        CURLOPT_POSTFIELDS => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
+    ]);
+    $response = curl_exec($ch);
+    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $error = curl_error($ch);
+    if ($status < 200 || $status >= 300) {
+        $data = is_string($response) ? json_decode($response, true) : null;
+        $message = is_array($data) ? (string) ($data['message'] ?? $data['error'] ?? '') : '';
+        $message = $message !== '' ? $message : ($error !== '' ? $error : "HTTP {$status}");
+        $log("not sent: GhostParse: {$message} (\"{$mail['subject']}\")");
+        fwrite(STDERR, "sendmail: GhostParse: {$message}\n");
+        exit($status === 0 || $status === 429 || $status >= 500 ? 75 : 69);
+    }
+}
+$log('sent "' . $mail['subject'] . '" to ' . implode(', ', array_slice($mail['to'], 0, 10)) . (count($mail['to']) > 10 ? ' and ' . (count($mail['to']) - 10) . ' more' : ''));
+exit(0);

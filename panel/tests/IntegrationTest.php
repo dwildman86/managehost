@@ -7763,3 +7763,18 @@ test('integration: on a shared host a site\'s database user is held to its conne
         Itest::work();
     }
 });
+
+test('integration: mail() from a site runs the relay as the site, which refuses and logs while GhostParse isn\'t set up', function () {
+    $site = Itest::$db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $user = (string) $site['system_user'];
+    $home = \ManageHost\Provisioning\Paths::siteHome($user);
+    assert_true(is_file("{$home}/logs/mail.log"), 'pre-created for the site');
+    $relay = dirname(__DIR__) . '/bin/mh-sendmail';
+    $cmd = 'printf "To: a@example.org\nSubject: hi\n\nx" | runuser -u ' . escapeshellarg($user) . ' -- php ' . escapeshellarg($relay)
+        . ' --sites-root=' . escapeshellarg(\ManageHost\Provisioning\Paths::sitesRoot()) . ' -t -i 2>&1';
+    exec($cmd, $out, $code);
+    assert_same(78, $code, implode("\n", $out));
+    assert_true(str_contains((string) file_get_contents("{$home}/logs/mail.log"), 'not sent: Mail isn\'t set up for this site'));
+    exec('printf "To: a@example.org\n\nx" | php ' . escapeshellarg($relay) . ' 2>&1', $out2, $code2);
+    assert_same(78, $code2, 'root (or any account that isn\'t a site) can\'t send through it');
+});

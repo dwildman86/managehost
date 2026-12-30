@@ -323,6 +323,11 @@ return [
         'auto_grow' => true,               // build another host at Katapult when room runs low
         'spare_sites' => 10,               // keep room for at least this many new sites
         'keep_for_bursts' => 2,            // of katapult.max_nodes, servers hosts leave for autoscaling
+        // Each site's share of a shared host (SiteLimits; docs/KATAPULT.md, Fair shares). Admins can set a customer's own.
+        // Keys: workers, php_memory_mb, memory_mb, cpu_percent, tasks, disk_gb, db_connections (0: no limit).
+        'site_limits' => [],               // empty: SiteLimits::SHARED
+        'mail_per_hour' => 200,            // messages a site may send an hour through the mail relay (0: no limit)
+        'block_smtp' => true,              // sites on shared hosts can't connect out to port 25
     ],
     // Automatic recovery of the sites on a server that has failed (docs/RECOVERY.md).
     'recovery' => [

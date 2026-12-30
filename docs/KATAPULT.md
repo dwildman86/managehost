@@ -65,6 +65,29 @@ Customers without a server of their own share the **shared hosts**: the control 
 
 The *Servers* page shows the room left on each host. Tick **New sites can go here** on any server's page to make it a shared host by hand, or untick it to stop it taking new sites (for example, the control server once there are a few hosts).
 
+### Fair shares on a shared host
+
+Each site on a shared host is held to its own share, so one busy or broken site can't slow its neighbours down. The defaults are in `hosting.site_limits`. An admin can give a customer their own figures on the customer's edit page, under **Each site's limits** (blank means the default):
+
+| Limit | Default | How it's held |
+| --- | --- | --- |
+| PHP workers | 4 | The site's PHP pool (`pm.max_children`). On a customer's own server it's `php.max_children`, as before. |
+| PHP memory per request | 256 MB | `php_admin_value`, so the app can't raise it with `ini_set`. |
+| Workers and scheduler: memory, CPU, processes | 1 GB, one core, 256 | Its queue workers, Redis and scheduler run in a systemd slice of their own (`mh-site-<user>.slice`). |
+| Disk | 10 GB (100,000 files a GB) | Measured every hour (the site's files; its databases are counted separately). With quotas on, a hard limit 10% above. Admins get an alert at 90% and when it's over. |
+| Database connections | 20 | `MAX_USER_CONNECTIONS` on the site's database users, set on create, by `mh db-grants` and every hour. |
+| Mail | 200 messages an hour | `hosting.mail_per_hour`, in the mail relay (see below). |
+
+A change to a customer's figures reaches their sites within a minute.
+
+**Disk quotas** need the `usrquota` mount option on the filesystem the sites are on. On each shared host, once, run `sudo mh quotas status` and then `sudo mh quotas enable`: it adds the option to `/etc/fstab` (keeping `/etc/fstab.before-quotas`), remounts, and builds the quota files. It works on ext4 and needs no restart. Without quotas, use is still measured and alerted on.
+
+**Site mail.** PHP's `mail()` runs `/usr/sbin/sendmail`. On ManageHost servers that's a relay (`bin/mh-sendmail`) which sends through the GhostParse API as the site, with the site's own `GHOSTPARSE_API_KEY` and `GHOSTPARSE_FROM` (its **Environment** tab, as for [WordPress](WORDPRESS.md#email-ghostparse)). A different From address, such as a contact form visitor's, becomes the Reply-To. Each site's `logs/mail.log` records what was sent and what wasn't, and why. With the outbound allowlist on, tick **GhostParse**. A server with a mail server of its own (a real sendmail, such as Postfix) is left alone.
+
+**Port 25 is closed to sites on shared hosts.** Site users' outbound connections to port 25 are refused (nftables table `inet managehost_smtp`), so a compromised site can't send spam directly and get the host's address blocklisted. Submission ports (587 and 465) stay open for apps that sign in to their own mail provider. Turn it off with `hosting.block_smtp` set to false.
+
+**No file manager.** Customers deploy with git (push to deploy, with atomic releases and rollback) or upload over SFTP/SSH with their key. There's no file manager in the panel, on purpose: it's one less way in.
+
 ## Security
 
 - **Single-use enrolment token.** Each server gets a random 192-bit token in its cloud-init script. The panel stores only its SHA-256 hash; the control worker keeps it sealed to its vault.
