@@ -6837,20 +6837,20 @@ test('integration: an edge server takes on the ManageHost agent in place, and it
     $serverId = null;
     try {
         // 1. On control: a server row linked to the edge, database access for its address, a package, one command.
-        $r = (new \ManageHost\Edge\EdgeAgentEnrol($db, $sys, Itest::$root))->start('edge-agent-test');
+        $r = (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->edge('edge-agent-test');
         $serverId = $r['server_id'];
         $s = $db->first('SELECT * FROM servers WHERE id = ?', [$serverId]);
         assert_same(['edge', 'node', 'pending', 'enrolling', 0, '198.51.100.77'], [$s['kind'], $s['role'], $s['status'], $s['provider_state'], (int) $s['auto_reboot'], $s['public_ipv4']]);
         assert_same($serverId, (int) $db->scalar('SELECT server_id FROM edge_nodes WHERE id = ?', [$edgeId]));
         assert_same(1, (int) Itest::$root->query("SELECT COUNT(*) FROM mysql.user WHERE user = 'mh_node_{$serverId}' AND host = '198.51.100.77'")->fetchColumn());
-        assert_true(preg_match('#^curl -fsS \'https://[^/]+/enrol/' . $serverId . '/([0-9a-f]{48})/edge-agent\' \| sudo bash$#', $r['command'], $m) === 1, $r['command']);
+        assert_true(preg_match('#^curl -fsS \'https://[^/]+/enrol/' . $serverId . '/([0-9a-f]{48})/agent\' \| sudo bash$#', $r['command'], $m) === 1, $r['command']);
         $token = $m[1];
 
         // 2. The edge's endpoints: its address only, the script, the package (with the edge installer), the bundle (kind edge, no secret).
         $enrol = new \ManageHost\Cloud\Enrolment($db);
         $status = fn (callable $fn) => (function () use ($fn) { try { $fn(); return 200; } catch (\ManageHost\Core\HttpException $e) { return $e->status; } })();
-        assert_same(403, $status(fn () => $enrol->edgeScript($serverId, $token, '203.0.113.9')));
-        $script = $enrol->edgeScript($serverId, $token, '198.51.100.77');
+        assert_same(403, $status(fn () => $enrol->agentScript($serverId, $token, '203.0.113.9')));
+        $script = $enrol->agentScript($serverId, $token, '198.51.100.77');
         assert_true(str_contains($script, 'installer/edge-agent.sh --join=') && str_contains($script, '--register=') && !str_contains($script, 'restart wildye-firewall'), $script);
         file_put_contents('/srv/mh-test/edge-agent.tgz', $enrol->package($serverId, $token, '198.51.100.77'));
         $list = (string) shell_exec('tar -tzf /srv/mh-test/edge-agent.tgz');
@@ -6865,8 +6865,8 @@ test('integration: an edge server takes on the ManageHost agent in place, and it
         $enrol->register($serverId, $token, '198.51.100.77', $key);
         $s = $db->first('SELECT * FROM servers WHERE id = ?', [$serverId]);
         assert_same(['active', $key, null, null], [$s['status'], $s['public_key'], $s['provider_state'], $s['enrol_token_hash']]);
-        assert_same(404, $status(fn () => $enrol->edgeScript($serverId, $token, '198.51.100.77')), 'the token works once');
-        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Edge\EdgeAgentEnrol($db, $sys, Itest::$root))->start('edge-agent-test'), 'already has the agent');
+        assert_same(404, $status(fn () => $enrol->agentScript($serverId, $token, '198.51.100.77')), 'the token works once');
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->edge('edge-agent-test'), 'already has the agent');
 
         // 4. Edges get only their own jobs: logins and OS updates, never site work, scans or backups.
         $logins = new \ManageHost\Security\ServerLogins($db);
@@ -6912,6 +6912,26 @@ test('integration: an edge server takes on the ManageHost agent in place, and it
         $agent->process($q, $db->first('SELECT * FROM jobs WHERE id = ?', [$bad]) + ['payload' => ['site_id' => 1]]);
         assert_same('failed', $db->scalar('SELECT status FROM jobs WHERE id = ?', [$bad]));
         assert_true(str_contains((string) $db->scalar('SELECT log FROM jobs WHERE id = ?', [$bad]), "can't run on an edge server"));
+
+        // The email server (GhostParse) joins the same way, with its own installer, and takes the logins too.
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->email('mail-agent-test'), 'a new one needs its address');
+        $e = (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->email('mail-agent-test', '198.51.100.88');
+        $mailId = $e['server_id'];
+        assert_same(['email', 'pending', 0], array_values($db->first('SELECT kind, status, auto_reboot FROM servers WHERE id = ?', [$mailId])));
+        preg_match('#/enrol/' . $mailId . '/([0-9a-f]{48})/agent#', $e['command'], $mm);
+        $mailScript = $enrol->agentScript($mailId, $mm[1], '198.51.100.88');
+        assert_true(str_contains($mailScript, 'installer/email-agent.sh --join=') && str_contains($mailScript, 'emailparser') && !str_contains($mailScript, 'systemctl restart'), $mailScript);
+        assert_same('email', json_decode(base64_decode($enrol->bundle($mailId, $mm[1], '198.51.100.88')), true)['kind']);
+        $enrol->register($mailId, $mm[1], '198.51.100.88', base64_encode(sodium_crypto_box_publickey(sodium_crypto_box_keypair())));
+        assert_same(['active', null], array_values($db->first('SELECT status, provider_state FROM servers WHERE id = ?', [$mailId])));
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->email('edge-agent-test'), 'not an email server');
+        assert_true(in_array('server.logins', \ManageHost\Email\EmailAgent::JOBS, true), 'the email agent takes administrators\' logins');
+        $db->query('UPDATE servers SET logins_hash = NULL');
+        $logins->sync(new \ManageHost\Services\JobQueue($db));
+        assert_true((bool) $db->scalar("SELECT 1 FROM jobs WHERE type = 'server.logins' AND server_id = ?", [$mailId]), 'logins reach the email server');
+        (new \ManageHost\Nodes\NodeAccess(Itest::$root, (string) \ManageHost\Core\Config::get('db.name')))->revoke($mailId);
+        $db->query('DELETE FROM jobs WHERE server_id = ?', [$mailId]);
+        $db->query('DELETE FROM servers WHERE id = ?', [$mailId]);
 
         // 6. Retired edge: its agent is retired too, for the worker to take away its database access.
         $db->insert('edge_nodes', ['name' => 'edge-agent-other', 'ipv4' => '198.51.100.78', 'node_key' => str_repeat('b', 64), 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);

@@ -42,13 +42,17 @@ works for every server) or `mh logs fetch` for longer ranges.
 
 ## Adding it
 
-1. On the control server: `sudo mh node add --kind=email --name=mail1 --ipv4=<public IPv4> [--private-ip=…]`
-   (or Servers → Add a server → Type: API email server, which shows the command).
-2. The email server's firewall must let it reach the control server's MySQL (3306), as for any node.
-3. On the email server, from a copy of ManageHost:
-   `sudo bash installer/email-agent.sh --join=<bundle>`
-   (add `--app-dir=/var/www/<domain>` if GhostParse isn't found by itself).
-4. Approve it with the key it prints (on its page, or `mh node approve <id> --key=…`).
+In place, with one command on the email server. Mail keeps flowing: GhostParse, Postfix, Nginx and MySQL aren't restarted or changed.
+
+1. On the control server: `sudo mh email agent mail1 --ipv4=<public IPv4> [--ipv6=…]`
+   (or Servers → Add a server → Type: API email server, which shows the command). For an email server already listed under Servers, the name alone is enough: `sudo mh email agent mail1`.
+2. It prints one command to run on the email server: `curl -fsS https://<panel>/enrol/<id>/<token>/agent | sudo bash`. It works once, only from that server's address, for 24 hours, and approves itself.
+3. The email server's firewall must let it reach the control server's MySQL (3306), as for any node.
+   If GhostParse isn't found by itself, set `email.app_dir` in `/etc/managehost/config.php` on it afterwards.
+
+By hand instead: `sudo mh node add --kind=email …` on control, then `sudo bash installer/email-agent.sh --join=<bundle>` from a copy of ManageHost on the email server, then approve the key it prints.
+
+Administrators' own logins (Account → Server login) reach the email server too: an `mh-admins` account with keys only and sudo, nothing else on the server changed. If GhostParse's SSH setup limits who may sign in (`AllowUsers` or `AllowGroups` in sshd), add `mh-admins` there first.
 
 Update the agent later with `sudo bash installer/email-agent.sh --update` from a newer copy.
 

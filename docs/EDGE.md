@@ -170,7 +170,7 @@ sudo mh edge agent edge-1
 It prints one command to run on that edge:
 
 ```
-curl -fsS https://panel.example.com/enrol/<id>/<token>/edge-agent | sudo bash
+curl -fsS https://panel.example.com/enrol/<id>/<token>/agent | sudo bash
 ```
 
 That command works once, only from the edge's own address, for 24 hours. It installs PHP's command line and the agent, joins the control database over TLS (opened to that edge's address only), and approves itself. The Edge page shows the same instructions under **ManageHost agent**, and the edge's status once it reports.

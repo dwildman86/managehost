@@ -22,9 +22,9 @@ final class EnrolController extends Controller
         return new Response($body, 200, ['Content-Type' => 'application/gzip', 'Cache-Control' => 'no-store']);
     }
 
-    public function edgeScript(Request $request): Response
+    public function agentScript(Request $request): Response
     {
-        $body = $this->enrolment()->edgeScript((int) $request->param('server'), (string) $request->param('token'), $request->ip());
+        $body = $this->enrolment()->agentScript((int) $request->param('server'), (string) $request->param('token'), $request->ip());
         return new Response($body, 200, ['Content-Type' => 'text/plain', 'Cache-Control' => 'no-store']);
     }
 

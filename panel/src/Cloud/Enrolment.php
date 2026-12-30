@@ -23,8 +23,8 @@ final class Enrolment
     /** @return array<string, mixed> the server, once the token and address check out */
     public function verify(int $serverId, string $token, string $ip, bool $needAddress = true, array $states = ['enrolling']): array
     {
-        // Katapult servers, and edge servers taking on the agent in place (Edge\EdgeAgentEnrol).
-        $s = $this->db->first("SELECT * FROM servers WHERE id = ? AND (provider = 'katapult' OR kind = 'edge')", [$serverId]);
+        // Katapult servers, and edge and email servers taking on the agent in place (Nodes\AgentEnrol).
+        $s = $this->db->first("SELECT * FROM servers WHERE id = ? AND (provider = 'katapult' OR kind IN ('edge','email'))", [$serverId]);
         if ($s === null || !preg_match('/^[0-9a-f]{48}$/D', $token) || $s['enrol_token_hash'] === null
             || !hash_equals((string) $s['enrol_token_hash'], hash('sha256', $token))) {
             throw new HttpException(404, 'Not found');
@@ -47,14 +47,14 @@ final class Enrolment
         return $this->file("{$serverId}.tar.gz");
     }
 
-    /** An edge's one-line install: the script that fetches the package and joins. */
-    public function edgeScript(int $serverId, string $token, string $ip): string
+    /** An edge's or email server's one-line install: the script that fetches the package and joins. */
+    public function agentScript(int $serverId, string $token, string $ip): string
     {
         $s = $this->verify($serverId, $token, $ip);
-        if ($s['kind'] !== 'edge') {
+        if (!isset(\ManageHost\Nodes\AgentEnrol::INSTALLERS[$s['kind']]) || $s['provider'] === 'katapult') {
             throw new HttpException(404, 'Not found');
         }
-        return \ManageHost\Edge\EdgeAgentEnrol::script($serverId, $token);
+        return \ManageHost\Nodes\AgentEnrol::script($serverId, $token, (string) $s['kind']);
     }
 
     public function bundle(int $serverId, string $token, string $ip): string
@@ -72,7 +72,7 @@ final class Enrolment
         } catch (\InvalidArgumentException $e) {
             throw new HttpException(422, $e->getMessage());
         }
-        $edge = ($this->db->scalar('SELECT kind FROM servers WHERE id = ?', [$serverId]) === 'edge');
+        $edge = in_array($this->db->scalar('SELECT kind FROM servers WHERE id = ?', [$serverId]), ['edge', 'email'], true);
         $this->db->update('servers', [
             'enrol_token_hash' => null,
             'provider_message' => 'Enrolled; waiting for its first heartbeat',
