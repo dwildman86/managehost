@@ -4471,7 +4471,13 @@ test('integration: the Cloudflare watch reports settings that drifted, records t
         // A record pointing at one of our servers with the proxy off.
         $cf->records[$zid]['leak'] = ['id' => 'leak', 'type' => 'A', 'name' => 'direct.bob-app.test', 'content' => '192.0.2.10', 'proxied' => false];
         $cf->records[$zid]['mail'] = ['id' => 'mail', 'type' => 'A', 'name' => 'mail.bob-app.test', 'content' => '198.51.100.25', 'proxied' => false];
+        // A WILDYE edge running the agent is a server too, but a site on the edges points at it unproxied by design.
+        $edgeServer = (int) $db->insert('servers', ['name' => 'edge-lon-9', 'role' => 'node', 'kind' => 'edge', 'status' => 'active', 'public_ipv4' => '198.51.100.99', 'created_at' => gmdate('Y-m-d H:i:s')]);
+        $cf->records[$zid]['edge'] = ['id' => 'edge', 'type' => 'A', 'name' => 'bob-app.test', 'content' => '198.51.100.99', 'proxied' => false];
         $problems = $watch->drift();
+        $db->query('DELETE FROM servers WHERE id = ?', [$edgeServer]);
+        unset($cf->records[$zid]['edge']);
+        assert_true(!str_contains($problems[0]['detail'] ?? '', 'edge-lon-9'), 'edge addresses are not exposed origins: ' . ($problems[0]['detail'] ?? ''));
         assert_same(['cloudflare.exposed:' . $zone['id'] => 'critical'], $keys($problems));
         assert_true(str_contains($problems[0]['detail'], 'direct.bob-app.test') && !str_contains($problems[0]['detail'], 'mail.bob-app.test'), 'only our servers: ' . $problems[0]['detail']);
         // The alert reads what the last check found.
