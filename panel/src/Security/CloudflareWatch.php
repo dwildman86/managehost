@@ -171,7 +171,8 @@ final class CloudflareWatch
         foreach (array_keys($egress) as $ip) {
             $out[(string) $ip] = 'the control server';
         }
-        foreach ($this->db->all("SELECT name, public_ipv4, public_ipv6 FROM servers WHERE status <> 'retired'") as $s) {
+        // Not the WILDYE edges: their addresses are meant to be public, and a site on the edges points straight at them.
+        foreach ($this->db->all("SELECT name, public_ipv4, public_ipv6 FROM servers WHERE status <> 'retired' AND kind <> 'edge'") as $s) {
             foreach ([$s['public_ipv4'], $s['public_ipv6']] as $ip) {
                 if ($ip !== null && $ip !== '') {
                     $out[(string) $ip] = (string) $s['name'];

@@ -1,6 +1,9 @@
 <?php /** @var array $customers @var array $q @var array $user */
 $cmd = '';
-if (($q['name'] ?? '') !== '' && ($q['ipv4'] ?? '') !== '') {
+if (($q['kind'] ?? '') === 'email' && ($q['name'] ?? '') !== '' && ($q['ipv4'] ?? '') !== '') {
+    // The email server joins in place with one command on it (Nodes\AgentEnrol): nothing to paste or approve.
+    $cmd = 'sudo mh email agent ' . escapeshellarg($q['name']) . ' --ipv4=' . escapeshellarg($q['ipv4']) . (($q['ipv6'] ?? '') !== '' ? ' --ipv6=' . escapeshellarg($q['ipv6']) : '');
+} elseif (($q['name'] ?? '') !== '' && ($q['ipv4'] ?? '') !== '') {
     $cmd = 'sudo mh node add --name=' . escapeshellarg($q['name']) . ' --ipv4=' . escapeshellarg($q['ipv4'])
         . (($q['ipv6'] ?? '') !== '' ? ' --ipv6=' . escapeshellarg($q['ipv6']) : '')
         . (($q['private_ip'] ?? '') !== '' ? ' --private-ip=' . escapeshellarg($q['private_ip']) : '')
@@ -33,11 +36,11 @@ $email = ($q['kind'] ?? '') === 'email';
       <?php if ($cmd): ?><code class="copyable block mt" data-copy="<?= e($cmd) ?>"><?= e($cmd) ?></code><?php endif; ?>
       <p class="hint">It prints a one-time join bundle (it contains the node's database password) and opens MySQL to that address only. Set <code>cluster.db_host</code> in the config to this server's private address first.</p></li>
     <?php if ($email): ?>
-    <li><strong>Install the agent</strong> on the email server with the bundle, from a copy of ManageHost there: <code>sudo bash installer/email-agent.sh --join=&lt;bundle&gt;</code>. It adds only PHP's command line and one service (managehost-email-agent); GhostParse's Nginx, MySQL, Postfix and firewall stay as they are. The server's firewall must let it reach this server's MySQL (port 3306).</li>
+    <li><strong>Install the agent</strong>: the command above prints one line to run on the email server (<code>curl … | sudo bash</code>). It works once, only from that server's address, for 24 hours, and approves itself. It adds only PHP's command line and one service (managehost-email-agent); GhostParse, Nginx, MySQL, Postfix and the firewall aren't restarted or changed, so mail keeps flowing. The server's firewall must let it reach this server's MySQL (port 3306).</li>
     <?php else: ?>
     <li><strong>Install the node</strong> with the bundle: <code>sudo bash install.sh --join=&lt;bundle&gt;</code></li>
     <?php endif; ?>
-    <li><strong>Approve it</strong>: the installer prints a public key – paste it on the server's page here.</li>
+    <?php if (!$email): ?><li><strong>Approve it</strong>: the installer prints a public key – paste it on the server's page here.</li><?php endif; ?>
   </ol>
 </section>
 </div>

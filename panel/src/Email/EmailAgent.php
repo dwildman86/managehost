@@ -38,7 +38,7 @@ final class EmailAgent
     /** What the panel may restart. */
     public const RESTARTABLE = ['emailparser', 'nginx', 'postfix', 'rspamd', 'clamav-daemon', 'fail2ban', 'ghostparse-turn', 'ghostparse-sfu', 'ghostparse-voice'];
     /** Jobs an email server runs; anything else is refused. */
-    public const JOBS = ['server.patch', 'server.patch_check', 'email.update', 'email.restart', 'email.nginx_reload', 'email.check'];
+    public const JOBS = ['server.patch', 'server.patch_check', 'server.logins', 'email.update', 'email.restart', 'email.nginx_reload', 'email.check'];
     public const QUEUE_WARN = 100;
     private const JOURNAL_MAX = 64 * 1048576;
 
@@ -380,6 +380,8 @@ final class EmailAgent
             match ($type) {
                 'server.patch' => (new Patching($this->db, $queue, $this->system))->apply((int) $p['patch_run_id'], (string) $p['mode'], (bool) ($p['reboot'] ?? false)),
                 'server.patch_check' => (new Patching($this->db, $queue, $this->system))->check(),
+                // Administrators' own Linux logins (Account page): their accounts and keys only; mail isn't touched.
+                'server.logins' => \ManageHost\Security\ServerLogins::apply($this->system, (array) ($p['users'] ?? [])),
                 'email.update' => $this->update((int) $p['run_id']),
                 'email.restart' => $this->restart((string) ($p['service'] ?? '')),
                 'email.nginx_reload' => $this->reloadNginx(),

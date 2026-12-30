@@ -6,6 +6,8 @@
 # It does not install or change Nginx, MySQL, Postfix or the firewall: GhostParse's own
 # installer set those up and keeps them. Sites can't be placed on this server.
 #
+#   In place, one command:  sudo mh email agent mail1 --ipv4=<public IPv4>   (on control; prints a curl | sudo bash for the email server)
+#   Or by hand:
 #   On the control server:  sudo mh node add --kind=email --name=mail1 --ipv4=<public IPv4> [--private-ip=<private>]
 #   On the email server:    sudo bash installer/email-agent.sh --join=<bundle>
 #   Then approve it:        Servers → mail1 → paste the key it printed (or mh node approve <id> --key=<key>)
@@ -17,14 +19,17 @@ set -euo pipefail
 JOIN=""
 UPDATE="no"
 APP_DIR=""
+REGISTER=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --join) JOIN="$2"; shift 2 ;;
         --join=*) JOIN="${1#--join=}"; shift ;;
+        --register) REGISTER="$2"; shift 2 ;;
+        --register=*) REGISTER="${1#--register=}"; shift ;;
         --update) UPDATE="yes"; shift ;;
         --app-dir) APP_DIR="$2"; shift 2 ;;
         --app-dir=*) APP_DIR="${1#--app-dir=}"; shift ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
@@ -79,6 +84,21 @@ if [[ -n "${APP_DIR}" ]]; then
     php -r '$f = $argv[1]; $c = require $f; $c["email"]["app_dir"] = $argv[2]; file_put_contents($f, "<?php\n// ManageHost node agent. Written by `mh node join`; holds no Cloudflare credentials.\nreturn " . var_export($c, true) . ";\n");' "${CONFIG}" "${APP_DIR}"
 fi
 
+if [[ -n "${REGISTER}" ]]; then
+    step "Registering with the control server"
+    KEY=""
+    for i in $(seq 1 40); do
+        if OUT="$(MH_CONFIG="${CONFIG}" php "${INSTALL_DIR}/bin/mh" vault 2>&1)"; then
+            KEY="$(sed -n 's/^node public key: *//p' <<< "${OUT}")"
+            [[ -n "${KEY}" ]] && break
+        fi
+        echo "  control database not reachable yet (${i}): $(tail -n 1 <<< "${OUT}")"; sleep 15
+    done
+    [[ -n "${KEY}" ]] || die "could not reach the control database: check port 3306 from this server to control (ufw on control, Katapult firewall)"
+    curl -fsS --retry 3 -X POST --data-urlencode "key=${KEY}" "${REGISTER}/key" > /dev/null
+    ok "approved"
+fi
+
 step "Starting the agent"
 render managehost-email-agent.service /etc/systemd/system/managehost-email-agent.service "PANEL_DIR=${INSTALL_DIR}"
 systemctl daemon-reload
@@ -94,5 +114,5 @@ MH_CONFIG="${CONFIG}" php "${INSTALL_DIR}/bin/mh" email-agent --once > /dev/null
 trap - ERR
 echo
 echo "${c_ok}Done.${c_off} This server reports to the control panel as an API email server."
-[[ -n "${JOIN}" ]] && echo "Approve it on the control server with the key printed above."
+[[ -n "${JOIN}" && -z "${REGISTER}" ]] && echo "Approve it on the control server with the key printed above."
 exit 0
