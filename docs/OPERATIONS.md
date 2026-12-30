@@ -981,7 +981,7 @@ Checks are kept for 400 days, which gives 12 months of evidence. Baselines are k
 
 Each administrator can have their own Linux account on every server, for SSH, instead of signing in as root. On **Account → Server login** they set a username and paste their SSH public keys, one per line. Saving, and removing, ask them to re-enter their password or use a passkey first, and they get an account notice by email.
 
-- **Where:** the control server, every web server and the email server. Servers that join later get it within a minute. The WILDYE edge servers aren't included: they don't run the ManageHost agent.
+- **Where:** the control server, every web server, the email server and each WILDYE edge server running the ManageHost agent (EDGE.md). Servers that join later get it within a minute.
 - **What it is on a server:** a normal account in the `mh-admins` group, with no password (keys only) and `sudo` without a password (`/etc/sudoers.d/managehost-admins`). Its keys are written to its own `~/.ssh/authorized_keys`, and ManageHost replaces that file each time, so keys added there by hand don't last. Use the Account page.
 - **Kept in step:** the control worker compares every server with the current set each minute. Switching an administrator off, or making them a customer, takes their login off every server without anything else to do. The card lists each server and how its last change went.
 - **Removed:** the account is locked and expired, its keys are taken away, its sessions are ended and it moves to `mh-admins-off`. Its home folder is kept. Adding it back opens it again.

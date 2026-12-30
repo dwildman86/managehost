@@ -1190,7 +1190,7 @@ test('integration: a second node joins with least-privilege TLS database access 
     assert_throws(PDOException::class, fn () => \ManageHost\Core\Database::connect('127.0.0.1', 3306, $c['name'], $c['user'], $c['password']), 'plain-text connection refused');
     $nodeDb = \ManageHost\Core\Database::connect('127.0.0.1', 3306, $c['name'], $c['user'], $c['password'], null, ['ssl_ca' => $c['ssl_ca']]);
     assert_true((string) $nodeDb->first("SHOW SESSION STATUS LIKE 'Ssl_cipher'")['Value'] !== '', 'connection is encrypted');
-    foreach (['SELECT * FROM managehost_itest.users', 'SELECT * FROM managehost_itest.jobs', 'SELECT webhook_secret FROM sites', 'SELECT * FROM passkeys'] as $sql) {
+    foreach (['SELECT * FROM managehost_itest.users', 'SELECT * FROM managehost_itest.jobs', 'SELECT webhook_secret FROM sites', 'SELECT * FROM passkeys', 'SELECT email FROM users', 'SELECT password_hash FROM users', 'SELECT name FROM users'] as $sql) {
         assert_throws(PDOException::class, fn () => $nodeDb->all($sql), "denied: {$sql}");
     }
     assert_throws(PDOException::class, fn () => $nodeDb->query("INSERT INTO jobs (type, payload, status, created_at) VALUES ('site.delete', '{}', 'queued', NOW())"), 'nodes cannot queue work');
@@ -7802,7 +7802,12 @@ test('integration: after cancelling, sites are suspended at the end of the term 
     $dbid = $db->insert('databases', ['user_id' => $uid, 'site_id' => $sid, 'server_id' => 1, 'name' => 'leaving_db', 'db_user' => 'leaving_u', 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
     $user = fn () => $db->first('SELECT * FROM users WHERE id = ?', [$uid]);
     $jobs = fn (string $type) => (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = ? AND site_id = ? AND status = 'queued'", [$type, $sid]);
-    $closure = new \ManageHost\Billing\Closure($db, Itest::$queue);
+    $mailWorks = true;
+    $mailed = [];
+    $closure = new \ManageHost\Billing\Closure($db, Itest::$queue, function (array $u, string $subject) use (&$mailWorks, &$mailed): bool {
+        $mailed[] = $subject;
+        return $mailWorks;
+    });
     try {
         // On hold: nothing happens.
         $db->update('users', ['billing_hold' => 1], 'id = ?', [$uid]);
@@ -7813,7 +7818,14 @@ test('integration: after cancelling, sites are suspended at the end of the term 
         assert_same(["customer #{$uid}: 1 site(s) suspended (cancelled)"], $mine($now));
         assert_same(1, (int) $db->scalar('SELECT billing_suspended FROM sites WHERE id = ?', [$sid]));
         assert_same([], $mine($end + 22 * 86400));
+        // Mail down: no final notice, so no deletion either.
+        $mailWorks = false;
+        assert_true(str_contains($mine($end + 23 * 86400)[0], 'couldn\'t be emailed'));
+        assert_true(str_contains($mine($end + 31 * 86400)[0], 'couldn\'t be emailed'), 'still waiting, nothing deleted');
+        assert_same(0, $jobs('site.backup') + $jobs('site.delete'));
+        $mailWorks = true;
         assert_same(["customer #{$uid}: final notice sent, deletion on " . gmdate('Y-m-d', $end + 30 * 86400)], $mine($end + 23 * 86400));
+        assert_true(in_array('Final notice: your sites will be deleted on ' . gmdate('j F Y', $end + 30 * 86400), $mailed, true));
 
         // Day 30: a backup taken after the final notice first.
         $db->query('DELETE FROM jobs WHERE site_id = ?', [$sid]);

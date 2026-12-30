@@ -27,7 +27,8 @@ final class Closure
 {
     public const NOTICE_GAP = 3 * 86400;
 
-    public function __construct(private readonly Database $db, private readonly JobQueue $jobs)
+    /** @param (callable(array<string, mixed>, string, string): bool)|null $mailer sends one email to the customer (tests) */
+    public function __construct(private readonly Database $db, private readonly JobQueue $jobs, private $mailer = null)
     {
     }
 
@@ -132,13 +133,18 @@ final class Closure
         if ($state['delete_at'] !== null && $now >= $state['delete_at'] - $t['warn'] * 86400 && !isset($notices['final'])) {
             // Never less than NOTICE_GAP before deletion, even when the clock was stopped and restarted late.
             $deleteAt = max($state['delete_at'], $now + self::NOTICE_GAP);
-            $this->email($u, 'Final notice: your sites will be deleted on ' . $when($deleteAt),
+            $sent = $this->email($u, 'Final notice: your sites will be deleted on ' . $when($deleteAt),
                 "This is a final notice. On " . $when($deleteAt) . ", your sites and their databases will be deleted, after a final backup that we keep for "
                 . $t['keep'] . " days.\n\n" . ($state['kind'] === 'unpaid'
                     ? "Paying before then stops this and brings your sites back:\n" . Billing::panelUrl('/billing')
                     : "If you want to keep anything, download it before then, or contact us to restart your hosting."));
-            $notices['final'] = $now;
-            $out[] = "customer #{$id}: final notice sent, deletion on " . gmdate('Y-m-d', $deleteAt);
+            if ($sent) {
+                $notices['final'] = $now;
+                $out[] = "customer #{$id}: final notice sent, deletion on " . gmdate('Y-m-d', $deleteAt);
+            } else {
+                // Nothing is deleted until the customer has actually been told: this is tried again next hour.
+                $out[] = "customer #{$id}: the final notice couldn't be emailed (is GhostParse mail set up?); deletion waits until it is";
+            }
         }
 
         if ($state['delete_at'] !== null && $now >= $state['delete_at'] && isset($notices['final']) && $now >= $notices['final'] + self::NOTICE_GAP) {
@@ -264,18 +270,24 @@ final class Closure
     }
 
     /** @param array<string, mixed> $u */
-    private function email(array $u, string $subject, string $body): void
+    /** @param array<string, mixed> $u @return bool whether it was sent (or queued to send) */
+    private function email(array $u, string $subject, string $body): bool
     {
-        if (!\ManageHost\Mail\GhostParse::configured()) {
-            return;
+        if ($this->mailer !== null) {
+            return (bool) ($this->mailer)($u, $subject, $body);
+        }
+        if (!\ManageHost\Mail\GhostParse::configured() || !filter_var((string) $u['email'], FILTER_VALIDATE_EMAIL)) {
+            return false;
         }
         $name = (string) Config::get('app.name', 'ManageHost');
         $text = "Hello {$u['name']},\n\n{$body}\n\n{$name}";
         try {
             \ManageHost\Mail\GhostParse::fromConfig()->send((string) Config::get('alerts.from'), $name, [(string) $u['email']], $subject, $text,
                 '<p>' . nl2br(htmlspecialchars($text, ENT_QUOTES)) . '</p>', 'mh-closure-' . $u['id'] . '-' . substr(sha1($subject), 0, 10));
+            return true;
         } catch (\Throwable $e) {
             error_log('billing: closure email: ' . $e->getMessage());
+            return false;
         }
     }
 

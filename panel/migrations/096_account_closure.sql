@@ -8,3 +8,6 @@ ALTER TABLE users
 -- Sites suspended for non-payment (not by an admin by hand).
 ALTER TABLE sites
     ADD COLUMN billing_suspended TINYINT(1) NOT NULL DEFAULT 0;
+-- Customers already overdue or cancelled when this arrives start on hold: an admin looks at each one and unticks Hold.
+UPDATE users SET billing_hold = 1
+ WHERE role = 'customer' AND (billing_past_due_since IS NOT NULL OR (billing_status = 'canceled' AND stripe_subscription_id IS NOT NULL));
