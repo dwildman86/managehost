@@ -872,7 +872,7 @@ try {
             requireRoot();
             requireConfig();
             if (($args[0] ?? '') !== 'agent' || !isset($args[1])) {
-                fail('usage: mh email agent <name> [--ipv4=<address> --ipv6=<address>]   (adds the ManageHost agent to the API email server in place)');
+                fail('usage: mh email agent <name> [--ipv4=<address>[,<address>…] --ipv6=<address>[,<address>…]]   (adds the ManageHost agent to the API email server in place)');
             }
             $r = (new \ManageHost\Nodes\AgentEnrol(Database::connection(), new System(), adminPdo()))->email((string) $args[1], isset($opts['ipv4']) ? (string) $opts['ipv4'] : null, isset($opts['ipv6']) ? (string) $opts['ipv6'] : null);
             out("{$r['name']}: server #{$r['server_id']} ready to join. On the email server, run:");

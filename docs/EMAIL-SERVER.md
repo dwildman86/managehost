@@ -46,6 +46,7 @@ In place, with one command on the email server. Mail keeps flowing: GhostParse, 
 
 1. On the control server: `sudo mh email agent mail1 --ipv4=<public IPv4> [--ipv6=…]`
    (or Servers → Add a server → Type: API email server, which shows the command). For an email server already listed under Servers, the name alone is enough: `sudo mh email agent mail1`.
+   A server with several addresses: list them all, comma-separated, main address first: `--ipv4=185.0.2.10,185.0.2.11 --ipv6=2001:db8::10,2001:db8::11`. The server may then send from any of them: enrolment and the control database let each one in.
 2. It prints one command to run on the email server: `curl -fsS https://<panel>/enrol/<id>/<token>/agent | sudo bash`. It works once, only from that server's address, for 24 hours, and approves itself.
 3. The email server's firewall must let it reach the control server's MySQL (3306), as for any node.
    If GhostParse isn't found by itself, set `email.app_dir` in `/etc/managehost/config.php` on it afterwards.

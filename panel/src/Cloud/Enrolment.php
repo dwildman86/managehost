@@ -35,7 +35,7 @@ final class Enrolment
         if (!in_array($s['provider_state'], $states, true)) {
             throw new HttpException(425, 'Not ready yet: try again shortly'); // still building at Katapult
         }
-        if ($needAddress && !in_array($ip, array_filter([$s['public_ipv4'], $s['public_ipv6'], $s['private_ip']]), true)) {
+        if ($needAddress && !in_array($ip, array_filter([$s['public_ipv4'], $s['public_ipv6'], $s['private_ip'], ...\ManageHost\Nodes\NodeManager::extraIps($s)]), true)) {
             throw new HttpException(403, 'Enrolment must come from the new server itself');
         }
         return $s;

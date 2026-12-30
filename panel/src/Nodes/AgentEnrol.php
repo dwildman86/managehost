@@ -55,11 +55,24 @@ final class AgentEnrol
 
     /**
      * The API email server (GhostParse): an existing email server by name, or a new one with
-     * its addresses. @return array{server_id: int, command: string, name: string}
+     * its addresses. Each of --ipv4 and --ipv6 may list several, comma-separated: the first of
+     * each is the server's address, and it may send from any of them.
+     * @return array{server_id: int, command: string, name: string}
      */
     public function email(string $name, ?string $ipv4 = null, ?string $ipv6 = null): array
     {
         $name = strtolower(trim($name));
+        $v4 = $ipv4 === null ? [] : array_values(array_filter(array_map('trim', explode(',', $ipv4))));
+        $v6 = $ipv6 === null ? [] : array_values(array_filter(array_map('trim', explode(',', $ipv6))));
+        foreach ($v4 as $ip) {
+            Validator::ipv4($ip) || throw new ProvisioningException("Not an IPv4 address: {$ip}");
+        }
+        foreach ($v6 as $ip) {
+            Validator::ipv6($ip) || throw new ProvisioningException("Not an IPv6 address: {$ip}");
+        }
+        $ipv4 = $v4[0] ?? null;
+        $ipv6 = $v6[0] ?? null;
+        $extra = implode(',', array_merge(array_slice($v4, 1), array_slice($v6, 1))) ?: null;
         $row = $this->db->first("SELECT * FROM servers WHERE name = ? AND status <> 'retired'", [$name]);
         if ($row !== null && $row['kind'] !== 'email') {
             throw new ProvisioningException("{$name} is a " . ($row['kind'] === 'edge' ? 'edge' : 'web') . ' server, not an email server');
@@ -68,14 +81,15 @@ final class AgentEnrol
             if (!preg_match('/^[a-z0-9][a-z0-9-]{0,62}$/', $name)) {
                 throw new ProvisioningException('Name: lowercase letters, digits and hyphens.');
             }
-            if ($ipv4 === null || !Validator::ipv4($ipv4) || ($ipv6 !== null && $ipv6 !== '' && !Validator::ipv6($ipv6))) {
-                throw new ProvisioningException('A new email server needs its public addresses: --ipv4=<address> (and --ipv6=<address> if it has one)');
+            if ($ipv4 === null) {
+                throw new ProvisioningException('A new email server needs its public addresses: --ipv4=<address>[,<address>…] (and --ipv6=… if it has any)');
             }
-            $id = $this->newServer($name, 'email', $ipv4, $ipv6 ?: null);
+            $id = $this->newServer($name, 'email', $ipv4, $ipv6);
+            $this->db->update('servers', ['extra_ips' => $extra], 'id = ?', [$id]);
         } else {
             $id = (int) $row['id'];
-            if ($ipv4 !== null && Validator::ipv4($ipv4) && $ipv4 !== $row['public_ipv4']) {
-                $this->db->update('servers', ['public_ipv4' => $ipv4, 'public_ipv6' => $ipv6 ?: $row['public_ipv6']], 'id = ?', [$id]);
+            if ($ipv4 !== null) {
+                $this->db->update('servers', ['public_ipv4' => $ipv4, 'public_ipv6' => $ipv6 ?? $row['public_ipv6'], 'extra_ips' => $extra], 'id = ?', [$id]);
             }
         }
         return $this->start($id, $name);
@@ -109,7 +123,7 @@ final class AgentEnrol
         (new CloudNodes($this->db, new JobQueue($this->db), $this->system, $this->admin))->writePackage($serverId, $bundle, null);
         if (is_executable('/usr/sbin/ufw')) {
             $port = (string) (int) Config::get('cluster.db_port', 3306);
-            foreach (array_filter([(string) $s['public_ipv4'], (string) ($s['public_ipv6'] ?? '')]) as $ip) {
+            foreach (array_filter([(string) $s['public_ipv4'], (string) ($s['public_ipv6'] ?? ''), ...NodeManager::extraIps($s)]) as $ip) {
                 $this->system->run(['/usr/sbin/ufw', 'allow', 'proto', 'tcp', 'from', $ip, 'to', 'any', 'port', $port, 'comment', "managehost {$s['kind']} {$serverId}"], false);
             }
         }

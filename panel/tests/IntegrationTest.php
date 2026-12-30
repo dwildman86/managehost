@@ -6915,11 +6915,17 @@ test('integration: an edge server takes on the ManageHost agent in place, and it
 
         // The email server (GhostParse) joins the same way, with its own installer, and takes the logins too.
         assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->email('mail-agent-test'), 'a new one needs its address');
-        $e = (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->email('mail-agent-test', '198.51.100.88');
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->email('mail-agent-test', '198.51.100.88,nope'), 'every address is checked');
+        // It has two addresses of each kind, and may send from any of them.
+        $e = (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->email('mail-agent-test', '198.51.100.88, 198.51.100.89', '2001:db8::88,2001:db8::89');
         $mailId = $e['server_id'];
-        assert_same(['email', 'pending', 0], array_values($db->first('SELECT kind, status, auto_reboot FROM servers WHERE id = ?', [$mailId])));
+        assert_same(['email', 'pending', 0, '198.51.100.88', '2001:db8::88', '198.51.100.89,2001:db8::89'], array_values($db->first('SELECT kind, status, auto_reboot, public_ipv4, public_ipv6, extra_ips FROM servers WHERE id = ?', [$mailId])));
+        $hosts = Itest::$root->query("SELECT host FROM mysql.user WHERE user = 'mh_node_{$mailId}' ORDER BY host")->fetchAll(\PDO::FETCH_COLUMN);
+        assert_same(['198.51.100.88', '198.51.100.89', '2001:db8::89'], $hosts, 'the database account for each address it may send from');
         preg_match('#/enrol/' . $mailId . '/([0-9a-f]{48})/agent#', $e['command'], $mm);
-        $mailScript = $enrol->agentScript($mailId, $mm[1], '198.51.100.88');
+        assert_same(403, $status(fn () => $enrol->agentScript($mailId, $mm[1], '198.51.100.90')));
+        assert_true(str_contains($enrol->agentScript($mailId, $mm[1], '2001:db8::89'), 'email-agent.sh'), 'its second IPv6 address is let in');
+        $mailScript = $enrol->agentScript($mailId, $mm[1], '198.51.100.89');
         assert_true(str_contains($mailScript, 'installer/email-agent.sh --join=') && str_contains($mailScript, 'emailparser') && !str_contains($mailScript, 'systemctl restart'), $mailScript);
         assert_same('email', json_decode(base64_decode($enrol->bundle($mailId, $mm[1], '198.51.100.88')), true)['kind']);
         $enrol->register($mailId, $mm[1], '198.51.100.88', base64_encode(sodium_crypto_box_publickey(sodium_crypto_box_keypair())));

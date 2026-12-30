@@ -131,6 +131,12 @@ final class NodeManager
         $host = $private ?: $ipv4;
         $access->revoke($serverId); // a retry starts clean
         $access->apply($serverId, $host, self::enrolPassword($token), (bool) Config::get('cluster.db_require_tls', true));
+        if (!$private) {
+            // A server with more than one public address may reach the database from any of them.
+            foreach (self::extraIps($server) as $ip) {
+                $access->apply($serverId, $ip, self::enrolPassword($token), (bool) Config::get('cluster.db_require_tls', true));
+            }
+        }
         return $this->bundle($admin, $serverId, (string) $server['name'], $ipv4, $ipv6 ?: '', $dbHost, null, self::kind((string) ($server['kind'] ?? 'web')));
     }
 
@@ -189,6 +195,13 @@ final class NodeManager
     }
 
     /** Regenerate every node's views after a migration (column lists are frozen at CREATE VIEW). */
+    /** A server's further public addresses (servers.extra_ips), each one checked. @return list<string> */
+    public static function extraIps(array $server): array
+    {
+        $ips = array_map('trim', explode(',', (string) ($server['extra_ips'] ?? '')));
+        return array_values(array_filter($ips, static fn (string $ip) => Validator::ipv4($ip) || Validator::ipv6($ip)));
+    }
+
     public function refreshAccess(): int
     {
         if ($this->admin === null) {
@@ -196,8 +209,10 @@ final class NodeManager
         }
         $access = new NodeAccess($this->admin, (string) Config::get('db.name', 'managehost'));
         $count = 0;
-        foreach ($this->db->all("SELECT id, public_ipv4, private_ip FROM servers WHERE role = 'node' AND status <> 'retired'") as $server) {
-            $access->apply((int) $server['id'], (string) ($server['private_ip'] ?: $server['public_ipv4']), null, (bool) Config::get('cluster.db_require_tls', true));
+        foreach ($this->db->all("SELECT id, public_ipv4, private_ip, extra_ips FROM servers WHERE role = 'node' AND status <> 'retired'") as $server) {
+            foreach ($server['private_ip'] ? [$server['private_ip']] : [$server['public_ipv4'], ...self::extraIps($server)] as $host) {
+                $access->apply((int) $server['id'], (string) $host, null, (bool) Config::get('cluster.db_require_tls', true));
+            }
             $count++;
         }
         return $count;
