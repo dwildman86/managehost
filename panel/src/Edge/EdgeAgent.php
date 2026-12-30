@@ -36,7 +36,7 @@ final class EdgeAgent
     /** Visitors aren't served without these. */
     public const CORE = ['wildye-firewall', 'nftables'];
     /** Jobs an edge server runs; anything else is refused. */
-    public const JOBS = ['server.patch', 'server.patch_check', 'server.logins', 'edge.restart', 'edge.check'];
+    public const JOBS = ['server.patch', 'server.patch_check', 'server.logins', 'node.db_tls', 'edge.restart', 'edge.check'];
     public const AUTO_UPGRADES = '/etc/apt/apt.conf.d/20auto-upgrades';
     public const AUTO_UPGRADES_TEXT = "// Written by ManageHost: security fixes install by themselves each day (no automatic reboots).\nAPT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n";
     private const JOURNAL_MAX = 64 * 1048576;
@@ -270,6 +270,8 @@ final class EdgeAgent
                 'server.patch' => (new Patching($this->db, $queue, $this->system))->apply((int) $p['patch_run_id'], (string) $p['mode'], false),
                 'server.patch_check' => (new Patching($this->db, $queue, $this->system))->check(),
                 'server.logins' => ServerLogins::apply($this->system, (array) ($p['users'] ?? [])),
+                // mh db-tls setup: check the control database's certificate from here, and turn verification on only if it works.
+                'node.db_tls' => $queue->setOutput($id, \ManageHost\Nodes\DbTls::enableOnNode($this->system, (string) $p['ca'], getenv('MH_CONFIG') ?: '/etc/managehost/config.php')),
                 'edge.restart' => $this->system->run(['systemctl', 'restart', 'wildye-firewall']),
                 'edge.check' => $this->lastCheck = 0,
             };

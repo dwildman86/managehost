@@ -6912,6 +6912,11 @@ test('integration: an edge server takes on the ManageHost agent in place, and it
         $agent->process($q, $db->first('SELECT * FROM jobs WHERE id = ?', [$bad]) + ['payload' => ['site_id' => 1]]);
         assert_same('failed', $db->scalar('SELECT status FROM jobs WHERE id = ?', [$bad]));
         assert_true(str_contains((string) $db->scalar('SELECT log FROM jobs WHERE id = ?', [$bad]), "can't run on an edge server"));
+        // mh db-tls setup reaches the edges too: the check runs here (and refuses what isn't a CA).
+        $tlsJob = $q->dispatch('node.db_tls', ['ca' => 'nope'], null, null, null, $serverId);
+        $agent->process($q, $db->first('SELECT * FROM jobs WHERE id = ?', [$tlsJob]) + ['payload' => ['ca' => 'nope']]);
+        assert_true(str_contains((string) $db->scalar('SELECT log FROM jobs WHERE id = ?', [$tlsJob]), 'not a CA certificate'), (string) $db->scalar('SELECT log FROM jobs WHERE id = ?', [$tlsJob]));
+        assert_true(in_array('node.db_tls', \ManageHost\Email\EmailAgent::JOBS, true), 'and to the email server');
 
         // The email server (GhostParse) joins the same way, with its own installer, and takes the logins too.
         assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Nodes\AgentEnrol($db, $sys, Itest::$root))->email('mail-agent-test'), 'a new one needs its address');
