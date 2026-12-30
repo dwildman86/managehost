@@ -241,7 +241,7 @@ final class BackupController extends Controller
     public function backupServer(Request $request): Response
     {
         $this->requireEnabled();
-        foreach ($this->db()->all("SELECT id FROM servers WHERE status = 'active'") as $server) {
+        foreach ($this->db()->all("SELECT id FROM servers WHERE status = 'active' AND kind <> 'edge'") as $server) {
             $this->jobs()->dispatch('server.backup', [], Auth::id(), null, null, (int) $server['id']);
         }
         Auth::audit('backup.server');

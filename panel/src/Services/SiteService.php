@@ -54,7 +54,7 @@ final class SiteService
         $placements = new Placements($this->db);
         $serverIds = array_values(array_unique(array_map('intval', $serverIds))) ?: [$placements->defaultServerFor((int) $owner['id'])];
         foreach ($serverIds as $sid) {
-            if (!$this->db->scalar("SELECT 1 FROM servers WHERE id = ? AND status IN ('active','offline') AND kind <> 'email' AND (user_id IS NULL OR user_id = ?)", [$sid, $owner['id']])) {
+            if (!$this->db->scalar("SELECT 1 FROM servers WHERE id = ? AND status IN ('active','offline') AND kind = 'web' AND (user_id IS NULL OR user_id = ?)", [$sid, $owner['id']])) {
                 throw new ValidationException(['server_ids' => 'Choose servers that are available to this customer.']);
             }
         }

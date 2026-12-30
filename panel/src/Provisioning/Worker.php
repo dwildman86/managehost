@@ -1195,6 +1195,18 @@ final class Worker
                 fwrite(STDERR, "alerts: {$e->getMessage()}\n");
             }
             try {
+                // Retired edges' agents lose their database access and their way through the firewall.
+                foreach ($this->db->all("SELECT id, public_ipv4, public_ipv6 FROM servers WHERE kind = 'edge' AND status = 'retired' AND provider_state = 'revoking'") as $gone) {
+                    $this->nodeAccess()->revoke((int) $gone['id']);
+                    foreach (array_filter([(string) $gone['public_ipv4'], (string) $gone['public_ipv6']]) as $ip) {
+                        $this->system->run(['/usr/sbin/ufw', 'delete', 'allow', 'proto', 'tcp', 'from', $ip, 'to', 'any', 'port', (string) (int) Config::get('cluster.db_port', 3306)], false);
+                    }
+                    $this->db->update('servers', ['provider_state' => null, 'provider_message' => 'Edge retired: database access removed'], 'id = ?', [$gone['id']]);
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "retired edges: {$e->getMessage()}\n");
+            }
+            try {
                 // Administrators' Linux logins: servers that don't have the current set (or just joined) get it.
                 (new \ManageHost\Security\ServerLogins($this->db))->sync($this->queue);
             } catch (\Throwable $e) {

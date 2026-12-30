@@ -54,7 +54,8 @@ final class VulnScan
         if ($db->scalar("SELECT id FROM vuln_scans WHERE status = 'running' AND started_at > UTC_TIMESTAMP() - INTERVAL 1 DAY LIMIT 1")) {
             throw new ProvisioningException('A scan is already running');
         }
-        $servers = $db->all("SELECT id FROM servers WHERE status IN ('active','offline') AND (role = 'control' OR public_key IS NOT NULL) ORDER BY id");
+        // Not the edges: their agent only runs updates, logins and checks (their packages are kept current by unattended-upgrades).
+        $servers = $db->all("SELECT id FROM servers WHERE status IN ('active','offline') AND kind <> 'edge' AND (role = 'control' OR public_key IS NOT NULL) ORDER BY id");
         $scanId = $db->insert('vuln_scans', ['status' => 'running', 'trigger_type' => $trigger, 'created_by' => $userId, 'started_at' => gmdate('Y-m-d H:i:s')]);
         $children = [];
         foreach ($servers as $s) {

@@ -679,7 +679,7 @@ SH;
     }
 
     /** The install package (installer + panel code) and join bundle the new server downloads. */
-    private function writePackage(int $serverId, string $bundle, ?string $storageSource): void
+    public function writePackage(int $serverId, string $bundle, ?string $storageSource): void
     {
         $source = self::sourceDir();
         $dir = self::enrolDir();
@@ -701,7 +701,7 @@ SH;
         @chgrp("{$dir}/{$serverId}.tar.gz", self::webGroup());
     }
 
-    private function removePackage(int $serverId): void
+    public function removePackage(int $serverId): void
     {
         foreach (['tar.gz', 'bundle'] as $ext) {
             $this->system->removeFile(self::enrolDir() . "/{$serverId}.{$ext}");

@@ -141,7 +141,7 @@ final class Recovery
     {
         return $this->db->all(
             "SELECT s.* FROM servers s
-              WHERE s.role = 'node' AND s.kind <> 'email' AND s.status = 'offline' AND s.last_seen_at IS NOT NULL AND s.last_seen_at < ?
+              WHERE s.role = 'node' AND s.kind = 'web' AND s.status = 'offline' AND s.last_seen_at IS NOT NULL AND s.last_seen_at < ?
                 AND (s.provider_state IS NULL OR s.provider_state = 'ready')
                 AND NOT EXISTS (SELECT 1 FROM patch_runs r WHERE r.server_id = s.id AND r.status IN ('draining','running','waiting'))
               ORDER BY s.id",
@@ -468,7 +468,7 @@ final class Recovery
             if ($id === $failedId) {
                 return false;
             }
-            $s = $this->db->first("SELECT * FROM servers WHERE id = ? AND status = 'active' AND kind <> 'email' AND public_key IS NOT NULL", [$id]);
+            $s = $this->db->first("SELECT * FROM servers WHERE id = ? AND status = 'active' AND kind = 'web' AND public_key IS NOT NULL", [$id]);
             return $s !== null && ($s['provider_state'] === null || $s['provider_state'] === 'ready')
                 && (!$network || ($s['shared_storage_path'] && (int) $s['shared_storage_ok'] === 1));
         };

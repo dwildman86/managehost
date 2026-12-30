@@ -131,7 +131,7 @@ final class CisScan
     public static function servers(Database $db): array
     {
         return array_map('intval', array_column($db->all(
-            "SELECT id FROM servers WHERE status IN ('active','offline') AND kind <> 'email' AND (role = 'control' OR public_key IS NOT NULL) ORDER BY id",
+            "SELECT id FROM servers WHERE status IN ('active','offline') AND kind = 'web' AND (role = 'control' OR public_key IS NOT NULL) ORDER BY id",
         ), 'id'));
     }
 

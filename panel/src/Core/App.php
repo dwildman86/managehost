@@ -273,6 +273,7 @@ final class App
         $r->get('/enrol/edge/{id}/{token}/package', [Controllers\EdgeController::class, 'enrolPackage'], $open);
         $r->post('/enrol/edge/{id}/{token}/credentials', [Controllers\EdgeController::class, 'enrolCredentials'], $open);
         $r->get('/enrol/{server}/{token}/package', [Controllers\EnrolController::class, 'package'], $open);
+        $r->get('/enrol/{server}/{token}/edge-agent', [Controllers\EnrolController::class, 'edgeScript'], $open);
         $r->get('/enrol/{server}/{token}/bundle', [Controllers\EnrolController::class, 'bundle'], $open);
         $r->post('/enrol/{server}/{token}/key', [Controllers\EnrolController::class, 'key'], $open);
         $r->post('/enrol/{server}/{token}/refreshed', [Controllers\EnrolController::class, 'refreshed'], $open);

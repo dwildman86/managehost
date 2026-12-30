@@ -157,6 +157,40 @@ A customer can keep a domain's DNS with their own provider and point it at the W
 
 Apps that need a wildcard certificate (Desk cloud) can't use this.
 
+## The ManageHost agent on edge servers
+
+Each edge can run the ManageHost agent (`managehost-edge-agent`) beside the edge program. It's added **in place**: nothing is rebuilt and the edge keeps serving. The edge program isn't restarted.
+
+On the control server, as root:
+
+```
+sudo mh edge agent edge-1
+```
+
+It prints one command to run on that edge:
+
+```
+curl -fsS https://panel.example.com/enrol/<id>/<token>/edge-agent | sudo bash
+```
+
+That command works once, only from the edge's own address, for 24 hours. It installs PHP's command line and the agent, joins the control database over TLS (opened to that edge's address only), and approves itself. The Edge page shows the same instructions under **ManageHost agent**, and the edge's status once it reports.
+
+**What the agent does:**
+- The edge appears under **Servers** as a *WILDYE edge server*: health, CPU, memory and disk, with the usual alerts.
+- It checks each minute that `wildye-firewall` and `nftables` are running and the kernel rules are loaded. It alerts if not.
+- **Security updates install by themselves.** Edges set up before late December 2026 never had `unattended-upgrades` turned on. The installer turns it on, and the agent turns it back on if it finds it off. It alerts if it can't, or if updates haven't run for 3 days. They never reboot the edge by themselves. When a restart is needed, use Restart under Updates on the edge's page: it goes out of DNS first, one edge at a time.
+- OS updates run from the panel like any server's, in each server's own window, never with a reboot.
+- Administrators' logins (Account → Server login) reach the edges too.
+- Its logs go to the control server: the edge program's journal, `auth.log`, unattended upgrades and auditd.
+
+**What it never does:** change the edge's config, keys or nftables rules, or restart the edge program on its own. Those stay with wildye-firewall and ManageHost's signed config. Sites can't be placed on an edge, and vulnerability scans, CIS scans and server backups leave edges out.
+
+**When an edge is retired,** its agent's server is retired too. The control worker takes away its database access and its MySQL firewall rule within a minute.
+
+To update the agent on an edge later: `sudo bash /opt/managehost/installer/edge-agent.sh --update` from a newer ManageHost copy on it.
+
+Edges built from now on by **Creating edge servers on Katapult** still need `mh edge agent` once they're in service. Adding the agent during the build is the next step.
+
 ## Settings
 
 ```php

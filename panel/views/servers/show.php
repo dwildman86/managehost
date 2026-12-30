@@ -3,6 +3,8 @@ use ManageHost\Core\Chart;
 $id = (int) $server['id'];
 $days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 $isEmail = ($server['kind'] ?? 'web') === 'email';
+$isEdge = ($server['kind'] ?? 'web') === 'edge';
+$isWeb = $isWeb && !$isEdge;
 $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => '30 days'];
 ?>
 <section class="site-head card">
@@ -10,13 +12,13 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
     <span class="favicon lg"><?= icon($isEmail ? 'mail' : 'server') ?></span>
     <div>
       <h2><?= e($server['name']) ?> <?= status_badge($server['status'] === 'offline' ? 'failed' : ($server['status'] === 'pending' ? 'pending' : 'active'), ucfirst($server['status'])) ?></h2>
-      <p class="muted"><?= $isEmail ? 'API email server (GhostParse)' : ($server['role'] === 'control' ? 'Control plane' : ($server['customer'] ? 'Belongs to ' . e($server['customer']) : 'Shared node')) ?> · <?= e($server['os_release'] ?: 'OS unknown') ?><?= $server['kernel'] ? ' · kernel ' . e($server['kernel']) : '' ?></p>
+      <p class="muted"><?= $isEdge ? 'WILDYE edge server (managed from Edge)' : ($isEmail ? 'API email server (GhostParse)' : ($server['role'] === 'control' ? 'Control plane' : ($server['customer'] ? 'Belongs to ' . e($server['customer']) : 'Shared node'))) ?> · <?= e($server['os_release'] ?: 'OS unknown') ?><?= $server['kernel'] ? ' · kernel ' . e($server['kernel']) : '' ?></p>
     </div>
   </div>
   <div class="site-actions">
     <a class="btn btn-sm" href="/servers/<?= $id ?>/logs"><?= icon('list', 15) ?> Logs</a>
     <form method="post" action="/servers/<?= $id ?>/check"><?= csrf_field() ?><button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>><?= icon('refresh', 15) ?> Check for updates</button></form>
-    <?php if ($server['role'] === 'node' && !$isEmail && empty($server['isolated_at'])): ?>
+    <?php if ($server['role'] === 'node' && $isWeb && empty($server['isolated_at'])): ?>
     <form method="post" action="/servers/<?= $id ?>/isolate" data-confirm="Isolate <?= e($server['name']) ?>? It can no longer connect anywhere but the control server, sites that have other servers stop being sent here, deploys to its sites stop, and in two minutes its control database account is locked. Use this when you think someone has got into it."><?= csrf_field() ?><button class="btn btn-sm" title="Contain a break-in"><?= icon('lock', 15) ?> Isolate</button></form>
     <?php endif; ?>
   </div>
@@ -83,14 +85,14 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
           <select name="patch_hour"><?php for ($h = 0; $h < 24; $h++): ?><option value="<?= $h ?>" <?= (int) $server['patch_hour'] === $h ? 'selected' : '' ?>><?= sprintf('%02d:00', $h) ?></option><?php endfor; ?></select></label>
       </div>
       <label class="check"><input type="checkbox" name="auto_reboot" value="1" <?= (int) $server['auto_reboot'] ? 'checked' : '' ?>> <span>Reboot when an update requires it (kernel, libc)</span></label>
-      <?php if (!$isEmail): ?>
+      <?php if ($isWeb): ?>
       <label class="field"><span>Network storage mount point</span>
         <input name="shared_storage_path" value="<?= e($old['shared_storage_path'] ?? (string) $server['shared_storage_path']) ?>" placeholder="/mnt/managehost-files" spellcheck="false">
         <small class="hint"><?= $server['shared_storage_path'] ? ((int) $server['shared_storage_ok'] === 1 ? '<span class="badge badge-success">Mounted</span> ' : '<span class="badge badge-danger">Not mounted</span> ') : '' ?>Where the shared NFS volume (e.g. Krystal File Storage) is mounted: <code>sudo mh storage mount --source=&lt;server:/export&gt;</code> on the server.</small>
         <?= field_error($errors, 'shared_storage_path') ?></label>
       <label class="check"><input type="checkbox" name="shared_host" value="1" <?= (int) $server['shared_host'] ? 'checked' : '' ?>> <span>New sites can go here – a shared host; new sites go to the shared host with the most room</span></label>
       <?php endif; ?>
-      <?php if ($server['role'] === 'node' && !$isEmail): ?>
+      <?php if ($server['role'] === 'node' && $isWeb): ?>
       <label class="check"><input type="checkbox" name="autoscale_pool" value="1" <?= (int) $server['autoscale_pool'] ? 'checked' : '' ?>> <span>In the autoscaling pool – busy sites may grow onto this server</span></label>
       <label class="field"><span>Belongs to</span>
         <select name="user_id"><option value="">Nobody – shared node</option>
@@ -124,7 +126,7 @@ $ranges = ['1h' => 'Last hour', '24h' => '24 hours', '7d' => '7 days', '30d' => 
   </section>
 </div>
 
-<?php if (!$isEmail): ?>
+<?php if ($isWeb): ?>
 <section class="card" id="sites">
   <header class="card-head"><h3><?= icon('globe') ?> Sites on this server</h3></header>
   <?php if (!$sites): ?><p class="muted">No sites yet.</p><?php else: ?>

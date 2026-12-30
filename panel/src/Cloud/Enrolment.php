@@ -23,7 +23,8 @@ final class Enrolment
     /** @return array<string, mixed> the server, once the token and address check out */
     public function verify(int $serverId, string $token, string $ip, bool $needAddress = true, array $states = ['enrolling']): array
     {
-        $s = $this->db->first("SELECT * FROM servers WHERE id = ? AND provider = 'katapult'", [$serverId]);
+        // Katapult servers, and edge servers taking on the agent in place (Edge\EdgeAgentEnrol).
+        $s = $this->db->first("SELECT * FROM servers WHERE id = ? AND (provider = 'katapult' OR kind = 'edge')", [$serverId]);
         if ($s === null || !preg_match('/^[0-9a-f]{48}$/D', $token) || $s['enrol_token_hash'] === null
             || !hash_equals((string) $s['enrol_token_hash'], hash('sha256', $token))) {
             throw new HttpException(404, 'Not found');
@@ -46,6 +47,16 @@ final class Enrolment
         return $this->file("{$serverId}.tar.gz");
     }
 
+    /** An edge's one-line install: the script that fetches the package and joins. */
+    public function edgeScript(int $serverId, string $token, string $ip): string
+    {
+        $s = $this->verify($serverId, $token, $ip);
+        if ($s['kind'] !== 'edge') {
+            throw new HttpException(404, 'Not found');
+        }
+        return \ManageHost\Edge\EdgeAgentEnrol::script($serverId, $token);
+    }
+
     public function bundle(int $serverId, string $token, string $ip): string
     {
         $this->verify($serverId, $token, $ip);
@@ -61,10 +72,16 @@ final class Enrolment
         } catch (\InvalidArgumentException $e) {
             throw new HttpException(422, $e->getMessage());
         }
+        $edge = ($this->db->scalar('SELECT kind FROM servers WHERE id = ?', [$serverId]) === 'edge');
         $this->db->update('servers', [
             'enrol_token_hash' => null,
             'provider_message' => 'Enrolled; waiting for its first heartbeat',
-        ], 'id = ?', [$serverId]);
+        ] + ($edge ? ['provider_state' => null, 'enrol_expires_at' => null] : []), 'id = ?', [$serverId]);
+        if ($edge) {
+            foreach (['tar.gz', 'bundle'] as $ext) {
+                @unlink(CloudNodes::enrolDir() . "/{$serverId}.{$ext}");
+            }
+        }
     }
 
     /** A restarted server reports its refresh finished (and whether it is about to reboot); the token is spent. */

@@ -36,7 +36,7 @@ final class Clusters
     public function addPlacement(int $siteId, int $serverId, ?int $actor, bool $warm = false): void
     {
         $site = $this->db->first('SELECT * FROM sites WHERE id = ?', [$siteId]) ?? throw new ProvisioningException("Site {$siteId} not found");
-        $server = $this->db->first("SELECT * FROM servers WHERE id = ? AND status = 'active' AND kind <> 'email'", [$serverId]) ?? throw new ProvisioningException('That server is not active, or is an email server (sites can\'t run there)');
+        $server = $this->db->first("SELECT * FROM servers WHERE id = ? AND status = 'active' AND kind = 'web'", [$serverId]) ?? throw new ProvisioningException('That server is not active, or is an email server (sites can\'t run there)');
         if (!$server['public_key']) {
             throw new ProvisioningException("Server {$server['name']} has not been approved yet");
         }

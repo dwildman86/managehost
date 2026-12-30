@@ -29,7 +29,7 @@ final class DbClusterController extends Controller
             'nodes' => $this->db()->all("SELECT s.id, s.name, s.status, COALESCE(u.company, u.name) AS customer,
                                                 (SELECT COUNT(*) FROM `databases` d WHERE d.server_id = s.id) AS dbs
                                            FROM servers s LEFT JOIN users u ON u.id = s.user_id
-                                          WHERE s.role = 'node' AND s.kind <> 'email' AND s.status = 'active' AND s.public_key IS NOT NULL AND s.db_cluster_id IS NULL ORDER BY s.id"),
+                                          WHERE s.role = 'node' AND s.kind = 'web' AND s.status = 'active' AND s.public_key IS NOT NULL AND s.db_cluster_id IS NULL ORDER BY s.id"),
         ]);
     }
 
