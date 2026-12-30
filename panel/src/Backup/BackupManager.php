@@ -321,6 +321,28 @@ final class BackupManager
     // ------------------------------------------------------------- restore
 
     /** Restore a site's files and linked databases from one of its backups. */
+    /** Delete one backup from storage and the list (control server). @return bool whether it's gone */
+    public function deleteBackup(int $backupId): bool
+    {
+        $b = $this->db->first('SELECT id, storage_key, target_id FROM backups WHERE id = ?', [$backupId]);
+        if ($b === null) {
+            return true;
+        }
+        if (!$this->store->canDelete()) {
+            return false;
+        }
+        try {
+            if ($b['storage_key']) {
+                $this->store->delete($b['storage_key'], $b['target_id'] !== null ? (int) $b['target_id'] : null);
+            }
+            $this->db->query('DELETE FROM backups WHERE id = ?', [$backupId]);
+            return true;
+        } catch (\Throwable $e) {
+            $this->system->log("could not delete backup #{$backupId}: {$e->getMessage()}");
+            return false;
+        }
+    }
+
     public function restoreSite(int $backupId): void
     {
         $backup = $this->db->first("SELECT * FROM backups WHERE id = ? AND kind = 'site' AND status = 'done'", [$backupId])

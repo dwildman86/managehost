@@ -235,6 +235,7 @@ final class UserController extends Controller
             'max_sites' => $member ? 0 : max(0, min(1000, $request->int('max_sites', 5))),
             'max_databases' => $member ? 0 : max(0, min(1000, $request->int('max_databases', 10))),
             ...($role === 'customer' && !$member ? self::siteLimits($request) : []),
+            ...($role === 'customer' && !$member && array_key_exists('billing_hold_form', $request->post) ? ['billing_hold' => $request->bool('billing_hold') ? 1 : 0] : []),
             'is_active' => $creating ? 1 : ($request->bool('is_active') ? 1 : 0),
         ];
         if ($password !== '') {

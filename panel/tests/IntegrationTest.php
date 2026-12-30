@@ -4787,8 +4787,21 @@ test('integration: billing through Stripe: catalogue, checkout, add-ons prorated
         $e = assert_throws(\ManageHost\Core\ValidationException::class, fn () => $billing->setSiteAddon($bob(), $siteRow(), 'frequent_backups', true));
         assert_true(str_contains($e->getMessage(), 'paused'), $e->getMessage());
 
+        // The timeline: a reminder at 7 days, sites suspended at 14 (not ones an admin suspended by hand).
+        $closure = new \ManageHost\Billing\Closure($db, Itest::$queue);
+        assert_same([], $closure->run($now + 3 * 86400));
+        assert_same(["customer #{$bobId}: reminder sent"], $closure->run($now + 8 * 86400));
+        assert_same([], $closure->run($now + 9 * 86400), 'once');
+        assert_same(["customer #{$bobId}: 1 site(s) suspended (unpaid)"], $closure->run($now + 15 * 86400));
+        Itest::work();
+        assert_same(['suspended', 1], [$siteRow()['status'], (int) $siteRow()['billing_suspended']]);
+        assert_true($bob()['billing_suspended_at'] !== null);
+
         // Paid: everything comes back on its own.
         $billing->handleEvent(FakeStripe::event('invoice.paid', ['id' => 'in_1', 'customer' => $bob()['stripe_customer_id']]));
+        Itest::work();
+        assert_same(['active', 0], [$siteRow()['status'], (int) $siteRow()['billing_suspended']]);
+        assert_same([null, null], [$bob()['billing_suspended_at'], $bob()['billing_notices']]);
         assert_same([null, null], [$bob()['billing_past_due_since'], $bob()['billing_paused_at']]);
         assert_same(['frequent', 1, null], [$siteRow()['backup_frequency'], (int) $siteRow()['autoscale_warm'], $siteRow()['billing_paused']]);
         assert_same(1, $fake->items($sub['id'])['mh_addon_frequent_backups']);
@@ -7777,4 +7790,53 @@ test('integration: mail() from a site runs the relay as the site, which refuses 
     assert_true(str_contains((string) file_get_contents("{$home}/logs/mail.log"), 'not sent: Mail isn\'t set up for this site'));
     exec('printf "To: a@example.org\n\nx" | php ' . escapeshellarg($relay) . ' 2>&1', $out2, $code2);
     assert_same(78, $code2, 'root (or any account that isn\'t a site) can\'t send through it');
+});
+
+test('integration: after cancelling, sites are suspended at the end of the term and deleted 30 days on, only after a final notice and a final backup', function () {
+    $db = Itest::$db;
+    $now = time();
+    $end = $now - 3600;
+    $uid = $db->insert('users', ['name' => 'Leaving Ltd', 'email' => 'leaving@example.test', 'password_hash' => 'x', 'role' => 'customer', 'created_at' => gmdate('Y-m-d H:i:s'),
+        'stripe_customer_id' => 'cus_leaving', 'stripe_subscription_id' => 'sub_leaving', 'billing_status' => 'canceled', 'billing_period_end' => gmdate('Y-m-d H:i:s', $end)]);
+    $sid = $db->insert('sites', ['user_id' => $uid, 'domain' => 'leaving.test', 'system_user' => 'mh_leaving', 'php_version' => Itest::$php, 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $dbid = $db->insert('databases', ['user_id' => $uid, 'site_id' => $sid, 'server_id' => 1, 'name' => 'leaving_db', 'db_user' => 'leaving_u', 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $user = fn () => $db->first('SELECT * FROM users WHERE id = ?', [$uid]);
+    $jobs = fn (string $type) => (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = ? AND site_id = ? AND status = 'queued'", [$type, $sid]);
+    $closure = new \ManageHost\Billing\Closure($db, Itest::$queue);
+    try {
+        // On hold: nothing happens.
+        $db->update('users', ['billing_hold' => 1], 'id = ?', [$uid]);
+        assert_same([], array_values(array_filter($closure->run($now), fn ($l) => str_contains($l, "#{$uid}:"))));
+        $db->update('users', ['billing_hold' => 0], 'id = ?', [$uid]);
+
+        $mine = fn (int $at) => array_values(array_filter($closure->run($at), fn ($l) => str_contains($l, "#{$uid}:")));
+        assert_same(["customer #{$uid}: 1 site(s) suspended (cancelled)"], $mine($now));
+        assert_same(1, (int) $db->scalar('SELECT billing_suspended FROM sites WHERE id = ?', [$sid]));
+        assert_same([], $mine($end + 22 * 86400));
+        assert_same(["customer #{$uid}: final notice sent, deletion on " . gmdate('Y-m-d', $end + 30 * 86400)], $mine($end + 23 * 86400));
+
+        // Day 30: a backup taken after the final notice first.
+        $db->query('DELETE FROM jobs WHERE site_id = ?', [$sid]);
+        assert_same(["customer #{$uid}: waiting for the final backup of 1 site(s)"], $mine($end + 30 * 86400 + 60));
+        assert_same(1, $jobs('site.backup'));
+        assert_same(["customer #{$uid}: waiting for the final backup of 1 site(s)"], $mine($end + 30 * 86400 + 120));
+        assert_same(1, $jobs('site.backup'), 'not queued twice');
+        $old = $db->insert('backups', ['site_id' => $sid, 'scope' => 'full', 'kind' => 'site', 'label' => 'leaving.test', 'status' => 'done', 'trigger_type' => 'schedule', 'started_at' => gmdate('Y-m-d H:i:s', $end + 20 * 86400)]);
+        assert_true(str_contains($mine($end + 30 * 86400 + 180)[0], 'waiting'), 'a backup from before the notice doesn\'t count');
+        $final = $db->insert('backups', ['site_id' => $sid, 'scope' => 'full', 'kind' => 'site', 'label' => 'leaving.test', 'status' => 'done', 'trigger_type' => 'manual', 'started_at' => gmdate('Y-m-d H:i:s', $end + 30 * 86400 + 200)]);
+        assert_same(["customer #{$uid}: closed: 1 site(s) and 1 database(s) deleted after their final backups"], $mine($end + 30 * 86400 + 300));
+        assert_same(1, $jobs('site.delete'));
+        assert_same('deleting', $db->scalar('SELECT status FROM `databases` WHERE id = ?', [$dbid]));
+        assert_same((string) $final, $user()['billing_final_backups']);
+        assert_true($user()['billing_closed_at'] !== null);
+        assert_same([], $mine($end + 40 * 86400), 'closed: nothing more until the final backup expires');
+        $db->query('DELETE FROM backups WHERE id = ?', [$old]);
+    } finally {
+        $db->query('DELETE FROM jobs WHERE site_id = ? OR database_id = ?', [$sid, $dbid]);
+        $db->query('DELETE FROM backups WHERE site_id = ?', [$sid]);
+        $db->query('DELETE FROM `databases` WHERE id = ?', [$dbid]);
+        $db->query('DELETE FROM sites WHERE id = ?', [$sid]);
+        $db->query('DELETE FROM billing_events WHERE user_id = ?', [$uid]);
+        $db->query('DELETE FROM users WHERE id = ?', [$uid]);
+    }
 });

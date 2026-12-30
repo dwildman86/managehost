@@ -344,7 +344,7 @@ final class Alerts
         foreach ($this->db->all("SELECT id, name, company, billing_past_due_since, billing_paused_at FROM users WHERE billing_past_due_since IS NOT NULL AND billing_past_due_since <= ?", [gmdate('Y-m-d H:i:s', $now - $overdue * 86400)]) as $u) {
             $who = (string) ($u['company'] ?: $u['name']);
             $days = (int) floor(($now - strtotime($u['billing_past_due_since'] . ' UTC')) / 86400);
-            $add("billing.overdue:{$u['id']}", 'billing', 'warning', "{$who} has an unpaid invoice ({$days} days)", 'Payment has failed since ' . $u['billing_past_due_since'] . ' UTC.' . ($u['billing_paused_at'] ? ' Their optional add-ons are paused.' : ' Optional add-ons are paused at 14 days.') . ' Suspending sites is your decision; nothing else happens automatically.', "/customers/{$u['id']}#billing");
+            $add("billing.overdue:{$u['id']}", 'billing', 'warning', "{$who} has an unpaid invoice ({$days} days)", 'Payment has failed since ' . $u['billing_past_due_since'] . ' UTC.' . ($u['billing_paused_at'] ? ' Their optional add-ons are paused.' : ' Optional add-ons are paused at 14 days.') . ' Reminder at 7 days, sites suspended at 14, deleted at 30 after a final backup (docs/BILLING.md); tick Hold on their page to stop the clock.', "/customers/{$u['id']}#billing");
         }
 
         foreach ($this->db->all("SELECT w.site_id, w.integrity_detail, w.checked_at, s.domain FROM wordpress_sites w JOIN sites s ON s.id = w.site_id WHERE w.integrity = 'changed' AND s.status IN ('active','suspended')") as $w) {

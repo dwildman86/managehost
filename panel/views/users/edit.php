@@ -31,6 +31,9 @@ $back = $isMember ? '/customers/' . (int) $account['account_id'] . '#people' : (
         </div>
         <p class="hint">0 means no limit. Changes reach their sites within a minute.</p>
       </fieldset>
+      <input type="hidden" name="billing_hold_form" value="1">
+      <label class="check"><input type="checkbox" name="billing_hold" value="1"<?= !empty($account['billing_hold']) ? ' checked' : '' ?>><span>Hold: don't suspend or delete their sites for non-payment or after cancelling</span></label>
+      <?php if (!empty($account['billing_suspended_at'])): ?><p class="hint">Their sites were suspended for non-payment on <?= e((string) $account['billing_suspended_at']) ?> UTC. Paying brings them back; so does unsuspending each site by hand.</p><?php endif; ?>
     <?php else: ?>
       <input type="hidden" name="max_sites" value="<?= (int) $account['max_sites'] ?>"><input type="hidden" name="max_databases" value="<?= (int) $account['max_databases'] ?>">
     <?php endif; ?>

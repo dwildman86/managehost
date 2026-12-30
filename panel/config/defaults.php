@@ -228,6 +228,12 @@ return [
         'allow_cards' => true,        // Bacs Direct Debit by default; cards as a fallback
         'alert_after_days' => 7,      // admins alerted about an unpaid invoice
         'pause_after_days' => 14,     // optional add-ons paused (never security features)
+        // Non-payment and cancellation (Billing\Closure; docs/BILLING.md). The terms (clauses 6.4, 7.7) state these numbers.
+        'remind_after_days' => 7,     // a reminder email with the suspension date
+        'suspend_after_days' => 14,   // sites suspended (cancelled: at the end of the paid period)
+        'final_warning_days' => 7,    // the final notice, this many days before deletion
+        'delete_after_days' => 30,    // a final backup, then sites and their databases deleted (0: never automatically)
+        'final_backup_days' => 90,    // final backups kept this long
         'email_failed_payments' => true,
         'prices' => [],               // price review: e.g. 'warm_standby' => 5900 (pence), then mh billing sync-catalogue
         // Cards blocked for fraud, shared with GhostParse (same Stripe account; docs/BILLING.md).
