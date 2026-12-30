@@ -129,6 +129,16 @@ final class UserController extends Controller
             $this->db()->query('DELETE FROM passkeys WHERE user_id = ?', [$id]);
         }
         $this->db()->update('users', $data, 'id = ?', [$id]);
+        $limitsChanged = false;
+        foreach (['site_php_workers', 'site_memory_mb', 'site_disk_gb', 'site_db_connections'] as $k) {
+            $limitsChanged = $limitsChanged || (array_key_exists($k, $data) && $data[$k] !== ($existing[$k] === null ? null : (int) $existing[$k]));
+        }
+        if ($limitsChanged) {
+            // Their sites' PHP pools, slices and database users pick up the new limits.
+            foreach ($this->db()->all('SELECT id FROM sites WHERE user_id = ?', [$id]) as $s) {
+                (new \ManageHost\Services\Placements($this->db()))->fanOut($this->jobs(), (int) $s['id'], 'site.vhost', [], Auth::id());
+            }
+        }
         if (isset($data['password_hash']) || array_key_exists('totp_secret', $data)) {
             Auth::endOtherSessions($id); // a reset password or second factor signs them out everywhere
         }
@@ -163,6 +173,23 @@ final class UserController extends Controller
      * @param array<string, mixed>|null $existing
      * @return array<string, mixed>
      */
+    /**
+     * A customer's own per-site limits (SiteLimits), where the form has them: blank is the default.
+     * @return array<string, int|null>
+     */
+    private static function siteLimits(Request $request): array
+    {
+        $out = [];
+        foreach (['site_php_workers' => [1, 200], 'site_memory_mb' => [0, 65536], 'site_disk_gb' => [0, 10000], 'site_db_connections' => [0, 1000]] as $key => [$min, $max]) {
+            if (!array_key_exists($key, $request->post)) {
+                continue;
+            }
+            $value = trim((string) $request->post[$key]);
+            $out[$key] = $value === '' || !ctype_digit($value) ? null : max($min, min($max, (int) $value));
+        }
+        return $out;
+    }
+
     private function validated(Request $request, bool $creating, ?array $existing = null, bool $asMember = false): array
     {
         $errors = [];
@@ -207,6 +234,8 @@ final class UserController extends Controller
             // A member works within their account's limits.
             'max_sites' => $member ? 0 : max(0, min(1000, $request->int('max_sites', 5))),
             'max_databases' => $member ? 0 : max(0, min(1000, $request->int('max_databases', 10))),
+            ...($role === 'customer' && !$member ? self::siteLimits($request) : []),
+            ...($role === 'customer' && !$member && array_key_exists('billing_hold_form', $request->post) ? ['billing_hold' => $request->bool('billing_hold') ? 1 : 0] : []),
             'is_active' => $creating ? 1 : ($request->bool('is_active') ? 1 : 0),
         ];
         if ($password !== '') {

@@ -755,6 +755,9 @@ final class Billing
                         if (!empty($user['billing_paused_at'])) {
                             $this->resume($user);
                         }
+                        if (!empty($user['billing_suspended_at']) || !empty($user['billing_notices'])) {
+                            (new Closure($this->db, new \ManageHost\Services\JobQueue($this->db)))->reinstate($user);
+                        }
                         \ManageHost\Desk\HostedDesk::customerState($this->db, (int) $user['id'], 'active');
                     }
                     break;
@@ -1013,6 +1016,10 @@ final class Billing
             $data['billing_past_due_since'] = gmdate('Y-m-d H:i:s');
         }
         $this->db->update('users', $data, 'id = ?', [$user['id']]);
+        if (in_array($status, ['active', 'trialing'], true) && empty($user['billing_past_due_since']) && (!empty($user['billing_suspended_at']) || !empty($user['billing_notices']))) {
+            // Subscribed again (or the cancellation was undone) before the sites were deleted.
+            (new Closure($this->db, new \ManageHost\Services\JobQueue($this->db)))->reinstate($user);
+        }
         if ($status === 'canceled') {
             // Their subscription has ended: so have their Desks (read-only until an operator deletes them).
             \ManageHost\Desk\HostedDesk::customerState($this->db, (int) $user['id'], 'closed');
@@ -1030,7 +1037,7 @@ final class Billing
         $name = (string) Config::get('app.name', 'ManageHost');
         $text = "Hello {$user['name']},\n\nWe couldn't collect payment of {$amount} for your hosting (invoice " . ($invoice['number'] ?? '') . ").\n\n"
             . "Your sites keep running. Please pay or update your payment details here:\n{$link}\n\n"
-            . "If it stays unpaid for 14 days, optional add-ons (warm standby, frequent backups) are paused until it is paid, and hosted Desk becomes read-only (nothing is lost). Security features are never switched off.\n\n{$name}";
+            . self::timelineText() . "\n\n{$name}";
         $html = '<p>' . nl2br(htmlspecialchars($text, ENT_QUOTES)) . '</p>';
         try {
             \ManageHost\Mail\GhostParse::fromConfig()->send((string) Config::get('alerts.from'), $name, [(string) $user['email']], "Payment failed: {$amount}", $text, $html, 'mh-payfail-' . ($invoice['id'] ?? uniqid()));
@@ -1040,6 +1047,15 @@ final class Billing
     }
 
     // ------------------------------------------------------------ non-payment
+
+    /** What happens if an invoice stays unpaid, as customers are told it (the terms say the same). */
+    public static function timelineText(): string
+    {
+        $t = Closure::timeline();
+        return "If it stays unpaid: after {$t['remind']} days we send a reminder. After {$t['suspend']} days your sites are suspended (visitors see a holding page; nothing is deleted), optional add-ons are paused and hosted Desk becomes read-only."
+            . ($t['delete'] > 0 ? " After {$t['delete']} days, following a final notice, your sites and their databases are deleted; we keep a final backup for {$t['keep']} days." : '')
+            . ' Paying at any point before then brings everything back. Security features are never switched off.';
+    }
 
     /**
      * Daily: customers 14 days overdue have their optional add-ons paused (warm
@@ -1236,6 +1252,9 @@ final class Billing
         }
         foreach ($billing->enforceGrace($now) as $id) {
             fwrite(STDOUT, "billing: customer #{$id} is 14 days overdue; optional add-ons paused\n");
+        }
+        foreach ((new Closure($db, new \ManageHost\Services\JobQueue($db)))->run($now) as $line) {
+            fwrite(STDOUT, "billing: {$line}\n");
         }
         $billing->retryFailedSyncs();
     }

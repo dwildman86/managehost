@@ -749,6 +749,28 @@ final class Worker
                     fwrite(STDERR, "database sizes: {$e->getMessage()}\n");
                 }
             }
+            if ((int) gmdate('i') === ($this->serverId * 7 + 31) % 60) {
+                // Hourly: each site's disk use, and its disk limit where quotas are on (SiteUsage).
+                try {
+                    (new SiteUsage($this->db, $this->system))->collect($this->serverId);
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "site usage: {$e->getMessage()}\n");
+                }
+                try {
+                    // Site mail goes through GhostParse (SiteMail); on shared hosts sites can't reach port 25.
+                    SiteMail::ensureWrapper($this->system, dirname(__DIR__, 2));
+                    if ((bool) $this->db->scalar('SELECT shared_host = 1 AND user_id IS NULL FROM servers WHERE id = ?', [$this->serverId])) {
+                        SiteMail::applySmtpBlock($this->system);
+                    }
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "site mail: {$e->getMessage()}\n");
+                }
+                try {
+                    $this->databases()->applyLimits($this->serverId);
+                } catch (\Throwable $e) {
+                    fwrite(STDERR, "database limits: {$e->getMessage()}\n");
+                }
+            }
             if ((int) gmdate('i') === ($this->serverId * 7) % 60) {
                 // Each server at its own minute of the hour: is the live code still what was deployed?
                 $drift = new \ManageHost\Security\CodeDrift($this->db);

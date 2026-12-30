@@ -228,6 +228,12 @@ return [
         'allow_cards' => true,        // Bacs Direct Debit by default; cards as a fallback
         'alert_after_days' => 7,      // admins alerted about an unpaid invoice
         'pause_after_days' => 14,     // optional add-ons paused (never security features)
+        // Non-payment and cancellation (Billing\Closure; docs/BILLING.md). The terms (clauses 6.4, 7.7) state these numbers.
+        'remind_after_days' => 7,     // a reminder email with the suspension date
+        'suspend_after_days' => 14,   // sites suspended (cancelled: at the end of the paid period)
+        'final_warning_days' => 7,    // the final notice, this many days before deletion
+        'delete_after_days' => 30,    // a final backup, then sites and their databases deleted (0: never automatically)
+        'final_backup_days' => 90,    // final backups kept this long
         'email_failed_payments' => true,
         'prices' => [],               // price review: e.g. 'warm_standby' => 5900 (pence), then mh billing sync-catalogue
         // Cards blocked for fraud, shared with GhostParse (same Stripe account; docs/BILLING.md).
@@ -323,6 +329,11 @@ return [
         'auto_grow' => true,               // build another host at Katapult when room runs low
         'spare_sites' => 10,               // keep room for at least this many new sites
         'keep_for_bursts' => 2,            // of katapult.max_nodes, servers hosts leave for autoscaling
+        // Each site's share of a shared host (SiteLimits; docs/KATAPULT.md, Fair shares). Admins can set a customer's own.
+        // Keys: workers, php_memory_mb, memory_mb, cpu_percent, tasks, disk_gb, db_connections (0: no limit).
+        'site_limits' => [],               // empty: SiteLimits::SHARED
+        'mail_per_hour' => 200,            // messages a site may send an hour through the mail relay (0: no limit)
+        'block_smtp' => true,              // sites on shared hosts can't connect out to port 25
     ],
     // Automatic recovery of the sites on a server that has failed (docs/RECOVERY.md).
     'recovery' => [

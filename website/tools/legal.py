@@ -2,10 +2,11 @@
 # Have a solicitor review these before relying on them, and fill in the [bracketed] company details in
 # COMPANY at the top of build-pages.py.
 
-EFFECTIVE = "28 December 2026"
+EFFECTIVE = "30 December 2026"
 CO = COMPANY["name"]
 EMAIL = COMPANY["email"]
 MAILTO = f'<a href="mailto:{EMAIL}">{EMAIL}</a>'
+ABUSE = '<a href="mailto:abuse@wildye.co.uk">abuse@wildye.co.uk</a>'
 
 
 def legal_page(filename: str, crumb: str, title: str, description: str, h1: str, lede: str, sections: list[tuple[str, str, str]],
@@ -134,7 +135,7 @@ legal_page("terms.html", "Terms of Service",
 <p>6.1 Charges are set out in your Order and, for add-ons switched on in the control panel, in the price shown before you confirm. <strong>All prices exclude VAT</strong>, which is added at the prevailing rate.</p>
 <p>6.2 Plans and add-ons are invoiced monthly or annually in advance. Usage-based charges (such as burst server-hours, call minutes and large meetings) and engineering time are invoiced in arrears. Add-ons switched on or off part-way through a period are charged or credited pro rata.</p>
 <p>6.3 Invoices are payable when issued, by Bacs Direct Debit or card through our payment provider, Stripe, unless your Order says otherwise.</p>
-<p>6.4 If a payment fails we'll tell you, and keep your sites running while you put it right. If an invoice is still unpaid 14 days after its due date, we may pause paid add-ons (such as warm standbys and frequent backups) until it's paid. If it's still unpaid 30 days after its due date, we may suspend the Services after giving you at least 7 days' written notice. We don't switch off security features or delete backups because of late payment.</p>
+<p>6.4 If a payment fails we'll tell you by email, and keep your sites running while you put it right. If an invoice is still unpaid: (a) 7 days after it fell due, we'll send you a reminder; (b) 14 days after, we'll suspend your sites (visitors see a holding page, and nothing is deleted), pause paid add-ons such as warm standbys and frequent backups, and make Desk read-only; (c) 23 days after, we'll send you a final notice; (d) 30 days after, and at least 3 days after the final notice, we'll take a final backup of each site, then delete your sites and their databases from the Platform. We keep the final backups for 90 days, then delete them. Paying at any point before (d) brings everything back within minutes. We don't switch off security features because of late payment. If you're in a dispute with us about an invoice in good faith, tell us and we'll pause these steps while we sort it out.</p>
 <p>6.5 We may charge interest and compensation on late payments under the Late Payment of Commercial Debts (Interest) Act 1998.</p>
 <p>6.6 We may change our prices by giving you at least 60 days' written notice. A change takes effect from the start of your next billing period after the notice ends, or, if you're within a Minimum Term, from the end of that term. If you don't accept a change, you may end the affected Services by notice before it takes effect.</p>
 """),
@@ -145,11 +146,12 @@ legal_page("terms.html", "Terms of Service",
 <p>7.4 Either of us may end the Agreement straight away by written notice if the other: commits a material breach that can't be put right, or isn't put right within 30 days of being asked; or becomes insolvent, enters administration or liquidation (other than for a solvent reorganisation), or stops trading.</p>
 <p>7.5 We may also end or suspend Services under the Acceptable Use Policy, or under clause 6.4.</p>
 <p>7.6 One-off charges already incurred, including migration fees for work started, are not refundable. Charges paid in advance for a period after the Agreement ends because of our breach will be refunded pro rata.</p>
+<p>7.7 When a Service ends (because either of us ended it, or under clause 6.4), the sites it covers are suspended at the end of the last period paid for, and deleted, with their databases, 30 days later, after a final backup that we keep for 90 days. We'll email you when they're suspended, and send a final notice at least 7 days before they're deleted.</p>
 """),
     ("data", "8. Your data, backups and leaving", """
 <p>8.1 Customer Data belongs to you. You give us the right to host, copy, transmit and process it only as needed to provide the Services, and as set out in the <a href="dpa.html">Data Processing Agreement</a>.</p>
 <p>8.2 We back up Customer Data on the schedule for your plan and keep backups for the retention period your plan or add-ons provide. Backups are encrypted before they leave the server. Backups are a safeguard, not a guarantee: we can't promise a backup will contain every change up to a given moment, so keep your own copy of anything critical.</p>
-<p>8.3 When the Agreement ends, you can download your code, databases and files for 30 days. For Desk, during those 30 days your administrators can download stored email as .mbox and .eml files (see clause 4.3), contacts as .vcf files and calendars as .ics files, or ask us for the files. We'll help with the move out at our standard engineering rates if you'd like. After that we'll delete Customer Data from the Platform, and remaining copies in backups expire on their normal retention schedule. If you ask us to delete data sooner, we will.</p>
+<p>8.3 When the Agreement ends, you can download your code, databases and files for 30 days, as backups from the control panel, or by asking us. For Desk, during those 30 days your administrators can download stored email as .mbox and .eml files (see clause 4.3), contacts as .vcf files and calendars as .ics files, or ask us for the files. We'll help with the move out at our standard engineering rates if you'd like. After that we'll delete Customer Data from the Platform, and remaining copies in backups expire on their normal retention schedule. If you ask us to delete data sooner, we will.</p>
 """),
     ("suspension", "9. Suspension", """
 <p>9.1 We may suspend all or part of the Services without notice if we reasonably believe it's needed to: protect the Platform, other customers or the public from a security threat or an attack; stop a serious breach of the Acceptable Use Policy; or comply with the law or a court or regulator.</p>
@@ -242,10 +244,13 @@ legal_page("acceptable-use.html", "Acceptable Use Policy",
 <ul>
 <li>No cryptocurrency mining, and no use of the Platform as general file storage, a backup target for other systems, or a content distribution network for large media files unless your Order includes it.</li>
 <li>Applications should not degrade the Platform for others. If yours does, for example through runaway processes or abnormal disk use, we'll contact you to agree a fix, and may restrict the part causing the problem in the meantime.</li>
+<li>On shared hosting, each site has a fair share of the server: PHP workers, memory, CPU, processes, disk space, database connections and email sent an hour. The panel shows each site's use. A site that keeps needing more should move to a larger plan or a server of its own, and we'll help.</li>
+<li>Sites send email through our email service, not directly: outgoing connections to port 25 are blocked on shared hosting.</li>
 </ul>
 """),
     ("reporting", "7. Reporting abuse", f"""
-<p>Report abuse to {MAILTO} with as much detail as you can: URLs, full email headers, times and IP addresses. We look at every report and act on genuine ones promptly. For copyright complaints, include the work concerned, where it appears, and a statement that you own it or are authorised to act for the owner.</p>
+<p>Report abuse to {ABUSE} with as much detail as you can: URLs, full email headers, times and IP addresses. We acknowledge every report within one working day, and look at it. Phishing, malware, spam sent from our network and attacks coming from it are dealt with within 4 hours, at any time of day: we take down or suspend what's causing it first, and talk to the customer afterwards. Other reports are dealt with within 2 working days. We tell whoever reported it what we did, unless the law stops us.</p>
+<p>For copyright complaints, include the work concerned, where it appears, and a statement that you own it or are authorised to act for the owner. We pass the complaint to our customer and, where the content is clearly infringing, remove it.</p>
 """),
     ("enforcement", "8. What happens if the policy is broken", """
 <p>If we become aware of a breach, we'll normally contact you and give you a reasonable time to fix it. Where the breach is serious, illegal, or puts the Platform, other customers or the public at risk, we may remove the content or suspend the affected service immediately and tell you afterwards. Repeated or serious breaches may lead us to end the Agreement. We co-operate with law enforcement where the law requires.</p>

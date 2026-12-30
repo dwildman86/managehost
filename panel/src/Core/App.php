@@ -321,6 +321,7 @@ final class App
         $r->get('/users/{id}', [Controllers\UserController::class, 'edit'], $admin);
         $r->post('/users/{id}', [Controllers\UserController::class, 'update'], $adminConfirm);
 
+        $r->get('/usage', [Controllers\UsageController::class, 'index']);
         $r->get('/reports', [Controllers\ReportController::class, 'index']);
         $r->post('/reports/emails', [Controllers\ReportController::class, 'emails']);
         $r->post('/reports/make', [Controllers\ReportController::class, 'make'], $admin);

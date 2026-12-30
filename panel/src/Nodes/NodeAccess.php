@@ -14,7 +14,9 @@ use PDO;
  * MySQL user that can only reach those views, only from the node's address,
  * only over TLS. Consequences:
  *
- *  - no access at all to users, passwords, 2FA secrets, passkeys, sessions,
+ *  - no access to people: of `users` it sees only the id and per-site limits
+ *    (site_*) of the customers whose sites or databases it holds; never names,
+ *    emails, passwords, 2FA secrets, passkeys, sessions,
  *    audit, zones' owners, other customers' sites or environment variables;
  *  - it sees and updates only its own jobs, placements, databases, backups,
  *    metrics and patch runs; it cannot insert jobs, so it can never ask the
@@ -65,6 +67,9 @@ final class NodeAccess
             'migrations' => ["SELECT * FROM {$m}.`migrations`", 'SELECT'],
             'servers' => ["SELECT * FROM {$m}.`servers` WHERE id = {$n}", "SELECT, UPDATE ({$heartbeat})"],
             'sites' => ["SELECT {$siteCols} FROM {$m}.`sites` WHERE id IN ({$placed})", 'SELECT, UPDATE (status, status_message, php_version, current_release)'],
+            // Each site's share on a shared host (SiteLimits, DatabaseProvisioner::connectionLimit): only the limit columns,
+            // only for the customers whose sites or databases it holds.
+            'users' => ["SELECT id, site_php_workers, site_memory_mb, site_disk_gb, site_db_connections FROM {$m}.`users` WHERE id IN (SELECT user_id FROM {$m}.`sites` WHERE id IN ({$placed})) OR id IN (SELECT user_id FROM {$m}.`databases` WHERE server_id = {$n})", 'SELECT'],
             'site_placements' => ["SELECT * FROM {$m}.`site_placements` WHERE server_id = {$n}", 'SELECT, UPDATE (status, status_message, release_id), DELETE'],
             'zones' => ["SELECT id, name, cf_zone_id, aop_enabled FROM {$m}.`zones` WHERE id IN (SELECT zone_id FROM {$m}.`sites` WHERE id IN ({$placed}))", 'SELECT'],
             // Extra domains on its sites (and Desk cloud organisations' own): nginx answers for the live ones.

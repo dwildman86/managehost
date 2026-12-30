@@ -296,6 +296,11 @@ final class NodeProvisioner
         } else {
             $this->syncCloud($site);
         }
+        // Its workers' and scheduler's slice follows the customer's limits too.
+        $user = (string) $site['system_user'];
+        if (is_file(Paths::supervisorConf($user)) || is_file(Paths::cronFile($user))) {
+            SiteLimits::writeSlice($this->system, $site, SiteLimits::for($this->db, $site));
+        }
     }
 
     /** Desk cloud's own account, pool and folder (or, once the preset is gone, no account). @param array<string, mixed> $site */
@@ -639,7 +644,7 @@ final class NodeProvisioner
         $this->system->ensureDir("{$home}/tmp", 0700, $user, $user);
         $this->system->ensureDir("{$home}/tmp/sessions", 0700, $user, $user);
         $this->system->ensureDir("{$home}/run", 0700, $user, $user);
-        foreach (['php-error.log', 'scheduler.log', 'scheduler.state'] as $own) {
+        foreach (['php-error.log', 'scheduler.log', 'scheduler.state', 'mail.log', 'mail.count'] as $own) {
             $path = "{$home}/logs/{$own}";
             if (is_link($path)) {
                 unlink($path); // left over from when logs/ belonged to the site user
@@ -660,13 +665,16 @@ final class NodeProvisioner
     private function poolConfig(array $site, string $version): string
     {
         $user = $site['system_user'];
+        $limits = SiteLimits::for($this->db, $site);
         return Templates::render('fpm-pool.conf', [
             'domain' => $site['domain'],
             'user' => $user,
             'home' => Paths::siteHome($user),
             'socket' => Paths::fpmSocket($user),
             'phpVersion' => $version,
-            'maxChildren' => (int) Config::get('php.max_children', 10),
+            'maxChildren' => $limits['workers'],
+            'phpMemoryMb' => $limits['php_memory_mb'],
+            'memoryLocked' => $limits['shared'],
             'env' => AppPresets::phpEnv($site, Paths::siteHome($user)) + \ManageHost\Apm\Tracing::env($site),
             'production' => ($site['environment'] ?? 'production') === 'production',
         ]);

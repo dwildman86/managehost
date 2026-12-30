@@ -44,7 +44,7 @@ be invoiced is never dropped). GhostParse only reports accounts handed to Manage
 account → Billing → Bill from ManageHost** (once for desk-cloud's account, which covers every hosted Desk organisation,
 and once for each customer's own account). The hourly job logs any account GhostParse says isn't handed over.
 
-**Minimum terms:** Critical runs for 12 months from the start of its subscription. The other plans are monthly. Customers can't cancel in the portal: cancellations go through us. An admin cancels at the end of a period, and before the end of a minimum term only with an explicit override.
+**Minimum terms:** Critical runs for 12 months from the start of its subscription. The other plans are monthly. Customers can't cancel in the portal: cancellations go through us. An admin cancels at the end of a period, and before the end of a minimum term only with an explicit override. When the period ends, the customer's sites follow the cancellation timeline below.
 
 **Engineer time** and other one-off charges are added to the next invoice from the Stripe dashboard.
 
@@ -95,18 +95,31 @@ On their customer page, admins see *Signed up online* with the date, and **Open 
 
 Unconfirmed sign-ups are kept for a week, then deleted. Ones waiting for review stay until an admin decides; decided ones are kept 90 days.
 
-## Failed payments
+## Failed payments and cancellation
 
-Stripe retries failed payments and emails the customer. In the panel:
+Stripe retries failed payments and emails the customer. The panel follows the timeline in the terms (clauses 6.4 and 7.7), emailing the customer at each step through GhostParse:
 
-| When | What happens |
-| --- | --- |
-| Straight away | A red banner on every page for the customer, and an email through GhostParse (if alerts are configured) |
-| 7 days | An alert to administrators ("<customer> has an unpaid invoice") until it's paid |
-| 14 days | **Warm standbys and frequent backups are paused**, and the subscription is credited for them. Hosted Desk becomes read-only (nothing is lost) |
-| Paid | Paused add-ons switch back on by themselves, and are charged again from that day |
+| Unpaid invoice | Cancelled | What happens |
+| --- | --- | --- |
+| Straight away | | A red banner on every page for the customer, and an email |
+| 7 days | | A reminder email with the suspension date. Admins get an alert ("<customer> has an unpaid invoice") until it's paid |
+| 14 days | End of the paid period | **Sites suspended** (visitors see a holding page; files, databases and backups are untouched). Warm standbys and frequent backups paused and credited. Hosted Desk read-only |
+| 23 days | 23 days after the end | A **final notice** email with the deletion date |
+| 30 days | 30 days after the end | A **final backup** of each site, then its sites and their databases are deleted. The final backups are kept for 90 days, then deleted |
+| Paid, or subscribed again | | Sites suspended for non-payment come back, add-ons switch back on and are charged again from that day |
 
-**Never paused:** the WAF, edge rules and other security features, daily backups, backups already taken (extended retention is kept), and autoscaling, because the site's availability depends on it. **Suspending a site is always an admin's decision.** An admin can also resume paused add-ons by hand from the customer's page.
+Safeguards:
+
+- **Hold.** Tick *Hold* on the customer's edit page to stop the clock, for example while you're sorting out a disputed invoice. Untick it to carry on from where it was.
+- Nothing is deleted less than 3 days after the final notice went out, even if the clock was held and restarted late.
+- Each site needs a backup taken **after** the final notice before anything is deleted. Until then the panel keeps trying, and its log says it's waiting.
+- Sites an admin suspended by hand stay suspended when the customer pays; only ones suspended for non-payment come back.
+- Databases that don't belong to a site are left for an admin to deal with. So are servers of the customer's own (their sites on them follow the timeline; the servers aren't removed).
+- Team members and admins are never affected; nor are customers without a Stripe subscription.
+
+**Never paused:** the WAF, edge rules and other security features, backups already taken (extended retention is kept), and autoscaling while the site is live. An admin can resume paused add-ons by hand from the customer's page.
+
+Settings (`billing.*`): `remind_after_days` (7), `suspend_after_days` (14), `final_warning_days` (7 before deletion), `delete_after_days` (30; 0 means sites are never deleted automatically), `final_backup_days` (90). The emails say the same numbers, so if you change them, change the terms too.
 
 ## Card fraud
 
@@ -118,7 +131,7 @@ When a card's bank tells Stripe Radar a hosting payment was fraud (an **early fr
 
 A **chargeback for fraud** does the same without the refund (a disputed payment can't be refunded). Other chargebacks, and payments Radar **holds for review**, are alerted only. A blocked card that comes back is removed: added through the portal, it's detached; used for a new subscription in Checkout, the payment is refunded as well.
 
-**Sites keep running.** Cancelling the subscription or suspending sites is an admin's decision, as with unpaid invoices.
+**Sites keep running.** Cancelling the subscription is an admin's decision.
 
 ### Sharing a Stripe account with GhostParse
 
