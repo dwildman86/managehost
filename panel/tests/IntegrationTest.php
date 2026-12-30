@@ -6821,6 +6821,88 @@ test('integration: the web process queues email for the worker, which sends it w
     }
 });
 
+test('integration: an administrator\'s Linux login and keys reach every server, and are locked when removed', function () {
+    $db = Itest::$db;
+    $sys = new \ManageHost\Provisioning\System();
+    $cleanup = function () use ($db, $sys): void {
+        foreach (['mhtadmin', 'mhtother'] as $u) {
+            $sys->run(['userdel', '--remove', $u], false);
+        }
+        @unlink('/etc/sudoers.d/managehost-admins');
+        $db->query("DELETE FROM users WHERE email = 'logins@example.test'");
+    };
+    $cleanup();
+    $admin = (int) $db->insert('users', ['name' => 'Login Admin', 'email' => 'logins@example.test', 'password_hash' => 'x', 'role' => 'admin', 'is_active' => 1, 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $user = $db->first('SELECT * FROM users WHERE id = ?', [$admin]);
+    $key1 = \ManageHost\Core\SshKey::generateEd25519('one@laptop')['public'];
+    $key2 = \ManageHost\Core\SshKey::generateEd25519('two@phone')['public'];
+    $logins = new \ManageHost\Security\ServerLogins($db);
+    $jobs = new \ManageHost\Services\JobQueue($db);
+    try {
+        // 1. What can't be saved.
+        foreach ([['root', $key1, 'unix_user'], ['Bad Name', $key1, 'unix_user'], ['mh-thing', $key1, 'unix_user'], ['mhtadmin', '', 'ssh_keys'], ['mhtadmin', "ssh-rsa AAAA nope", 'ssh_keys'], ['mhtadmin', 'command="x" ' . $key1, 'ssh_keys']] as [$name, $keys, $field]) {
+            $e = assert_throws(\ManageHost\Core\ValidationException::class, fn () => $logins->save($user, $name, $keys, $jobs));
+            assert_true(isset($e->errors[$field]), "{$name}: " . json_encode($e->errors));
+        }
+        assert_throws(\ManageHost\Core\ValidationException::class, fn () => $logins->save(['id' => 1, 'role' => 'customer'], 'mhtadmin', $key1, $jobs), 'admins only');
+
+        // 2. Saving sends the set to every server once; switching the admin off sends it again without them.
+        $logins->save($user, 'MhtAdmin', "{$key1}\n\n# a comment\n{$key2}\n{$key1}", $jobs);
+        assert_same('mhtadmin', $db->scalar('SELECT unix_user FROM users WHERE id = ?', [$admin]));
+        assert_same(2, count($logins->keys($admin)), 'duplicates and comments dropped');
+        $mine = array_values(array_filter($logins->desired(), fn ($u) => $u['name'] === 'mhtadmin'));
+        assert_same(2, count($mine[0]['keys']));
+        $servers = (int) $db->scalar("SELECT COUNT(*) FROM servers WHERE status = 'active' AND (role = 'control' OR public_key IS NOT NULL)");
+        assert_true($servers >= 1);
+        assert_same($servers, (int) $db->scalar("SELECT COUNT(DISTINCT server_id) FROM jobs WHERE type = 'server.logins' AND status = 'queued'"));
+        assert_same(0, $logins->sync($jobs), 'nothing new');
+        $db->update('users', ['is_active' => 0], 'id = ?', [$admin]);
+        assert_same($servers, $logins->sync($jobs), 'a switched-off admin is taken off');
+        $db->update('users', ['is_active' => 1], 'id = ?', [$admin]);
+        $logins->sync($jobs);
+        assert_same(4, count($logins->status()[0]) , 'per-server status');
+
+        // 3. On a server: the account, keys only, sudo, its keys.
+        $users = [['name' => 'mhtadmin', 'keys' => [$key1, $key2]]];
+        \ManageHost\Security\ServerLogins::apply($sys, $users);
+        $pw = posix_getpwnam('mhtadmin');
+        assert_true($pw !== false && $pw['shell'] === '/bin/bash');
+        assert_true(in_array('mhtadmin', posix_getgrnam('mh-admins')['members'], true));
+        $ak = $pw['dir'] . '/.ssh/authorized_keys';
+        assert_same(2, substr_count((string) file_get_contents($ak), 'ssh-ed25519 '));
+        assert_same('600', substr(sprintf('%o', fileperms($ak)), -3));
+        assert_same((int) $pw['uid'], fileowner($ak));
+        assert_true(str_contains((string) file_get_contents('/etc/sudoers.d/managehost-admins'), '%mh-admins ALL=(ALL:ALL) NOPASSWD: ALL'));
+        assert_same(0, $sys->run(['visudo', '-cqf', '/etc/sudoers.d/managehost-admins'], false)[0]);
+        $shadow = (string) shell_exec('getent shadow mhtadmin');
+        assert_same('*', explode(':', $shadow)[1], 'no password, not locked');
+        \ManageHost\Security\ServerLogins::apply($sys, [['name' => 'mhtadmin', 'keys' => [$key2]]]);
+        assert_same(1, substr_count((string) file_get_contents($ak), 'ssh-ed25519 '), 'keys replaced');
+
+        // 4. Removed: locked, keys gone, home kept. Added back: works again.
+        \ManageHost\Security\ServerLogins::apply($sys, []);
+        assert_same('', trim((string) preg_replace('/^#.*$/m', '', (string) file_get_contents($ak))));
+        assert_true(!in_array('mhtadmin', posix_getgrnam('mh-admins')['members'] ?? [], true));
+        assert_true(str_starts_with(explode(':', (string) shell_exec('getent shadow mhtadmin'))[1], '!'), 'locked');
+        assert_true(is_dir($pw['dir']));
+        \ManageHost\Security\ServerLogins::apply($sys, $users);
+        assert_same('*', explode(':', (string) shell_exec('getent shadow mhtadmin'))[1]);
+        assert_same('', explode(':', (string) shell_exec('getent shadow mhtadmin'))[7], 'no expiry');
+        assert_same(2, substr_count((string) file_get_contents($ak), 'ssh-ed25519 '));
+
+        // 5. An account ManageHost didn't make is left alone, and the server says so.
+        $sys->run(['useradd', '--create-home', 'mhtother']);
+        $e = assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => \ManageHost\Security\ServerLogins::apply($sys, [...$users, ['name' => 'mhtother', 'keys' => [$key1]]]));
+        assert_true(str_contains($e->getMessage(), 'mhtother') && str_contains($e->getMessage(), 'left alone'), $e->getMessage());
+        assert_true(!file_exists(posix_getpwnam('mhtother')['dir'] . '/.ssh/authorized_keys'));
+        assert_true(in_array('mhtadmin', posix_getgrnam('mh-admins')['members'], true), 'the others carry on');
+    } finally {
+        $db->query("DELETE FROM jobs WHERE type = 'server.logins'");
+        $db->query('UPDATE servers SET logins_hash = NULL');
+        $cleanup();
+    }
+});
+
 test('integration: shared hosting spreads new sites over the hosts with room, and grows at Katapult within its limit', function () {
     $db = Itest::$db;
     $saved = Config::all();

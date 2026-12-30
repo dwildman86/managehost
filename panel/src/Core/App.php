@@ -295,6 +295,9 @@ final class App
         $r->post('/account/notifications/{id}/test', [Controllers\NotificationController::class, 'test'], $setup);
         $r->post('/account/notifications/{id}/delete', [Controllers\NotificationController::class, 'delete'], $setup);
         $r->post('/account/devices/{id}/delete', [Controllers\AccountController::class, 'forgetDevice'], $setup);
+        // Administrators' own Linux login on every server (re-enter password or passkey first).
+        $r->post('/account/server-login', [Controllers\AccountController::class, 'serverLogin'], $setup + ['admin' => true, 'confirm' => true]);
+        $r->post('/account/server-login/remove', [Controllers\AccountController::class, 'removeServerLogin'], $setup + ['admin' => true, 'confirm' => true]);
         $r->post('/account/sessions/end', [Controllers\AccountController::class, 'endSessions'], $setup + ['confirm' => true]);
         $r->post('/account/2fa/enable', [Controllers\AccountController::class, 'enableTwoFactor'], $setup);
         $r->post('/account/2fa/disable', [Controllers\AccountController::class, 'disableTwoFactor'], $setup + ['confirm' => true]);

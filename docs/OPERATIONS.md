@@ -977,6 +977,19 @@ Checks are kept for 400 days, which gives 12 months of evidence. Baselines are k
 - Customers connect to `server.ssh_host` (`--ssh-host`, the server IP by default) as the site user (`mh_siteN`). Don't use a Cloudflare-proxied hostname for SSH.
 - Config: `/etc/ssh/sshd_config.d/10-managehost.conf`; keys: `/etc/ssh/managehost_keys/`. Check with `sshd -t`.
 
+## Administrators' logins on the servers
+
+Each administrator can have their own Linux account on every server, for SSH, instead of signing in as root. On **Account → Server login** they set a username and paste their SSH public keys, one per line. Saving, and removing, ask them to re-enter their password or use a passkey first, and they get an account notice by email.
+
+- **Where:** the control server, every web server and the email server. Servers that join later get it within a minute. The WILDYE edge servers aren't included: they don't run the ManageHost agent.
+- **What it is on a server:** a normal account in the `mh-admins` group, with no password (keys only) and `sudo` without a password (`/etc/sudoers.d/managehost-admins`). Its keys are written to its own `~/.ssh/authorized_keys`, and ManageHost replaces that file each time, so keys added there by hand don't last. Use the Account page.
+- **Kept in step:** the control worker compares every server with the current set each minute. Switching an administrator off, or making them a customer, takes their login off every server without anything else to do. The card lists each server and how its last change went.
+- **Removed:** the account is locked and expired, its keys are taken away, its sessions are ended and it moves to `mh-admins-off`. Its home folder is kept. Adding it back opens it again.
+- **Never touched:** an account that already exists on a server but wasn't made by ManageHost. That server reports *already exists … left alone* on the card, and the other servers carry on. Rename the existing account, or choose another username.
+- Usernames: 2 to 32 lowercase letters, digits, `-` or `_`, starting with a letter. System names (`root`, `ubuntu`, `www-data` and so on), anything starting `mh-`, and sites' own account names are refused.
+
+**Before you turn off root logins:** save your login, wait until every server shows *Up to date*, then sign in as yourself in a new terminal and check `sudo -v` works. Only then set `PermitRootLogin no` (in a file of your own, such as `/etc/ssh/sshd_config.d/00-local.conf`; ManageHost doesn't set it). Keep your root session open until a new login works.
+
 ## Firewall and fail2ban
 
 ```bash

@@ -35,6 +35,11 @@ final class AccountController extends Controller
             'required' => Auth::requires2fa($user),
             'totpSecret' => $pending,
             'totpUri' => $pending ? Totp::uri($pending, $user['email'], (string) config('app.name', 'ManageHost')) : null,
+            'serverLogin' => ($user['role'] ?? '') === 'admin' ? [
+                'name' => $this->db()->scalar('SELECT unix_user FROM users WHERE id = ?', [$user['id']]),
+                'keys' => (new \ManageHost\Security\ServerLogins($this->db()))->keys((int) $user['id']),
+                'servers' => (new \ManageHost\Security\ServerLogins($this->db()))->status(),
+            ] : null,
         ]);
     }
 
@@ -69,6 +74,31 @@ final class AccountController extends Controller
         $this->db()->query('DELETE FROM user_devices WHERE id = ? AND user_id = ?', [(int) $request->param('id'), Auth::id()]);
         Auth::audit('account.device_forgotten', '#' . (int) $request->param('id'));
         return $this->redirect('/account#devices', 'Browser forgotten. Signing in from it again will be emailed to you as a new sign-in.');
+    }
+
+    /** An administrator's own Linux login on every server: a username and SSH keys. */
+    public function serverLogin(Request $request): Response
+    {
+        $user = $this->user();
+        $logins = new \ManageHost\Security\ServerLogins($this->db());
+        $logins->save($user, $request->string('unix_user'), (string) ($request->post['ssh_keys'] ?? ''), $this->jobs(), (int) $user['id']);
+        $count = count($logins->keys((int) $user['id']));
+        Auth::audit('account.server_login', $request->string('unix_user') . " ({$count} key" . ($count === 1 ? '' : 's') . ')');
+        \ManageHost\Security\AccountNotices::tell((int) $user['id'], 'server_login', 'Your login on the servers was changed',
+            "Your Linux login on every server was set to \"{$request->string('unix_user')}\" with {$count} SSH key" . ($count === 1 ? '' : 's') . '. If this wasn\'t you, remove it on your Account page and tell another administrator.');
+        Session::flash('success', 'Saved. Every server gets your login within a minute or two: the list below shows how each one went.');
+        return Response::redirect('/account#server-login');
+    }
+
+    public function removeServerLogin(Request $request): Response
+    {
+        $user = $this->user();
+        (new \ManageHost\Security\ServerLogins($this->db()))->remove($user, $this->jobs(), (int) $user['id']);
+        Auth::audit('account.server_login_remove', (string) ($user['unix_user'] ?? ''));
+        \ManageHost\Security\AccountNotices::tell((int) $user['id'], 'server_login', 'Your login on the servers was removed',
+            'Your Linux login was removed from every server: it is locked and its keys taken away. If this wasn\'t you, tell another administrator.');
+        Session::flash('success', 'Your login is being removed from every server.');
+        return Response::redirect('/account#server-login');
     }
 
     /** Sign out every other browser (the one in use carries on). */

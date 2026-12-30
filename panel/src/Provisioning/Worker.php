@@ -197,6 +197,10 @@ final class Worker
             case 'site.edge_settle':
                 (new \ManageHost\Edge\EdgeSwitch($this->db, $this->queue, $this->system))->settle($site, $actor);
                 break;
+            case 'server.logins':
+                // Administrators' own Linux logins (Account page), made to match the list exactly.
+                \ManageHost\Security\ServerLogins::apply($this->system, (array) ($payload['users'] ?? []));
+                break;
             case 'server.edge_trust':
                 \ManageHost\Edge\EdgeTrust::apply($this->system, $this->db, (string) $payload['key'], array_map('strval', (array) ($payload['edges'] ?? [])));
                 break;
@@ -1189,6 +1193,12 @@ final class Worker
                 (new \ManageHost\Alerts\Alerts($this->db))->run();
             } catch (\Throwable $e) {
                 fwrite(STDERR, "alerts: {$e->getMessage()}\n");
+            }
+            try {
+                // Administrators' Linux logins: servers that don't have the current set (or just joined) get it.
+                (new \ManageHost\Security\ServerLogins($this->db))->sync($this->queue);
+            } catch (\Throwable $e) {
+                fwrite(STDERR, "server logins: {$e->getMessage()}\n");
             }
             try {
                 // Email the panel's web process queued (it can't read the GhostParse key).

@@ -153,6 +153,7 @@ function job_label(string $type): string
         'site.edge_switch' => 'Switch edge (Cloudflare, WILDYE, direct)',
         'site.edge_settle' => 'Close the old way in',
         'server.edge_trust' => 'Trust the WILDYE edge servers',
+        'server.logins' => 'Administrators\' logins',
         'site.waf_test' => 'Test a request against the firewall',
         'incident.collect' => 'Collect incident evidence',
         'incident.evidence' => 'Assemble the incident evidence',

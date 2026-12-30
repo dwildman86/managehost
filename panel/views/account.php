@@ -1,4 +1,4 @@
-<?php /** @var array $user @var ?string $totpSecret @var ?string $totpUri @var array $errors @var array $passkeys @var bool $mustSetup @var bool $required @var array $devices @var string $thisDevice @var array $notices */ ?>
+<?php /** @var array $user @var ?string $totpSecret @var ?string $totpUri @var array $errors @var array $passkeys @var bool $mustSetup @var bool $required @var array $devices @var string $thisDevice @var array $notices @var ?array $serverLogin */ ?>
 <div id="security"></div>
 <?php if ($mustSetup): ?>
   <div class="alert alert-warning"><strong>Set up a second factor to continue.</strong> Administrator accounts control every customer site and server setting, so they must have a passkey or an authenticator app. Add either one below.</div>
@@ -125,6 +125,53 @@
   <p class="field-error" id="passkey-register-error" hidden></p>
   <p class="hint mt" data-passkey-unsupported hidden>This browser doesn't support passkeys. Use a current version of Safari, Chrome, Edge or Firefox.</p>
 </section>
+
+<?php if (!empty($serverLogin)):
+    $sl = $serverLogin;
+    $badge = static fn (string $st): string => match ($st) {
+        'done' => status_badge('active', 'Up to date'),
+        'failed' => status_badge('failed', 'Failed'),
+        'none' => status_badge('neutral', 'Not sent yet'),
+        default => status_badge('pending', 'Updating'),
+    };
+?>
+<section class="card" id="server-login">
+  <header class="card-head"><h3><?= icon('server') ?> Server login</h3><?= $sl['name'] ? status_badge('active', $sl['name']) : status_badge('neutral', 'None') ?></header>
+  <p>Your own Linux account on every server (control, the web servers and the email server), for SSH. It signs in with your keys only and can use <code>sudo</code> without a password. New servers get it as they join. Saving or removing it asks you to confirm it's you.</p>
+  <form method="post" action="/account/server-login" class="stack">
+    <?= csrf_field() ?>
+    <label class="field"><span>Username</span><input name="unix_user" value="<?= e((string) ($old['unix_user'] ?? $sl['name'] ?? '')) ?>" placeholder="e.g. derek" pattern="[a-z][a-z0-9_\-]{1,31}" maxlength="32" autocomplete="off" spellcheck="false" required><?= field_error($errors, 'unix_user') ?></label>
+    <label class="field"><span>SSH public keys <small class="muted">(one per line: the contents of <code>~/.ssh/id_ed25519.pub</code>)</small></span>
+      <textarea name="ssh_keys" rows="4" spellcheck="false" placeholder="ssh-ed25519 AAAA… you@laptop" required><?= e((string) ($old['ssh_keys'] ?? implode("\n", array_column($sl['keys'], 'public_key')))) ?></textarea><?= field_error($errors, 'ssh_keys') ?></label>
+    <p class="hint">These keys replace the ones on the servers. Keys added by hand to <code>~/.ssh/authorized_keys</code> on a server are replaced too.</p>
+    <div class="toolbar">
+      <button class="btn btn-primary"><?= $sl['name'] ? 'Save and update every server' : 'Add to every server' ?></button>
+    </div>
+  </form>
+  <?php if ($sl['name']): ?>
+    <form method="post" action="/account/server-login/remove" class="mt" data-confirm="Remove your login (<?= e((string) $sl['name']) ?>) from every server? It's locked and its keys taken away; files in its home folder are kept. Make sure you have another way in before you do this."><?= csrf_field() ?><button class="btn btn-sm btn-danger">Remove from every server</button></form>
+  <?php endif; ?>
+  <?php if ($sl['keys']): ?>
+    <ul class="list mt">
+      <?php foreach ($sl['keys'] as $k): ?>
+        <li class="list-row"><span class="favicon"><?= icon('key', 15) ?></span><span class="grow"><strong><?= e((string) $k['name']) ?></strong><small class="muted block"><code><?= e((string) $k['fingerprint']) ?></code></small></span></li>
+      <?php endforeach; ?>
+    </ul>
+  <?php endif; ?>
+  <?php if ($sl['servers']): ?>
+    <div class="table-wrap mt">
+      <table class="table">
+        <thead><tr><th>Server</th><th>Last change</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($sl['servers'] as $s): ?>
+          <tr><td><?= e($s['server']) ?></td><td><?= $badge($s['status']) ?><?= $s['error'] ? '<small class="field-error block">' . e(mb_substr((string) $s['error'], 0, 300)) . '</small>' : '' ?></td><td class="muted small"><?= $s['at'] ? e(time_ago($s['at'])) : '' ?></td></tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
 
 <section class="card" id="devices">
   <header class="card-head"><h3><?= icon('user') ?> Where you've signed in</h3>
