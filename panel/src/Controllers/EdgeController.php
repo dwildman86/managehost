@@ -77,6 +77,7 @@ final class EdgeController extends Controller
             'replacing' => $replacing,
             'replacement' => $replacement,
             'updateBlocked' => \ManageHost\Edge\EdgeUpdates::cannot($node),
+            'agent' => $node['server_id'] !== null ? $db->first('SELECT id, name, status, last_seen_at, agent_version, provider_state, enrol_expires_at, edge_status, security_updates, pending_updates, reboot_required, updates_checked_at FROM servers WHERE id = ?', [$node['server_id']]) : null,
             'updateSettings' => \ManageHost\Edge\EdgeUpdates::settings(),
             'canReplace' => $node['provider'] === 'katapult' && $node['status'] !== 'retired' && !$building
                 && !in_array($node['provider_state'], ['creating', 'building', 'installing', 'destroying', 'destroyed', 'failed'], true)

@@ -78,7 +78,7 @@ final class NodeManager
             throw new \InvalidArgumentException('Set --db-host (the control server address nodes reach the database on, ideally a private IP) or cluster.db_host.');
         }
 
-        $kind = ($spec['kind'] ?? 'web') === 'email' ? 'email' : 'web';
+        $kind = self::kind((string) ($spec['kind'] ?? 'web'));
         $id = $this->db->insert('servers', [
             'name' => $name,
             'role' => 'node',
@@ -90,10 +90,14 @@ final class NodeManager
             'private_ip' => $private ?: null,
             'status' => 'pending',
             'created_at' => gmdate('Y-m-d H:i:s'),
-        ] + ($kind === 'email' ? [
-            // Mail must not go down by surprise: security updates in the window, but no automatic reboots.
+        ] + ($kind !== 'web' ? [
+            // Mail and the edges must not go down by surprise: security updates in the window, but no automatic reboots.
             'auto_reboot' => 0,
         ] : []));
+        if ($kind === 'edge') {
+            // The edge it is: same address, not already linked.
+            $this->db->query('UPDATE edge_nodes SET server_id = ? WHERE ipv4 = ? AND server_id IS NULL AND status <> ? LIMIT 1', [$id, $spec['ipv4'], 'retired']);
+        }
 
         $schema = (string) Config::get('db.name', 'managehost');
         $password = (new NodeAccess($admin, $schema))->apply($id, $private ?: $spec['ipv4'], null, (bool) Config::get('cluster.db_require_tls', true));
@@ -127,7 +131,7 @@ final class NodeManager
         $host = $private ?: $ipv4;
         $access->revoke($serverId); // a retry starts clean
         $access->apply($serverId, $host, self::enrolPassword($token), (bool) Config::get('cluster.db_require_tls', true));
-        return $this->bundle($admin, $serverId, (string) $server['name'], $ipv4, $ipv6 ?: '', $dbHost, null);
+        return $this->bundle($admin, $serverId, (string) $server['name'], $ipv4, $ipv6 ?: '', $dbHost, null, self::kind((string) ($server['kind'] ?? 'web')));
     }
 
     /** The node's database password, derived from its enrolment token (both sides compute it). */
@@ -165,6 +169,12 @@ final class NodeManager
             'backups' => $password !== null && $kind === 'web' && (bool) Config::get('backups.enabled', false) ? array_diff_key((array) Config::get('backups'), ['encryption_key' => true, 's3' => true]) : null,
         ];
         return base64_encode(json_encode($bundle, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+    }
+
+    /** web (sites), email (an API email server) or edge (a WILDYE edge server): agent only for the last two. */
+    public static function kind(string $kind): string
+    {
+        return in_array($kind, ['email', 'edge'], true) ? $kind : 'web';
     }
 
     /** Record the public key a node printed when it joined, and bring it into service. */
@@ -223,7 +233,7 @@ final class NodeManager
         }
         $config = [
             'app' => ['name' => 'ManageHost', 'panel_domain' => (string) $bundle['panel_domain'], 'timezone' => 'UTC', 'debug' => false],
-            'node' => ['server_id' => (int) $bundle['server_id'], 'role' => 'node', 'name' => (string) $bundle['name'], 'kind' => ($bundle['kind'] ?? 'web') === 'email' ? 'email' : 'web'],
+            'node' => ['server_id' => (int) $bundle['server_id'], 'role' => 'node', 'name' => (string) $bundle['name'], 'kind' => self::kind((string) ($bundle['kind'] ?? 'web'))],
             'db' => [
                 'host' => (string) $bundle['db']['host'],
                 'port' => (int) $bundle['db']['port'],

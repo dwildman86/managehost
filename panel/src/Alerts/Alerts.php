@@ -267,9 +267,9 @@ final class Alerts
             $name = (string) $s['name'];
             $url = "/servers/{$id}";
             if ($s['status'] === 'offline' && !(int) $s['patching']) {
-                $recovery = ($s['kind'] ?? 'web') === 'email' ? ' This is an API email server: inbound mail and the API are probably down (senders retry for days), and its logs have stopped.' : (\ManageHost\Provisioning\Recovery::enabled() && $s['role'] === 'node'
+                $recovery = ($s['kind'] ?? 'web') === 'edge' ? ' This is a WILDYE edge server: its agent has stopped reporting. If the edge itself stops answering visitors, ManageHost takes it out of DNS by itself (see Edge); otherwise check `systemctl status managehost-edge-agent` on it.' : (($s['kind'] ?? 'web') === 'email' ? ' This is an API email server: inbound mail and the API are probably down (senders retry for days), and its logs have stopped.' : (\ManageHost\Provisioning\Recovery::enabled() && $s['role'] === 'node'
                     ? ' Its sites are recovered on other servers once it has been silent for ' . \ManageHost\Provisioning\Recovery::afterMinutes() . ' minutes and stops answering on the network.'
-                    : ($s['role'] === 'control' ? ' The control server runs recovery itself, so its sites wait for it.' : ' Automatic recovery is off (recovery.enabled).'));
+                    : ($s['role'] === 'control' ? ' The control server runs recovery itself, so its sites wait for it.' : ' Automatic recovery is off (recovery.enabled).')));
                 $add("server.offline:{$id}", 'server', 'critical', "{$name} is offline", 'Last heartbeat ' . ($s['last_seen_at'] ? $s['last_seen_at'] . ' UTC' : 'never') . '.' . $recovery, $url);
                 continue; // its other figures are stale
             }
@@ -287,11 +287,16 @@ final class Alerts
             }
             if (\ManageHost\Security\LogShipper::enabled() && ($sent = \ManageHost\Security\LogArchive::lastSeen($this->db, $id)) !== null && strtotime("{$sent} UTC") < $now - 900) {
                 // Heartbeats come every five minutes: the sentinel is stopped, or someone stopped it.
-                $add("server.logs:{$id}", 'security', 'critical', "{$name} has stopped sending its logs", "Nothing since {$sent} UTC. " . (($s['kind'] ?? 'web') === 'email' ? 'Its logs are sent by managehost-email-agent: check `systemctl status managehost-email-agent` on it.' : 'Its logs and its watch for shells, destructive commands and decoy credentials both run in managehost-sentinel: check `systemctl status managehost-sentinel` on it.') . " If nobody stopped it, treat it as an incident.", '/security');
+                $add("server.logs:{$id}", 'security', 'critical', "{$name} has stopped sending its logs", "Nothing since {$sent} UTC. " . (in_array($s['kind'] ?? 'web', ['email', 'edge'], true) ? "Its logs are sent by managehost-{$s['kind']}-agent: check `systemctl status managehost-{$s['kind']}-agent` on it." : 'Its logs and its watch for shells, destructive commands and decoy credentials both run in managehost-sentinel: check `systemctl status managehost-sentinel` on it.') . " If nobody stopped it, treat it as an incident.", '/security');
             }
             if (($s['kind'] ?? 'web') === 'email' && is_array($mail = json_decode((string) ($s['email_status'] ?? ''), true))) {
                 foreach (\ManageHost\Email\EmailAgent::problems($mail, $name, $now) as [$what, $severity, $subject, $detail]) {
                     $add("{$what}:{$id}", 'server', $severity, $subject, $detail, $url);
+                }
+            }
+            if (($s['kind'] ?? 'web') === 'edge' && is_array($edge = json_decode((string) ($s['edge_status'] ?? ''), true))) {
+                foreach (\ManageHost\Edge\EdgeAgent::problems($edge, $name, $now) as $p) {
+                    $add("{$p['key']}:{$id}", 'server', $p['severity'], $p['subject'], $p['detail'], $url);
                 }
             }
             $res = json_decode((string) ($s['resources'] ?? ''), true);

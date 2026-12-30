@@ -59,6 +59,29 @@ $current = $build !== null && $version !== '' && (str_starts_with($build, $versi
   <section class="card"><?= Chart::line($series['times'], [['name' => 'In', 'values' => $series['rx']], ['name' => 'Out', 'values' => $series['tx']]], ['title' => 'Network', 'unit' => ' Mbit/s', 'decimals' => 1]) ?></section>
 </div>
 
+<section class="card mt" id="agent">
+  <header class="card-head"><h3><?= icon('server') ?> ManageHost agent</h3>
+    <?php if ($agent && $agent['status'] === 'active'): ?><?= status_badge('active', 'Reporting') ?><?php elseif ($agent && $agent['provider_state'] === 'enrolling'): ?><?= status_badge('pending', 'Waiting to be installed') ?><?php elseif ($agent): ?><?= status_badge('failed', ucfirst((string) $agent['status'])) ?><?php else: ?><?= status_badge('neutral', 'Not installed') ?><?php endif; ?>
+  </header>
+  <?php if ($agent && $agent['status'] !== 'pending'):
+      $es = json_decode((string) ($agent['edge_status'] ?? ''), true) ?: [];
+      $auto = (array) ($es['auto_updates'] ?? []); ?>
+    <dl class="kv">
+      <dt>Server</dt><dd><a href="/servers/<?= (int) $agent['id'] ?>"><?= e((string) $agent['name']) ?></a> · agent <?= e((string) ($agent['agent_version'] ?? '?')) ?> · last heard <?= e(time_ago($agent['last_seen_at'])) ?></dd>
+      <dt>Security updates</dt><dd><?= isset($auto['on']) ? ($auto['on'] ? status_badge('active', 'Install by themselves') : status_badge('failed', 'Off')) : '' ?>
+        <?= !empty($auto['last_run']) ? '<small class="muted">last run ' . e(time_ago($auto['last_run'])) . '</small>' : '' ?>
+        <small class="muted block"><?= (int) $agent['security_updates'] ?> security / <?= (int) $agent['pending_updates'] ?> updates waiting<?= (int) $agent['reboot_required'] ? ' · <strong>restart needed</strong> (use Restart under Updates: it goes out of DNS first)' : '' ?></small></dd>
+      <dt>Services</dt><dd><?php foreach ((array) ($es['services'] ?? []) as $unit => $state): ?><span class="badge <?= $state === 'active' ? 'badge-success' : 'badge-danger' ?>"><?= e((string) $unit) ?></span> <?php endforeach; ?></dd>
+    </dl>
+    <p class="hint">Logs, OS updates (Servers → <?= e((string) $agent['name']) ?>) and administrators' logins come through the agent. It never restarts the edge program by itself.</p>
+  <?php else: ?>
+    <p>The agent adds this edge to Servers: health, its logs, OS updates from the panel, administrators' logins, and a check that security updates install by themselves. It's added in place: the edge keeps serving, nothing is rebuilt.</p>
+    <p>On the control server, as root, run:</p>
+    <pre class="code">sudo mh edge agent <?= e((string) $node['name']) ?></pre>
+    <p class="hint">It prints one command to run on this edge. That command works once, only from this edge's address, for 24 hours<?= $agent && $agent['enrol_expires_at'] ? ' (this one until ' . e((string) $agent['enrol_expires_at']) . ' UTC)' : '' ?>.</p>
+  <?php endif; ?>
+</section>
+
 <section class="card mt">
   <header class="card-head"><h3><?= icon('download') ?> Updates</h3></header>
   <div class="table-wrap"><table class="table"><tbody>

@@ -99,6 +99,10 @@ final class EdgeNodes
             }
         }
         $this->db->update('edge_nodes', ['status' => $status], 'id = ?', [$id]);
+        if ($status === 'retired') {
+            // Its agent too: the control worker takes away its database access (Worker, each minute).
+            $this->db->query("UPDATE servers s JOIN edge_nodes e ON e.server_id = s.id SET s.status = 'retired', s.public_key = NULL, s.provider_state = 'revoking' WHERE e.id = ? AND s.kind = 'edge'", [$id]);
+        }
     }
 
     /** @return list<array<string, mixed>> */

@@ -1,0 +1,18 @@
+[Unit]
+Description=ManageHost edge agent (health, edge checks, logs, updates and logins for this WILDYE edge server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/php {{PANEL_DIR}}/bin/mh edge-agent
+Restart=always
+RestartSec=5
+# OS updates can take a while.
+TimeoutStopSec=15min
+# Not stopped when the agent itself is updated: an update it is running carries on.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

@@ -754,7 +754,14 @@ try {
                     }
                     out("server #{$result['server_id']} created (pending). On the new server, as root:");
                     out('');
-                    out(($opts['kind'] ?? '') === 'email' ? "  bash email-agent.sh --join={$result['bundle']}" : "  bash install.sh --join={$result['bundle']}");
+                    if (($opts['kind'] ?? '') === 'edge') {
+                        out('For an edge server already in the Edge list, use: mh edge agent <edge name> (one command on the edge, nothing to paste)');
+                    }
+                    out(match ((string) ($opts['kind'] ?? '')) {
+                        'email' => "  bash email-agent.sh --join={$result['bundle']}",
+                        'edge' => "  bash edge-agent.sh --join={$result['bundle']}",
+                        default => "  bash install.sh --join={$result['bundle']}",
+                    });
                     out('');
                     out('The bundle contains a database password: treat it as a secret.');
                     break;
@@ -844,6 +851,36 @@ try {
                 break;
             }
             $agent->run();
+            break;
+
+        case 'edge-agent':
+            // A WILDYE edge server: health, edge checks, logs, OS updates, logins. See Edge\EdgeAgent.
+            requireRoot();
+            requireConfig();
+            if (!\ManageHost\Edge\EdgeAgent::isEdgeServer()) {
+                fail('this server is not an edge server (node.kind is not "edge")');
+            }
+            $agent = new \ManageHost\Edge\EdgeAgent(Database::connection(), new System(), Placements::localServerId());
+            if (isset($opts['once'])) {
+                out(json_encode($agent->check(time()), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                break;
+            }
+            $agent->run();
+            break;
+
+        case 'edge':
+            requireRoot();
+            requireConfig();
+            $sub = $args[0] ?? '';
+            if ($sub !== 'agent' || !isset($args[1])) {
+                fail('usage: mh edge agent <edge name>   (adds the ManageHost agent to an edge server in place)');
+            }
+            $r = (new \ManageHost\Edge\EdgeAgentEnrol(Database::connection(), new System(), adminPdo()))->start((string) $args[1]);
+            out("{$r['edge']}: server #{$r['server_id']} ready to join. On the edge server, run:");
+            out('');
+            out('  ' . $r['command']);
+            out('');
+            out('It works once, only from that edge\'s address, for 24 hours. The edge keeps serving: the edge program is not restarted.');
             break;
 
         case 'heartbeat':

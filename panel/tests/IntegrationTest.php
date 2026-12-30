@@ -6821,6 +6821,110 @@ test('integration: the web process queues email for the worker, which sends it w
     }
 });
 
+test('integration: an edge server takes on the ManageHost agent in place, and its security updates are turned on', function () {
+    $db = Itest::$db;
+    $sys = new \ManageHost\Provisioning\System();
+    $db->query("DELETE FROM edge_nodes WHERE name = 'edge-agent-test'");
+    $saved = \ManageHost\Core\Config::all();
+    \ManageHost\Core\Config::set(\ManageHost\Core\Config::merge($saved, ['cluster' => ['db_host' => '127.0.0.1', 'db_require_tls' => true], 'paths' => ['enrol' => '/srv/mh-test/enrol']]));
+    $edgeId = (int) $db->insert('edge_nodes', ['name' => 'edge-agent-test', 'ipv4' => '198.51.100.77', 'node_key' => str_repeat('a', 64), 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
+    $serverId = null;
+    try {
+        // 1. On control: a server row linked to the edge, database access for its address, a package, one command.
+        $r = (new \ManageHost\Edge\EdgeAgentEnrol($db, $sys, Itest::$root))->start('edge-agent-test');
+        $serverId = $r['server_id'];
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$serverId]);
+        assert_same(['edge', 'node', 'pending', 'enrolling', 0, '198.51.100.77'], [$s['kind'], $s['role'], $s['status'], $s['provider_state'], (int) $s['auto_reboot'], $s['public_ipv4']]);
+        assert_same($serverId, (int) $db->scalar('SELECT server_id FROM edge_nodes WHERE id = ?', [$edgeId]));
+        assert_same(1, (int) Itest::$root->query("SELECT COUNT(*) FROM mysql.user WHERE user = 'mh_node_{$serverId}' AND host = '198.51.100.77'")->fetchColumn());
+        assert_true(preg_match('#^curl -fsS \'https://[^/]+/enrol/' . $serverId . '/([0-9a-f]{48})/edge-agent\' \| sudo bash$#', $r['command'], $m) === 1, $r['command']);
+        $token = $m[1];
+
+        // 2. The edge's endpoints: its address only, the script, the package (with the edge installer), the bundle (kind edge, no secret).
+        $enrol = new \ManageHost\Cloud\Enrolment($db);
+        $status = fn (callable $fn) => (function () use ($fn) { try { $fn(); return 200; } catch (\ManageHost\Core\HttpException $e) { return $e->status; } })();
+        assert_same(403, $status(fn () => $enrol->edgeScript($serverId, $token, '203.0.113.9')));
+        $script = $enrol->edgeScript($serverId, $token, '198.51.100.77');
+        assert_true(str_contains($script, 'installer/edge-agent.sh --join=') && str_contains($script, '--register=') && !str_contains($script, 'restart wildye-firewall'), $script);
+        file_put_contents('/srv/mh-test/edge-agent.tgz', $enrol->package($serverId, $token, '198.51.100.77'));
+        $list = (string) shell_exec('tar -tzf /srv/mh-test/edge-agent.tgz');
+        assert_true(str_contains($list, './installer/edge-agent.sh') && str_contains($list, './installer/templates/managehost-edge-agent.service'), 'edge installer in the package');
+        $bundle = json_decode(base64_decode($enrol->bundle($serverId, $token, '198.51.100.77')), true);
+        assert_same(['edge', null, true], [$bundle['kind'], $bundle['db']['password'], $bundle['db']['password_from_token']]);
+        $cfg = \ManageHost\Nodes\NodeManager::configFromBundle($enrol->bundle($serverId, $token, '198.51.100.77'), '/tmp/ca.pem', '/tmp/node.key', [], $token);
+        assert_true(str_contains($cfg['config'], "'kind' => 'edge'"), 'the agent knows it is on an edge');
+
+        // 3. It registers its key: approved, token spent, no longer enrolling.
+        $key = base64_encode(sodium_crypto_box_publickey(sodium_crypto_box_keypair()));
+        $enrol->register($serverId, $token, '198.51.100.77', $key);
+        $s = $db->first('SELECT * FROM servers WHERE id = ?', [$serverId]);
+        assert_same(['active', $key, null, null], [$s['status'], $s['public_key'], $s['provider_state'], $s['enrol_token_hash']]);
+        assert_same(404, $status(fn () => $enrol->edgeScript($serverId, $token, '198.51.100.77')), 'the token works once');
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => (new \ManageHost\Edge\EdgeAgentEnrol($db, $sys, Itest::$root))->start('edge-agent-test'), 'already has the agent');
+
+        // 4. Edges get only their own jobs: logins and OS updates, never site work, scans or backups.
+        $logins = new \ManageHost\Security\ServerLogins($db);
+        $db->query('UPDATE servers SET logins_hash = NULL');
+        $logins->sync(new \ManageHost\Services\JobQueue($db));
+        assert_true((bool) $db->scalar("SELECT 1 FROM jobs WHERE type = 'server.logins' AND server_id = ?", [$serverId]), 'logins reach the edge');
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM servers WHERE id = ? AND kind = 'web'", [$serverId]));
+
+        // 5. The agent on the edge: checks, and security updates turned back on when they were off.
+        $apt = '/srv/mh-test/edge-apt';
+        @mkdir($apt, 0755, true);
+        array_map('unlink', glob("{$apt}/*") ?: []);
+        file_put_contents("{$apt}/10periodic", "APT::Periodic::Update-Package-Lists \"0\";\n");
+        $ran = [];
+        $exec = function (array $cmd) use (&$ran): array {
+            $ran[] = implode(' ', $cmd);
+            return match ($cmd[0]) {
+                'wfw' => [0, "wfw 1.9.0 (abc)\n"],
+                'nft' => [0, "table inet wfw {\n chain input {\n"],
+                'systemctl' => $cmd[1] === 'show' ? [0, str_starts_with($cmd[2], 'wildye-firewall.service') ? "LoadState=loaded\nActiveState=failed\n" : "LoadState=loaded\nActiveState=active\n"] : [0, ''],
+                'dpkg-query' => [0, 'install ok installed'],
+                default => [0, ''],
+            };
+        };
+        $agent = new \ManageHost\Edge\EdgeAgent($db, $sys, $serverId, $exec, '/srv/mh-test/edge-agent-state', $apt, '/nonexistent/uu.log');
+        $st = $agent->check(time());
+        assert_same(['wfw 1.9.0 (abc)', true, true, true], [$st['version'], $st['rules'], $st['auto_updates']['on'], $st['auto_updates']['fixed']]);
+        assert_true(str_contains((string) file_get_contents("{$apt}/20auto-upgrades"), 'APT::Periodic::Unattended-Upgrade "1";'));
+        assert_true(in_array('systemctl enable --now apt-daily.timer apt-daily-upgrade.timer', $ran, true));
+        assert_same(false, $agent->check(time())['auto_updates']['fixed'], 'once on, left alone');
+        $problems = \ManageHost\Edge\EdgeAgent::problems($st, 'edge-agent-test', time());
+        assert_same(['edge.service:wildye-firewall'], array_column($problems, 'key'));
+        assert_same('critical', $problems[0]['severity']);
+        // A later file turning them off again counts as off.
+        file_put_contents("{$apt}/99off", "APT::Periodic::Unattended-Upgrade \"0\";\n");
+        $off = (new \ManageHost\Edge\EdgeAgent($db, $sys, $serverId, fn () => [1, ''], '/srv/mh-test/edge-agent-state', '/nonexistent-dir', '/nonexistent/uu.log'))->autoUpdates();
+        assert_same([false, false], [$off['on'], $off['fixed']], 'cannot write: reported off');
+        assert_same(['edge.auto_updates'], array_column(\ManageHost\Edge\EdgeAgent::problems(['auto_updates' => $off], 'e', time()), 'key'));
+
+        // Jobs: its own run; anything else is refused; patches never reboot.
+        $q = new \ManageHost\Services\JobQueue($db);
+        $bad = $q->dispatch('site.vhost', ['site_id' => 1], null, null, null, $serverId);
+        $agent->process($q, $db->first('SELECT * FROM jobs WHERE id = ?', [$bad]) + ['payload' => ['site_id' => 1]]);
+        assert_same('failed', $db->scalar('SELECT status FROM jobs WHERE id = ?', [$bad]));
+        assert_true(str_contains((string) $db->scalar('SELECT log FROM jobs WHERE id = ?', [$bad]), "can't run on an edge server"));
+
+        // 6. Retired edge: its agent is retired too, for the worker to take away its database access.
+        $db->insert('edge_nodes', ['name' => 'edge-agent-other', 'ipv4' => '198.51.100.78', 'node_key' => str_repeat('b', 64), 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
+        (new \ManageHost\Edge\EdgeNodes($db))->setStatus($edgeId, 'retired');
+        assert_same(['retired', null, 'revoking'], array_values($db->first('SELECT status, public_key, provider_state FROM servers WHERE id = ?', [$serverId])));
+    } finally {
+        $db->query("DELETE FROM jobs WHERE server_id = ? OR type = 'server.logins'", [$serverId ?? 0]);
+        $db->query('UPDATE servers SET logins_hash = NULL');
+        $db->query("DELETE FROM edge_nodes WHERE name IN ('edge-agent-test', 'edge-agent-other')");
+        if ($serverId !== null) {
+            (new \ManageHost\Nodes\NodeAccess(Itest::$root, (string) \ManageHost\Core\Config::get('db.name')))->revoke($serverId);
+            $db->query('DELETE FROM servers WHERE id = ?', [$serverId]);
+            @unlink(\ManageHost\Cloud\CloudNodes::enrolDir() . "/{$serverId}.tar.gz");
+            @unlink(\ManageHost\Cloud\CloudNodes::enrolDir() . "/{$serverId}.bundle");
+        }
+        \ManageHost\Core\Config::set($saved);
+    }
+});
+
 test('integration: an administrator\'s Linux login and keys reach every server, and are locked when removed', function () {
     $db = Itest::$db;
     $sys = new \ManageHost\Provisioning\System();
