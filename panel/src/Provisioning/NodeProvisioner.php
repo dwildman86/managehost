@@ -296,6 +296,11 @@ final class NodeProvisioner
         } else {
             $this->syncCloud($site);
         }
+        // Its workers' and scheduler's slice follows the customer's limits too.
+        $user = (string) $site['system_user'];
+        if (is_file(Paths::supervisorConf($user)) || is_file(Paths::cronFile($user))) {
+            SiteLimits::writeSlice($this->system, $site, SiteLimits::for($this->db, $site));
+        }
     }
 
     /** Desk cloud's own account, pool and folder (or, once the preset is gone, no account). @param array<string, mixed> $site */

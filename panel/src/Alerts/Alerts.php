@@ -420,6 +420,22 @@ final class Alerts
             }
         }
 
+        // Sites near or past their disk limit (SiteUsage, SiteLimits): past it, their writes fail where quotas are on.
+        try {
+            foreach ($this->db->all("SELECT * FROM sites WHERE disk_bytes IS NOT NULL AND usage_checked_at > ?", [gmdate('Y-m-d H:i:s', $now - 3 * 3600)]) as $site) {
+                $gb = \ManageHost\Provisioning\SiteLimits::for($this->db, $site)['disk_gb'];
+                $used = (int) $site['disk_bytes'] / 1073741824;
+                if ($gb > 0 && $used >= 0.9 * $gb) {
+                    $add("site.disk:{$site['id']}", 'capacity', $used >= $gb ? 'critical' : 'warning',
+                        sprintf('%s uses %.1f GB of its %d GB disk', $site['domain'], $used, $gb),
+                        $used >= $gb ? 'Past its limit: where disk quotas are on, its writes (uploads, logs, caches) now fail. Clean up, or raise the customer\'s disk on their page.' : 'Nearly at its limit. Clean up, or raise the customer\'s disk on their page.',
+                        "/sites/{$site['id']}");
+                }
+            }
+        } catch (\PDOException) {
+            // not migrated yet
+        }
+
         $stuck = $this->db->first(
             "SELECT COUNT(*) AS n, MIN(type) AS type, MIN(COALESCE(run_after, created_at)) AS since FROM jobs
               WHERE status = 'queued' AND COALESCE(run_after, created_at) < ?

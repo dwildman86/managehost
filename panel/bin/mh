@@ -657,6 +657,21 @@ try {
             fwrite(STDERR, "{$n} line(s) from server #{$server}, " . gmdate('Y-m-d H:i', $since) . ' to ' . gmdate('Y-m-d H:i', $until) . " UTC (times are when each chunk was sent)\n");
             break;
 
+        case 'quotas':
+            requireRoot();
+            requireConfig();
+            $usage = new \ManageHost\Provisioning\SiteUsage(Database::connection(), new System(static fn (string $l) => out("  {$l}")));
+            $sitesDir = dirname(\ManageHost\Provisioning\Paths::siteHome('mh_x'));
+            if (($args[0] ?? '') === 'enable') {
+                out($usage->enable($sitesDir));
+            } elseif (($args[0] ?? 'status') === 'status') {
+                $mount = $usage->quotaMount($sitesDir);
+                out($mount === null ? "disk quotas are off for {$sitesDir}: sites are measured, not held. Turn them on: mh quotas enable" : "disk quotas are on for {$mount}");
+            } else {
+                fail('usage: mh quotas status | enable');
+            }
+            break;
+
         case 'db-tls':
             requireRoot();
             requireConfig();

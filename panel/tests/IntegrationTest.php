@@ -7722,3 +7722,44 @@ test('integration: a site moves to the WILDYE firewall, then back to Cloudflare 
         $db->query("UPDATE edge_nodes SET status = 'retired'");
     }
 });
+
+test('integration: on a shared host a site\'s database user is held to its connections, its disk is measured, and the customer\'s own limits win', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    assert_true(\ManageHost\Provisioning\SiteLimits::onSharedHost($db, (int) $site['id']), 'alice\'s site is on the control server, a shared host');
+    $limits = \ManageHost\Provisioning\SiteLimits::for($db, $site);
+    assert_same([true, 4, 20, 10], [$limits['shared'], $limits['workers'], $limits['db_connections'], $limits['disk_gb']]);
+
+    [$dbId, $name, $user] = (new DatabaseService($db, Itest::$queue))->create(Itest::$alice, 'limits', (int) $site['id'], (int) Itest::$alice['id']);
+    assert_same('done', Itest::work()['status']);
+    $max = fn () => array_unique(array_map('intval', Itest::$root->query("SELECT max_user_connections FROM mysql.user WHERE user = " . Itest::$root->quote($user))->fetchAll(PDO::FETCH_COLUMN)));
+    assert_same([20], $max(), 'the shared-hosting default');
+
+    try {
+        $db->update('users', ['site_db_connections' => 5, 'site_php_workers' => 2], 'id = ?', [Itest::$alice['id']]);
+        $prov = new \ManageHost\Provisioning\DatabaseProvisioner($db, Itest::$root, new \ManageHost\Provisioning\System());
+        assert_true($prov->applyLimits((int) $db->scalar('SELECT server_id FROM `databases` WHERE id = ?', [$dbId])) >= 1);
+        assert_same([5], $max(), 'the customer\'s own figure');
+        assert_same(2, \ManageHost\Provisioning\SiteLimits::for($db, $site)['workers']);
+
+        // Its PHP pool picks up the workers and the fixed memory on the next refresh.
+        (new \ManageHost\Services\Placements($db))->fanOut(Itest::$queue, (int) $site['id'], 'site.vhost', [], (int) Itest::$admin['id']);
+        Itest::work();
+        $pool = (string) file_get_contents(\ManageHost\Provisioning\Paths::fpmPool((string) $site['php_version'], (string) $site['system_user']));
+        assert_true(str_contains($pool, "pm.max_children = 2\n") && str_contains($pool, 'php_admin_value[memory_limit] = 256M'), $pool);
+
+        // Disk: measured on its server; past 90% of its limit, an alert.
+        $usage = new \ManageHost\Provisioning\SiteUsage($db, new \ManageHost\Provisioning\System());
+        assert_true($usage->collect(1) >= 1);
+        $row = $db->first('SELECT disk_bytes, disk_files, usage_checked_at FROM sites WHERE id = ?', [$site['id']]);
+        assert_true((int) $row['disk_bytes'] > 0 && (int) $row['disk_files'] > 0 && $row['usage_checked_at'] !== null, json_encode($row));
+        $db->update('users', ['site_disk_gb' => 1], 'id = ?', [Itest::$alice['id']]);
+        $db->update('sites', ['disk_bytes' => 1073741824], 'id = ?', [$site['id']]);
+        $alerts = array_column((new \ManageHost\Alerts\Alerts($db))->conditions(time()), null, 'key');
+        assert_same('critical', $alerts["site.disk:{$site['id']}"]['severity'] ?? null, implode(', ', array_keys($alerts)));
+    } finally {
+        $db->update('users', ['site_db_connections' => null, 'site_php_workers' => null, 'site_disk_gb' => null], 'id = ?', [Itest::$alice['id']]);
+        (new \ManageHost\Services\Placements($db))->fanOut(Itest::$queue, (int) $site['id'], 'site.vhost', [], (int) Itest::$admin['id']);
+        Itest::work();
+    }
+});

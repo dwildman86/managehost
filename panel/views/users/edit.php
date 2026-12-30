@@ -21,6 +21,16 @@ $back = $isMember ? '/customers/' . (int) $account['account_id'] . '#people' : (
         <label class="field"><span>Max sites (self-service)</span><input type="number" name="max_sites" min="0" value="<?= (int) $account['max_sites'] ?>"></label>
         <label class="field"><span>Max databases (self-service)</span><input type="number" name="max_databases" min="0" value="<?= (int) $account['max_databases'] ?>"></label>
       </div>
+      <fieldset class="stack">
+        <legend>Each site's limits <small class="muted">(blank: the shared-hosting default; on their own servers, PHP workers only)</small></legend>
+        <div class="row-2">
+          <label class="field"><span>PHP workers</span><input type="number" name="site_php_workers" min="1" max="200" value="<?= e((string) ($account['site_php_workers'] ?? '')) ?>" placeholder="<?= (int) \ManageHost\Provisioning\SiteLimits::SHARED['workers'] ?>"></label>
+          <label class="field"><span>Workers and scheduler memory (MB)</span><input type="number" name="site_memory_mb" min="0" value="<?= e((string) ($account['site_memory_mb'] ?? '')) ?>" placeholder="<?= (int) \ManageHost\Provisioning\SiteLimits::SHARED['memory_mb'] ?>"></label>
+          <label class="field"><span>Disk (GB)</span><input type="number" name="site_disk_gb" min="0" value="<?= e((string) ($account['site_disk_gb'] ?? '')) ?>" placeholder="<?= (int) \ManageHost\Provisioning\SiteLimits::SHARED['disk_gb'] ?>"></label>
+          <label class="field"><span>Database connections</span><input type="number" name="site_db_connections" min="0" value="<?= e((string) ($account['site_db_connections'] ?? '')) ?>" placeholder="<?= (int) \ManageHost\Provisioning\SiteLimits::SHARED['db_connections'] ?>"></label>
+        </div>
+        <p class="hint">0 means no limit. Changes reach their sites within a minute.</p>
+      </fieldset>
     <?php else: ?>
       <input type="hidden" name="max_sites" value="<?= (int) $account['max_sites'] ?>"><input type="hidden" name="max_databases" value="<?= (int) $account['max_databases'] ?>">
     <?php endif; ?>

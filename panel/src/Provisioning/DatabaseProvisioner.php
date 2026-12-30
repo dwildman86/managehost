@@ -215,9 +215,49 @@ final class DatabaseProvisioner
     /** The rights the database's user should have now, on every host it may connect from. @param array<string, mixed> $row */
     public function applyGrants(array $row): void
     {
+        $limit = $this->connectionLimit($row);
         foreach ($this->hostsOf($row['db_user']) as $host) {
             $this->grant($row, $this->account($row['db_user'], $host));
+            $this->mysql->exec('ALTER USER ' . $this->account($row['db_user'], $host) . ' WITH MAX_USER_CONNECTIONS ' . $limit);
         }
+    }
+
+    /**
+     * How many connections the database's user may hold at once (0: no limit): its site's SiteLimits
+     * db_connections, so one site can't take every connection its neighbours need.
+     * @param array<string, mixed> $row
+     */
+    public function connectionLimit(array $row): int
+    {
+        if (!empty($row['site_id'])) {
+            $site = $this->panel->first('SELECT * FROM sites WHERE id = ?', [$row['site_id']]);
+            if ($site !== null) {
+                return max(0, SiteLimits::for($this->panel, $site)['db_connections']);
+            }
+        }
+        $own = $this->panel->scalar('SELECT site_db_connections FROM users WHERE id = ?', [$row['user_id']]);
+        if ($own !== null && $own !== false) {
+            return max(0, (int) $own);
+        }
+        $shared = (bool) $this->panel->scalar('SELECT shared_host = 1 AND user_id IS NULL FROM servers WHERE id = ?', [$row['server_id'] ?? 0]);
+        return $shared ? (int) \ManageHost\Core\Config::get('hosting.site_limits.db_connections', SiteLimits::SHARED['db_connections']) : 0;
+    }
+
+    /** Hourly: each database user's connection limit, as its customer's limits stand now. @return int users set */
+    public function applyLimits(int $serverId): int
+    {
+        $n = 0;
+        foreach ($this->panel->all("SELECT * FROM `databases` WHERE server_id = ? AND status = 'active'", [$serverId]) as $row) {
+            if (!Validator::dbIdentifier((string) $row['db_user'])) {
+                continue;
+            }
+            $limit = $this->connectionLimit($row);
+            foreach ($this->hostsOf($row['db_user']) as $host) {
+                $this->mysql->exec('ALTER USER ' . $this->account($row['db_user'], $host) . ' WITH MAX_USER_CONNECTIONS ' . $limit);
+                $n++;
+            }
+        }
+        return $n;
     }
 
     /** @param array<string, mixed> $row */
