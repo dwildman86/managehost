@@ -7840,3 +7840,30 @@ test('integration: after cancelling, sites are suspended at the end of the term 
         $db->query('DELETE FROM users WHERE id = ?', [$uid]);
     }
 });
+
+test('integration: the usage page shows each customer only their own sites, with disk, databases and traffic against the share', function () {
+    $db = Itest::$db;
+    $site = $db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $db->update('sites', ['disk_bytes' => 5 * 1073741824, 'disk_files' => 1234, 'usage_checked_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$site['id']]);
+    $day = gmdate('Y-m-d', time() - 86400);
+    if (gmdate('d') !== '01') {
+        $db->query('INSERT INTO site_daily (site_id, day, requests, bytes_out) VALUES (?, ?, 1000, 2147483648) ON DUPLICATE KEY UPDATE requests = 1000, bytes_out = 2147483648', [$site['id'], $day]);
+    }
+    try {
+        $rows = (new \ManageHost\Reports\Usage($db))->sites((int) Itest::$alice['id']);
+        assert_same(['alice-shop.test'], array_values(array_unique(array_column($rows, 'domain'))), 'only her own');
+        $r = $rows[array_search('alice-shop.test', array_column($rows, 'domain'), true)];
+        assert_same([5 * 1073741824, 10 * 1073741824, 1234, true], [$r['disk_bytes'], $r['disk_limit_bytes'], $r['disk_files'], $r['shared']]);
+        if (gmdate('d') !== '01') {
+            assert_true($r['bytes_out'] >= 2147483648 && $r['requests'] >= 1000, json_encode($r));
+        }
+        $html = \ManageHost\Core\View::capture('usage/index', ['title' => 'Usage', 'admin' => false, 'sites' => $rows, 'mailPerHour' => 200]);
+        assert_true(str_contains($html, '5.0 GB') && str_contains($html, 'of 10 GB') && str_contains($html, '50%'), $html);
+        assert_true(!str_contains($html, '<th>Customer</th>'));
+        $all = (new \ManageHost\Reports\Usage($db))->sites(null);
+        assert_true(count(array_unique(array_column($all, 'customer'))) > 1, 'admins see every customer');
+    } finally {
+        $db->update('sites', ['disk_bytes' => null, 'disk_files' => null, 'usage_checked_at' => null], 'id = ?', [$site['id']]);
+        $db->query('DELETE FROM site_daily WHERE site_id = ? AND day = ?', [$site['id'], $day]);
+    }
+});

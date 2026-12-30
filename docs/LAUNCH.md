@@ -56,4 +56,12 @@ Run these on the control server:
    - Check the dead-man's switch has had a ping in the last hour.
 9. Email: SPF, DKIM and DMARC pass for the domains alerts and sign-up emails are sent from (send one to a Gmail address and read "Show original").
 10. Admins: every admin has two passkeys, or a passkey and an authenticator app. Cloudflare Access is on (done 29 December 2026): its **Admins** policy lists only current administrators, the machine-paths application bypasses exactly the seven paths in OPERATIONS.md (`imports/*/download`, not `imports/*`), and **Security checkup** shows *The panel is behind Cloudflare Access*.
-11. Integration tests: the full suite passes apart from the three known failures, which also fail on main: network storage, the GhostParse Desk preset, and self-service sign-up. They need servers the test container doesn't have. Run self-service sign-up once by hand (step 5) instead.
+11. Shared hosting (docs/KATAPULT.md, Fair shares on a shared host), on each shared host:
+    - `sudo mh quotas status`, then `sudo mh quotas enable`, then `status` again: it should say quotas are on.
+    - `systemctl list-units 'mh-site-*.slice'` lists a slice for each site with workers or a scheduler.
+    - `sudo nft list table inet managehost_smtp` shows the port 25 rule, and `/usr/sbin/sendmail` is the ManageHost relay (`head -2 /usr/sbin/sendmail`).
+    - From a test site, send one email with PHP's `mail()` and check its `logs/mail.log`.
+12. Abuse and non-payment:
+    - `abuse@wildye.co.uk` exists and reaches whoever is on call (docs/ABUSE.md).
+    - Existing customers have been told about the new terms (clauses 6.4, 7.7 and 8.3 changed on 30 December 2026).
+13. Integration tests: the full suite passes apart from the three known failures, which also fail on main: network storage, the GhostParse Desk preset, and self-service sign-up. They need servers the test container doesn't have. Run self-service sign-up once by hand (step 5) instead.

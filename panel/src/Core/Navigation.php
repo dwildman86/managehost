@@ -36,6 +36,7 @@ final class Navigation
                 ['/sites', 'Sites', 'globe'],
                 ['/databases', 'Databases', 'database'],
                 ['/dns', 'DNS & Cloudflare', 'cloud'],
+                ['/usage', 'Usage', 'chart'],
                 $admin ? ['/backups', 'Backups', 'download'] : null,
             ]],
             ['Email', [

@@ -9,7 +9,7 @@ $hrefs = static fn (array $groups): array => array_merge(...array_map(static fn 
 
 test('navigation: customers see their own pages in groups and none of the admin ones', function () use ($navAll, $hrefs) {
     $customer = $hrefs(Navigation::groups(['role' => 'customer'], $navAll));
-    foreach (['/', '/jobs', '/sites', '/databases', '/dns', '/email', '/desk', '/billing', '/reports'] as $h) {
+    foreach (['/', '/jobs', '/sites', '/databases', '/dns', '/usage', '/email', '/desk', '/billing', '/reports'] as $h) {
         assert_true(in_array($h, $customer, true), "customer is missing {$h}");
     }
     foreach (['/alerts', '/backups', '/security', '/security/edge', '/firewall', '/customers', '/servers', '/users', '/settings', '/audit', '/admin/email'] as $h) {
