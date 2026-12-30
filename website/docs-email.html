@@ -64,7 +64,7 @@
   <div class="wrap docs">
     <nav class="docs-nav" aria-label="Guides"><a class="docs-home" href="docs.html">All guides</a><p class="docs-group">Start here</p><ul><li><a href="docs-getting-started.html">Getting started</a></li><li><a href="docs-panel-tour.html">Finding your way around</a></li></ul><p class="docs-group">Sites</p><ul><li><a href="docs-sites.html">Sites and domains</a></li><li><a href="docs-deploying.html">Deploying from git</a></li><li><a href="docs-environment.html">Environment variables, workers and staging</a></li><li><a href="docs-sftp.html">SFTP access</a></li><li><a href="docs-databases.html">Databases</a></li><li><a href="docs-backups.html">Backups and restores</a></li><li><a href="docs-dns.html">DNS and Cloudflare</a></li><li><a href="docs-wordpress.html">WordPress</a></li></ul><p class="docs-group">Email</p><ul><li><a href="docs-email.html" aria-current="page">Sending email</a></li></ul><p class="docs-group">Watching your sites</p><ul><li><a href="docs-monitoring.html">Metrics, logs, errors and traces</a></li><li><a href="docs-security.html">Security</a></li><li><a href="docs-reports.html">Monthly reports</a></li></ul><p class="docs-group">Account and billing</p><ul><li><a href="docs-account.html">Your account and sign-in</a></li><li><a href="docs-billing.html">Billing and add-ons</a></li></ul></nav>
     <article class="prose doc">
-      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#overview">Email in your panel</a></li><li><a href="#domain">Add your domain</a></li><li><a href="#addresses">Sending addresses</a></li><li><a href="#keys">API keys</a></li><li><a href="#send">Send an email</a></li><li><a href="#fields">Request fields</a></li><li><a href="#attachments">Attachments and inline images</a></li><li><a href="#threading">Replies and threading</a></li><li><a href="#retries">Retrying without duplicates</a></li><li><a href="#bounces">Bounces and suppressions</a></li><li><a href="#errors">Errors</a></li><li><a href="#limits">Limits</a></li></ol></nav>
+      <nav class="doc-toc" aria-label="On this page"><p>On this page</p><ol><li><a href="#overview">Email in your panel</a></li><li><a href="#domain">Add your domain</a></li><li><a href="#addresses">Sending addresses</a></li><li><a href="#keys">API keys</a></li><li><a href="#send">Send an email</a></li><li><a href="#mail">PHP's mail() and sendmail</a></li><li><a href="#fields">Request fields</a></li><li><a href="#attachments">Attachments and inline images</a></li><li><a href="#threading">Replies and threading</a></li><li><a href="#retries">Retrying without duplicates</a></li><li><a href="#bounces">Bounces and suppressions</a></li><li><a href="#errors">Errors</a></li><li><a href="#limits">Limits</a></li></ol></nav>
 
       <h2 id="overview">Email in your panel</h2>
 <p>The sites and applications we host send their email through our own email service, from your domain. WordPress sites are set up for you and need nothing here. Use this guide when your own application sends email, or to see what happened to it.</p>
@@ -141,6 +141,16 @@ if (!res.ok) throw new Error(sent.message);</pre>
   "sent_at": "2026-10-02T09:15:16.835Z"
 }</pre>
 <p>Store the <code>id</code> if you need it later: we don't keep a copy of the email.</p>
+
+      <h2 id="mail">PHP's mail() and sendmail</h2>
+<p>Code that calls PHP's <code>mail()</code>, or sends through <code>sendmail</code> (Laravel's and Symfony's sendmail mailers, PHPMailer's <code>isSendmail()</code>), works without changes. On our servers, sendmail hands each message to our email service, sent from your site with the site's own key.</p>
+<ul>
+  <li>On the site's <strong>Environment</strong> tab, add <code>GHOSTPARSE_API_KEY</code> (an API key from <strong>Email</strong>) and <code>GHOSTPARSE_FROM</code> (a sending address on your domain). Until they're there, nothing is sent.</li>
+  <li>Messages go out from <code>GHOSTPARSE_FROM</code>. If your code sets a different From, such as a contact form visitor's address, that becomes the Reply-To, so replies still reach the right person.</li>
+  <li>Each site can send 200 messages an hour this way. We can raise it if you need more.</li>
+  <li>The site's <code>logs/mail.log</code> records every message sent, and every one that wasn't, with the reason.</li>
+</ul>
+<p>Sites on shared servers can't connect out to port 25, so nothing can send mail directly from them. Apps that sign in to their own mail provider on port 587 or 465 still can.</p>
 
       <h2 id="fields">Request fields</h2>
 <p>An address is a string (<code>"sam@example.com"</code>) or an object (<code>{"address": "sam@example.com", "name": "Sam"}</code>). Recipient fields take one address or a list.</p>

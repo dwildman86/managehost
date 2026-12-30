@@ -158,8 +158,8 @@ page("platform.html",
           <li>Certificates, deploy keys and environment files are encrypted to each server's own key before they're sent. A server can't read what was meant for another.</li>
           <li>A server we add by hand gets nothing until an engineer has checked and approved its key. A pool server the platform builds for itself has to prove who it is first: it presents a one-time token, from the address it was given, and the token stops working as soon as it's used.</li>
         </ul>
-        <p>The shared pool grows and shrinks with demand. When a busy site needs another server and the pool has no room, the control server orders a new one from our cloud provider. It installs itself, joins the pool and takes the site's traffic once the live release is on it. Pool servers that have been empty for an hour are removed again, and there's a ceiling on how many can exist at once.</p>
-        <p>Every site has its own Linux user with the same numeric ID on every server, its own PHP-FPM pool and its own SFTP chroot. PHP 8.6, 8.5, 8.4 and 8.3 are installed side by side, and each site picks its own.</p>
+        <p>The shared pool grows and shrinks with demand. When a busy site needs another server and the pool has no room, the control server orders a new one from our cloud provider. It installs itself, joins the pool and takes the site's traffic once the live release is on it. Pool servers that have been idle for an hour are shut down, and removed if they aren't needed again within 30 days, and there's a ceiling on how many can exist at once.</p>
+        <p>Every site has its own Linux user with the same numeric ID on every server, its own PHP-FPM pool and its own SFTP chroot. PHP 8.6, 8.5, 8.4 and 8.3 are installed side by side, and each site picks its own. On a shared server, each site also has a fair share of it: PHP workers, memory, CPU, processes, disk space and database connections, so one busy or misbehaving site can't slow its neighbours.</p>
       </div>
     </section>
 
@@ -239,7 +239,8 @@ page("platform.html",
           <li>Cloudflare's “I’m Under Attack” mode switched on automatically when a site is flooded or attacked from many addresses, with our engineers alerted straight away</li>
           <li>Passkeys or an authenticator app required for every engineer signing in to our panel</li>
           <li>Secrets you add are encrypted the moment they reach us: we can replace them, but our panel can never show them again</li>
-          <li>Security updates installed weekly, one server at a time</li>
+          <li>No mail sent straight from your servers: PHP's <code>mail()</code> goes through our email service with your site's own key, limited per site, and sites on shared servers can't connect out to port 25</li>
+<li>Security updates installed weekly, one server at a time</li>
         </ul>
       </div>
     </section>
@@ -449,7 +450,7 @@ page("security.html",
         <article class="card reveal reveal-d2" data-spotlight><p class="label">03 · WAF</p><h3>ModSecurity + OWASP CRS</h3><p>Every site has its own web application firewall that reads whole requests, JSON included. Exclusions are made per page or field, never site-wide, and every block is in your panel.</p></article>
         <article class="card reveal" data-spotlight><p class="label">04 · Probe monitor</p><h3>Bots that act like people</h3><p>Each address is scored for endpoint guessing, parameter fuzzing, error sweeps, rotating user agents and machine-steady timing. Observe first; when it's on, the worst are throttled and banned at the edge. Decoy URLs that only attack tools ask for ban on sight, everywhere, for a week.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><p class="label">05 · Brute force</p><h3>fail2ban, at Cloudflare's edge</h3><p>Repeated failed logins and scanners are banned at Cloudflare on every site we host, not just on the server that saw them. SSH attackers are blocked locally.</p></article>
-        <article class="card reveal reveal-d2" data-spotlight><p class="label">06 · Isolation</p><h3>One user, one pool, one chroot</h3><p>Every site is its own Linux user with its own PHP-FPM pool, <code>open_basedir</code>, temp folder and SFTP chroot. A compromised site can't read its neighbours.</p></article>
+        <article class="card reveal reveal-d2" data-spotlight><p class="label">06 · Isolation</p><h3>One user, one pool, one chroot</h3><p>Every site is its own Linux user with its own PHP-FPM pool, <code>open_basedir</code>, temp folder and SFTP chroot. A compromised site can't read its neighbours, and on a shared server each has its own share of workers, memory, CPU and disk, so a busy one can't slow them down.</p></article>
         <article class="card span-3 reveal" data-spotlight><p class="label">07 · Under attack</p><h3>Cloudflare's “I’m Under Attack” mode, switched on for you</h3><p>We watch every site's traffic minute by minute. A sudden flood, a site straining under it, or dozens of addresses attacking at once switches the domain to Cloudflare's browser check straight away and alerts our engineers. Once it has been calm for 20 minutes it switches back on its own. API domains are never challenged: we're alerted instead.</p></article>
         <article class="card reveal" data-spotlight><p class="label">08 · PHP lock</p><h3>Only the code you shipped runs</h3><p>Turn it on and the server runs only the PHP files in your release. A web shell dropped through an upload or a plugin flaw gets a 404, never PHP. PHP in upload folders never runs, on any site.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><p class="label">09 · Code lock</p><h3>Code nobody can change</h3><p>Each release is sealed once it's built: your app can read and run it, but not change, add or delete a single file in it. Only uploads and storage stay writable. A flaw in your code can't be used to rewrite it or hide a backdoor in it.</p></article>
@@ -555,6 +556,8 @@ page("security.html",
             <tr><td>Covering tracks</td><td>Logs leave each server as they're written and are kept off-site for a year</td><td>Every server</td></tr>
             <tr><td>Stolen data sent to an attacker's server</td><td>Outbound allowlist: a site connects only to the services it uses</td><td>Every site</td></tr>
             <tr><td>A neighbour being compromised</td><td>Per-site Linux user, PHP pool, <code>open_basedir</code> and chroot</td><td>Every server</td></tr>
+            <tr><td>A neighbour hogging the server</td><td>Each site's own share of PHP workers, memory, CPU, processes, disk and database connections</td><td>Every shared server</td></tr>
+            <tr><td>A hacked site sending spam</td><td>Mail goes only through our email service, with the site's own key and an hourly limit; port 25 is closed to sites on shared servers</td><td>Every site</td></tr>
             <tr><td>Leaked backups</td><td>Encrypted with XChaCha20-Poly1305 before upload</td><td>Off-site storage</td></tr>
             <tr><td>Unpatched software</td><td>Security updates weekly, one server at a time, traffic moved first</td><td>Every server</td></tr>
           </tbody>
@@ -856,7 +859,7 @@ WP_PLANS = f"""
           <div class="tier"><h3>WordPress Shop</h3><span>WooCommerce</span></div>
           <p class="for">For WooCommerce shops, where every order and payment matters.</p>
           <p class="price">from<strong>{WP_PRICES["shop"]}</strong>/ month + VAT</p>
-          <ul><li>Everything in WordPress Site, with WooCommerce</li><li>Your database backed up every two hours, the whole site every six</li><li>Checkout, orders and products cleared through the firewall</li><li>Stripe and PayPal allowed out, everything else blocked</li><li>Plugin and WordPress updates applied for you each month, after a backup</li><li>4-hour response in business hours</li></ul>
+          <ul><li>Everything in WordPress Site, with WooCommerce</li><li>Your database backed up every hour, the whole site every six</li><li>Checkout, orders and products cleared through the firewall</li><li>Stripe and PayPal allowed out, everything else blocked</li><li>Plugin and WordPress updates applied for you each month, after a backup</li><li>4-hour response in business hours</li></ul>
           <a class="btn btn-solid btn-glow" href="contact.html?type=wordpress&amp;tier=wpshop">Get a quote</a>
         </article>
         <article class="plan reveal reveal-d2" data-spotlight>
@@ -878,7 +881,7 @@ page("pricing.html",
     <div class="wrap">
       <p class="label">Pricing</p>
       <h1 class="reveal">Priced by the level of <em>care</em>, not by the gigabyte.</h1>
-      <p class="lede reveal reveal-d1">You pay for an environment and a service level, which sets how fast we respond and how much of our time is included. Every plan gets the whole platform. Start Essential or Production online in a few minutes, or <a href="contact.html?type=product">talk to us</a> for a fixed quote after a technical call.</p>
+      <p class="lede reveal reveal-d1">You pay for an environment and a service level, which sets how fast we respond and how much of our time is included. Every plan gets the whole platform. Sign up for PHP App, Production or Scale online (we look at every new account, usually within a working day), or <a href="contact.html?type=product">talk to us</a> for a fixed quote after a technical call.</p>
     </div>
   </section>
 
@@ -907,7 +910,7 @@ page("pricing.html",
           <a class="btn btn-ghost" href="contact.html?type=product">Talk to us</a>
         </article>
       </div>
-      <p class="pricing-note">Prices exclude VAT. Essential and Production start online: pay by card and you're in straight away, or by Direct Debit within a few working days. Bigger or unusual setups get a fixed quote.</p>
+      <p class="pricing-note">Prices exclude VAT. PHP App, Production and Scale start online: we look at every new account, usually within a working day, then pay by card and you're in straight away, or by Direct Debit within a few working days. Bigger or unusual setups get a fixed quote.</p>
     </div>
   </section>
 
@@ -986,7 +989,7 @@ page("pricing.html",
       <div class="grid-2">
         <article class="card reveal" data-spotlight><h3>Autoscaling</h3><p>Busy sites spread onto shared pool servers and come back when quiet. Burst server-hours are measured and shown to you.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><h3>Warm standby</h3><p>Your site kept deployed on one more server, out of rotation, so scaling out takes seconds.</p></article>
-        <article class="card reveal" data-spotlight><h3>Frequent backups</h3><p>Files every six hours and databases every two hours, instead of nightly.</p></article>
+        <article class="card reveal" data-spotlight><h3>Frequent backups</h3><p>Files every six hours and databases every hour, instead of nightly.</p></article>
         <article class="card reveal reveal-d1" data-spotlight><h3>Extended retention</h3><p>Keep 12 weekly and 12 monthly backups, as well as the last 14 days.</p></article>
       </div>
       <div class="extras">
@@ -1193,7 +1196,7 @@ solution(
      ("A firewall tuned for WordPress", "ModSecurity with the OWASP rules and WordPress's own exclusions, tested against the block editor, WooCommerce products, orders and checkout, so editing works and attacks don't."),
      ("Email without SMTP", "Password resets, order receipts and contact forms go out through our email service, from your own domain, with replies going back to the person who filled in the form.")],
     [("Can we move our existing WordPress site to you?", "Yes. We copy the files and database across, take its settings out of the web root, give it fresh keys and a new database password, update its address throughout the database, and check every file against WordPress.org before it goes live. Shops are moved at a quiet time."),
-     ("Do you support WooCommerce?", "Yes. The firewall is tuned for product editing, orders and both checkouts, Stripe and PayPal are allowed out, and on WordPress Shop the database is backed up every two hours as well as nightly."),
+     ("Do you support WooCommerce?", "Yes. The firewall is tuned for product editing, orders and both checkouts, Stripe and PayPal are allowed out, and on WordPress Shop the database is backed up every hour as well as nightly."),
      ("Why can't we install plugins from wp-admin?", "Because that's how most WordPress sites get broken into. You still choose your plugins: install them from the panel, by name or from a premium plugin's zip file, and they're live within a minute."),
      ("Who applies updates?", "You can, from the panel, whenever you like. On WordPress Shop we apply plugin and WordPress updates for you each month, after taking a backup and checking the shop afterwards."),
      ("Do page builders work?", "Yes. Most work as they are. A few, such as Elementor, save whole page layouts in a way the firewall needs to be told about; we set that up when we move your site."),
@@ -1255,7 +1258,7 @@ page("moving.html",
         <article class="card reveal" data-spotlight>
           <p class="label">Option A</p>
           <h3>Keep it where it is</h3>
-          <p>Staying with Microsoft 365, Google Workspace or your current provider? That's fine. When your domain moves to Cloudflare we copy every email record exactly (MX, SPF, DKIM, DMARC, autodiscover and verification records) and check them before the switch, so mail carries on arriving as it does today.</p>
+          <p>Staying with Microsoft 365, Google Workspace or your current provider? That's fine. When we take over your domain's DNS we copy every email record exactly (MX, SPF, DKIM, DMARC, autodiscover and verification records) and check them before the switch, so mail carries on arriving as it does today.</p>
           <div class="chips"><span>No change for your team</span><span>Records checked before cut-over</span><span>Included in every move</span></div>
         </article>
         <article class="card reveal reveal-d1" data-spotlight>

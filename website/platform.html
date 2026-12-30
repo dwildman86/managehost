@@ -95,8 +95,8 @@
           <li>Certificates, deploy keys and environment files are encrypted to each server's own key before they're sent. A server can't read what was meant for another.</li>
           <li>A server we add by hand gets nothing until an engineer has checked and approved its key. A pool server the platform builds for itself has to prove who it is first: it presents a one-time token, from the address it was given, and the token stops working as soon as it's used.</li>
         </ul>
-        <p>The shared pool grows and shrinks with demand. When a busy site needs another server and the pool has no room, the control server orders a new one from our cloud provider. It installs itself, joins the pool and takes the site's traffic once the live release is on it. Pool servers that have been empty for an hour are removed again, and there's a ceiling on how many can exist at once.</p>
-        <p>Every site has its own Linux user with the same numeric ID on every server, its own PHP-FPM pool and its own SFTP chroot. PHP 8.6, 8.5, 8.4 and 8.3 are installed side by side, and each site picks its own.</p>
+        <p>The shared pool grows and shrinks with demand. When a busy site needs another server and the pool has no room, the control server orders a new one from our cloud provider. It installs itself, joins the pool and takes the site's traffic once the live release is on it. Pool servers that have been idle for an hour are shut down, and removed if they aren't needed again within 30 days, and there's a ceiling on how many can exist at once.</p>
+        <p>Every site has its own Linux user with the same numeric ID on every server, its own PHP-FPM pool and its own SFTP chroot. PHP 8.6, 8.5, 8.4 and 8.3 are installed side by side, and each site picks its own. On a shared server, each site also has a fair share of it: PHP workers, memory, CPU, processes, disk space and database connections, so one busy or misbehaving site can't slow its neighbours.</p>
       </div>
     </section>
 
@@ -176,7 +176,8 @@
           <li>“I’m Under Attack” mode switched on automatically at the edge when a site is flooded or attacked from many addresses, with our engineers alerted straight away</li>
           <li>Passkeys or an authenticator app required for every engineer signing in to our panel</li>
           <li>Secrets you add are encrypted the moment they reach us: we can replace them, but our panel can never show them again</li>
-          <li>Security updates installed weekly, one server at a time</li>
+          <li>No mail sent straight from your servers: PHP's <code>mail()</code> goes through our email service with your site's own key, limited per site, and sites on shared servers can't connect out to port 25</li>
+<li>Security updates installed weekly, one server at a time</li>
         </ul>
       </div>
     </section>
