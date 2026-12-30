@@ -4792,7 +4792,9 @@ test('integration: billing through Stripe: catalogue, checkout, add-ons prorated
         assert_same([], $closure->run($now + 3 * 86400));
         assert_same(["customer #{$bobId}: reminder sent"], $closure->run($now + 8 * 86400));
         assert_same([], $closure->run($now + 9 * 86400), 'once');
-        assert_same(["customer #{$bobId}: 1 site(s) suspended (unpaid)"], $closure->run($now + 15 * 86400));
+        $active = (int) $db->scalar("SELECT COUNT(*) FROM sites WHERE user_id = ? AND status = 'active'", [$bobId]);
+        assert_true($active >= 1);
+        assert_same(["customer #{$bobId}: {$active} site(s) suspended (unpaid)"], $closure->run($now + 15 * 86400));
         Itest::work();
         assert_same(['suspended', 1], [$siteRow()['status'], (int) $siteRow()['billing_suspended']]);
         assert_true($bob()['billing_suspended_at'] !== null);
@@ -7736,9 +7738,22 @@ test('integration: a site moves to the WILDYE firewall, then back to Cloudflare 
     }
 });
 
+/** Alice's site on the control server (a shared host) for the fair-share tests, made once. */
+function fairShareSite(): array
+{
+    $site = Itest::$db->first("SELECT * FROM sites WHERE domain = 'fair-share.test'");
+    if ($site === null) {
+        $id = Itest::sites()->create(Itest::$alice, 'fair-share.test', Itest::$php, false, (int) Itest::$alice['id']);
+        $job = Itest::work();
+        assert_same('done', $job['status'], "job log:\n" . $job['log']);
+        $site = Itest::$db->first('SELECT * FROM sites WHERE id = ?', [$id]);
+    }
+    return $site;
+}
+
 test('integration: on a shared host a site\'s database user is held to its connections, its disk is measured, and the customer\'s own limits win', function () {
     $db = Itest::$db;
-    $site = $db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $site = fairShareSite();
     assert_true(\ManageHost\Provisioning\SiteLimits::onSharedHost($db, (int) $site['id']), 'alice\'s site is on the control server, a shared host');
     $limits = \ManageHost\Provisioning\SiteLimits::for($db, $site);
     assert_same([true, 4, 20, 10], [$limits['shared'], $limits['workers'], $limits['db_connections'], $limits['disk_gb']]);
@@ -7778,7 +7793,7 @@ test('integration: on a shared host a site\'s database user is held to its conne
 });
 
 test('integration: mail() from a site runs the relay as the site, which refuses and logs while GhostParse isn\'t set up', function () {
-    $site = Itest::$db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $site = fairShareSite();
     $user = (string) $site['system_user'];
     $home = \ManageHost\Provisioning\Paths::siteHome($user);
     assert_true(is_file("{$home}/logs/mail.log"), 'pre-created for the site');
@@ -7855,7 +7870,7 @@ test('integration: after cancelling, sites are suspended at the end of the term 
 
 test('integration: the usage page shows each customer only their own sites, with disk, databases and traffic against the share', function () {
     $db = Itest::$db;
-    $site = $db->first("SELECT * FROM sites WHERE domain = 'alice-shop.test'");
+    $site = fairShareSite();
     $db->update('sites', ['disk_bytes' => 5 * 1073741824, 'disk_files' => 1234, 'usage_checked_at' => gmdate('Y-m-d H:i:s')], 'id = ?', [$site['id']]);
     $day = gmdate('Y-m-d', time() - 86400);
     if (gmdate('d') !== '01') {
@@ -7863,8 +7878,9 @@ test('integration: the usage page shows each customer only their own sites, with
     }
     try {
         $rows = (new \ManageHost\Reports\Usage($db))->sites((int) Itest::$alice['id']);
-        assert_same(['alice-shop.test'], array_values(array_unique(array_column($rows, 'domain'))), 'only her own');
-        $r = $rows[array_search('alice-shop.test', array_column($rows, 'domain'), true)];
+        $mine = array_column(Itest::$db->all('SELECT domain FROM sites WHERE user_id = ?', [Itest::$alice['id']]), 'domain');
+        assert_same([], array_values(array_diff(array_column($rows, 'domain'), $mine)), 'only her own');
+        $r = $rows[array_search('fair-share.test', array_column($rows, 'domain'), true)];
         assert_same([5 * 1073741824, 10 * 1073741824, 1234, true], [$r['disk_bytes'], $r['disk_limit_bytes'], $r['disk_files'], $r['shared']]);
         if (gmdate('d') !== '01') {
             assert_true($r['bytes_out'] >= 2147483648 && $r['requests'] >= 1000, json_encode($r));
