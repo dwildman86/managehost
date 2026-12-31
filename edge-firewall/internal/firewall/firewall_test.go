@@ -373,3 +373,30 @@ func TestConfigIsCheckedWhole(t *testing.T) {
 	}
 	_ = url.Values{}
 }
+
+// Field names after a separator ("&id=12", "&cat=3") are not shell commands;
+// an encoded "&" inside a value still is.
+func TestFormFieldNamesAreNotShellCommands(t *testing.T) {
+	for _, r := range []*http.Request{
+		req("POST", "https://scouts.test/admin/sections.php", "section=Scouts&id=12&name=Beavers+%26+Cubs&php=8.3&sh=1", "Content-Type", "application/x-www-form-urlencoded"),
+		req("GET", "https://shop.test/list?page=2&cat=5&id=9", ""),
+	} {
+		if _, m := Inspect(r).Score(4, nil); len(m) > 0 {
+			t.Fatalf("%s %s: %v", r.Method, r.URL, m)
+		}
+	}
+	for _, r := range []*http.Request{
+		req("POST", "https://shop.test/ping", "host=127.0.0.1%26id", "Content-Type", "application/x-www-form-urlencoded"),
+		req("POST", "https://shop.test/ping", "host=x;cat+/etc/passwd&go=1", "Content-Type", "application/x-www-form-urlencoded"),
+		req("GET", "https://shop.test/ping?host=127.0.0.1|whoami", ""),
+	} {
+		_, m := Inspect(r).Score(1, nil)
+		caught := false
+		for _, x := range m {
+			caught = caught || x.ID == "WFW-RCE-SHELL"
+		}
+		if !caught {
+			t.Fatalf("%s %s: not caught: %v", r.Method, r.URL, m)
+		}
+	}
+}

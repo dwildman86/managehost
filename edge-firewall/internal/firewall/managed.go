@@ -94,7 +94,7 @@ func Inspect(r *http.Request) *Inspection {
 	add(tPath, r.URL.EscapedPath())
 	// The whole query as well as its parts: Go's parser drops pairs with a ";"
 	// in them, and attackers know which parsers do what.
-	add(tArgs, r.URL.RawQuery)
+	add(tArgs, rawPairs(r.URL.RawQuery))
 	for k, vs := range r.URL.Query() {
 		add(tArgs, k)
 		for _, v := range vs {
@@ -124,7 +124,7 @@ func Inspect(r *http.Request) *Inspection {
 				io.Closer
 			}{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
 			if ct == "application/x-www-form-urlencoded" {
-				add(tArgs, string(head))
+				add(tArgs, rawPairs(string(head)))
 				if vals, err := url.ParseQuery(string(head)); err == nil || len(vals) > 0 {
 					for k, vs := range vals {
 						add(tArgs, k)
@@ -139,6 +139,14 @@ func Inspect(r *http.Request) *Inspection {
 		}
 	}
 	return in
+}
+
+// rawPairs readies a raw query string or form body for matching: a literal "&"
+// there only separates fields (an "&" inside a value arrives as %26, which is
+// still decoded and matched), so it becomes a space. Otherwise a field named
+// id, cat or php after another one ("&id=12") reads as a shell command.
+func rawPairs(s string) string {
+	return strings.ReplaceAll(s, "&", " ")
 }
 
 var spaces = regexp.MustCompile(`\s+`)
