@@ -399,6 +399,13 @@ cis_phase_a() {
     chown root:root /etc/at.allow; chmod 0640 /etc/at.allow
     rm -f /etc/cron.deny /etc/at.deny
 
+    # Sign-in banners: an authorised-use notice that gives nothing away (no OS or version).
+    local notice='Authorised access only. Activity on this system is monitored and recorded.'
+    for f in /etc/issue /etc/issue.net /etc/motd; do
+        if [[ "$(cat "${f}" 2> /dev/null)" != "${notice}" ]]; then printf '%s\n' "${notice}" > "${f}"; fi
+        chown root:root "${f}"; chmod 0644 "${f}"
+    done
+
     # Account files, as CIS asks.
     local f
     for f in /etc/passwd /etc/passwd- /etc/group /etc/group-; do
@@ -771,6 +778,10 @@ apply_system_config() {
     render logrotate-managehost /etc/logrotate.d/managehost
     configure_security_tools
     if [[ "${CIS_HARDENING:-yes}" == "yes" ]]; then cis_phase_a; fi
+    # CIS Phase B (SSH) is applied by hand on each server (mh security ssh-harden); once confirmed, updates keep it current.
+    if [[ -f /etc/managehost/cis-ssh.json ]]; then
+        "/usr/bin/php${PANEL_PHP}" "${INSTALL_DIR}/bin/mh" security ssh-harden --reapply || warn "could not refresh the CIS SSH settings (the previous ones are kept)"
+    fi
 
     # Validate everything before anything is reloaded.
     nginx -t -q || die "nginx rejected the configuration"

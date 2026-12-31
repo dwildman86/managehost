@@ -238,6 +238,14 @@ final class ServerLogins
                 $system->run(['pkill', '-KILL', '-u', (string) $member], false);
             }
         }
+        // CIS Phase B, where confirmed: root login follows whether an administrator login with a key is here.
+        try {
+            if (($msg = (new SshHardening($system))->reapply()) !== null) {
+                $system->log($msg);
+            }
+        } catch (\Throwable $e) {
+            $problems[] = 'SSH settings: ' . $e->getMessage();
+        }
         if ($problems) {
             throw new ProvisioningException(implode('; ', $problems));
         }
