@@ -57,6 +57,21 @@ final class LogReview
         'mh-sshd' => 'the SSH server settings or root\'s SSH keys changed',
         'mh-audit-log' => 'the audit log files were touched',
     ];
+    /**
+     * The platform's own programs that set off a rare key in normal running,
+     * by key: matched on the program's name, and only when no person is
+     * logged in (auid unset), so anything done from an SSH session is still
+     * reported, and so is any other program.
+     */
+    private const SERVICE_AUDIT = [
+        'mh-keys' => '/^php(-fpm)?[\d.]*$/',                           // the panel, worker and agent reading the vault key
+        'mh-time' => '/^(chronyd|systemd-timesyncd|systemd|hwclock)$/', // keeping the clock right
+        'mh-modules' => '/^(modprobe|kmod|systemd-udevd|systemd-modules-load|systemd)$/', // the kernel loading what it needs
+        'mh-sshd' => '/^(php[\d.]*|ssh|dpkg|ucf|ucfr)$/',        // admin logins, known_hosts, package updates
+        'mh-audit-log' => '/^(auditd|logrotate)$/',                    // log rotation
+        'mh-audit-config' => '/^(dpkg|ucf|ucfr|augenrules)$/',         // package updates
+        'mh-audit-tools' => '/^(auditd)$/',                            // auditd starting
+    ];
     /** Sources whose silence means logging broke, not that nothing happened. */
     private const ALWAYS_TALKING = ['auth', 'audit'];
     public const RULE_LABELS = [
@@ -122,13 +137,14 @@ final class LogReview
                     $text = @gzdecode((string) $r['gz']);
                     $day = substr((string) $r['created_at'], 0, 10);
                     if ($text !== false) {
+                        $quiet = (string) $r['source'] === 'audit' ? self::readOnlyAudit($text) : [];
                         foreach (explode("\n", $text) as $line) {
                             if ($line === '') {
                                 continue;
                             }
                             $lines++;
                             $this->add($agg, $day, (int) $r['server_id'], 'lines', (string) $r['source'], '');
-                            foreach ($this->classify((string) $r['source'], $line) as [$rule, $subject]) {
+                            foreach ($this->classify((string) $r['source'], $line, $quiet) as [$rule, $subject]) {
                                 $this->add($agg, $day, (int) $r['server_id'], $rule, $subject, $line);
                             }
                         }
@@ -151,9 +167,60 @@ final class LogReview
     /**
      * What a line is. A line can be more than one thing (a request is counted,
      * and counted again as a 5xx).
+     * @param array<string, true> $quiet audit event ids to leave out (readOnlyAudit)
      * @return list<array{string, string}> rule, subject
      */
-    public function classify(string $source, string $line): array
+    /**
+     * Audit events in a chunk that only read the audit settings: auditctl run
+     * with nothing but -l (list rules), -s (status) or -v (version). Our own
+     * server checks run auditctl -l, which the mh-audit-tools watch sees;
+     * anything that changes the rules (-D, -e, -a, -w, -R…) is still reported.
+     * An event whose EXECVE record is in another chunk is reported as before.
+     * @return array<string, true> event id (e.g. 1798706979.371:549683) => true
+     */
+    public static function readOnlyAudit(string $text): array
+    {
+        $out = [];
+        if (!str_contains($text, 'type=EXECVE')) {
+            return $out;
+        }
+        foreach (explode("\n", $text) as $line) {
+            if (!preg_match('/^type=EXECVE msg=audit\(([\d.:]+)\): argc=(\d+)((?: a\d+=\S+)*)\s*$/', $line, $m)) {
+                continue;
+            }
+            preg_match_all('/ a(\d+)=("[^"]*"|\S+)/', $m[3], $args, PREG_SET_ORDER);
+            if (count($args) !== (int) $m[2] || (int) $m[2] < 2) {
+                continue;
+            }
+            $argv = array_map(static fn (array $a): string => trim($a[2], '"'), $args);
+            if (basename($argv[0]) !== 'auditctl') {
+                continue;
+            }
+            $rest = array_slice($argv, 1);
+            if (array_diff($rest, ['-l', '-s', '-v']) === []) {
+                $out[$m[1]] = true;
+            }
+        }
+        return $out;
+    }
+
+    /** Whether a rare audit event is the platform's own running (SERVICE_AUDIT), not a person. */
+    public static function serviceAudit(string $key, string $line): bool
+    {
+        if (!isset(self::SERVICE_AUDIT[$key]) || !preg_match('/ auid=(4294967295|unset) /', $line)) {
+            return false;
+        }
+        if (str_starts_with($line, 'type=CONFIG_CHANGE')) {
+            // Rules loaded by a service (boot, update): the auditctl run that did it is checked on its own.
+            return $key === 'mh-audit-config' || $key === 'mh-audit-tools';
+        }
+        if (!preg_match('/ exe="([^"]+)"/', $line, $e)) {
+            return false;
+        }
+        return preg_match(self::SERVICE_AUDIT[$key], basename($e[1])) === 1;
+    }
+
+    public function classify(string $source, string $line, array $quiet = []): array
     {
         $out = [];
         if ($source === 'auth') {
@@ -185,7 +252,10 @@ final class LogReview
             }
         } elseif ($source === 'audit') {
             if (preg_match('/^type=SYSCALL .*key="(mh-[a-z-]+)"/', $line, $m) || preg_match('/^type=CONFIG_CHANGE .*key="(mh-[a-z-]+)"/', $line, $m)) {
-                $out[] = ['audit', $m[1]];
+                $quietRun = $m[1] === 'mh-audit-tools' && preg_match('/msg=audit\(([\d.:]+)\)/', $line, $id) && isset($quiet[$id[1]]);
+                if (!$quietRun && !self::serviceAudit($m[1], $line)) {
+                    $out[] = ['audit', $m[1]];
+                }
             }
         } elseif ($source === 'ids') {
             if (str_contains($line, '"event_type":"alert"')) {
