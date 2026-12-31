@@ -367,12 +367,13 @@ cis_phase_a() {
     # Kernel settings now (a container may refuse some: the files still apply at boot).
     sysctl -q -p /etc/sysctl.d/60-managehost-cis.conf > /dev/null 2>&1 || warn "some CIS kernel settings could not be applied now; they apply at the next boot"
 
-    # Apport (crash reports) off; the rsync daemon off (the rsync command stays: deploys and backups use it).
+    # Apport (crash reports) off; the rsync daemon off and masked (the rsync command stays: deploys and backups use it).
     local unit
     for unit in apport.service apport.socket apport-forward.socket rsync.service; do
         if systemctl list-unit-files "${unit}" > /dev/null 2>&1 && systemctl cat "${unit}" > /dev/null 2>&1; then
             svc disable --now "${unit}" > /dev/null 2>&1 || true
-            if [[ "${unit}" == apport* ]]; then svc mask "${unit}" > /dev/null 2>&1 || true; fi
+            # Masked, not just disabled, so nothing starts them again (CIS checks rsync.service is masked).
+            svc mask "${unit}" > /dev/null 2>&1 || true
         fi
     done
 
@@ -394,7 +395,9 @@ cis_phase_a() {
         done
     fi
     printf '%s\n' "${allow[@]}" > /etc/cron.allow
-    chown root:root /etc/cron.allow; chmod 0640 /etc/cron.allow
+    # Group crontab: the crontab command runs as that group and must be able to read the list.
+    if getent group crontab > /dev/null; then chown root:crontab /etc/cron.allow; else chown root:root /etc/cron.allow; fi
+    chmod 0640 /etc/cron.allow
     echo root > /etc/at.allow
     chown root:root /etc/at.allow; chmod 0640 /etc/at.allow
     rm -f /etc/cron.deny /etc/at.deny
@@ -425,9 +428,24 @@ cis_phase_a() {
         done
     done < /etc/passwd
 
+    # Other limits files that allow core dumps (systemd-coredump's 10-coredump-debian.conf sets
+    # "hard core infinity"): ours, read later, already wins; CIS checks every file. Copy kept as <file>.mh-pre-cis.
+    for conf in /etc/security/limits.d/*.conf; do
+        if [[ ! -f "${conf}" || -L "${conf}" || "${conf}" == /etc/security/limits.d/60-managehost-cis.conf ]]; then continue; fi
+        if grep -qE '^[[:space:]]*[^#[:space:]]+[[:space:]]+(hard|-)[[:space:]]+core[[:space:]]+[^0[:space:]]' "${conf}"; then
+            if [[ ! -f "${conf}.mh-pre-cis" ]]; then cp -p "${conf}" "${conf}.mh-pre-cis"; fi
+            sed -i -E 's/^([[:space:]]*[^#[:space:]]+[[:space:]]+(hard|-)[[:space:]]+core[[:space:]]+[^0[:space:]].*)$/# \1  # turned off by ManageHost: no core dumps (CIS)/' "${conf}"
+        fi
+    done
+
+    # SSH settings files owner-only (Ubuntu's and cloud-init's are 0644): sshd reads them as root.
+    if [[ -d /etc/ssh/sshd_config.d ]]; then
+        find /etc/ssh/sshd_config.d -maxdepth 1 -type f -exec chmod 0600 {} +
+    fi
+
     # Old clients and desktop services no server needs. Only removed when nothing else goes with them.
     local legacy=() p
-    for p in telnet inetutils-telnet ftp tnftp rsh-client talk nis ldap-utils avahi-daemon cups; do
+    for p in telnet inetutils-telnet ftp ftp-ssl tnftp inetutils-ftp rsh-client talk nis ldap-utils avahi-daemon cups; do
         if dpkg -s "${p}" > /dev/null 2>&1; then legacy+=("${p}"); fi
     done
     if (( ${#legacy[@]} )); then
