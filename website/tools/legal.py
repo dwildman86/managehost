@@ -2,7 +2,7 @@
 # Have a solicitor review these before relying on them, and fill in the [bracketed] company details in
 # COMPANY at the top of build-pages.py.
 
-EFFECTIVE = "30 December 2026"
+EFFECTIVE = "31 December 2026"
 CO = COMPANY["name"]
 EMAIL = COMPANY["email"]
 MAILTO = f'<a href="mailto:{EMAIL}">{EMAIL}</a>'
@@ -294,12 +294,13 @@ legal_page("dpa.html", "Data Processing Agreement",
     ("security", "4. Security measures", """
 <p>The technical and organisational measures we take include:</p>
 <ul>
-<li><strong>Encryption in transit:</strong> TLS 1.3 with post-quantum key agreement (X25519MLKEM768) from browsers to Cloudflare and from Cloudflare to our servers, with mutual TLS on the origin; encrypted connections between our servers.</li>
+<li><strong>Encryption in transit:</strong> TLS 1.3 with post-quantum key agreement (X25519MLKEM768) from browsers to our edge (the WILDYE Firewall, or Cloudflare as the backup) and from the edge to our servers, which accept only our edge servers and Cloudflare and require their key or client certificate; encrypted connections between our servers.</li>
 <li><strong>Encryption at rest:</strong> backups are encrypted before they leave the server; Desk encrypts messages, contacts and files in its database.</li>
 <li><strong>Minimal email retention:</strong> email we receive for you is checked in memory and not kept by our mail service once delivered to Desk, and email you send isn't kept once passed on; the delivery log keeps metadata only (message ID, the sender's domain, outcome and size) for up to 90 days, never subjects, bodies, attachments or senders' addresses. Webhooks are signed so you can verify them.</li>
 <li><strong>Isolation:</strong> each site runs as its own system user with its own PHP pool; databases and Redis are private to each site and password protected.</li>
 <li><strong>Access control:</strong> control panel access requires two-factor authentication or passkeys for administrators; SSH by key only; least-privilege access for engineers; an audit log of administrative actions.</li>
-<li><strong>Protection:</strong> a web application firewall (ModSecurity with the OWASP Core Rule Set) on every site, Cloudflare edge rules and rate limits, automatic banning of abusive addresses, and behavioural probe detection.</li>
+<li><strong>Protection:</strong> the WILDYE Firewall, our own edge servers in front of every site, with rules, rate limits, a browser check under attack and automatic banning of abusive addresses (Cloudflare applies the same rules when it stands in); a web application firewall (ModSecurity with the OWASP Core Rule Set) on every site; and behavioural probe detection.</li>
+<li><strong>Edge records:</strong> the edge passes requests to your site without keeping them. For requests it blocks, challenges or would have stopped, it records the time, IP address, method, host, path and user agent, used only to protect the Platform and shown in your control panel; a sample of these is kept for up to 90 days. A visitor who passes its browser check gets a cookie (<code>wfw_pass</code>) that lasts an hour and holds no personal data beyond a check of their network. Country and network lookups use databases held on our own servers.</li>
 <li><strong>Resilience:</strong> nightly off-site backups (more frequent on request), with database replication and automatic failover on plans that include it, and disaster-recovery tests on Critical.</li>
 <li><strong>Maintenance:</strong> regular security patching of operating systems and software we manage.</li>
 </ul>
@@ -310,8 +311,8 @@ legal_page("dpa.html", "Data Processing Agreement",
 <div class="table-wrap"><table class="table">
 <thead><tr><th>Sub-processor</th><th>What it does</th><th>Location</th></tr></thead>
 <tbody>
-<tr><td>Krystal Hosting Ltd (Katapult)</td><td>Cloud servers and object storage for backups</td><td>UK (London)</td></tr>
-<tr><td>Cloudflare, Inc.</td><td>DNS, TLS, firewall, rate limiting, caching and load balancing in front of every site</td><td>Global network; UK and US</td></tr>
+<tr><td>Krystal Hosting Ltd (Katapult)</td><td>Cloud servers, including the edge servers that run the WILDYE Firewall; network-level DDoS filtering; DNS hosting for domains we move there; object storage for backups</td><td>UK (London)</td></tr>
+<tr><td>Cloudflare, Inc.</td><td>The backup edge: DNS, TLS, firewall, rate limiting and caching for a site when our edge servers aren't answering, for sites still being moved to the WILDYE Firewall, and DNS for domains it still hosts</td><td>Global network; UK and US</td></tr>
 <tr><td>GhostParse (WILDYE LIMITED is its parent company)</td><td>Sending and receiving email for Desk mailboxes, sending for hosted sites and applications, and platform alerts; passing calls and large meetings to and from Desk. On Krystal (Katapult) servers</td><td>UK (London)</td></tr>
 <tr><td>Stripe Payments Europe, Ltd.</td><td>Payments and invoicing (account and billing contacts only)</td><td>Ireland, UK and US</td></tr>
 </tbody></table></div>
@@ -319,7 +320,7 @@ legal_page("dpa.html", "Data Processing Agreement",
 <p>5.3 We'll tell you at least 30 days before adding or replacing a sub-processor, by email or by updating this page with notice to you. If you object on reasonable data protection grounds, we'll discuss it with you in good faith; if we can't resolve it, you may end the affected Services without penalty.</p>
 """),
     ("transfers", "6. International transfers", """
-<p>Your hosted data is stored on servers in the UK. Some sub-processors process data outside the UK: Cloudflare, in transit. Where personal data is transferred outside the UK, we make sure it's protected by adequacy regulations, the UK International Data Transfer Agreement or Addendum, or another lawful transfer mechanism.</p>
+<p>Your hosted data is stored on servers in the UK. The WILDYE Firewall runs on our own edge servers in the UK. Some sub-processors process data outside the UK: Cloudflare, in transit, while a site is served through it, and Stripe for billing contacts. Where personal data is transferred outside the UK, we make sure it's protected by adequacy regulations, the UK International Data Transfer Agreement or Addendum, or another lawful transfer mechanism.</p>
 """),
     ("audits", "7. Information and audits", """
 <p>We'll answer reasonable written questions about our security and processing. If that isn't enough to show compliance, you may audit us, or appoint an independent auditor bound by confidentiality, once a year on at least 30 days' notice, during Business Days, in a way that doesn't compromise other customers' data or our security. You pay the costs of an audit, including our reasonable time, unless it reveals a material breach by us.</p>
