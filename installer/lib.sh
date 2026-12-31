@@ -990,14 +990,16 @@ build_edge_firewall() { # build_edge_firewall <source dir> <build dir>
     fi
     # Not /tmp: Go runs what it builds from its work folder, and /tmp may be noexec (CIS Phase C).
     install -d -m 0700 "${MH_STATE}/tmp"
+    # The source and Go's temp folder apart: Go ignores a go.mod in its own temp folder.
     tmp="$(mktemp -d -p "${MH_STATE}/tmp")"
-    cp -a "${src}/." "${tmp}/"
-    if (cd "${tmp}" && PATH="$(dirname "${go}"):${PATH}" TMPDIR="${tmp}" GOTMPDIR="${tmp}" GOTOOLCHAIN=local GOFLAGS=-mod=readonly sh deploy/build.sh "${stamp}" dist > "${tmp}/build.log" 2>&1); then
+    install -d -m 0700 "${tmp}/src" "${tmp}/work"
+    cp -a "${src}/." "${tmp}/src/"
+    if (cd "${tmp}/src" && PATH="$(dirname "${go}"):${PATH}" TMPDIR="${tmp}/work" GOTMPDIR="${tmp}/work" GOTOOLCHAIN=local GOFLAGS=-mod=readonly sh deploy/build.sh "${stamp}" dist > "${tmp}/build.log" 2>&1); then
         install -d -m 0755 "${dest}" "${dest}/dist" "${dest}/deploy"
         rm -rf "${dest}/dist/"* "${dest}/deploy/"*
-        install -m 0755 "${tmp}"/dist/wfw-linux-* "${dest}/dist/"
-        install -m 0644 "${tmp}/dist/SHA256SUMS" "${dest}/dist/"
-        cp -a "${tmp}/deploy/." "${dest}/deploy/"
+        install -m 0755 "${tmp}"/src/dist/wfw-linux-* "${dest}/dist/"
+        install -m 0644 "${tmp}/src/dist/SHA256SUMS" "${dest}/dist/"
+        cp -a "${tmp}/src/deploy/." "${dest}/deploy/"
         chown -R root:root "${dest}"
         find "${dest}/deploy" -type d -exec chmod 0755 {} +
         find "${dest}/deploy" -type f -exec chmod 0644 {} +
