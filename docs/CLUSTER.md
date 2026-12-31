@@ -68,7 +68,7 @@ The monitor requests `https://<origin>/` with the site's Host header and expects
 
 **If a server fails**, it leaves every site's rotation and the sites carry on from their other servers; a site served only from it moves to a spare, with its databases restored from the latest backup and binary logs. See [RECOVERY.md](RECOVERY.md).
 
-**Removing a server** takes it out of rotation first, then removes the site from it 30 seconds later. The first server can't be removed.
+**Removing a server** takes it out of rotation first, then removes the site from it 30 seconds later. The first server can't be removed. To take a site off its first server altogether, **move** it (below).
 
 **Databases.** The web and worker tier is redundant across servers. A site's databases live on its first server; put that server in a **database cluster** (primary + standby with automatic failover) for a redundant data tier. See [DATABASE-HA.md](DATABASE-HA.md).
 
@@ -77,6 +77,37 @@ Every server serving the site reaches its databases the same way: `DB_HOST=127.0
 The endpoints check a cluster's primary by opening and closing a connection. MySQL counts those as failed connections and blocks an address after `max_connect_errors` of them, so the installer and every update set it out of reach (`/etc/mysql/mysql.conf.d/zz-managehost-connect.cnf`); the firewall and per-address grants already decide who may connect. Redis runs on every server serving the site (one primary, replicas elsewhere, automatic failover) and the scheduler follows the Redis primary.
 
 Token permissions for load balancing: *Account → Load Balancing: Monitors and Pools → Edit* and *Zone → Load Balancers → Edit*.
+
+## Moving a site to another server
+
+**Move to server**, under *Servers* on the site's page (admins), moves a whole site to another server: its files, its databases, Redis and the scheduler. Use it to take sites off the control server onto nodes, to spread a full shared host out, or to put a customer on a server of their own. From the command line, on the control server:
+
+```
+sudo mh sites move <domain> <server name or id>
+sudo mh sites moves                  (the last 30 days)
+```
+
+It works for sites with and without git, and the site keeps serving throughout. Each step is shown on the site's page:
+
+1. **Installing.** The site is installed on the new server, out of rotation. A git site's live commit is deployed there as well, so it's ready to serve. The old server serves as before.
+2. **Copying.** The site's databases on the old server become **read-only**: the app can still read, but writes fail. Then a full backup is taken there. Nothing written before the switch is lost, because nothing can be written after the backup.
+3. **Files.** The shared files (uploads, storage), and `public/` for a site without git, come from that backup. Sites on network storage skip this step.
+4. **Databases.** The site's databases are restored from that backup on the new server, each with a new password.
+5. **Switching.** The new server becomes the site's first server, with its databases, Redis primary and scheduler. `DB_PORT` and the database passwords in the site's settings follow, and the new server joins the rotation. A git site's live commit is then deployed again, so an app that caches its configuration (Laravel's `config:cache`) picks up the new settings.
+6. **Done.** The old server is drained and the site removed from it 30 seconds later. The old copies of its databases stay there, read-only, for `moves.keep_old_databases_hours` (24), then they are dropped.
+
+**What the site notices.** Pages keep serving. Writes to its databases fail from the copy to the switch, which takes as long as backing up and restoring them: seconds for a small site, longer for gigabytes. Plan larger moves for a quiet time. A site with no databases on that server, and its files on network storage, switches straight away. An app that caches its configuration can fail between the switch and the end of the redeploy, usually a minute or two.
+
+**Before the switch, a move can be undone.** **Cancel move** on the site's page, a failed step, or `moves.timeout_minutes` (240) without finishing all undo it: the databases are writable on the old server again, and the site is removed from the new one. Once the switch has happened, the new server keeps the site. If a later step fails, finish by hand: remove the old server from the site's page.
+
+**Moves need:**
+
+- **Backups turned on.** The copy goes through backup storage, like a recovery (see [RECOVERY.md](RECOVERY.md)).
+- **The site on exactly one server.** Remove the others first, then move it. To keep a site on several servers but change its first one, add the new server, move the site to it, then add the others back.
+- **No deployment running, and no move or recovery already under way.**
+- **A target server that can take the site.** It must be an approved, active web server that isn't isolated and isn't dedicated to another customer. If the site keeps files on network storage, the server must have it mounted.
+
+Databases in a database cluster stay in the cluster: they are reachable from any server, so only the web tier moves.
 
 ## Patch management
 
@@ -111,6 +142,8 @@ mh node add --name= --ipv4= [--ipv6=] [--private-ip=] [--db-host=] [--customer=<
 mh node join <bundle> [--force]       (on the node; the installer runs this)
 mh node approve <id> --key=<key>
 mh node retire <id>                   (after its sites are moved; drops its database access)
+mh sites move <domain> <server>       (a site with its databases, e.g. off control; see above)
+mh sites moves
 mh node refresh-access
 mh vault --ensure
 ```

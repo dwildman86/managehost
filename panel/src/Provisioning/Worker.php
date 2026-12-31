@@ -29,7 +29,7 @@ final class Worker
         'site.rollback', 'site.env_sync', 'site.app_sync', 'site.placement_add', 'site.placement_remove', 'site.placement_ready', 'server.patch_rolling', 'server.patch_finish', 'db.cluster_step', 'db.cluster_sync', 'db.cluster_action', 'autoscale.evaluate', 'site.redeploy',
         'cloud.provision', 'cloud.destroy', 'cloud.stop', 'alerts.test', 'alerts.webpush_test', 'site.public_network_done', 'site.go_live', 'backup.prepare_download',
         'backup.restore_test_done', 'backup.restore_test_failed', 'vulnscan.finish', 'cisscan.finish', 'site.deploy_build', 'job.unhold', 'checkout.check',
-        'site.recover', 'site.edge_switch', 'site.edge_settle', 'zone.dns_move', 'edge.provision', 'edge.destroy',
+        'site.recover', 'site.move', 'site.edge_switch', 'site.edge_settle', 'zone.dns_move', 'edge.provision', 'edge.destroy',
     ];
 
     private bool $stop = false;
@@ -236,6 +236,9 @@ final class Worker
                 break;
             case 'site.recover':
                 (new Recovery($this->db, $this->queue, $this->system, $this->cf()))->step((int) $payload['recovery_id'], $actor);
+                break;
+            case 'site.move':
+                (new SiteMove($this->db, $this->queue, $this->system, $this->cf()))->step((int) $payload['move_id'], $actor);
                 break;
             case 'site.placement_remove':
                 (new Clusters($this->db, $this->queue, $this->system, $this->cf()))->removePlacement($site, (int) $payload['server_id'], $actor);
@@ -644,6 +647,10 @@ final class Worker
             case 'database.delete':
                 $this->databases()->delete((int) $payload['database_id']);
                 \ManageHost\Data\Browser::dropAccounts($this->mysqlPdo(), (int) $payload['database_id']);
+                break;
+            case 'database.drop_copy':
+                // A move: the copy left on this server once the database lives on another.
+                $this->databases()->dropCopy((int) $payload['database_id'], $this->serverId);
                 break;
             case 'database.export':
                 // The Data tab: a .sql.gz or CSV made here and sent to the panel (Data\Exporter).

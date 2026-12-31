@@ -211,6 +211,33 @@ final class ServerController extends Controller
         return $this->redirect("/sites/{$site['id']}#servers", 'Draining the server, then removing the site from it.');
     }
 
+    /** Move the site to another server (SiteMove): copied, switched, then removed from the old one. */
+    public function moveSite(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $serverId = $request->int('server_id');
+        $move = new \ManageHost\Provisioning\SiteMove($this->db(), $this->jobs(), new \ManageHost\Provisioning\System());
+        $why = $move->refusal($site, $serverId);
+        if ($why !== null) {
+            return $this->redirect("/sites/{$site['id']}#servers", "Not moved: {$why}.", 'error');
+        }
+        $move->start((int) $site['id'], $serverId, Auth::id());
+        $name = (string) $this->db()->scalar('SELECT name FROM servers WHERE id = ?', [$serverId]);
+        return $this->redirect("/sites/{$site['id']}#move", "Moving {$site['domain']} to {$name}. It serves throughout; its databases are read-only from the copy to the switch.");
+    }
+
+    public function cancelMove(Request $request): Response
+    {
+        $site = Access::site((int) $request->param('id'));
+        $id = (int) $this->db()->scalar("SELECT id FROM site_moves WHERE site_id = ? ORDER BY id DESC LIMIT 1", [$site['id']]);
+        try {
+            (new \ManageHost\Provisioning\SiteMove($this->db(), $this->jobs(), new \ManageHost\Provisioning\System()))->cancel($id, Auth::id());
+        } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+            return $this->redirect("/sites/{$site['id']}#move", $e->getMessage(), 'error');
+        }
+        return $this->redirect("/sites/{$site['id']}#move", 'Move cancelled: the site stays where it was.');
+    }
+
     /** @return array<string, mixed> */
     private function server(Request $request): array
     {

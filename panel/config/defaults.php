@@ -342,6 +342,11 @@ return [
         'probe_ports' => [22, 443],        // ...and nothing answers on these ports
         'timeout_minutes' => 90,           // a recovery still running after this is marked failed
     ],
+    // Planned moves of a site to another server (Provisioning\SiteMove, docs/CLUSTER.md).
+    'moves' => [
+        'timeout_minutes' => 240,          // a move not switched by then is undone
+        'keep_old_databases_hours' => 24,  // old copies stay read-only on the old server this long
+    ],
     // SQL files uploaded through the browser (Databases → Import).
     'imports' => [
         'max_bytes' => 21474836480,          // 20 GB

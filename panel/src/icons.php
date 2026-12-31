@@ -92,6 +92,8 @@ function job_label(string $type): string
         'database.rewind' => 'Put a database back to a moment',
         'database.recover' => 'Recover a database from a failed server',
         'site.recover' => 'Recover site from a failed server',
+        'site.move' => 'Move site to another server',
+        'database.drop_copy' => 'Drop a moved database\'s old copy',
         'site.recover_files' => 'Restore files for a recovered site',
         'site.deploy_build' => 'Build release',
         'job.unhold' => 'Start held command',
