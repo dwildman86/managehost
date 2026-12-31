@@ -75,6 +75,9 @@ test('reports: a month\'s report adds up each site and the account, in plain wor
     foreach ([['block', 1200], ['managed_challenge', 300], ['managed_challenge_interactive_solved', 20]] as [$action, $n]) {
         $db->insert('edge_counts', ['zone_id' => 1, 'bucket' => '2026-11-10 10:00:00', 'action' => $action, 'source' => 'firewallCustom', 'rule' => '', 'client_ip' => '81.2.69.1', 'events' => $n]);
     }
+    foreach ([['block', 500], ['managed_challenge', 40]] as [$action, $n]) {
+        $db->insert('edge_counts', ['zone_id' => 1, 'bucket' => '2026-11-20 10:00:00', 'action' => $action, 'source' => 'wildye', 'rule' => '', 'client_ip' => '81.2.69.1', 'events' => $n]);
+    }
     $db->insert('edge_counts', ['zone_id' => 1, 'bucket' => '2026-10-31 23:45:00', 'action' => 'block', 'source' => 'firewallCustom', 'rule' => '', 'client_ip' => '81.2.69.1', 'events' => 777]);
     $db->insert('attack_mode_events', ['zone_id' => 1, 'action' => 'on', 'created_at' => '2026-11-10 10:05:00']);
     foreach (range(1, 30) as $day) {
@@ -93,18 +96,30 @@ test('reports: a month\'s report adds up each site and the account, in plain wor
     $t = $r['totals'];
     assert_same('Agency Ltd', $r['account']['name']);
     assert_same(['scouts.test', 'shop.test'], array_column($r['sites'], 'domain'), 'a site made after the month is left out');
-    assert_same([10000, 1200, 300, 1, 40, 3, 30, 1, 1, 1, 42, 1], [$t['requests'], $t['edge_blocked'], $t['edge_challenged'], $t['attack_mode'], $t['waf_blocked'], $t['probes'], $t['backups'], $t['backups_failed'], $t['restore_tests'], $t['deploys'], $t['packages'], $t['blocklist']]);
+    assert_same([10000, 1700, 340, 1, 40, 3, 30, 1, 1, 1, 42, 1], [$t['requests'], $t['edge_blocked'], $t['edge_challenged'], $t['attack_mode'], $t['waf_blocked'], $t['probes'], $t['backups'], $t['backups_failed'], $t['restore_tests'], $t['deploys'], $t['packages'], $t['blocklist']]);
     assert_same(130, $t['p50_ms'], 'request-weighted');
     assert_same(0.5, $t['error_rate']);
     $hl = implode("\n", $r['highlights']);
-    assert_true(str_contains($hl, '1,540 malicious or suspicious requests were stopped'), $hl);
+    assert_true(str_contains($hl, '2,080 malicious or suspicious requests were stopped'), $hl);
     assert_true(str_contains($hl, 'One attack was detected and held off automatically.'), $hl);
     assert_true(str_contains($hl, '30 encrypted backups taken. 1 restored to a test copy'), $hl);
     assert_true(str_contains($hl, '42 security and software updates'), $hl);
 
     $scouts = implode("\n", ValueReport::siteLines($r['sites'][0]));
     assert_true(str_contains($scouts, '9,000 requests served, typically in 120 ms, with almost no server errors.'), $scouts);
-    assert_true(str_contains($scouts, 'Cloudflare stopped 1,200 requests and challenged 300 more.'), $scouts);
+    assert_true(str_contains($scouts, 'The WILDYE Firewall stopped 500 requests and challenged 40 more.'), $scouts);
+    assert_true(str_contains($scouts, 'Cloudflare, standing in, stopped 1,200 requests and challenged 300 more.'), $scouts);
+    // A report saved before the split still reads as it did.
+    $old = $r['sites'][0];
+    $old['edge'] = ['blocked' => 9, 'challenged' => 1, 'attack_mode' => 0];
+    assert_true(str_contains(implode("\n", ValueReport::siteLines($old)), 'Cloudflare stopped 9 requests and challenged 1 more.'));
+    $only = $r['sites'][0];
+    $only['edge']['cloudflare'] = ['blocked' => 0, 'challenged' => 0];
+    assert_true(!str_contains(implode("\n", ValueReport::siteLines($only)), 'Cloudflare'), 'no Cloudflare line when it stopped nothing');
+    assert_true(str_starts_with(ValueReport::protections(['edge' => 'wildye'])[0], 'The WILDYE Firewall in front of the site'));
+    assert_true(str_contains(ValueReport::protections(['edge' => 'wildye', 'edge_mode' => 'monitor'])[0], 'watching before it starts blocking'));
+    assert_true(str_starts_with(ValueReport::protections(['edge' => 'cloudflare'])[0], 'Cloudflare in front of the site'));
+    assert_true(!str_contains(implode("\n", ValueReport::protections(['edge' => 'direct'])), 'in front of the site'));
     assert_true(str_contains($scouts, '3 addresses were caught scanning'), $scouts);
     assert_true(str_contains($scouts, 'latest on 30 Nov; 1 restored to a test copy'), $scouts);
     assert_true(str_contains($scouts, 'WordPress 6.9: core files checked against wordpress.org and unchanged.'), $scouts);

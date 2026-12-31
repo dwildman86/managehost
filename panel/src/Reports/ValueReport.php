@@ -7,6 +7,7 @@ use ManageHost\Core\Config;
 use ManageHost\Core\Database;
 use ManageHost\Mail\GhostParse;
 use ManageHost\Mail\MailException;
+use ManageHost\Edge\EdgeReports;
 use ManageHost\Security\EdgeAnalytics;
 
 /**
@@ -127,11 +128,14 @@ final class ValueReport
         }
         $edge = [];
         foreach (array_keys($perZone) as $zoneId) {
-            $edge[$zoneId] = ['blocked' => 0, 'challenged' => 0];
-            foreach ($this->db->all('SELECT action, SUM(events) AS n FROM edge_counts WHERE zone_id = ? AND bucket >= ? AND bucket < ? GROUP BY action', [$zoneId, $from, $to]) as $r) {
+            // Split by who stopped it: our own edge servers, or Cloudflare (before a site moved, or standing in).
+            $edge[$zoneId] = ['blocked' => 0, 'challenged' => 0, 'wildye' => ['blocked' => 0, 'challenged' => 0], 'cloudflare' => ['blocked' => 0, 'challenged' => 0]];
+            foreach ($this->db->all('SELECT action, source, SUM(events) AS n FROM edge_counts WHERE zone_id = ? AND bucket >= ? AND bucket < ? GROUP BY action, source', [$zoneId, $from, $to]) as $r) {
                 $kind = EdgeAnalytics::classify((string) $r['action']);
                 if (isset($edge[$zoneId][$kind])) {
+                    $by = $r['source'] === EdgeReports::SOURCE ? 'wildye' : 'cloudflare';
                     $edge[$zoneId][$kind] += (int) $r['n'];
+                    $edge[$zoneId][$by][$kind] += (int) $r['n'];
                 }
             }
             $edge[$zoneId]['attack_mode'] = (int) $this->db->scalar("SELECT COUNT(*) FROM attack_mode_events WHERE zone_id = ? AND action = 'on' AND created_at >= ? AND created_at < ?", [$zoneId, $from, $to]);
@@ -246,7 +250,12 @@ final class ValueReport
      */
     public static function protections(array $s): array
     {
-        $p = ['Cloudflare in front of the site: encrypted connections (TLS 1.3), attack filtering and the platform-wide blocklist'];
+        $p = [match ($s['edge'] ?? 'cloudflare') {
+            'wildye' => 'The WILDYE Firewall in front of the site: our own UK edge servers, with encrypted connections (TLS 1.3 with post-quantum key agreement), attack filtering, bot and AI-crawler controls and the platform-wide blocklist'
+                . (($s['edge_mode'] ?? 'normal') === 'monitor' ? ', watching before it starts blocking' : '') . ', and Cloudflare standing by',
+            'direct' => null,
+            default => 'Cloudflare in front of the site: encrypted connections (TLS 1.3), attack filtering and the platform-wide blocklist',
+        }];
         $p[] = match ($s['waf_mode'] ?? 'off') {
             'block' => 'Web application firewall blocking attacks such as SQL injection and cross-site scripting',
             'detect' => 'Web application firewall watching for attacks',
@@ -520,8 +529,19 @@ final class ValueReport
                 . ($s['error_rate'] !== null ? ($s['error_rate'] < 0.1 ? ', with almost no server errors' : ", {$s['error_rate']}% server errors") : '') . '.';
         }
         if ($s['edge'] !== null && $s['edge']['blocked'] + $s['edge']['challenged'] > 0) {
-            $lines[] = 'Cloudflare stopped ' . $n($s['edge']['blocked']) . ' requests and challenged ' . $n($s['edge']['challenged']) . ' more'
-                . ($s['edge_shared'] ? " (all of {$s['edge_shared']})" : '') . '.';
+            // Reports from before the split hold only the totals, all Cloudflare's.
+            $by = isset($s['edge']['wildye'])
+                ? ['The WILDYE Firewall' => $s['edge']['wildye'], 'Cloudflare' => $s['edge']['cloudflare']]
+                : ['Cloudflare' => ['blocked' => $s['edge']['blocked'], 'challenged' => $s['edge']['challenged']]];
+            $shared = $s['edge_shared'] ? " (all of {$s['edge_shared']})" : '';
+            foreach ($by as $who => $e) {
+                if ($e['blocked'] + $e['challenged'] === 0) {
+                    continue;
+                }
+                $lines[] = $who === 'Cloudflare' && isset($s['edge']['wildye']) && $s['edge']['wildye']['blocked'] + $s['edge']['wildye']['challenged'] > 0
+                    ? "Cloudflare, standing in, stopped {$n($e['blocked'])} requests and challenged {$n($e['challenged'])} more{$shared}."
+                    : "{$who} stopped {$n($e['blocked'])} requests and challenged {$n($e['challenged'])} more{$shared}.";
+            }
         }
         if ($s['edge'] !== null && $s['edge']['attack_mode'] > 0) {
             $lines[] = 'Under attack ' . ($s['edge']['attack_mode'] === 1 ? 'once' : "{$s['edge']['attack_mode']} times") . ': extra protection switched on automatically until it passed.';
