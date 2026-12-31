@@ -1,6 +1,6 @@
 # Plan: CIS Ubuntu Linux Benchmark, Level 1 – Server
 
-Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated; its sign-in banners were added in 0.103.0. **Phase B is built** (0.103.0) and was applied and confirmed on every server (ManageHost, edge and email) on 31 December 2026; updates keep it current. Phases C–F are not applied yet.
+Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated; its sign-in banners were added in 0.103.0. **Phase B is built** (0.103.0) and was applied and confirmed on every server (ManageHost, edge and email) on 31 December 2026; updates keep it current. **Phase C is built** (0.103.1) and is applied by hand, one server at a time, each taking effect at its next reboot. Phases D–F are not applied yet.
 
 This plan covers bringing every ManageHost server (control, web nodes, database nodes, storage) to the CIS Ubuntu Linux Benchmark, Level 1 – Server profile. The GhostParse server is planned separately, on its own date, so that two platforms are never being changed at the same time.
 
@@ -184,7 +184,20 @@ AllowGroups root mh-sftp mh-ssh       # + mh-admin once Phase D creates it
 
 The `ssh_password` host check and Checkup already warn about password logins. They become a failure once Phase B is live.
 
-### Phase C: mounts
+### Phase C: mounts — built in 0.103.1
+
+**Applying it to a server:** `sudo mh security mounts --apply`, then reboot that server when it suits, one at a time (web nodes out of the pool first, database nodes after a failover check, control in a quiet window, the email server on its own day). `sudo mh security mounts` shows where a server stands; `--revert` takes it out again (at the next reboot for `/tmp` and `/var/tmp`).
+
+**What it does:** a marked block in `/etc/fstab` gives `/dev/shm`, `/tmp` and `/var/tmp` `nodev,nosuid,noexec`. `/tmp` and `/var/tmp` become bind mounts of `/var/lib/managehost-mounts/tmp` and `var-tmp` on the same disk, not tmpfs: SQL imports and exports can be large, and memory is better spent on PHP and MySQL. `/var/tmp`'s contents are brought along, as it's meant to survive reboots. `/dev/shm` changes at once; the other two at the next reboot, so nothing in use is pulled from under a running program. `findmnt --verify` checks the new fstab and the old one is put back if our lines add an error (a copy is kept as `/etc/fstab.managehost-before-cis`). A target that another fstab line already mounts is left alone and named. Before and after, it lists anything running from those folders: ours never do, an intruder's often do.
+
+**What we changed first so nothing of ours runs from `/tmp`:** deploy builds and the site console get `TMPDIR` set to the site's own `tmp` (site PHP pools already had it); the WILDYE Firewall build on control works in `/var/lib/managehost-state/tmp`. Scripts run as `sh script` or `bash script` still work from a noexec folder, and `dpkg -i /tmp/x.deb` only reads the file, so the installers need nothing else.
+
+**Tested** in the build container: a program copied into the bind mount was refused, `sh` on a script there still ran, `/dev/shm` took the options at once, a second `--apply` changed nothing, and `--revert` left the original fstab exactly as it was.
+
+`/home` and `/srv` aren't mounts of their own here, so their options (`nodev`, and `nodev,nosuid` for `/srv`) only apply if they're ever split out, which is Level 2.
+
+The plan as written:
+
 
 - **`/dev/shm`** with `nodev,nosuid,noexec`. Low risk.
 - **`/tmp`** as tmpfs, or its own partition, with `nodev,nosuid,noexec`. **Risk:** our installer and updates download and run `.deb` files from `/tmp`, and some Composer and PHP builds execute from `/tmp`.

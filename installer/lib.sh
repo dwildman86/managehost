@@ -988,9 +988,11 @@ build_edge_firewall() { # build_edge_firewall <source dir> <build dir>
         warn "no Go ${want} or newer to build the WILDYE Firewall for edge servers: install it (https://go.dev/dl) and re-run the update"
         return 0
     fi
-    tmp="$(mktemp -d)"
+    # Not /tmp: Go runs what it builds from its work folder, and /tmp may be noexec (CIS Phase C).
+    install -d -m 0700 "${MH_STATE}/tmp"
+    tmp="$(mktemp -d -p "${MH_STATE}/tmp")"
     cp -a "${src}/." "${tmp}/"
-    if (cd "${tmp}" && PATH="$(dirname "${go}"):${PATH}" GOTOOLCHAIN=local GOFLAGS=-mod=readonly sh deploy/build.sh "${stamp}" dist > "${tmp}/build.log" 2>&1); then
+    if (cd "${tmp}" && PATH="$(dirname "${go}"):${PATH}" TMPDIR="${tmp}" GOTMPDIR="${tmp}" GOTOOLCHAIN=local GOFLAGS=-mod=readonly sh deploy/build.sh "${stamp}" dist > "${tmp}/build.log" 2>&1); then
         install -d -m 0755 "${dest}" "${dest}/dist" "${dest}/deploy"
         rm -rf "${dest}/dist/"* "${dest}/deploy/"*
         install -m 0755 "${tmp}"/dist/wfw-linux-* "${dest}/dist/"
