@@ -1,6 +1,6 @@
 # Plan: CIS Ubuntu Linux Benchmark, Level 1 – Server
 
-Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated; its sign-in banners were added in 0.103.0. **Phase B is built** (0.103.0) and is applied by hand, one server at a time (below). Phases C–F are not applied yet.
+Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated; its sign-in banners were added in 0.103.0. **Phase B is built** (0.103.0) and was applied and confirmed on every server (ManageHost, edge and email) on 31 December 2026; updates keep it current. **Phase C is built** (0.103.1) and is applied by hand, one server at a time, each taking effect at its next reboot. Phases D–F are not applied yet.
 
 This plan covers bringing every ManageHost server (control, web nodes, database nodes, storage) to the CIS Ubuntu Linux Benchmark, Level 1 – Server profile. The GhostParse server is planned separately, on its own date, so that two platforms are never being changed at the same time.
 
@@ -184,7 +184,20 @@ AllowGroups root mh-sftp mh-ssh       # + mh-admin once Phase D creates it
 
 The `ssh_password` host check and Checkup already warn about password logins. They become a failure once Phase B is live.
 
-### Phase C: mounts
+### Phase C: mounts — built in 0.103.1
+
+**Applying it to a server:** `sudo mh security mounts --apply`, then reboot that server when it suits, one at a time (web nodes out of the pool first, database nodes after a failover check, control in a quiet window, the email server on its own day). `sudo mh security mounts` shows where a server stands; `--revert` takes it out again (at the next reboot for `/tmp` and `/var/tmp`).
+
+**What it does:** a marked block in `/etc/fstab` gives `/dev/shm`, `/tmp` and `/var/tmp` `nodev,nosuid,noexec`. `/tmp` and `/var/tmp` become bind mounts of `/var/lib/managehost-mounts/tmp` and `var-tmp` on the same disk, not tmpfs: SQL imports and exports can be large, and memory is better spent on PHP and MySQL. `/var/tmp`'s contents are brought along, as it's meant to survive reboots. `/dev/shm` changes at once; the other two at the next reboot, so nothing in use is pulled from under a running program. `findmnt --verify` checks the new fstab and the old one is put back if our lines add an error (a copy is kept as `/etc/fstab.managehost-before-cis`). A target that another fstab line already mounts is left alone and named. Before and after, it lists anything running from those folders: ours never do, an intruder's often do.
+
+**What we changed first so nothing of ours runs from `/tmp`:** deploy builds and the site console get `TMPDIR` set to the site's own `tmp` (site PHP pools already had it); the WILDYE Firewall build on control works in `/var/lib/managehost-state/tmp`. Scripts run as `sh script` or `bash script` still work from a noexec folder, and `dpkg -i /tmp/x.deb` only reads the file, so the installers need nothing else.
+
+**Tested** in the build container: a program copied into the bind mount was refused, `sh` on a script there still ran, `/dev/shm` took the options at once, a second `--apply` changed nothing, and `--revert` left the original fstab exactly as it was.
+
+`/home` and `/srv` aren't mounts of their own here, so their options (`nodev`, and `nodev,nosuid` for `/srv`) only apply if they're ever split out, which is Level 2.
+
+The plan as written:
+
 
 - **`/dev/shm`** with `nodev,nosuid,noexec`. Low risk.
 - **`/tmp`** as tmpfs, or its own partition, with `nodev,nosuid,noexec`. **Risk:** our installer and updates download and run `.deb` files from `/tmp`, and some Composer and PHP builds execute from `/tmp`.
@@ -193,7 +206,9 @@ The `ssh_password` host check and Checkup already warn about password logins. Th
   - Test a deploy with Composer post-install scripts on staging.
 - **`/var/tmp`**: same options, bind or tmpfs.
 - **`/home`** `nodev`. Site homes are under `/srv`, so check our paths too: `/srv` with `nodev,nosuid`, not `noexec` (sites run code there).
-- **Separate partitions** for `/var`, `/var/log`, `/var/log/audit` and `/home` are Level 2 in the 24.04 benchmark, so they're not required here. Note: for new Katapult servers, a separate `/var/log/audit` disk is cheap and stops a log flood from filling `/`. Decide when we next resize the disk layout.
+- **Separate partitions** for `/var`, `/var/log`, `/var/log/audit` and `/home` are Level 2 in the 24.04 benchmark, so they're not required here. A separate `/var/log/audit` disk is cheap and stops a log flood from filling `/`: control has one (20 GB, ext4, label `audit`, mounted `nodev,nosuid,noexec,nofail` by UUID, added on 31 December 2026 without a reboot). To add one: attach the disk in Katapult, stop auditd (`service auditd stop`; `systemctl` refuses), copy `/var/log/audit` across with `rsync -aHAX`, add the fstab line, mount, start auditd.
+
+**Audit log retention** (from 0.103.1, every server at its next update, edges and the email server at their next agent update): Ubuntu keeps 5 files of 8 MB, a few hours on a busy server. The installer now keeps up to half of `/var/log/audit` when it's its own disk (99 files of 100 MB on a 20 GB disk, two to three weeks on control), otherwise up to 2% of the shared disk, at most 2 GB. Old files are rotated away rather than stopping the server when full (`max_log_file_action = ROTATE`): CIS's `keep_logs` and halting when full are Level 2, and a halt would be an outage.
 
 *Rollout:* a full remount needs a reboot window. Do one server at a time behind the cluster: drain it from the pool, reboot, check, put it back. Database nodes go after a failover check. The control server goes in a maintenance window, with email alerts paused and GhostParse untouched.
 
@@ -263,5 +278,5 @@ The phases run one platform at a time, one server at a time. GhostParse and emai
 
 1. **Ubuntu Pro (`usg`) or ComplianceAsCode.** Pro gives Canonical's own CIS tooling and support; ComplianceAsCode is free and works with the oscap we already run.
 2. **Root login.** Accept the `prohibit-password` exception for now, or do Phase D before Phase B.
-3. **Audit disk layout.** Whether new servers get a separate disk for `/var/log/audit`.
+3. **Audit disk layout.** Whether new servers get a separate disk for `/var/log/audit` (control has one).
 4. **Target.** A full Level 1 pass with documented exceptions, or a score threshold. The recommendation is pass with exceptions: it's what auditors and customers ask for.

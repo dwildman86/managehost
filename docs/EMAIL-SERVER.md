@@ -3,7 +3,9 @@
 Since v0.76.0 the GhostParse server can be listed under **Servers** as an
 *API email server*. The panel then watches it, patches it, installs GhostParse
 releases on it and collects its logs. Sites and database clusters are never
-placed on it.
+placed on it. Vulnerability scans, CIS scans and server backups leave it out
+(from 0.103.1): its agent doesn't run those jobs, and its packages are already
+watched by patching.
 
 ## What runs on the email server
 

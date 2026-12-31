@@ -245,6 +245,8 @@ final class SiteCommand
             'runuser', '-u', $user, ...Egress::exemptRunuserArgs($user), '--',  // composer and WP-CLI work under an outbound allowlist
             'env', '-i', '-C', $cwd,
             "HOME={$home}/tmp",
+            // Builds and tools unpack and run helpers in TMPDIR: the site's own, as /tmp may be noexec (CIS).
+            "TMPDIR={$home}/tmp",
             "PATH={$phpDir}:/usr/local/bin:/usr/bin:/bin",
             "COMPOSER_HOME={$home}/tmp/.cache/composer",
             'COMPOSER_NO_INTERACTION=1',

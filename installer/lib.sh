@@ -462,6 +462,48 @@ cis_phase_a() {
     fi
 }
 
+# How much audit history auditd keeps. Ubuntu's default (5 files of 8 MB) holds only a
+# few hours on a busy server. Up to half of /var/log/audit when it's a disk of its own
+# (CIS), otherwise up to 2% of the disk it shares, at most 2 GB, so it can't fill it.
+# Files of 100 MB (50 MB for small budgets), at least 5, at most 99 (auditd's limit).
+# auditd re-reads these on SIGHUP, so it isn't restarted. Never fatal.
+configure_audit_retention() {
+    local conf=/etc/audit/auditd.conf kb budget size logs
+    [[ -f "${conf}" ]] || return 0
+    kb=$(df -Pk /var/log/audit 2> /dev/null | awk 'NR == 2 {print $2}') || true
+    [[ "${kb}" =~ ^[0-9]+$ ]] || return 0
+    if mountpoint -q /var/log/audit; then
+        budget=$((kb / 2 / 1024))
+    else
+        budget=$((kb / 50 / 1024))
+        ((budget <= 2048)) || budget=2048
+    fi
+    size=100
+    ((budget >= 1000)) || size=50
+    logs=$((budget / size))
+    ((logs >= 5)) || logs=5
+    ((logs <= 99)) || logs=99
+    local before after
+    before=$(cat "${conf}")
+    set_audit_option "${conf}" max_log_file "${size}"
+    set_audit_option "${conf}" num_logs "${logs}"
+    set_audit_option "${conf}" max_log_file_action ROTATE
+    after=$(cat "${conf}")
+    if [[ "${before}" != "${after}" ]]; then
+        pkill -HUP -x auditd 2> /dev/null || true
+        ok "audit log kept: ${logs} files of ${size} MB"
+    fi
+}
+
+set_audit_option() {
+    local conf="$1" key="$2" value="$3"
+    if grep -Eq "^[[:space:]]*${key}[[:space:]]*=" "${conf}"; then
+        sed -i -E "s/^[[:space:]]*${key}[[:space:]]*=.*/${key} = ${value}/" "${conf}"
+    else
+        printf '%s = %s\n' "${key}" "${value}" >> "${conf}"
+    fi
+}
+
 # Their configuration (called from apply_system_config): ManageHost's audit rules,
 # its own AIDE configuration and the daily scan timer.
 configure_security_tools() {
@@ -470,6 +512,7 @@ configure_security_tools() {
         chmod 0640 /etc/audit/rules.d/managehost.rules
         write_destructive_audit_rules /etc/audit/rules.d/managehost-destructive.rules
     fi
+    configure_audit_retention
     render managehost-sentinel.service /etc/systemd/system/managehost-sentinel.service "PANEL_PHP=${PANEL_PHP}" "PANEL_DIR=${INSTALL_DIR}"
     install -d -m 0750 "${MH_STATE}/integrity" "${MH_STATE}/malware"
     render security/aide.conf /etc/managehost/aide.conf "STATE=${MH_STATE}/integrity" "INSTALL_DIR=${INSTALL_DIR}"
@@ -945,9 +988,11 @@ build_edge_firewall() { # build_edge_firewall <source dir> <build dir>
         warn "no Go ${want} or newer to build the WILDYE Firewall for edge servers: install it (https://go.dev/dl) and re-run the update"
         return 0
     fi
-    tmp="$(mktemp -d)"
+    # Not /tmp: Go runs what it builds from its work folder, and /tmp may be noexec (CIS Phase C).
+    install -d -m 0700 "${MH_STATE}/tmp"
+    tmp="$(mktemp -d -p "${MH_STATE}/tmp")"
     cp -a "${src}/." "${tmp}/"
-    if (cd "${tmp}" && PATH="$(dirname "${go}"):${PATH}" GOTOOLCHAIN=local GOFLAGS=-mod=readonly sh deploy/build.sh "${stamp}" dist > "${tmp}/build.log" 2>&1); then
+    if (cd "${tmp}" && PATH="$(dirname "${go}"):${PATH}" TMPDIR="${tmp}" GOTMPDIR="${tmp}" GOTOOLCHAIN=local GOFLAGS=-mod=readonly sh deploy/build.sh "${stamp}" dist > "${tmp}/build.log" 2>&1); then
         install -d -m 0755 "${dest}" "${dest}/dist" "${dest}/deploy"
         rm -rf "${dest}/dist/"* "${dest}/deploy/"*
         install -m 0755 "${tmp}"/dist/wfw-linux-* "${dest}/dist/"

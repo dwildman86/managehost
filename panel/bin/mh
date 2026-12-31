@@ -20,6 +20,7 @@ declare(strict_types=1);
  *   mh security sync [--all | <zone>]  Re-apply Cloudflare WAF rules to zones
  *   mh security ssh-harden | confirm-ssh | ssh-status   CIS Phase B SSH settings on this server: apply (reverts in 10 minutes
  *                                      unless confirmed from a new session), confirm, show (root)
+ *   mh security mounts [--apply | --revert]           CIS Phase C: nodev,nosuid,noexec on /dev/shm, /tmp, /var/tmp (/tmp and /var/tmp from the next reboot)
  *   mh origin-pulls --all              Make Cloudflare present its certificate to our origins on every zone (repair)
  *   mh tls status | sync --all         TLS 1.3 (post-quantum to visitors) on every zone; show or apply it
  *   mh self-update [--ref=v1.2.3] [--force]   Update the panel (runs installer/update.sh)
@@ -1411,6 +1412,20 @@ try {
                 }
                 $st = \ManageHost\Security\GeoIp::status();
                 out('In use: ' . ($st['month'] ?? 'unknown') . ' (' . ($st['source'] === 'bundled' ? 'the copy that ships with the panel' : 'fetched from db-ip.com') . '). ' . \ManageHost\Security\GeoIp::ATTRIBUTION . '.');
+                exit(0);
+            }
+            if (($args[0] ?? '') === 'mounts') {
+                // CIS Phase C: nodev,nosuid,noexec on /dev/shm, /tmp and /var/tmp (docs/CIS-PLAN.md).
+                requireRoot();
+                $m = new \ManageHost\Security\MountHardening(new \ManageHost\Provisioning\System(static fn (string $l) => null));
+                try {
+                    $lines = in_array('--apply', $args, true) ? $m->apply() : (in_array('--revert', $args, true) ? $m->revert() : $m->status());
+                } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+                    fail($e->getMessage());
+                }
+                foreach ($lines as $line) {
+                    out($line);
+                }
                 exit(0);
             }
             if (in_array($args[0] ?? '', ['ssh-harden', 'confirm-ssh', 'ssh-revert', 'ssh-status'], true)) {
