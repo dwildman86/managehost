@@ -18,6 +18,8 @@ declare(strict_types=1);
  *   mh firewall ban <ip> [--reason=] [--ttl=seconds] [--source=fail2ban] | unban <ip> [--source=] | expire | reconcile | list
  *                                      Platform-wide IP bans enforced at Cloudflare's edge
  *   mh security sync [--all | <zone>]  Re-apply Cloudflare WAF rules to zones
+ *   mh security ssh-harden | confirm-ssh | ssh-status   CIS Phase B SSH settings on this server: apply (reverts in 10 minutes
+ *                                      unless confirmed from a new session), confirm, show (root)
  *   mh origin-pulls --all              Make Cloudflare present its certificate to our origins on every zone (repair)
  *   mh tls status | sync --all         TLS 1.3 (post-quantum to visitors) on every zone; show or apply it
  *   mh self-update [--ref=v1.2.3] [--force]   Update the panel (runs installer/update.sh)
@@ -1410,6 +1412,41 @@ try {
                 $st = \ManageHost\Security\GeoIp::status();
                 out('In use: ' . ($st['month'] ?? 'unknown') . ' (' . ($st['source'] === 'bundled' ? 'the copy that ships with the panel' : 'fetched from db-ip.com') . '). ' . \ManageHost\Security\GeoIp::ATTRIBUTION . '.');
                 exit(0);
+            }
+            if (in_array($args[0] ?? '', ['ssh-harden', 'confirm-ssh', 'ssh-revert', 'ssh-status'], true)) {
+                // CIS Phase B: SSH settings, applied by hand with an automatic revert (docs/CIS-PLAN.md).
+                requireRoot();
+                $ssh = new \ManageHost\Security\SshHardening(new \ManageHost\Provisioning\System(static fn (string $l) => null));
+                try {
+                    switch ($args[0]) {
+                        case 'ssh-harden':
+                            if (in_array('--reapply', $args, true)) {
+                                $msg = $ssh->reapply();
+                                if ($msg !== null) {
+                                    out($msg);
+                                }
+                                exit(0);
+                            }
+                            foreach ($ssh->apply(time()) as $line) {
+                                out($line);
+                            }
+                            exit(0);
+                        case 'confirm-ssh':
+                            out($ssh->confirm(\ManageHost\Security\SshHardening::sessionStarted()));
+                            exit(0);
+                        case 'ssh-revert':
+                            out($ssh->revert());
+                            exit(0);
+                        default:
+                            $st = \ManageHost\Security\SshHardening::state();
+                            out('Phase B: ' . ($st['status'] ?? 'not applied') . (isset($st['applied_at']) ? ' (applied ' . gmdate('Y-m-d H:i', (int) $st['applied_at']) . ' UTC)' : ''));
+                            $admins = \ManageHost\Security\SshHardening::admins();
+                            out('Administrator logins with keys: ' . ($admins ? implode(', ', $admins) : 'none') . '; root key: ' . (\ManageHost\Security\SshHardening::rootHasKey() ? 'yes' : 'no'));
+                            exit(0);
+                    }
+                } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+                    fail($e->getMessage());
+                }
             }
             if (($args[0] ?? '') === 'cis-scan') {
                 // Read-only CIS Level 1 measurement (docs/CIS-PLAN.md §2).

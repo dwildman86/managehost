@@ -1,6 +1,6 @@
 # Plan: CIS Ubuntu Linux Benchmark, Level 1 – Server
 
-Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated. Phases B–F are not applied yet.
+Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated; its sign-in banners were added in 0.103.0. **Phase B is built** (0.103.0) and is applied by hand, one server at a time (below). Phases C–F are not applied yet.
 
 This plan covers bringing every ManageHost server (control, web nodes, database nodes, storage) to the CIS Ubuntu Linux Benchmark, Level 1 – Server profile. The GhostParse server is planned separately, on its own date, so that two platforms are never being changed at the same time.
 
@@ -123,7 +123,34 @@ The plan as written:
 
 *Rollout:* one web node first. Watch the probe monitor, the error rate and the log review for 24 hours. Then the rest, one at a time. Control server last.
 
-### Phase B: SSH, the main lockout risk
+### Phase B: SSH, the main lockout risk — built in 0.103.0
+
+**Applying it to a server** (as an administrator, signed in with your own login):
+
+1. Keep this SSH session open, and have the Katapult console to hand.
+2. `sudo mh security ssh-harden`. It refuses if nobody could sign in afterwards (no administrator login with a key on the server, and no key for root). It writes the settings, has `sshd -t` check them (putting the old files back if sshd objects), reloads sshd, and starts a 10-minute timer.
+3. Open a **new** SSH session to the server and run `sudo mh security confirm-ssh`. It only accepts a session that started after the change, which proves a fresh login works. Without it, the timer puts the previous settings back by itself.
+4. `sudo mh security ssh-status` shows where a server is.
+
+**What it sets** (`/etc/ssh/sshd_config.d/05-managehost-cis.conf`, read before our other files so it wins): everything listed below. Key exchange, ciphers and MACs are the ones listed that the server's OpenSSH knows, post-quantum key exchange first; no CBC ciphers and no SHA-1 MACs, so very old SFTP clients can no longer connect. `95-managehost-cis-admins.conf` lets administrators (`mh-admins`) use local port forwarding, such as a database client through SSH; nobody else can forward anything. `sshd_config` and the host keys are made owner-only.
+
+**Root login** is off once an administrator login with a key (Account page, Server login) is on the server, and only then: administrators sign in as themselves and use `sudo`. That decision is made again whenever the admin logins change and at every update, so if the last admin login were removed, root login (by key) comes back rather than leaving nobody able to get in. Root's own keys are left in place.
+
+**Edge and email servers** get Phase B the same way: their agent installers put `mh` on them, and their agents apply admin-login changes, which keeps confirmed settings current there too. Do them on their own days, never alongside a ManageHost server: one edge at a time (the others keep serving), and the email server in a quiet window, with GhostParse's own SSH settings checked by the step below.
+
+**Checks before and after applying:**
+
+- *Something else overriding ours.* After writing, `ssh-harden` reads what sshd will really use (`sshd -T`). If another file wins on any of our settings (GhostParse's server, or a cloud image's `50-cloud-init.conf` read before ours, or a main `sshd_config` without its `Include` at the top), or if `AllowUsers`, `DenyUsers` or `DenyGroups` are set elsewhere, the old settings are put back and it names the setting.
+- *Who stops working.* It names any other account with SSH keys (it can no longer sign in) and, where root login turns off, root's keys by their comment (for example a deploy key). These are told, not refused: only administrators use SSH.
+
+**After confirming,** updates (`update.sh`) and admin-login changes keep the settings current. A server never confirmed, or reverted, is left alone.
+
+**Tested** in the build container with Ubuntu 24.04's OpenSSH 9.6 (a file that turned password logins back on and set `AllowUsers` was caught and the settings put back; the lock-out notes named an extra account and root's keys): `sshd -t` accepts it; `sshd -T` gives root `PermitRootLogin no`, an admin local forwarding, and a site SFTP user its chroot and forced SFTP as before; a real admin key login worked, root and a CBC-only client were refused, and the banner was shown; `confirm-ssh` recognised a new session and refused one from outside SSH.
+
+**Break-glass:** administrator logins and root have no passwords, so the Katapult console's login prompt can't be used. If SSH is lost and the timer has already been confirmed, use Katapult's rescue boot (or console with a root password set beforehand) to remove `05-managehost-cis.conf`.
+
+The plan as written:
+
 
 Global settings in `10-managehost.conf`, above the Match blocks:
 

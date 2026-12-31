@@ -6,7 +6,7 @@ Every customer gets a report on the 1st of each month covering the month before:
 
 For the account as a whole and for each site:
 
-- **Threats stopped:** what Cloudflare's edge blocked and challenged ([edge security analytics](CLOUDFLARE.md#edge-security-analytics)) plus what the web application firewall blocked at the server.
+- **Threats stopped:** what the edge blocked and challenged plus what the web application firewall blocked at the server. Each site's lines name who stopped it: *the WILDYE Firewall* for what our edge servers stopped ([EDGE.md](EDGE.md)), and *Cloudflare* for what Cloudflare stopped before the site moved or while standing in for the edges ("Cloudflare, standing in" when both did in the same month; [edge security analytics](CLOUDFLARE.md#edge-security-analytics)). Reports made before 0.102.5 hold one figure and still say Cloudflare. A site's protections name the edge in front of it: the WILDYE Firewall (noting monitor mode), Cloudflare, or nothing for a site served directly.
 - **Attacks held off:** each time "I'm Under Attack" mode switched on by itself.
 - **Scanning caught:** addresses the probe monitor caught looking for weaknesses.
 - **Traffic:** requests served, typical response time and the share of server errors.
@@ -50,7 +50,7 @@ Per-minute traffic and firewall figures are kept for 30 days, so each site's day
 
 | Field | What's counted |
 |---|---|
-| `edge` | Cloudflare blocks, plus challenges nobody got through. "I'm Under Attack" mode's challenges are left out, because it challenges real visitors too |
+| `edge` | Edge blocks (the WILDYE Firewall's and Cloudflare's), plus challenges nobody got through. "I'm Under Attack" mode's challenges are left out, because it challenges real visitors too |
 | `firewall` | Requests the web application firewall blocked on the servers, plus scanners the probe monitor throttled or banned |
 | `bans` | Addresses banned platform-wide in the period |
 | `total` | `edge` + `firewall` |
