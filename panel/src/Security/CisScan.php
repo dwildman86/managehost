@@ -45,7 +45,8 @@ final class CisScan
         'nftables_' => 'ufw is the host firewall, not a hand-written nftables rule set',
         'set_nftables_' => 'ufw is the host firewall, not a hand-written nftables rule set',
         'partition_for_' => 'Separate partitions: single-disk servers (Level 2 in the 24.04 benchmark)',
-        'sshd_disable_root_login' => 'Root signs in with keys only until Phase D (PermitRootLogin prohibit-password)',
+        'sshd_use_strong_kex' => 'Post-quantum key exchange (ML-KEM) leads: newer than the benchmark\'s list, which the check reads as exact',
+        'sshd_set_loglevel_info' => 'LogLevel VERBOSE, which the benchmark itself allows (it also logs which key signed in); the check accepts only INFO',
         'kernel_module_squashfs_disabled' => 'Only where snaps are used',
         'service_rpcbind_disabled' => 'Only where NFS storage is used',
         'package_rpcbind_removed' => 'Only where NFS storage is used',
@@ -74,6 +75,9 @@ final class CisScan
         'file_permissions_unauthorized_world_writable' => 'Not changed automatically, as site files could be among them: list with find / -xdev -type f -perm -0002 and fix each',
         'file_permissions_ungroupowned' => 'Not changed automatically: list with find / -xdev -nogroup and fix each',
         'chronyd_configure_pool_and_server' => 'chrony uses Ubuntu\'s NTP pool; CIS also wants a server line (Katapult\'s or another)',
+        'sshd_disable_root_login' => 'Phase B turns root login off once an administrator login is on the server. The check wants every PermitRootLogin line to say no: list them with grep -rn PermitRootLogin /etc/ssh/sshd_config /etc/ssh/sshd_config.d',
+        'disable_users_coredumps' => 'Ours sets * hard core 0. The check reads the first core line in each file in /etc/security/limits.d: list them with grep -rn core /etc/security/limits.d',
+        'package_ftp_removed' => 'Phase A removes ftp unless other packages would go with it: see apt-get -s purge ftp',
         'sysctl_net_ipv6_conf_default_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
     ];
 

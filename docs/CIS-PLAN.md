@@ -65,6 +65,8 @@ Many controls already exist in the installer (`installer/lib.sh`, `install.sh`) 
 
 That leaves 85 to fix: A 39, B 18, C 4, D 21, E 3.
 
+**Control after Phases A–C (31 Dec, scan 4):** 63 rules left, none from Phase C. Fixes from 0.103.6: the SSH settings files in `sshd_config.d` are made `0600` (the check covers every file there, Ubuntu's and cloud-init's too); `/etc/cron.allow` is group `crontab`, which the `crontab` command needs to read it; `rsync.service` is masked as well as disabled. Recorded as exceptions: the SSH key exchange list (post-quantum ML-KEM leads, newer than the benchmark's list) and `LogLevel VERBOSE` (which the benchmark allows; the check takes only INFO). To check on the server: every `PermitRootLogin` line, the `core` lines in `limits.d`, and why `ftp` stayed. The rules shown as *error* (the ufw checks and the file sweeps) are script checks oscap doesn't run, not failures.
+
 Real servers will check more rules. **Next:** run *Scan now* on production, download the working list, and fill in *Fix* and *Risk*.
 
 ---

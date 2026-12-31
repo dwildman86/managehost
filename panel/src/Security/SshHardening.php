@@ -151,6 +151,12 @@ final class SshHardening
         if (@file_get_contents(self::BANNER) !== self::BANNER_TEXT) {
             $this->system->writeFile(self::BANNER, self::BANNER_TEXT, 0644, 'root', 'root');
         }
+        // Every settings file owner-only, ours and others' (Ubuntu's and cloud-init's are 0644): sshd reads them as root.
+        foreach (glob(dirname(self::DROPIN) . '/*') ?: [] as $f) {
+            if (is_file($f) && !is_link($f) && (fileperms($f) & 0077) !== 0) {
+                @chmod($f, 0600);
+            }
+        }
         if (!$changed) {
             return false;
         }
