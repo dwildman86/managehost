@@ -75,8 +75,6 @@ final class CisScan
         'file_permissions_unauthorized_world_writable' => 'Not changed automatically, as site files could be among them: list with find / -xdev -type f -perm -0002 and fix each',
         'file_permissions_ungroupowned' => 'Not changed automatically: list with find / -xdev -nogroup and fix each',
         'chronyd_configure_pool_and_server' => 'chrony uses Ubuntu\'s NTP pool; CIS also wants a server line (Katapult\'s or another)',
-        'sshd_disable_root_login' => 'Phase B turns root login off once an administrator login is on the server. The check wants every PermitRootLogin line to say no: list them with grep -rn PermitRootLogin /etc/ssh/sshd_config /etc/ssh/sshd_config.d',
-        'disable_users_coredumps' => 'Ours sets * hard core 0. The check reads the first core line in each file in /etc/security/limits.d: list them with grep -rn core /etc/security/limits.d',
         'package_ftp_removed' => 'Phase A removes ftp unless other packages would go with it: see apt-get -s purge ftp',
         'sysctl_net_ipv6_conf_default_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
     ];

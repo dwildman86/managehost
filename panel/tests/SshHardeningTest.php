@@ -68,3 +68,24 @@ test('ssh hardening: confirming needs a new session; an unconfirmed change is pu
         $dropin === false ? @unlink(SshHardening::DROPIN) : file_put_contents(SshHardening::DROPIN, $dropin);
     }
 });
+
+test('ssh hardening: PermitRootLogin in other settings files is commented out, with a copy kept', function () {
+    $dir = sys_get_temp_dir() . '/mh-sshd-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    try {
+        $ours = $dir . '/05-managehost-cis.conf';
+        file_put_contents($ours, "PermitRootLogin no\n");
+        file_put_contents($dir . '/10-template-spec.conf', "PasswordAuthentication no\nPermitRootLogin yes\n");
+        file_put_contents($dir . '/50-cloud-init.conf', "PasswordAuthentication no\n");
+        $changed = \ManageHost\Security\SshHardening::quietOtherRootLogin($dir, [$ours]);
+        assert_same([$dir . '/10-template-spec.conf'], $changed);
+        $t = (string) file_get_contents($dir . '/10-template-spec.conf');
+        assert_true(str_contains($t, "PasswordAuthentication no\n# PermitRootLogin yes"), $t);
+        assert_same(0, preg_match('/^\s*PermitRootLogin/m', $t), 'no live line left');
+        assert_same("PasswordAuthentication no\nPermitRootLogin yes\n", file_get_contents($dir . '/10-template-spec.conf.mh-pre-cis'), 'the original is kept');
+        assert_same("PermitRootLogin no\n", file_get_contents($ours), 'ours is left alone');
+        assert_same([], \ManageHost\Security\SshHardening::quietOtherRootLogin($dir, [$ours]), 'a second run changes nothing');
+    } finally {
+        exec('rm -rf ' . escapeshellarg($dir));
+    }
+});

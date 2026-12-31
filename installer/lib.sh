@@ -428,6 +428,16 @@ cis_phase_a() {
         done
     done < /etc/passwd
 
+    # Other limits files that allow core dumps (systemd-coredump's 10-coredump-debian.conf sets
+    # "hard core infinity"): ours, read later, already wins; CIS checks every file. Copy kept as <file>.mh-pre-cis.
+    for conf in /etc/security/limits.d/*.conf; do
+        if [[ ! -f "${conf}" || -L "${conf}" || "${conf}" == /etc/security/limits.d/60-managehost-cis.conf ]]; then continue; fi
+        if grep -qE '^[[:space:]]*[^#[:space:]]+[[:space:]]+(hard|-)[[:space:]]+core[[:space:]]+[^0[:space:]]' "${conf}"; then
+            if [[ ! -f "${conf}.mh-pre-cis" ]]; then cp -p "${conf}" "${conf}.mh-pre-cis"; fi
+            sed -i -E 's/^([[:space:]]*[^#[:space:]]+[[:space:]]+(hard|-)[[:space:]]+core[[:space:]]+[^0[:space:]].*)$/# \1  # turned off by ManageHost: no core dumps (CIS)/' "${conf}"
+        fi
+    done
+
     # SSH settings files owner-only (Ubuntu's and cloud-init's are 0644): sshd reads them as root.
     if [[ -d /etc/ssh/sshd_config.d ]]; then
         find /etc/ssh/sshd_config.d -maxdepth 1 -type f -exec chmod 0600 {} +

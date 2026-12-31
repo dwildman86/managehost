@@ -74,6 +74,36 @@ final class SshHardening
             . "AllowGroups {$groups}\n";
     }
 
+    /**
+     * Comment out PermitRootLogin in other settings files (a server image's
+     * 10-template-spec.conf says yes). Ours is read first and wins, so this changes
+     * nothing sshd does; CIS checks every line. A copy is kept as <file>.mh-pre-cis.
+     * @param list<string> $ours
+     * @return list<string> the files changed
+     */
+    public static function quietOtherRootLogin(string $dir, array $ours): array
+    {
+        $changed = [];
+        foreach (glob($dir . '/*.conf') ?: [] as $f) {
+            if (in_array($f, $ours, true) || !is_file($f) || is_link($f)) {
+                continue;
+            }
+            $text = (string) @file_get_contents($f);
+            $new = (string) preg_replace('/^([ \t]*)(PermitRootLogin\b.*)$/mi', '$1# $2  # turned off by ManageHost: ' . basename(self::DROPIN) . ' sets it', $text);
+            if ($new === $text) {
+                continue;
+            }
+            if (!is_file($f . '.mh-pre-cis')) {
+                @copy($f, $f . '.mh-pre-cis');
+                @chmod($f . '.mh-pre-cis', 0600);
+            }
+            if (@file_put_contents($f, $new) !== false) {
+                $changed[] = $f;
+            }
+        }
+        return $changed;
+    }
+
     /** Administrators may tunnel (a database client through SSH, say); nobody else may. */
     public static function renderAdmins(): string
     {
@@ -157,6 +187,7 @@ final class SshHardening
                 @chmod($f, 0600);
             }
         }
+        self::quietOtherRootLogin(dirname(self::DROPIN), array_keys($files));
         if (!$changed) {
             return false;
         }
