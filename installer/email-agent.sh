@@ -65,6 +65,7 @@ php -r 'exit(function_exists("sodium_crypto_box_seal") && extension_loaded("pdo_
 ok "$(php -r 'echo "PHP ", PHP_VERSION;')"
 systemctl enable --now chrony > /dev/null 2>&1 || warn "chrony did not start"
 systemctl enable --now auditd > /dev/null 2>&1 || true
+configure_audit_retention
 
 step "Installing the agent to ${INSTALL_DIR}"
 id managehost > /dev/null 2>&1 || useradd --system --home-dir /var/lib/managehost --shell /usr/sbin/nologin managehost

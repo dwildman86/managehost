@@ -193,7 +193,9 @@ The `ssh_password` host check and Checkup already warn about password logins. Th
   - Test a deploy with Composer post-install scripts on staging.
 - **`/var/tmp`**: same options, bind or tmpfs.
 - **`/home`** `nodev`. Site homes are under `/srv`, so check our paths too: `/srv` with `nodev,nosuid`, not `noexec` (sites run code there).
-- **Separate partitions** for `/var`, `/var/log`, `/var/log/audit` and `/home` are Level 2 in the 24.04 benchmark, so they're not required here. Note: for new Katapult servers, a separate `/var/log/audit` disk is cheap and stops a log flood from filling `/`. Decide when we next resize the disk layout.
+- **Separate partitions** for `/var`, `/var/log`, `/var/log/audit` and `/home` are Level 2 in the 24.04 benchmark, so they're not required here. A separate `/var/log/audit` disk is cheap and stops a log flood from filling `/`: control has one (20 GB, ext4, label `audit`, mounted `nodev,nosuid,noexec,nofail` by UUID, added on 31 December 2026 without a reboot). To add one: attach the disk in Katapult, stop auditd (`service auditd stop`; `systemctl` refuses), copy `/var/log/audit` across with `rsync -aHAX`, add the fstab line, mount, start auditd.
+
+**Audit log retention** (from 0.103.1, every server at its next update, edges and the email server at their next agent update): Ubuntu keeps 5 files of 8 MB, a few hours on a busy server. The installer now keeps up to half of `/var/log/audit` when it's its own disk (99 files of 100 MB on a 20 GB disk, two to three weeks on control), otherwise up to 2% of the shared disk, at most 2 GB. Old files are rotated away rather than stopping the server when full (`max_log_file_action = ROTATE`): CIS's `keep_logs` and halting when full are Level 2, and a halt would be an outage.
 
 *Rollout:* a full remount needs a reboot window. Do one server at a time behind the cluster: drain it from the pool, reboot, check, put it back. Database nodes go after a failover check. The control server goes in a maintenance window, with email alerts paused and GhostParse untouched.
 
@@ -263,5 +265,5 @@ The phases run one platform at a time, one server at a time. GhostParse and emai
 
 1. **Ubuntu Pro (`usg`) or ComplianceAsCode.** Pro gives Canonical's own CIS tooling and support; ComplianceAsCode is free and works with the oscap we already run.
 2. **Root login.** Accept the `prohibit-password` exception for now, or do Phase D before Phase B.
-3. **Audit disk layout.** Whether new servers get a separate disk for `/var/log/audit`.
+3. **Audit disk layout.** Whether new servers get a separate disk for `/var/log/audit` (control has one).
 4. **Target.** A full Level 1 pass with documented exceptions, or a score threshold. The recommendation is pass with exceptions: it's what auditors and customers ask for.
