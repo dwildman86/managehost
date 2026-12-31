@@ -445,7 +445,7 @@ cis_phase_a() {
 
     # Old clients and desktop services no server needs. Only removed when nothing else goes with them.
     local legacy=() p
-    for p in telnet inetutils-telnet ftp tnftp rsh-client talk nis ldap-utils avahi-daemon cups; do
+    for p in telnet inetutils-telnet ftp ftp-ssl tnftp inetutils-ftp rsh-client talk nis ldap-utils avahi-daemon cups; do
         if dpkg -s "${p}" > /dev/null 2>&1; then legacy+=("${p}"); fi
     done
     if (( ${#legacy[@]} )); then

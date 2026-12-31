@@ -75,7 +75,6 @@ final class CisScan
         'file_permissions_unauthorized_world_writable' => 'Not changed automatically, as site files could be among them: list with find / -xdev -type f -perm -0002 and fix each',
         'file_permissions_ungroupowned' => 'Not changed automatically: list with find / -xdev -nogroup and fix each',
         'chronyd_configure_pool_and_server' => 'chrony uses Ubuntu\'s NTP pool; CIS also wants a server line (Katapult\'s or another)',
-        'package_ftp_removed' => 'Phase A removes ftp unless other packages would go with it: see apt-get -s purge ftp',
         'sysctl_net_ipv6_conf_default_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
     ];
 
