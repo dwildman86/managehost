@@ -241,7 +241,8 @@ final class BackupController extends Controller
     public function backupServer(Request $request): Response
     {
         $this->requireEnabled();
-        foreach ($this->db()->all("SELECT id FROM servers WHERE status = 'active' AND kind <> 'edge'") as $server) {
+        // Edge and email servers' agents don't take backup jobs (nothing on them is ours to restore).
+        foreach ($this->db()->all("SELECT id FROM servers WHERE status = 'active' AND kind NOT IN ('edge','email')") as $server) {
             $this->jobs()->dispatch('server.backup', [], Auth::id(), null, null, (int) $server['id']);
         }
         Auth::audit('backup.server');
