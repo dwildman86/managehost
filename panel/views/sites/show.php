@@ -248,6 +248,19 @@ $isAdmin = $user['role'] === 'admin';
 </div>
 <?php endif; ?>
 
+<?php if ($move !== null && $isAdmin):
+  $moving = in_array($move['state'], \ManageHost\Provisioning\SiteMove::ACTIVE, true);
+  $tone = $moving ? 'warning' : ($move['state'] === 'failed' ? 'danger' : 'success'); ?>
+<div class="alert alert-<?= $tone ?>" id="move">
+  <strong><?= $moving ? 'Moving to ' . e($move['to_name']) : ($move['state'] === 'done' ? 'Moved to ' . e($move['to_name']) : ($move['state'] === 'cancelled' ? 'Move cancelled' : 'Move stopped')) ?></strong>
+  · from <?= e($move['from_name']) ?>. <?= e((string) $move['message']) ?>
+  <small class="muted">Started <?= e($move['started_at']) ?> UTC<?= $move['finished_at'] ? ', finished ' . e($move['finished_at']) . ' UTC' : '' ?>.</small>
+  <?php if ($moving && in_array($move['state'], ['installing', 'copying', 'files', 'databases'], true)): ?>
+    <form method="post" action="/sites/<?= (int) $site['id'] ?>/move/cancel" class="mt" data-confirm="Cancel the move? Its databases become writable again on <?= e($move['from_name']) ?> and the site comes off <?= e($move['to_name']) ?>."><?= csrf_field() ?><button class="btn btn-sm">Cancel move</button></form>
+  <?php endif; ?>
+</div>
+<?php endif; ?>
+
 <?php if ($isAdmin || count($placements) > 1): ?>
 <section class="card" id="servers">
   <header class="card-head"><h3><?= icon('server') ?> Servers</h3><?= count($placements) > 1 ? '<span class="chip chip-ok">Highly available</span>' : '' ?></header>
@@ -276,6 +289,16 @@ $isAdmin = $user['role'] === 'admin';
         <button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>><?= icon('plus', 15) ?> Add server</button>
       </form>
       <p class="hint">The site is installed and deployed on the new server before it receives traffic. Apps connect to their databases through <code>DB_HOST</code> and <code>DB_PORT</code>, which the platform sets on every server.</p>
+    <?php endif; ?>
+    <?php $live = array_values(array_filter($placements, static fn ($p) => $p['status'] !== 'removing'));
+      $movingNow = $move !== null && in_array($move['state'], \ManageHost\Provisioning\SiteMove::ACTIVE, true);
+      if (count($live) === 1 && $candidateServers && !$movingNow): ?>
+      <form method="post" action="/sites/<?= (int) $site['id'] ?>/move" class="inline-form mt" data-confirm="Move <?= e($site['domain']) ?> off <?= e($live[0]['server_name']) ?>? It keeps serving; its databases are read-only from the copy until the switch (minutes, depending on their size).">
+        <?= csrf_field() ?>
+        <select name="server_id" aria-label="Server to move to"><?php foreach ($candidateServers as $c): ?><option value="<?= (int) $c['id'] ?>"><?= e($c['name']) ?></option><?php endforeach; ?></select>
+        <button class="btn btn-sm" <?= $busy ? 'disabled' : '' ?>><?= icon('external', 15) ?> Move to server</button>
+      </form>
+      <p class="hint">Moves the whole site, databases included: it's installed on the new server, filled from a fresh backup, switched over, then removed from <?= e($live[0]['server_name']) ?>. Writes to its databases wait from the copy to the switch; pages keep serving.</p>
     <?php endif; ?>
   <?php endif; ?>
 </section>

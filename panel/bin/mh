@@ -62,6 +62,8 @@ declare(strict_types=1);
  *   mh storage mount --source=<host:/export> [--path=/mnt/managehost-files] [--options=…] | check [--path=]
  *                                      Network file storage (NFS, e.g. Krystal File Storage) for shared paths (root)
  *   mh sites fix-uids                  Give this server's site users their fixed IDs (100000 + site id) (root)
+ *   mh sites move <domain> <server>    Move a site with its databases to another server, e.g. off control (root, control)
+ *   mh sites moves                     Moves of the last 30 days (root, control)
  *   mh alerts run | test               Check for problems and email administrators now / send a test email (root)
  *   mh billing sync-catalogue | sync <customer id|all> | report-usage | status
  *                                      Stripe billing: create prices, update subscriptions, send burst, call and meeting usage (root)
@@ -245,10 +247,40 @@ try {
         case 'sites':
             requireRoot();
             requireConfig();
-            if (!in_array($args[0] ?? '', ['fix-uids', 'refresh-vhosts'], true)) {
-                fail('usage: mh sites fix-uids|refresh-vhosts');
+            if (!in_array($args[0] ?? '', ['fix-uids', 'refresh-vhosts', 'move', 'moves'], true)) {
+                fail('usage: mh sites fix-uids|refresh-vhosts|move <domain> <server>|moves');
             }
             $db = Database::connection();
+            if ($args[0] === 'moves') {
+                // Moves of the last 30 days, newest first.
+                requireControl();
+                $rows = $db->all(
+                    "SELECT m.id, m.state, m.message, m.started_at, s.domain, f.name AS from_name, t.name AS to_name FROM site_moves m
+                       JOIN sites s ON s.id = m.site_id JOIN servers f ON f.id = m.from_server_id JOIN servers t ON t.id = m.to_server_id
+                      WHERE m.started_at > UTC_TIMESTAMP() - INTERVAL 30 DAY ORDER BY m.id DESC",
+                );
+                foreach ($rows as $r) {
+                    out(sprintf('#%d  %s  %s -> %s  %s  (%s UTC)  %s', $r['id'], $r['domain'], $r['from_name'], $r['to_name'], $r['state'], $r['started_at'], $r['message']));
+                }
+                out(count($rows) . ' move(s) in the last 30 days');
+                break;
+            }
+            if ($args[0] === 'move') {
+                // Move a site to another server (Provisioning\SiteMove), e.g. off the control server onto a node.
+                requireControl();
+                $domain = strtolower((string) ($args[1] ?? fail('usage: mh sites move <domain> <server name or id>')));
+                $target = (string) ($args[2] ?? fail('usage: mh sites move <domain> <server name or id>'));
+                $site = $db->first("SELECT * FROM sites WHERE domain = ? AND status <> 'deleting'", [$domain]) ?? fail("no site {$domain}");
+                $serverId = (int) ($db->scalar('SELECT id FROM servers WHERE name = ? OR id = ? ORDER BY id LIMIT 1', [$target, ctype_digit($target) ? (int) $target : 0]) ?? fail("no server {$target}"));
+                $move = new \ManageHost\Provisioning\SiteMove($db, new \ManageHost\Services\JobQueue($db), new System());
+                $why = $move->refusal($site, $serverId);
+                if ($why !== null) {
+                    fail("not moved: {$why}");
+                }
+                $id = $move->start((int) $site['id'], $serverId, null);
+                out("move #{$id} started: follow it on the site's page or with: mh sites moves");
+                break;
+            }
             $node = new \ManageHost\Provisioning\NodeProvisioner($db, new System());
             if ($args[0] === 'refresh-vhosts') {
                 // Re-render every site's web server config here (after an update changes the template or WAF).

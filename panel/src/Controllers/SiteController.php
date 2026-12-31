@@ -121,6 +121,11 @@ final class SiteController extends Controller
                   WHERE r.site_id = ? AND (r.finished_at IS NULL OR r.finished_at > UTC_TIMESTAMP() - INTERVAL 7 DAY) ORDER BY r.id DESC LIMIT 1",
                 [$site['id']],
             ),
+            'move' => $this->db()->first(
+                "SELECT m.*, f.name AS from_name, t.name AS to_name FROM site_moves m JOIN servers f ON f.id = m.from_server_id JOIN servers t ON t.id = m.to_server_id
+                  WHERE m.site_id = ? AND (m.finished_at IS NULL OR m.finished_at > UTC_TIMESTAMP() - INTERVAL 7 DAY) ORDER BY m.id DESC LIMIT 1",
+                [$site['id']],
+            ),
             'candidateServers' => Auth::isAdmin() ? $this->db()->all(
                 "SELECT id, name FROM servers WHERE status = 'active' AND public_key IS NOT NULL AND kind = 'web' AND (user_id IS NULL OR user_id = ?)
                    AND id NOT IN (SELECT server_id FROM site_placements WHERE site_id = ?) ORDER BY id",

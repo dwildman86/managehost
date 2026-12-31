@@ -7297,6 +7297,138 @@ test('integration: when a server fails, its sites move to a spare with their dat
     }
 });
 
+test('integration: a site moves off the control server onto a node with its databases: read-only before the copy, switched, then removed, and undone when it stops before the switch', function () {
+    $db = Itest::$db;
+    $saved = Config::all();
+    $db->update('servers', ['status' => 'active', 'last_seen_at' => gmdate('Y-m-d H:i:s')], 'id = 2');
+    $move = fn () => new \ManageHost\Provisioning\SiteMove($db, Itest::$queue, new TestSystem(), Itest::$cf->client());
+    $controlWork = function () use ($db): void {
+        for ($round = 0; $round < 40; $round++) {
+            $db->query("UPDATE jobs SET run_after = NULL WHERE status = 'queued' AND (server_id IS NULL OR server_id = 1)");
+            $did = false;
+            while ($job = Itest::$worker->claim()) {
+                ob_start(); Itest::$worker->process($job); ob_end_clean(); $did = true;
+            }
+            if (!$did) {
+                return;
+            }
+        }
+    };
+    $siteId = Itest::sites()->create(Itest::$alice, 'move-me.test', Itest::$php, false, (int) Itest::$admin['id'], 'website', [1]);
+    $controlWork();
+    [$dbId] = (new DatabaseService($db, Itest::$queue))->create(Itest::$alice, 'mv', $siteId, (int) Itest::$admin['id']);
+    $controlWork();
+    assert_same(['active', 'active'], [$db->scalar('SELECT status FROM sites WHERE id = ?', [$siteId]), $db->scalar('SELECT status FROM `databases` WHERE id = ?', [$dbId])]);
+    $db->query("UPDATE jobs SET status = 'done' WHERE status = 'queued' AND server_id = 2");
+    $site = fn () => $db->first('SELECT * FROM sites WHERE id = ?', [$siteId]);
+    /** One step of the move; the jobs it asked for finish as $finish says (the nodes' side is faked). */
+    $step = function (int $id, ?callable $finish = null) use ($move, $db): string {
+        try {
+            $move()->step($id);
+        } catch (\ManageHost\Provisioning\DeferJob) {
+        }
+        if ($finish !== null) {
+            $finish();
+        }
+        return (string) $db->scalar('SELECT state FROM site_moves WHERE id = ?', [$id]);
+    };
+    $done = fn (string $type) => $db->query("UPDATE jobs SET status = 'done' WHERE type = ? AND status = 'queued'", [$type]);
+    try {
+        // Refused: backups off, the server it's on, a server that isn't there.
+        Config::set(Config::merge($saved, ['backups' => ['enabled' => false]]));
+        assert_true(str_contains((string) $move()->refusal($site(), 2), 'Backups are off'), (string) $move()->refusal($site(), 2));
+        Config::set(Config::merge($saved, ['backups' => ['enabled' => true]]));
+        assert_true(str_contains((string) $move()->refusal($site(), 1), 'already on'), (string) $move()->refusal($site(), 1));
+        assert_true(str_contains((string) $move()->refusal($site(), 999), 'not an active web server'), (string) $move()->refusal($site(), 999));
+        assert_same(null, $move()->refusal($site(), 2));
+
+        // Started: installed on server 2 out of rotation; control serves as before.
+        $id = $move()->start($siteId, 2, (int) Itest::$admin['id']);
+        assert_true(str_contains((string) $move()->refusal($site(), 2), 'already moving'), (string) $move()->refusal($site(), 2));
+        assert_same('installing', $step($id));
+        $p = $db->first('SELECT * FROM site_placements WHERE site_id = ? AND server_id = 2', [$siteId]);
+        assert_same([0, 'warming'], [(int) $p['in_rotation'], $p['rotation_hold']]);
+        assert_same(1, (new \ManageHost\Services\Placements($db))->primaryServerId($siteId), 'control is still first');
+        $db->update('site_placements', ['status' => 'active'], 'id = ?', [$p['id']]);
+
+        // The copy: its database is made read-only on control before the backup is asked for.
+        assert_same('copying', $step($id));
+        assert_same(1, (int) $db->scalar('SELECT frozen FROM `databases` WHERE id = ?', [$dbId]));
+        assert_true((bool) $db->scalar("SELECT 1 FROM jobs WHERE type = 'database.grants' AND database_id = ? AND server_id = 1 AND status = 'queued'", [$dbId]));
+        assert_same(0, (int) $db->scalar("SELECT COUNT(*) FROM jobs WHERE type = 'site.backup' AND site_id = ? AND status = 'queued'", [$siteId]), 'no backup before it is read-only');
+        $done('database.grants');
+        assert_same('copying', $step($id));
+        assert_true((bool) $db->scalar("SELECT 1 FROM jobs WHERE type = 'site.backup' AND site_id = ? AND server_id = 1 AND status = 'queued'", [$siteId]));
+        $done('site.backup');
+        assert_same('copying', $step($id), 'waits for the backup to be verified');
+        $now = gmdate('Y-m-d H:i:s');
+        $backup = (int) $db->insert('backups', ['kind' => 'site', 'site_id' => $siteId, 'server_id' => 1, 'scope' => 'full', 'label' => 'move-me.test', 'status' => 'done', 'trigger_type' => 'manual', 'started_at' => $now, 'finished_at' => $now, 'verified_at' => $now]);
+
+        // Files, then the database, onto server 2 from that backup.
+        assert_same('files', $step($id));
+        assert_true((bool) $db->scalar("SELECT 1 FROM jobs WHERE type = 'site.recover_files' AND site_id = ? AND server_id = 2 AND status = 'queued'", [$siteId]));
+        $done('site.recover_files');
+        assert_same('databases', $step($id));
+        $recover = $db->first("SELECT * FROM jobs WHERE type = 'database.recover' AND database_id = ? AND server_id = 2 ORDER BY id DESC", [$dbId]);
+        assert_true($recover !== null && !str_contains((string) $recover['payload'], '"password":"'), 'the password is sealed in the job');
+        $d = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        assert_same([1, 1], [(int) $d['server_id'], (int) $d['frozen']], 'still on control, read-only, until the switch');
+        $done('database.recover');
+
+        // The switch: server 2 is first, holds the database with its rights, serves; control is drained and removed.
+        assert_same('done', $step($id));
+        $m = $db->first('SELECT * FROM site_moves WHERE id = ?', [$id]);
+        assert_true(str_contains((string) $m['message'], 'moved from control to web2'), (string) $m['message']);
+        assert_same(2, (new \ManageHost\Services\Placements($db))->primaryServerId($siteId));
+        $d = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        assert_same([2, 'active', 0], [(int) $d['server_id'], $d['status'], (int) $d['frozen']]);
+        assert_true((bool) $db->scalar("SELECT 1 FROM jobs WHERE type = 'database.grants' AND database_id = ? AND server_id = 2 AND status = 'queued'", [$dbId]));
+        $placements = $db->all('SELECT server_id, status, in_rotation FROM site_placements WHERE site_id = ? ORDER BY server_id', [$siteId]);
+        assert_same([[1, 'removing', 0], [2, 'active', 1]], array_map(fn ($p) => [(int) $p['server_id'], $p['status'], (int) $p['in_rotation']], $placements));
+        assert_true((bool) $db->scalar("SELECT 1 FROM jobs WHERE type = 'site.uninstall' AND site_id = ? AND server_id = 1", [$siteId]));
+        $drop = $db->first("SELECT * FROM jobs WHERE type = 'database.drop_copy' AND database_id = ? AND server_id = 1", [$dbId]);
+        assert_true($drop !== null && strtotime($drop['run_after'] . ' UTC') > time() + 23 * 3600, 'the old copy stays a day');
+        assert_same([(string) $dbId => true], json_decode((string) $m['data'], true)['databases'], 'the new password is not kept');
+        $zone = $db->first('SELECT * FROM zones WHERE id = ?', [$site()['zone_id']]);
+        $a = array_values(array_map(fn ($x) => $x['content'], array_filter(Itest::$cf->records[$zone['cf_zone_id']] ?? [], fn ($x) => $x['name'] === 'move-me.test' && $x['type'] === 'A')));
+        assert_true(!in_array('192.0.2.10', $a, true), 'control out of DNS: ' . json_encode($a));
+        $db->query("DELETE FROM site_placements WHERE site_id = ? AND server_id = 1", [$siteId]);
+
+        // Back to control, cancelled after the copy began: the database is writable on server 2 again, the site comes off control.
+        $db->query("UPDATE jobs SET status = 'done' WHERE site_id = ? AND status = 'queued'", [$siteId]);
+        $back = $move()->start($siteId, 1, null);
+        $step($back);
+        $db->update('site_placements', ['status' => 'active'], 'site_id = ? AND server_id = 1', [$siteId]);
+        assert_same('copying', $step($back));
+        assert_same(1, (int) $db->scalar('SELECT frozen FROM `databases` WHERE id = ?', [$dbId]));
+        $move()->cancel($back, null);
+        assert_same('cancelled', $db->scalar('SELECT state FROM site_moves WHERE id = ?', [$back]));
+        $d = $db->first('SELECT * FROM `databases` WHERE id = ?', [$dbId]);
+        assert_same([2, 'active', 0], [(int) $d['server_id'], $d['status'], (int) $d['frozen']]);
+        assert_true((bool) $db->scalar("SELECT 1 FROM jobs WHERE type = 'database.grants' AND database_id = ? AND server_id = 2 AND status = 'queued'", [$dbId]), 'its rights back on server 2');
+        assert_same('removing', $db->scalar('SELECT status FROM site_placements WHERE site_id = ? AND server_id = 1', [$siteId]));
+        assert_same(2, (new \ManageHost\Services\Placements($db))->primaryServerId($siteId));
+        assert_throws(\ManageHost\Provisioning\ProvisioningException::class, fn () => $move()->cancel($back, null));
+        assert_true($backup > 0);
+
+        // The site's page: what happened, and the move form (one server again).
+        $db->query("DELETE FROM site_placements WHERE site_id = ? AND server_id = 1", [$siteId]);
+        $db->query("UPDATE jobs SET status = 'done' WHERE site_id = ? AND status = 'queued'", [$siteId]);
+        $_SESSION = [];
+        \ManageHost\Core\Auth::login($db->first('SELECT * FROM users WHERE id = ?', [(int) Itest::$admin['id']]), false);
+        $req = new \ManageHost\Core\Request('GET', "/sites/{$siteId}");
+        $req->params = ['id' => (string) $siteId];
+        $page = (new \ManageHost\Controllers\SiteController())->show($req)->body;
+        assert_true(str_contains($page, 'Move cancelled') && str_contains($page, 'Move to server') && str_contains($page, 'action="/sites/' . $siteId . '/move"'), 'site page shows the move');
+    } finally {
+        Config::set($saved);
+        // Gone again, so the account's site limit is as the later tests expect.
+        $db->query("UPDATE jobs SET status = 'done' WHERE site_id = ? AND status = 'queued'", [$siteId]);
+        $db->query('DELETE FROM `databases` WHERE site_id = ?', [$siteId]);
+        $db->query('DELETE FROM sites WHERE id = ?', [$siteId]);
+    }
+});
+
 test('integration: new browsers and countries email the person, risky account changes alert the team, exports tell the customer', function () {
     $db = Itest::$db;
     $saved = Config::all();

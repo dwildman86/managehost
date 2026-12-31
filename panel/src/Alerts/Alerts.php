@@ -517,6 +517,18 @@ final class Alerts
         } catch (\PDOException) {
             // before the migration
         }
+        try {
+            // A planned move that stopped (SiteMove): undone before the switch, finish by hand after it.
+            foreach ($this->db->all(
+                "SELECT m.id, m.site_id, m.message, s.domain FROM site_moves m JOIN sites s ON s.id = m.site_id
+                  WHERE m.state = 'failed' AND m.finished_at >= ? ORDER BY m.id",
+                [$since],
+            ) as $m) {
+                $add("move.failed:{$m['id']}", 'recovery', 'warning', "Moving {$m['domain']} stopped", (string) $m['message'], "/sites/{$m['site_id']}#move");
+            }
+        } catch (\PDOException) {
+            // before the migration
+        }
         foreach ($this->db->all(
             "SELECT t.id, t.site_id, t.verdict_note, s.domain FROM restore_tests t JOIN sites s ON s.id = t.site_id
               WHERE t.verdict = 'problem' AND t.verdict_at >= ? ORDER BY t.id",

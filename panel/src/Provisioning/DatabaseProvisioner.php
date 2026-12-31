@@ -80,6 +80,24 @@ final class DatabaseProvisioner
     }
 
     /**
+     * A move (SiteMove): drop the copy of a database left on this server after it moved to
+     * another one, or the half-made copy of a move that stopped. The panel's row stays: it
+     * describes the live copy. Refuses when the live copy is here.
+     */
+    public function dropCopy(int $databaseId, int $localServerId): void
+    {
+        $row = $this->load($databaseId);
+        if ((int) $row['server_id'] === $localServerId) {
+            throw new ProvisioningException("{$row['name']} is live on this server: not dropped");
+        }
+        $this->mysql->exec("DROP DATABASE IF EXISTS `{$row['name']}`");
+        foreach (array_unique([...self::HOSTS, ...$this->hostsOf($row['db_user'])]) as $host) {
+            $this->mysql->exec('DROP USER IF EXISTS ' . $this->account($row['db_user'], $host));
+        }
+        $this->system->log("the copy of {$row['name']} left here was dropped (it lives on server #{$row['server_id']})");
+    }
+
+    /**
      * GhostParse Desk cloud: the two accounts its registry needs besides the app's own user, created (again) on the
      * hosts that user connects from. "{prefix}_ro" only reads the registry (Desk resolves organisations with it);
      * "{prefix}_admin" creates each organisation's database and user, which desk-cloud names desk_o<id>, and can

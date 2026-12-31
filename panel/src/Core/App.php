@@ -433,6 +433,8 @@ final class App
         $r->post('/sites/{id}/servers', [Controllers\ServerController::class, 'addToSite'], $admin);
         $r->post('/sites/{id}/autoscale', [Controllers\ServerController::class, 'autoscale'], $admin);
         $r->post('/sites/{id}/servers/{server}/remove', [Controllers\ServerController::class, 'removeFromSite'], $admin);
+        $r->post('/sites/{id}/move', [Controllers\ServerController::class, 'moveSite'], $admin);
+        $r->post('/sites/{id}/move/cancel', [Controllers\ServerController::class, 'cancelMove'], $admin);
 
         $r->get('/settings', [Controllers\SettingsController::class, 'show'], $admin);
         $r->post('/settings/verify', [Controllers\SettingsController::class, 'verify'], $admin);

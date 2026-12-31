@@ -34,7 +34,7 @@ final class Placements
         return $this->db->all(
             'SELECT p.*, s.name AS server_name, s.public_ipv4, s.public_ipv6, s.private_ip, s.public_key, s.status AS server_status, s.role AS server_role, s.last_seen_at
                FROM site_placements p JOIN servers s ON s.id = p.server_id
-              WHERE p.site_id = ?' . ($includeRemoving ? '' : " AND p.status <> 'removing'") . ' ORDER BY p.id',
+              WHERE p.site_id = ?' . ($includeRemoving ? '' : " AND p.status <> 'removing'") . ' ORDER BY p.is_first DESC, p.id',
             [$siteId],
         );
     }
