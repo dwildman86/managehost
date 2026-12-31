@@ -47,6 +47,9 @@ final class EmailAgent
     /** @var callable(string): array{0: int, 1: string} */
     private $http;
     private int $lastBeat = 0;
+    /** Heartbeats failed in a row: after a few the agent exits and systemd starts it again with a new database connection. */
+    public int $beatFailures = 0;
+    public const BEAT_FAILURES_BEFORE_RESTART = 6;
     private int $lastCheck = 0;
     private int $lastResources = 0;
     private ?array $resources = null;
@@ -94,6 +97,12 @@ final class EmailAgent
             Config::reloadIfChanged();
             $now = time();
             $this->tick($now);
+            if ($this->beatFailures >= self::BEAT_FAILURES_BEFORE_RESTART) {
+                // A connection lost when control's database restarted is never usable again:
+                // exit, and systemd (Restart=always) starts the agent with a new one.
+                fwrite(STDERR, "heartbeat failed {$this->beatFailures} times in a row: restarting\n");
+                exit(1);
+            }
             if ($shipper !== null && $now - $lastShip >= 10) {
                 $lastShip = $now;
                 try {
@@ -124,7 +133,9 @@ final class EmailAgent
             $this->lastBeat = $now;
             try {
                 $this->beat($now);
+                $this->beatFailures = 0;
             } catch (\Throwable $e) {
+                $this->beatFailures++;
                 fwrite(STDERR, "heartbeat: {$e->getMessage()}\n");
             }
         }

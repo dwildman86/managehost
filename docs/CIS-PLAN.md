@@ -1,6 +1,6 @@
 # Plan: CIS Ubuntu Linux Benchmark, Level 1 – Server
 
-Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated; its sign-in banners were added in 0.103.0. **Phase B is built** (0.103.0) and was applied and confirmed on every server (ManageHost, edge and email) on 31 December 2026; updates keep it current. **Phase C is built** (0.103.1) and is applied by hand, one server at a time, each taking effect at its next reboot. Phases D–F are not applied yet.
+Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated; its sign-in banners were added in 0.103.0. **Phase B is built** (0.103.0) and was applied and confirmed on every server (ManageHost, edge and email) on 31 December 2026; updates keep it current. **Phase C is built** (0.103.1) and is applied by hand, one server at a time, each taking effect at its next reboot. It was applied and confirmed after a reboot on both edges and on control (the only ManageHost server) on 31 December 2026. The email server is still to do, on its own day. Phases D–F are not applied yet.
 
 This plan covers bringing every ManageHost server (control, web nodes, database nodes, storage) to the CIS Ubuntu Linux Benchmark, Level 1 – Server profile. The GhostParse server is planned separately, on its own date, so that two platforms are never being changed at the same time.
 
@@ -185,6 +185,8 @@ AllowGroups root mh-sftp mh-ssh       # + mh-admin once Phase D creates it
 The `ssh_password` host check and Checkup already warn about password logins. They become a failure once Phase B is live.
 
 ### Phase C: mounts — built in 0.103.1
+
+**Applied:** both edges and control, 31 December 2026. Each was checked after its reboot: all three folders mounted `nodev,nosuid,noexec`, no failed services, and nothing running from them. Control's `/var/log/audit` disk was unaffected. **To do:** the email server.
 
 **Applying it to a server:** `sudo mh security mounts --apply`, then reboot that server when it suits, one at a time (web nodes out of the pool first, database nodes after a failover check, control in a quiet window, the email server on its own day). `sudo mh security mounts` shows where a server stands; `--revert` takes it out again (at the next reboot for `/tmp` and `/var/tmp`).
 
