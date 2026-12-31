@@ -250,3 +250,22 @@ test('email servers: an install runs the package\'s own updater, and rolls back 
         exec('rm -rf ' . escapeshellarg($root));
     }
 });
+
+test('email and edge agents: heartbeats failing in a row (control\'s database restarted) are counted so the agent can restart', function () {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $db = new Database($pdo); // no servers table: every heartbeat fails, as on a dead connection
+    $agents = [
+        new EmailAgent($db, new System(), 5, es_exec(), static fn (): array => [200, '{"ok":true}'], sys_get_temp_dir() . '/mh-beat-email'),
+        new \ManageHost\Edge\EdgeAgent($db, new System(), 5, es_exec(), sys_get_temp_dir() . '/mh-beat-edge'),
+    ];
+    foreach ($agents as $agent) {
+        $now = 1_000_000;
+        for ($i = 0; $i < $agent::BEAT_FAILURES_BEFORE_RESTART; $i++) {
+            ob_start();
+            $agent->tick($now += 5);
+            ob_end_clean();
+        }
+        assert_same($agent::BEAT_FAILURES_BEFORE_RESTART, $agent->beatFailures, $agent::class . ' counts failed heartbeats');
+    }
+});
