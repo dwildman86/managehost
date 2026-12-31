@@ -162,6 +162,14 @@ final class SshHardening
             $this->restore($before);
             throw new ProvisioningException('sshd rejected the settings, so the previous ones were kept: ' . trim($out));
         }
+        // Another settings file read first (or the main file, where Include isn't at its top) would win: check what sshd will really use.
+        [$code, $out] = $this->system->run(['sshd', '-T', '-C', 'user=' . ServerLogins::GROUP . '-check,host=localhost,addr=127.0.0.1'], false);
+        $wrong = $code === 0 ? self::overridden($out, self::admins() === []) : ['sshd -T failed: ' . trim($out)];
+        if ($wrong !== []) {
+            $this->restore($before);
+            throw new ProvisioningException('Another SSH setting overrides ours, so the previous settings were kept: ' . implode('; ', $wrong)
+                . '. Look in /etc/ssh/sshd_config and /etc/ssh/sshd_config.d/ for it.');
+        }
         // try-reload: on Ubuntu 24.04 sshd may be socket-activated and not running yet; it reads the files when it starts.
         $this->system->run(['systemctl', 'try-reload-or-restart', 'ssh']);
         return true;
@@ -172,6 +180,78 @@ final class SshHardening
     {
         $this->system->run(['systemctl', 'stop', self::REVERT_UNIT . '.timer', self::REVERT_UNIT . '.service'], false);
         $this->system->run(['systemctl', 'reset-failed', self::REVERT_UNIT . '.timer', self::REVERT_UNIT . '.service'], false);
+    }
+
+    /**
+     * Settings sshd would use (sshd -T output) that aren't ours, and limits
+     * from elsewhere that could keep administrators out.
+     * @return list<string>
+     */
+    public static function overridden(string $effective, bool $rootLogin): array
+    {
+        $have = [];
+        foreach (explode("\n", strtolower($effective)) as $line) {
+            [$k, $v] = array_pad(explode(' ', trim($line), 2), 2, '');
+            $have[$k][] = $v;
+        }
+        $want = ['permitrootlogin' => $rootLogin ? 'without-password' : 'no', 'passwordauthentication' => 'no', 'kbdinteractiveauthentication' => 'no',
+            'maxauthtries' => '4', 'permituserenvironment' => 'no', 'disableforwarding' => 'yes', 'banner' => self::BANNER];
+        $wrong = [];
+        foreach ($want as $k => $v) {
+            $got = $have[$k][0] ?? '';
+            // sshd -T writes prohibit-password as without-password on older versions.
+            if ($got !== $v && !($v === 'without-password' && $got === 'prohibit-password')) {
+                $wrong[] = "{$k} is {$got}, not {$v}";
+            }
+        }
+        if (!in_array(ServerLogins::GROUP, $have['allowgroups'] ?? [], true)) {
+            $wrong[] = 'AllowGroups does not include ' . ServerLogins::GROUP;
+        }
+        foreach (['allowusers', 'denyusers', 'denygroups'] as $k) {
+            if (($have[$k] ?? []) !== []) {
+                $wrong[] = "{$k} is set elsewhere (" . implode(' ', $have[$k]) . ')';
+            }
+        }
+        return $wrong;
+    }
+
+    /**
+     * Who will no longer be able to sign in: other accounts with keys, and
+     * root's keys once root login is off. Told before, not refused.
+     * @return list<string>
+     */
+    public static function lockedOut(bool $rootLogin): array
+    {
+        $out = [];
+        $ok = [ServerLogins::GROUP, 'mh-sftp', 'mh-ssh'];
+        foreach (file('/etc/passwd') ?: [] as $line) {
+            [$name, , $uid, $gid, , $home, $shell] = array_pad(explode(':', trim($line)), 7, '');
+            if ($name === 'root' || $name === '' || str_ends_with($shell, 'nologin') || str_ends_with($shell, 'false')) {
+                continue;
+            }
+            $groups = [];
+            foreach ($ok as $g) {
+                if (in_array($name, (array) (posix_getgrnam($g)['members'] ?? []), true) || (posix_getgrnam($g)['gid'] ?? -1) === (int) $gid) {
+                    $groups[] = $g;
+                }
+            }
+            $keys = @file_get_contents(rtrim($home, '/') . '/.ssh/authorized_keys');
+            if ($groups === [] && is_string($keys) && preg_match('/^(\S+ )?(ssh-|ecdsa-|sk-)/m', $keys)) {
+                $out[] = "{$name} has SSH keys but isn't an administrator login, so it can no longer sign in";
+            }
+        }
+        if (!$rootLogin && ($keys = @file_get_contents('/root/.ssh/authorized_keys')) !== false) {
+            $names = [];
+            foreach (explode("\n", $keys) as $line) {
+                if (preg_match('/^(?:\S+ )?(?:ssh-|ecdsa-|sk-)\S+ \S+(?: (.+))?$/', trim($line), $m)) {
+                    $names[] = trim($m[1] ?? '') ?: 'a key with no comment';
+                }
+            }
+            if ($names) {
+                $out[] = "root's keys stop working for SSH (" . implode(', ', $names) . '); they stay in place';
+            }
+        }
+        return $out;
     }
 
     /** @param array<string, ?string> $files */
@@ -217,6 +297,7 @@ final class SshHardening
         $admins = self::admins();
         return [
             'SSH settings applied and sshd reloaded. This session stays open.',
+            ...array_map(static fn (string $l): string => "Note: {$l}.", self::lockedOut($admins === [])),
             $admins === [] ? 'Root can still sign in with its key (no administrator login with a key is on this server yet).'
                 : 'Root login is off. Administrators who can sign in here: ' . implode(', ', $admins) . '.',
             'Now open a NEW SSH session to this server and run: sudo mh security confirm-ssh',

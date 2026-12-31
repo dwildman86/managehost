@@ -23,6 +23,16 @@ test('ssh hardening: root login follows the administrator logins, and only known
     assert_true(str_contains($admin, "Match Group mh-admins\n    DisableForwarding no\n    AllowTcpForwarding local\n"), $admin);
 });
 
+test('ssh hardening: another file overriding our settings, or limiting logins, is caught', function () {
+    $ours = "permitrootlogin no\npasswordauthentication no\nkbdinteractiveauthentication no\nmaxauthtries 4\npermituserenvironment no\ndisableforwarding yes\nbanner /etc/issue.net\nallowgroups mh-admins\nallowgroups mh-sftp\n";
+    assert_same([], SshHardening::overridden($ours, false));
+    assert_same(['permitrootlogin is no, not without-password'], SshHardening::overridden($ours, true));
+    assert_same([], SshHardening::overridden(str_replace('permitrootlogin no', 'permitrootlogin without-password', $ours), true));
+    $other = str_replace('passwordauthentication no', 'passwordauthentication yes', $ours) . "allowusers someone\n";
+    assert_same(['passwordauthentication is yes, not no', 'allowusers is set elsewhere (someone)'], SshHardening::overridden($other, false));
+    assert_same(['AllowGroups does not include mh-admins'], SshHardening::overridden(str_replace("allowgroups mh-admins\n", '', $ours), false));
+});
+
 test('ssh hardening: confirming needs a new session; an unconfirmed change is put back', function () {
     if (posix_geteuid() !== 0) {
         return;   // writes the state file under /etc/managehost

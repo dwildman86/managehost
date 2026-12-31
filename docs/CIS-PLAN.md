@@ -136,9 +136,16 @@ The plan as written:
 
 **Root login** is off once an administrator login with a key (Account page, Server login) is on the server, and only then: administrators sign in as themselves and use `sudo`. That decision is made again whenever the admin logins change and at every update, so if the last admin login were removed, root login (by key) comes back rather than leaving nobody able to get in. Root's own keys are left in place.
 
-**After confirming,** updates (`update.sh`) and admin-login changes keep the settings current. A server never confirmed, or reverted, is left alone. Edge and email servers aren't installed by `install.sh` and don't get Phase B yet.
+**Edge and email servers** get Phase B the same way: their agent installers put `mh` on them, and their agents apply admin-login changes, which keeps confirmed settings current there too. Do them on their own days, never alongside a ManageHost server: one edge at a time (the others keep serving), and the email server in a quiet window, with GhostParse's own SSH settings checked by the step below.
 
-**Tested** in the build container with Ubuntu 24.04's OpenSSH 9.6: `sshd -t` accepts it; `sshd -T` gives root `PermitRootLogin no`, an admin local forwarding, and a site SFTP user its chroot and forced SFTP as before; a real admin key login worked, root and a CBC-only client were refused, and the banner was shown; `confirm-ssh` recognised a new session and refused one from outside SSH.
+**Checks before and after applying:**
+
+- *Something else overriding ours.* After writing, `ssh-harden` reads what sshd will really use (`sshd -T`). If another file wins on any of our settings (GhostParse's server, or a cloud image's `50-cloud-init.conf` read before ours, or a main `sshd_config` without its `Include` at the top), or if `AllowUsers`, `DenyUsers` or `DenyGroups` are set elsewhere, the old settings are put back and it names the setting.
+- *Who stops working.* It names any other account with SSH keys (it can no longer sign in) and, where root login turns off, root's keys by their comment (for example a deploy key). These are told, not refused: only administrators use SSH.
+
+**After confirming,** updates (`update.sh`) and admin-login changes keep the settings current. A server never confirmed, or reverted, is left alone.
+
+**Tested** in the build container with Ubuntu 24.04's OpenSSH 9.6 (a file that turned password logins back on and set `AllowUsers` was caught and the settings put back; the lock-out notes named an extra account and root's keys): `sshd -t` accepts it; `sshd -T` gives root `PermitRootLogin no`, an admin local forwarding, and a site SFTP user its chroot and forced SFTP as before; a real admin key login worked, root and a CBC-only client were refused, and the banner was shown; `confirm-ssh` recognised a new session and refused one from outside SSH.
 
 **Break-glass:** administrator logins and root have no passwords, so the Katapult console's login prompt can't be used. If SSH is lost and the timer has already been confirmed, use Katapult's rescue boot (or console with a root password set beforehand) to remove `05-managehost-cis.conf`.
 
