@@ -284,7 +284,10 @@ final class CisScan
         $version = (string) ($release['VERSION_ID'] ?? '');
         $os = 'Ubuntu ' . $version;
         [$file, $note] = $this->content($version);
-        [$code, $out] = $this->system->run(['nice', '-n', '19', 'ionice', '-c', '3', 'oscap', 'xccdf', 'eval', '--profile', self::PROFILE, $file], false);
+        // The scan reads root's PATH from its own process (root_path_all_dirs): give it only folders that exist,
+        // as the service's PATH lists some a server doesn't have (/snap/bin, /usr/games).
+        $path = implode(':', array_filter(explode(':', (string) (getenv('PATH') ?: '/usr/sbin:/usr/bin:/sbin:/bin')), static fn (string $d): bool => $d !== '' && is_dir($d) && !is_link($d)));
+        [$code, $out] = $this->system->run(['env', 'PATH=' . ($path !== '' ? $path : '/usr/bin:/bin'), 'nice', '-n', '19', 'ionice', '-c', '3', 'oscap', 'xccdf', 'eval', '--profile', self::PROFILE, $file], false);
         $results = self::parseResults($out);
         // oscap exits 2 when any rule fails: that's a normal result.
         if (($code !== 0 && $code !== 2) || $results === []) {
