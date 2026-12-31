@@ -259,7 +259,8 @@ managed_paths() {
         /etc/bash.bashrc \
         /etc/systemd/journald.conf.d/60-managehost-cis.conf \
         /etc/systemd/system/managehost-cis-logmodes.service \
-        /etc/systemd/system/managehost-cis-logmodes.timer
+        /etc/systemd/system/managehost-cis-logmodes.timer \
+        /etc/chrony/chrony.conf
     for v in "${PHP_LIST[@]}"; do
         printf '%s\n' "/etc/php/${v}/fpm/pool.d/managehost-panel.conf" "/etc/php/${v}/fpm/pool.d/managehost-idle.conf"
     done
@@ -762,6 +763,13 @@ write_destructive_audit_rules() {
 # Start them (called from reload_services). Each may be unavailable (containers): never fatal.
 start_security_tools() {
     if command -v chronyd > /dev/null; then
+        # CIS wants named servers as well as pools (the check reads chrony.conf itself). Cloudflare's is
+        # authenticated with NTS (TCP 4460); if it can't be reached, the others keep the time.
+        if [[ -f /etc/chrony/chrony.conf ]] && ! grep -q '^# ManageHost (CIS) time servers' /etc/chrony/chrony.conf; then
+            printf '\n%s\n%s\n%s\n' '# ManageHost (CIS) time servers: named servers as well as the pools above.' \
+                'server time.cloudflare.com iburst nts' 'server 3.ubuntu.pool.ntp.org iburst' >> /etc/chrony/chrony.conf
+            svc restart chrony > /dev/null 2>&1 || true
+        fi
         svc enable --now chrony > /dev/null 2>&1 || warn "chrony did not start"
     fi
     if command -v auditd > /dev/null; then

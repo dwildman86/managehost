@@ -294,7 +294,7 @@ The phases run one platform at a time, one server at a time. GhostParse and emai
 
 ## 6. What we need to decide
 
-**Rules marked "check or decide first": recommendations, awaiting a decision (31 Dec)**
+**Rules marked "check or decide first": decided 31 Dec (all as recommended; router advertisements wait for the check on control)**
 
 | Rule | Recommendation |
 |---|---|
@@ -306,6 +306,8 @@ The phases run one platform at a time, one server at a time. GhostParse and emai
 | ufw rules (loopback, default deny, rule per open port) | These show *error* because they're script checks oscap doesn't run. Add our own check to the scan: `ufw status verbose` plus listening ports. |
 | World-writable files, files without an owner or group | Also script checks. Add our own read-only check that lists them (outside site folders) on the Security page; fix each by hand. |
 | AIDE database and timer | Record an exception. Ours runs daily with its own config and database and alerts in the panel, which Ubuntu's timer doesn't. |
+
+**Done (0.103.7):** AppArmor, GRUB/UEFI password and AIDE are recorded exceptions in the scan. chrony gets `server time.cloudflare.com iburst nts` and `server 3.ubuntu.pool.ntp.org iburst` (the check only accepts the Ubuntu pool's names). IPv4 and IPv6 forwarding are off in Phase A's sysctl file. The ufw, world-writable and unowned-file rules are recorded as checked by our own host checks, which run with each server's update check and show in the Security checkup: *firewall lets traffic in by default* (fail), *ports listening without a firewall rule* (info: the default deny blocks them, CIS wants the intent written down), and *files anyone can write, or with no owner* (warn; listed, never changed automatically). Outgoing traffic stays allowed in ufw: servers fetch updates and call APIs, and sites have the egress lock.
 
 1. **Ubuntu Pro (`usg`) or ComplianceAsCode.** Pro gives Canonical's own CIS tooling and support; ComplianceAsCode is free and works with the oscap we already run.
 2. **Root login.** Accept the `prohibit-password` exception for now, or do Phase D before Phase B.
