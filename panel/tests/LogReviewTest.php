@@ -65,6 +65,19 @@ test('log review: lines are recognised by what they are', function () {
     assert_same([['audit', 'mh-audit-tools']], $r->classify('audit', $lines[2], $quiet));
     assert_same([['audit', 'mh-audit-tools']], $r->classify('audit', $lines[4], $quiet));
     assert_same([['audit', 'mh-audit-tools']], $r->classify('audit', $lines[0]), 'without its EXECVE record the run is still reported');
+    // The platform's own programs, with no one logged in, aren't reported; a person, or another program, is.
+    $sys = fn (string $auid, string $exe, string $key) => "type=SYSCALL msg=audit(1798706979.5:1): arch=c000003e syscall=257 success=yes exit=3 ppid=1 pid=2 auid={$auid} uid=0 gid=0 tty=(none) ses=4294967295 comm=\"x\" exe=\"{$exe}\" subj=unconfined key=\"{$key}\"";
+    assert_same([], $r->classify('audit', $sys('4294967295', '/usr/bin/php8.5', 'mh-keys')));
+    assert_same([], $r->classify('audit', $sys('4294967295', '/usr/sbin/php-fpm8.5', 'mh-keys')));
+    assert_same([['audit', 'mh-keys']], $r->classify('audit', $sys('1000', '/usr/bin/php8.5', 'mh-keys')), 'a person running php is reported');
+    assert_same([['audit', 'mh-keys']], $r->classify('audit', $sys('4294967295', '/usr/bin/cat', 'mh-keys')), 'another program is reported');
+    assert_same([], $r->classify('audit', $sys('4294967295', '/usr/sbin/chronyd', 'mh-time')));
+    assert_same([], $r->classify('audit', $sys('4294967295', '/usr/bin/kmod', 'mh-modules')));
+    assert_same([['audit', 'mh-modules']], $r->classify('audit', $sys('4294967295', '/usr/sbin/insmod', 'mh-modules')));
+    assert_same([], $r->classify('audit', $sys('4294967295', '/usr/sbin/auditd', 'mh-audit-log')));
+    assert_same([['audit', 'mh-sshd']], $r->classify('audit', $sys('1001', '/usr/bin/vim.basic', 'mh-sshd')));
+    assert_same([], $r->classify('audit', 'type=CONFIG_CHANGE msg=audit(1798706979.5:2): auid=4294967295 ses=4294967295 subj=unconfined op=add_rule key="mh-audit-config" list=4 res=1'));
+    assert_same([['audit', 'mh-audit-config']], $r->classify('audit', 'type=CONFIG_CHANGE msg=audit(1798706979.5:3): auid=1000 ses=3 subj=unconfined op=remove_rule key="mh-audit-config" list=4 res=1'));
     assert_same([['ids.alert', 'sev1: ET EXPLOIT Something Bad']], $r->classify('ids', '{"timestamp":"2026-12-22T09:00:00","event_type":"alert","alert":{"signature":"ET EXPLOIT Something Bad","severity":1}}'));
     assert_same([['http.req', 'shop.test'], ['http.5xx', 'shop.test']], $r->classify('site:shop.test:access', '1.2.3.4 - - [22/Dec/2026:09:00:00 +0000] "GET /checkout HTTP/2.0" 502 166 "-" "Mozilla/5.0" cf_ray=abc rt=0.010 urt=0.010'));
     assert_same([['http.req', 'shop.test']], $r->classify('site:shop.test:access', '1.2.3.4 - - [22/Dec/2026:09:00:00 +0000] "GET / HTTP/2.0" 200 5120 "-" "Mozilla/5.0" cf_ray=abc rt=0.010 urt=0.010'));

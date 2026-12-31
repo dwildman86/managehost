@@ -57,6 +57,21 @@ final class LogReview
         'mh-sshd' => 'the SSH server settings or root\'s SSH keys changed',
         'mh-audit-log' => 'the audit log files were touched',
     ];
+    /**
+     * The platform's own programs that set off a rare key in normal running,
+     * by key: matched on the program's name, and only when no person is
+     * logged in (auid unset), so anything done from an SSH session is still
+     * reported, and so is any other program.
+     */
+    private const SERVICE_AUDIT = [
+        'mh-keys' => '/^php(-fpm)?[\d.]*$/',                           // the panel, worker and agent reading the vault key
+        'mh-time' => '/^(chronyd|systemd-timesyncd|systemd|hwclock)$/', // keeping the clock right
+        'mh-modules' => '/^(modprobe|kmod|systemd-udevd|systemd-modules-load|systemd)$/', // the kernel loading what it needs
+        'mh-sshd' => '/^(php[\d.]*|ssh|dpkg|ucf|ucfr)$/',        // admin logins, known_hosts, package updates
+        'mh-audit-log' => '/^(auditd|logrotate)$/',                    // log rotation
+        'mh-audit-config' => '/^(dpkg|ucf|ucfr|augenrules)$/',         // package updates
+        'mh-audit-tools' => '/^(auditd)$/',                            // auditd starting
+    ];
     /** Sources whose silence means logging broke, not that nothing happened. */
     private const ALWAYS_TALKING = ['auth', 'audit'];
     public const RULE_LABELS = [
@@ -189,6 +204,22 @@ final class LogReview
         return $out;
     }
 
+    /** Whether a rare audit event is the platform's own running (SERVICE_AUDIT), not a person. */
+    public static function serviceAudit(string $key, string $line): bool
+    {
+        if (!isset(self::SERVICE_AUDIT[$key]) || !preg_match('/ auid=(4294967295|unset) /', $line)) {
+            return false;
+        }
+        if (str_starts_with($line, 'type=CONFIG_CHANGE')) {
+            // Rules loaded by a service (boot, update): the auditctl run that did it is checked on its own.
+            return $key === 'mh-audit-config' || $key === 'mh-audit-tools';
+        }
+        if (!preg_match('/ exe="([^"]+)"/', $line, $e)) {
+            return false;
+        }
+        return preg_match(self::SERVICE_AUDIT[$key], basename($e[1])) === 1;
+    }
+
     public function classify(string $source, string $line, array $quiet = []): array
     {
         $out = [];
@@ -222,7 +253,7 @@ final class LogReview
         } elseif ($source === 'audit') {
             if (preg_match('/^type=SYSCALL .*key="(mh-[a-z-]+)"/', $line, $m) || preg_match('/^type=CONFIG_CHANGE .*key="(mh-[a-z-]+)"/', $line, $m)) {
                 $quietRun = $m[1] === 'mh-audit-tools' && preg_match('/msg=audit\(([\d.:]+)\)/', $line, $id) && isset($quiet[$id[1]]);
-                if (!$quietRun) {
+                if (!$quietRun && !self::serviceAudit($m[1], $line)) {
                     $out[] = ['audit', $m[1]];
                 }
             }
