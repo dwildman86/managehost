@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cookie policy · WILDYE</title>
-<meta name="description" content="The cookies and browser storage used by the WILDYE website and control panel: only what&#x27;s strictly necessary for security and signing in. No tracking.">
+<meta name="description" content="The cookies and browser storage used by the WILDYE website and control panel, including the WILDYE Firewall&#x27;s security check: only what&#x27;s strictly necessary for security and signing in. No tracking.">
 <link rel="canonical" href="https://wildye.com/cookies.html">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta property="og:type" content="website">
@@ -12,15 +12,15 @@
 <meta property="og:locale" content="en_GB">
 <meta property="og:url" content="https://wildye.com/cookies.html">
 <meta property="og:title" content="Cookie policy · WILDYE">
-<meta property="og:description" content="The cookies and browser storage used by the WILDYE website and control panel: only what&#x27;s strictly necessary for security and signing in. No tracking.">
+<meta property="og:description" content="The cookies and browser storage used by the WILDYE website and control panel, including the WILDYE Firewall&#x27;s security check: only what&#x27;s strictly necessary for security and signing in. No tracking.">
 <meta property="og:image" content="https://wildye.com/assets/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Cookie policy · WILDYE">
-<meta name="twitter:description" content="The cookies and browser storage used by the WILDYE website and control panel: only what&#x27;s strictly necessary for security and signing in. No tracking.">
+<meta name="twitter:description" content="The cookies and browser storage used by the WILDYE website and control panel, including the WILDYE Firewall&#x27;s security check: only what&#x27;s strictly necessary for security and signing in. No tracking.">
 <meta name="twitter:image" content="https://wildye.com/assets/og-image.png">
-<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/cookies.html", "url": "https://wildye.com/cookies.html", "name": "Cookie policy · WILDYE", "description": "The cookies and browser storage used by the WILDYE website and control panel: only what's strictly necessary for security and signing in. No tracking.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Cookies", "item": "https://wildye.com/cookies.html"}]}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "@id": "https://wildye.com/cookies.html", "url": "https://wildye.com/cookies.html", "name": "Cookie policy · WILDYE", "description": "The cookies and browser storage used by the WILDYE website and control panel, including the WILDYE Firewall's security check: only what's strictly necessary for security and signing in. No tracking.", "isPartOf": {"@id": "https://wildye.com/#website"}, "inLanguage": "en-GB", "publisher": {"@id": "https://wildye.com/#org"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://wildye.com/"}, {"@type": "ListItem", "position": 2, "name": "Cookies", "item": "https://wildye.com/cookies.html"}]}]}</script>
 <meta name="theme-color" content="#07100d">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.ico" sizes="48x48">
@@ -68,10 +68,11 @@
       <ol><li><a href="#website">1. This website</a></li><li><a href="#panel">2. The control panel</a></li><li><a href="#payments">3. Payments</a></li><li><a href="#control">4. Controlling cookies</a></li><li><a href="#customers">5. Sites we host</a></li></ol>
 
       <h2 id="website">1. This website</h2>
-<p>The website itself sets no cookies. Cloudflare, which protects it, may set the following strictly necessary security cookies. They don't track you across sites, and the law doesn't require your consent for them.</p>
+<p>The website itself sets no cookies. The WILDYE Firewall, which protects it, sets one only if it asks your browser to prove it isn't a bot. If our edge servers are unavailable, Cloudflare stands in and may set its own. All are strictly necessary security cookies: they don't track you across sites, and the law doesn't require your consent for them.</p>
 <div class="table-wrap"><table class="table">
 <thead><tr><th>Name</th><th>Set by</th><th>Purpose</th><th>Lasts</th></tr></thead>
 <tbody>
+<tr><td><code>wfw_pass</code></td><td>WILDYE Firewall</td><td>Remembers that your browser passed a security check, if you were shown one. It holds a signed pass tied to your network, nothing else</td><td>An hour</td></tr>
 <tr><td><code>__cf_bm</code></td><td>Cloudflare</td><td>Tells people from automated bots</td><td>30 minutes</td></tr>
 <tr><td><code>cf_clearance</code></td><td>Cloudflare</td><td>Remembers that you passed a security challenge, if you were shown one</td><td>Up to a day</td></tr>
 </tbody></table></div>
@@ -84,7 +85,7 @@
 <tr><td><code>mh_session</code></td><td>Cookie, strictly necessary</td><td>Keeps you signed in and protects forms against forgery</td><td>Until you sign out or close the browser</td></tr>
 <tr><td><code>mh-theme</code></td><td>Browser storage</td><td>Remembers whether you chose the light or dark theme. Never sent to us</td><td>Until you clear it</td></tr>
 </tbody></table></div>
-<p>Cloudflare's security cookies above may also be set on the control panel.</p>
+<p>The security cookies above may also be set on the control panel.</p>
 
       <h2 id="payments">3. Payments</h2>
 <p>When you set up or manage payment, you're taken to pages hosted by Stripe, which sets its own cookies for fraud prevention. See <a href="https://stripe.com/cookie-settings">Stripe's cookie policy</a>.</p>
@@ -94,6 +95,7 @@
 
       <h2 id="customers">5. Sites we host</h2>
 <p>Sites hosted on our platform are run by our customers, who decide what cookies they use and are responsible for their own cookie notices.</p>
+<p>If you run one of those sites: the WILDYE Firewall in front of it sets <code>wfw_pass</code> (an hour) on visitors it asks to prove they aren't a bot, and Cloudflare may set <code>__cf_bm</code> and <code>cf_clearance</code> while it's standing in. All are strictly necessary security cookies, which you may want to list in your own notice.</p>
 
       <p class="small">Questions about this document: <a href="mailto:hello@wildye.co.uk">hello@wildye.co.uk</a>. See all our <a href="legal.html">legal documents</a>.</p>
     </div>

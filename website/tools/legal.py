@@ -395,7 +395,7 @@ legal_page("privacy.html", "Privacy",
 """),
     ("collect", "2. What we collect and why", """
 <h3>Visiting this website</h3>
-<p>Like any web server, ours and Cloudflare's record basic request logs: your IP address, the page requested, the time and your browser's user-agent. We use them to keep the site running and secure, including blocking abusive traffic. They're deleted automatically within eight weeks. The site has no analytics, advertising or tracking tags, and fonts and images come from our own server. See the <a href="cookies.html">cookie policy</a>.</p>
+<p>This website and our platform sit behind the WILDYE Firewall, our own edge servers in the UK, with Cloudflare standing in if they're unavailable. Like any web server, ours record basic request logs: your IP address, the page requested, the time and your browser's user-agent. We use them to keep the site running and secure, including blocking abusive traffic. They're deleted automatically within eight weeks. The firewall doesn't keep ordinary visits; if it blocks or challenges a request, it records the same details so we can stop attacks. When Cloudflare is standing in, it records them too. The site has no analytics, advertising or tracking tags, and fonts and images come from our own server. See the <a href="cookies.html">cookie policy</a>.</p>
 <h3>Contacting us</h3>
 <p>If you fill in our contact form or email us, we receive what you send: your name, email address and message, and your company, application URL and choices if you add them. We use them to reply and, if you go ahead, to set up your service.</p>
 <h3>Customers and their users</h3>
@@ -418,8 +418,8 @@ legal_page("privacy.html", "Privacy",
     ("sharing", "4. Who we share it with", """
 <p>Only the suppliers who help us run the business, under contracts that protect your data:</p>
 <ul>
-<li><strong>Cloudflare</strong>, which sits in front of this website and our platform;</li>
-<li><strong>Krystal (Katapult)</strong>, our UK data centre and backup storage provider;</li>
+<li><strong>Krystal (Katapult)</strong>, our UK data centre, which runs our servers, including the WILDYE Firewall's edge servers, and stores backups;</li>
+<li><strong>Cloudflare</strong>, which stands in front of this website and our platform when our own edge servers are unavailable;</li>
 <li><strong>Stripe</strong>, for payments and invoices;</li>
 <li><strong>GhostParse</strong>, whose parent company is WILDYE LIMITED, which sends and receives our email and runs the email API, calls and meetings, from UK servers;</li>
 <li>our accountants and professional advisers, where needed.</li>
@@ -427,12 +427,12 @@ legal_page("privacy.html", "Privacy",
 <p>We don't sell your information. We'll disclose it if the law requires, or to protect our rights or others' safety.</p>
 """),
     ("transfers", "5. International transfers", """
-<p>We store information in the UK. Cloudflare and Stripe may process some of it outside the UK, including the US. Where they do, it's protected by UK adequacy regulations or the UK International Data Transfer Addendum.</p>
+<p>We store information in the UK, and the WILDYE Firewall runs in the UK. Stripe, and Cloudflare when it's standing in, may process some of it outside the UK, including the US. Where they do, it's protected by UK adequacy regulations or the UK International Data Transfer Addendum.</p>
 """),
     ("retention", "6. How long we keep it", """
 <ul>
 <li>Enquiries from people who don't become customers: deleted within 12 months.</li>
-<li>Website and security logs: up to eight weeks; firewall events on the platform: 30 days.</li>
+<li>Website and security logs: up to eight weeks; requests the WILDYE Firewall blocks or challenges: a sample kept for up to 90 days; other firewall events on the platform: 30 days.</li>
 <li>Customer account and support records: while you're a customer and for up to two years after.</li>
 <li>Invoices and accounting records: six years after the end of the financial year, as UK tax law requires.</li>
 </ul>
@@ -453,15 +453,16 @@ legal_page("privacy.html", "Privacy",
 # ================================================================ cookies
 legal_page("cookies.html", "Cookies",
     "Cookie policy · WILDYE",
-    "The cookies and browser storage used by the WILDYE website and control panel: only what's strictly necessary for security and signing in. No tracking.",
+    "The cookies and browser storage used by the WILDYE website and control panel, including the WILDYE Firewall's security check: only what's strictly necessary for security and signing in. No tracking.",
     "Cookie <em>policy</em>.",
     "No analytics, no advertising and no tracking. The only cookies are the ones that keep the site secure and keep you signed in to the control panel.",
     [
     ("website", "1. This website", """
-<p>The website itself sets no cookies. Cloudflare, which protects it, may set the following strictly necessary security cookies. They don't track you across sites, and the law doesn't require your consent for them.</p>
+<p>The website itself sets no cookies. The WILDYE Firewall, which protects it, sets one only if it asks your browser to prove it isn't a bot. If our edge servers are unavailable, Cloudflare stands in and may set its own. All are strictly necessary security cookies: they don't track you across sites, and the law doesn't require your consent for them.</p>
 <div class="table-wrap"><table class="table">
 <thead><tr><th>Name</th><th>Set by</th><th>Purpose</th><th>Lasts</th></tr></thead>
 <tbody>
+<tr><td><code>wfw_pass</code></td><td>WILDYE Firewall</td><td>Remembers that your browser passed a security check, if you were shown one. It holds a signed pass tied to your network, nothing else</td><td>An hour</td></tr>
 <tr><td><code>__cf_bm</code></td><td>Cloudflare</td><td>Tells people from automated bots</td><td>30 minutes</td></tr>
 <tr><td><code>cf_clearance</code></td><td>Cloudflare</td><td>Remembers that you passed a security challenge, if you were shown one</td><td>Up to a day</td></tr>
 </tbody></table></div>
@@ -474,7 +475,7 @@ legal_page("cookies.html", "Cookies",
 <tr><td><code>mh_session</code></td><td>Cookie, strictly necessary</td><td>Keeps you signed in and protects forms against forgery</td><td>Until you sign out or close the browser</td></tr>
 <tr><td><code>mh-theme</code></td><td>Browser storage</td><td>Remembers whether you chose the light or dark theme. Never sent to us</td><td>Until you clear it</td></tr>
 </tbody></table></div>
-<p>Cloudflare's security cookies above may also be set on the control panel.</p>
+<p>The security cookies above may also be set on the control panel.</p>
 """),
     ("payments", "3. Payments", """
 <p>When you set up or manage payment, you're taken to pages hosted by Stripe, which sets its own cookies for fraud prevention. See <a href="https://stripe.com/cookie-settings">Stripe's cookie policy</a>.</p>
@@ -484,5 +485,6 @@ legal_page("cookies.html", "Cookies",
 """),
     ("customers", "5. Sites we host", """
 <p>Sites hosted on our platform are run by our customers, who decide what cookies they use and are responsible for their own cookie notices.</p>
+<p>If you run one of those sites: the WILDYE Firewall in front of it sets <code>wfw_pass</code> (an hour) on visitors it asks to prove they aren't a bot, and Cloudflare may set <code>__cf_bm</code> and <code>cf_clearance</code> while it's standing in. All are strictly necessary security cookies, which you may want to list in your own notice.</p>
 """),
     ], priority="0.2")

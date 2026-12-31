@@ -73,7 +73,7 @@
 
       <h2 id="collect">2. What we collect and why</h2>
 <h3>Visiting this website</h3>
-<p>Like any web server, ours and Cloudflare's record basic request logs: your IP address, the page requested, the time and your browser's user-agent. We use them to keep the site running and secure, including blocking abusive traffic. They're deleted automatically within eight weeks. The site has no analytics, advertising or tracking tags, and fonts and images come from our own server. See the <a href="cookies.html">cookie policy</a>.</p>
+<p>This website and our platform sit behind the WILDYE Firewall, our own edge servers in the UK, with Cloudflare standing in if they're unavailable. Like any web server, ours record basic request logs: your IP address, the page requested, the time and your browser's user-agent. We use them to keep the site running and secure, including blocking abusive traffic. They're deleted automatically within eight weeks. The firewall doesn't keep ordinary visits; if it blocks or challenges a request, it records the same details so we can stop attacks. When Cloudflare is standing in, it records them too. The site has no analytics, advertising or tracking tags, and fonts and images come from our own server. See the <a href="cookies.html">cookie policy</a>.</p>
 <h3>Contacting us</h3>
 <p>If you fill in our contact form or email us, we receive what you send: your name, email address and message, and your company, application URL and choices if you add them. We use them to reply and, if you go ahead, to set up your service.</p>
 <h3>Customers and their users</h3>
@@ -96,8 +96,8 @@
       <h2 id="sharing">4. Who we share it with</h2>
 <p>Only the suppliers who help us run the business, under contracts that protect your data:</p>
 <ul>
-<li><strong>Cloudflare</strong>, which sits in front of this website and our platform;</li>
-<li><strong>Krystal (Katapult)</strong>, our UK data centre and backup storage provider;</li>
+<li><strong>Krystal (Katapult)</strong>, our UK data centre, which runs our servers, including the WILDYE Firewall's edge servers, and stores backups;</li>
+<li><strong>Cloudflare</strong>, which stands in front of this website and our platform when our own edge servers are unavailable;</li>
 <li><strong>Stripe</strong>, for payments and invoices;</li>
 <li><strong>GhostParse</strong>, whose parent company is WILDYE LIMITED, which sends and receives our email and runs the email API, calls and meetings, from UK servers;</li>
 <li>our accountants and professional advisers, where needed.</li>
@@ -105,12 +105,12 @@
 <p>We don't sell your information. We'll disclose it if the law requires, or to protect our rights or others' safety.</p>
 
       <h2 id="transfers">5. International transfers</h2>
-<p>We store information in the UK. Cloudflare and Stripe may process some of it outside the UK, including the US. Where they do, it's protected by UK adequacy regulations or the UK International Data Transfer Addendum.</p>
+<p>We store information in the UK, and the WILDYE Firewall runs in the UK. Stripe, and Cloudflare when it's standing in, may process some of it outside the UK, including the US. Where they do, it's protected by UK adequacy regulations or the UK International Data Transfer Addendum.</p>
 
       <h2 id="retention">6. How long we keep it</h2>
 <ul>
 <li>Enquiries from people who don't become customers: deleted within 12 months.</li>
-<li>Website and security logs: up to eight weeks; firewall events on the platform: 30 days.</li>
+<li>Website and security logs: up to eight weeks; requests the WILDYE Firewall blocks or challenges: a sample kept for up to 90 days; other firewall events on the platform: 30 days.</li>
 <li>Customer account and support records: while you're a customer and for up to two years after.</li>
 <li>Invoices and accounting records: six years after the end of the financial year, as UK tax law requires.</li>
 </ul>
