@@ -51,6 +51,20 @@ test('log review: lines are recognised by what they are', function () {
     assert_same([['nginx.crit', 'crit: SSL_do_handshake() failed (SSL: error:…:SSL routines::bad key share)']], $r->classify('nginx-error', '2026/12/22 09:00:00 [crit] 1234#1234: *5678 SSL_do_handshake() failed (SSL: error:0A00006C:SSL routines::bad key share), client: 1.2.3.4'));
     assert_same([['audit', 'mh-keys']], $r->classify('audit', 'type=SYSCALL msg=audit(1766400000.123:99): arch=c000003e syscall=257 success=yes exit=3 comm="cat" exe="/usr/bin/cat" key="mh-keys"'));
     assert_same([], $r->classify('audit', 'type=PATH msg=audit(1766400000.123:99): item=0 name="/etc/managehost/vault.key"'));
+    // Our own check runs auditctl -l: listing the rules isn't reported, changing them is.
+    $list = 'type=SYSCALL msg=audit(1798706979.371:549683): arch=c000003e syscall=59 success=yes exit=0 auid=4294967295 uid=0 tty=(none) comm="auditctl" exe="/usr/sbin/auditctl" subj=unconfined key="mh-audit-tools"' . "\n"
+        . 'type=EXECVE msg=audit(1798706979.371:549683): argc=2 a0="auditctl" a1="-l"' . "\n"
+        . 'type=SYSCALL msg=audit(1798706980.002:549690): arch=c000003e syscall=59 success=yes exit=0 auid=1000 uid=0 tty=pts0 comm="auditctl" exe="/usr/sbin/auditctl" key="mh-audit-tools"' . "\n"
+        . 'type=EXECVE msg=audit(1798706980.002:549690): argc=2 a0="auditctl" a1="-D"' . "\n"
+        . 'type=SYSCALL msg=audit(1798706981.002:549691): arch=c000003e syscall=59 success=yes exit=0 auid=1000 uid=0 comm="auditctl" exe="/usr/sbin/auditctl" key="mh-audit-tools"' . "\n"
+        . 'type=EXECVE msg=audit(1798706981.002:549691): argc=3 a0="auditctl" a1="-e" a2="0"';
+    $quiet = LogReview::readOnlyAudit($list);
+    assert_same(['1798706979.371:549683' => true], $quiet);
+    $lines = explode("\n", $list);
+    assert_same([], $r->classify('audit', $lines[0], $quiet));
+    assert_same([['audit', 'mh-audit-tools']], $r->classify('audit', $lines[2], $quiet));
+    assert_same([['audit', 'mh-audit-tools']], $r->classify('audit', $lines[4], $quiet));
+    assert_same([['audit', 'mh-audit-tools']], $r->classify('audit', $lines[0]), 'without its EXECVE record the run is still reported');
     assert_same([['ids.alert', 'sev1: ET EXPLOIT Something Bad']], $r->classify('ids', '{"timestamp":"2026-12-22T09:00:00","event_type":"alert","alert":{"signature":"ET EXPLOIT Something Bad","severity":1}}'));
     assert_same([['http.req', 'shop.test'], ['http.5xx', 'shop.test']], $r->classify('site:shop.test:access', '1.2.3.4 - - [22/Dec/2026:09:00:00 +0000] "GET /checkout HTTP/2.0" 502 166 "-" "Mozilla/5.0" cf_ray=abc rt=0.010 urt=0.010'));
     assert_same([['http.req', 'shop.test']], $r->classify('site:shop.test:access', '1.2.3.4 - - [22/Dec/2026:09:00:00 +0000] "GET / HTTP/2.0" 200 5120 "-" "Mozilla/5.0" cf_ray=abc rt=0.010 urt=0.010'));
