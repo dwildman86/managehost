@@ -112,3 +112,16 @@ test('ids: only ManageHost\'s signatures and alerts are reported', function () {
         'alert' => ['signature_id' => 9100013, 'signature' => 'ManageHost: IRC from this server (botnet control)', 'metadata' => ['mh_severity' => ['warning']]]]);
     assert_same(['network', 'warning', 'IRC from this server (botnet control)', '198.51.100.9'], [$warn[0], $warn[1], $warn[2], $warn[5]]);
 });
+
+test('ids: the vulnerability scan connecting to our own servers\' odd ports is not an alert', function () {
+    $eve = static fn (string $dst, int $sid, int $port) => ['event_type' => 'alert', 'src_ip' => '185.199.221.46', 'dest_ip' => $dst, 'src_port' => 44272, 'dest_port' => $port, 'proto' => 'TCP',
+        'timestamp' => '2026-12-31T14:11:30.732671+0000', 'alert' => ['signature_id' => $sid, 'signature' => 'ManageHost: connection out to a port reverse shells use', 'severity' => 1, 'metadata' => ['mh_severity' => ['warning']]]];
+    $own = ['185.44.254.34' => true, '77.72.7.86' => true];
+    assert_same(null, \ManageHost\Security\Ids::classify($eve('185.44.254.34', 9100012, 31337), $own), 'our own edge: the scan');
+    assert_same(null, \ManageHost\Security\Ids::classify($eve('77.72.7.86', 9100013, 6667), $own), 'our own email server: the scan');
+    assert_true(\ManageHost\Security\Ids::classify($eve('203.0.113.9', 9100012, 31337), $own) !== null, 'anywhere else still alerts');
+    assert_true(\ManageHost\Security\Ids::classify($eve('203.0.113.9', 9100013, 6667)) !== null, 'with no list, everything alerts');
+    // Only the outbound-port rules: an attack tool's traffic to our own servers still counts.
+    $other = $eve('185.44.254.34', 9100001, 443);
+    assert_true(\ManageHost\Security\Ids::classify($other, $own) !== null);
+});

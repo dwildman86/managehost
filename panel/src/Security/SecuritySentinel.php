@@ -389,6 +389,7 @@ final class SecuritySentinel
         }
         $recorded = 0;
         $events = new SecurityEvents($this->db);
+        $own = Ids::ownAddresses($this->db);
         try {
             fseek($fh, $offset);
             $budget = 4 * 1024 * 1024;
@@ -399,7 +400,7 @@ final class SecuritySentinel
                 $budget -= strlen($line);
                 $offset += strlen($line);
                 $eve = json_decode($line, true);
-                $found = is_array($eve) ? Ids::classify($eve) : null;
+                $found = is_array($eve) ? Ids::classify($eve, $own) : null;
                 if ($found === null) {
                     continue;
                 }
