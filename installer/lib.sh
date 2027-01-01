@@ -497,6 +497,31 @@ cis_var_log_modes() {
         -exec chmod u-x,g-wx,o-rwx {} + 2> /dev/null || true
 }
 
+# CIS wants named time servers as well as pools (the check reads chrony.conf itself). Cloudflare's is
+# authenticated with NTS (TCP 4460); if it can't be reached, the others keep the time.
+cis_chrony_servers() {
+    if [[ -f /etc/chrony/chrony.conf ]] && ! grep -q '^# ManageHost (CIS) time servers' /etc/chrony/chrony.conf; then
+        printf '\n%s\n%s\n%s\n' '# ManageHost (CIS) time servers: named servers as well as the pools above.' \
+            'server time.cloudflare.com iburst nts' 'server 3.ubuntu.pool.ntp.org iburst' >> /etc/chrony/chrony.conf
+        svc restart chrony > /dev/null 2>&1 || true
+    fi
+}
+
+# CIS Level 1 Phases A, D and E on an edge or email server, whose agent installer has no update
+# snapshot: each step keeps its own copy of what it changes (PAM is tested and put back, settings
+# files it comments out keep a .mh-pre-cis copy). CIS_HARDENING=no leaves a server out.
+cis_agent_server() {
+    if [[ "${CIS_HARDENING:-yes}" != "yes" ]]; then
+        echo "  CIS hardening skipped (CIS_HARDENING=no)"
+        return 0
+    fi
+    install -d -m 0700 "${MH_STATE}"
+    cis_phase_a
+    cis_phase_d
+    cis_phase_e
+    cis_chrony_servers
+}
+
 # CIS Level 1, Phase E: logging (docs/CIS-PLAN.md). auditd's rules and retention are set by the
 # audit step; this keeps the journal on disk and bounded, passes it to rsyslog, and tightens /var/log.
 cis_phase_e() {
@@ -530,15 +555,16 @@ cis_phase_a() {
     install -m 0644 "${TEMPLATES}/cis/coredump-managehost-cis.conf" /etc/systemd/coredump.conf.d/60-managehost-cis.conf
     # Other settings files in /etc that set the same keys differently (Ubuntu's 10-network-security.conf
     # sets rp_filter=2) are commented out, keeping a copy as <file>.mh-pre-cis.
-    local key conf
+    local key want conf
     for conf in /etc/sysctl.conf /etc/sysctl.d/*.conf /etc/ufw/sysctl.conf; do
         if [[ ! -f "${conf}" || -L "${conf}" || "${conf}" == /etc/sysctl.d/60-managehost-cis.conf ]]; then continue; fi
-        while read -r key; do
-            if grep -Eq "^[[:space:]]*${key//./[./]}[[:space:]]*=" "${conf}"; then
+        while read -r key want; do
+            # Lines that already set our value stay (the edge's own 90-wildye-firewall.conf sets several).
+            if grep -E "^[[:space:]]*${key//./[./]}[[:space:]]*=" "${conf}" | grep -Eqv "=[[:space:]]*${want}[[:space:]]*$"; then
                 if [[ ! -f "${conf}.mh-pre-cis" ]]; then cp -p "${conf}" "${conf}.mh-pre-cis"; fi
-                sed -i -E "s|^([[:space:]]*${key//./[./]}[[:space:]]*=.*)$|# managehost-cis (see 60-managehost-cis.conf): \\1|" "${conf}"
+                sed -i -E "/=[[:space:]]*${want}[[:space:]]*$/!s|^([[:space:]]*${key//./[./]}[[:space:]]*=.*)$|# managehost-cis (see 60-managehost-cis.conf): \\1|" "${conf}"
             fi
-        done < <(awk -F'[[:space:]]*=' '/^[a-z]/{print $1}' /etc/sysctl.d/60-managehost-cis.conf)
+        done < <(awk -F'[[:space:]]*=[[:space:]]*' '/^[a-z]/{print $1, $2}' /etc/sysctl.d/60-managehost-cis.conf)
     done
     # Kernel settings now (a container may refuse some: the files still apply at boot).
     sysctl -q -p /etc/sysctl.d/60-managehost-cis.conf > /dev/null 2>&1 || warn "some CIS kernel settings could not be applied now; they apply at the next boot"
@@ -763,13 +789,7 @@ write_destructive_audit_rules() {
 # Start them (called from reload_services). Each may be unavailable (containers): never fatal.
 start_security_tools() {
     if command -v chronyd > /dev/null; then
-        # CIS wants named servers as well as pools (the check reads chrony.conf itself). Cloudflare's is
-        # authenticated with NTS (TCP 4460); if it can't be reached, the others keep the time.
-        if [[ -f /etc/chrony/chrony.conf ]] && ! grep -q '^# ManageHost (CIS) time servers' /etc/chrony/chrony.conf; then
-            printf '\n%s\n%s\n%s\n' '# ManageHost (CIS) time servers: named servers as well as the pools above.' \
-                'server time.cloudflare.com iburst nts' 'server 3.ubuntu.pool.ntp.org iburst' >> /etc/chrony/chrony.conf
-            svc restart chrony > /dev/null 2>&1 || true
-        fi
+        cis_chrony_servers
         svc enable --now chrony > /dev/null 2>&1 || warn "chrony did not start"
     fi
     if command -v auditd > /dev/null; then

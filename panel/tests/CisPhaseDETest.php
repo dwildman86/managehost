@@ -56,3 +56,20 @@ test('cis phase D: login.defs keeps its comments and a second run changes nothin
         exec('rm -rf ' . escapeshellarg($dir));
     }
 });
+
+test('cis on edge and email servers: their agent installers apply Phases A, D and E before the agent', function () {
+    foreach (['edge-agent.sh', 'email-agent.sh'] as $f) {
+        $s = (string) file_get_contents(dirname(__DIR__, 2) . "/installer/{$f}");
+        $at = strpos($s, "\ncis_agent_server\n");
+        assert_true($at !== false && $at < strpos($s, 'deploy_code '), "{$f} hardens before installing the agent");
+    }
+    $fn = cis_de_body('cis_agent_server');
+    foreach (['cis_phase_a', 'cis_phase_d', 'cis_phase_e', 'cis_chrony_servers', 'CIS_HARDENING'] as $part) {
+        assert_true(str_contains($fn, $part), $part);
+    }
+    // pam_umask gives sudo the login.defs umask (027): commands run with sudo keep 022.
+    $sudoers = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/templates/cis/sudoers-managehost-cis');
+    assert_true(str_contains($sudoers, "Defaults umask=0022\nDefaults umask_override"), 'sudo keeps umask 022');
+    // The edge's own sysctl file sets some of the same keys to the same values: it is left alone.
+    assert_true(str_contains(cis_function(), 'grep -Eqv "=[[:space:]]*${want}[[:space:]]*$"'), 'only lines with a different value are commented out');
+});
