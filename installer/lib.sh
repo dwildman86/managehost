@@ -469,14 +469,26 @@ cis_phase_d() {
     fi
 
     # sudo: its own terminal, its own log, and a time limit on remembered passwords.
-    local tmp; tmp="$(mktemp -p "${MH_STATE}")"
-    cp "${TEMPLATES}/cis/sudoers-managehost-cis" "${tmp}"
-    if visudo -cqf "${tmp}" > /dev/null 2>&1; then
+    # Each setting is kept only if this server's sudo accepts it: Ubuntu 26.04's sudo-rs has no
+    # logfile or umask settings (it logs every command to the journal and auth.log itself).
+    local tmp line why skipped=()
+    tmp="$(mktemp -p "${MH_STATE}")"
+    : > "${tmp}"; chmod 0440 "${tmp}"
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        if [[ "${line}" != Defaults* ]]; then printf '%s\n' "${line}" >> "${tmp}"; continue; fi
+        cp "${tmp}" "${tmp}.try"; printf '%s\n' "${line}" >> "${tmp}.try"; chmod 0440 "${tmp}.try"
+        if visudo -cf "${tmp}.try" > /dev/null 2>&1; then mv "${tmp}.try" "${tmp}"; else skipped+=("${line#Defaults }"); rm -f "${tmp}.try"; fi
+    done < "${TEMPLATES}/cis/sudoers-managehost-cis"
+    if [[ ${#skipped[@]} -gt 0 ]]; then
+        printf '# Not supported by this sudo (%s), so left out: %s\n' "$(sudo --version 2>&1 | head -n 1 || true)" "${skipped[*]}" >> "${tmp}"
+        echo "  sudo: left out what this sudo doesn't support: ${skipped[*]}"
+    fi
+    if why="$(visudo -cf "${tmp}" 2>&1)"; then
         install -m 0440 -o root -g root "${tmp}" /etc/sudoers.d/60-managehost-cis
     else
-        warn "the CIS sudo settings were refused by visudo and not installed"
+        warn "the CIS sudo settings were refused by visudo and not installed: $(echo ${why} | cut -c1-300)"
     fi
-    rm -f "${tmp}"
+    rm -f "${tmp}" "${tmp}.try"
 
     # Interactive shells: umask 027 and a 15-minute idle sign-out. Site files keep group
     # www-data (folders are setgid), so nginx still reads what a site user creates.
@@ -539,10 +551,13 @@ cis_phase_e() {
     svc daemon-reload > /dev/null 2>&1 || true
     svc enable --now managehost-cis-logmodes.timer > /dev/null 2>&1 || warn "the daily /var/log check could not be started"
     # Log files whose group isn't root, adm or a system account's: CIS flags them; listed, not changed.
-    local odd
-    odd="$(find /var/log -xdev -type f ! -name '*.journal*' ! -name '[bw]tmp*' ! -name 'lastlog*' ! -path '/var/log/apt/*' \
-        -printf '%g %p\n' 2> /dev/null | awk '$1 != "root" && $1 != "adm" && $1 != "syslog" && $1 != "utmp" && $1 != "systemd-journal"' \
-        | while read -r g p; do s="$(getent passwd "${g}" | cut -d: -f7)"; case "${s}" in */nologin|*/false|'') ;; *) echo "${p} (${g})";; esac; done | head -n 10)"
+    # One pass, no lookup per file, and never fatal: it only reports.
+    local logins odd
+    logins="$(getent passwd | awk -F: '$1 != "root" && $7 != "" && $7 !~ /(nologin|false)$/ {print $1}' | tr '\n' ' ' || true)"
+    odd="$( { find /var/log -xdev -type f ! -name '*.journal*' ! -name '[bw]tmp*' ! -name 'lastlog*' ! -path '/var/log/apt/*' \
+        -printf '%g %p\n' 2> /dev/null || true; } | awk -v logins="${logins}" \
+        'BEGIN { n = split(logins, l, " "); for (i = 1; i <= n; i++) login[l[i]] = 1 }
+         ($1 in login) { print $2 " (" $1 ")"; if (++c == 10) exit }' || true)"
     if [[ -n "${odd}" ]]; then warn "log files with a login group (CIS wants root, adm or a system group): $(echo ${odd})"; fi
 }
 
