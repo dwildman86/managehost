@@ -62,8 +62,9 @@ test('cis: each failing rule maps to the phase of the plan that fixes it', funct
         assert_true(CisScan::exception($rule) !== null, "{$rule} is one of the benchmark's alternatives, or something the platform needs");
     }
     assert_same(null, CisScan::exception('service_rsyncd_disabled'), 'the rsync daemon can still go');
+    // Checked on 2 January: every server's IPv6 default route is static, so accept_ra is turned off (where that still holds).
     foreach (['sysctl_net_ipv6_conf_all_accept_ra', 'sysctl_net_ipv6_conf_default_accept_ra'] as $rule) {
-        assert_true(CisScan::decision($rule) !== null, "{$rule} needs a check first");
+        assert_true(CisScan::decision($rule) === null && CisScan::exception($rule) === null, "{$rule} is fixed");
     }
     // Decided on 31 December: recorded exceptions, or checked by ManageHost's own host checks.
     foreach (['aide_build_database', 'grub2_uefi_password', 'all_apparmor_profiles_in_enforce_complain_mode', 'set_ufw_default_rule', 'ufw_rules_for_open_ports', 'file_permissions_ungroupowned'] as $rule) {

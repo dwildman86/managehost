@@ -70,8 +70,6 @@ final class CisScan
 
     /** Rules to check or decide before anything is changed. */
     public const DECISIONS = [
-        'sysctl_net_ipv6_conf_all_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
-        'sysctl_net_ipv6_conf_default_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
     ];
 
     public static function decision(string $rule): ?string

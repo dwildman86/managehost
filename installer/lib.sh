@@ -237,6 +237,7 @@ managed_paths() {
         /etc/logrotate.d/managehost \
         /etc/modprobe.d/managehost-cis.conf \
         /etc/sysctl.d/60-managehost-cis.conf \
+        /etc/sysctl.d/61-managehost-cis-ra.conf \
         /etc/security/limits.d/60-managehost-cis.conf \
         /etc/systemd/coredump.conf.d/60-managehost-cis.conf \
         /etc/login.defs \
@@ -545,6 +546,25 @@ cis_phase_e() {
     if [[ -n "${odd}" ]]; then warn "log files with a login group (CIS wants root, adm or a system group): $(echo ${odd})"; fi
 }
 
+# IPv6 router advertisements off (CIS accept_ra), but only where IPv6 doesn't depend on them:
+# the default route must be configured (Katapult's is "proto static"), and no global address
+# may come from SLAAC ("dynamic"). A server that does rely on them keeps them, with a warning,
+# and the CIS scan lists it. Checked on every run, so a network change is noticed.
+cis_accept_ra() {
+    local conf=/etc/sysctl.d/61-managehost-cis-ra.conf routes dynamic
+    routes="$(ip -6 route show default 2> /dev/null || true)"
+    dynamic="$(ip -6 addr show scope global dynamic 2> /dev/null || true)"
+    if grep -q 'proto ra' <<< "${routes}" || [[ -n "${dynamic}" ]]; then
+        rm -f "${conf}"
+        warn "IPv6 here uses router advertisements: accept_ra left on (CIS lists it)"
+        return 0
+    fi
+    printf '%s\n' "# ManageHost CIS Level 1: IPv6 is configured statically here (checked by cis_accept_ra)." \
+        'net.ipv6.conf.all.accept_ra = 0' 'net.ipv6.conf.default.accept_ra = 0' > "${conf}.tmp"
+    if ! cmp -s "${conf}.tmp" "${conf}"; then mv "${conf}.tmp" "${conf}"; chmod 0644 "${conf}"; else rm -f "${conf}.tmp"; fi
+    sysctl -q -p "${conf}" > /dev/null 2>&1 || warn "accept_ra could not be set now; it applies at the next boot"
+}
+
 cis_phase_a() {
     echo "  CIS Level 1, Phase A"
     install -d -m 0755 /etc/modprobe.d /etc/sysctl.d
@@ -568,6 +588,7 @@ cis_phase_a() {
     done
     # Kernel settings now (a container may refuse some: the files still apply at boot).
     sysctl -q -p /etc/sysctl.d/60-managehost-cis.conf > /dev/null 2>&1 || warn "some CIS kernel settings could not be applied now; they apply at the next boot"
+    cis_accept_ra
 
     # Apport (crash reports) off; the rsync daemon off and masked (the rsync command stays: deploys and backups use it).
     local unit
