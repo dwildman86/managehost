@@ -60,3 +60,46 @@ test('noc: taking an alert stops its reminders; the same condition again starts 
     $routes = (string) file_get_contents(dirname(__DIR__) . '/src/Core/App.php');
     assert_true(str_contains($routes, "\$r->post('/hud/noc/alerts/{id}/take', [Controllers\\HudController::class, 'take'], \$admin);"), 'admins only, POST (CSRF checked)');
 });
+
+test('noc: network counters add up the physical interfaces only, and rates survive a counter reset', function () {
+    $dev = "Inter-|   Receive |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n"
+        . "    lo: 999999 99 0 0 0 0 0 0 999999 99 0 0 0 0 0 0\n"
+        . "  eth0: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0\n"
+        . "  eth1: 500 5 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n"
+        . "docker0: 777 7 0 0 0 0 0 0 777 7 0 0 0 0 0 0\n"
+        . "vethab12: 777 7 0 0 0 0 0 0 777 7 0 0 0 0 0 0\n";
+    $c = \ManageHost\Provisioning\Health::netCounters($dev);
+    assert_same(['rx_bytes' => 1500, 'tx_bytes' => 2100, 'rx_packets' => 15, 'tx_packets' => 21], $c);
+    assert_same(null, \ManageHost\Provisioning\Health::netCounters("Inter-|\n face |\n    lo: 1 1 0 0 0 0 0 0 1 1 0 0 0 0 0 0\n"));
+    $later = ['rx_bytes' => 1500 + 125_000_000 * 60, 'tx_bytes' => 2100 + 12_500_000 * 60, 'rx_packets' => 15 + 600, 'tx_packets' => 21 + 60];
+    assert_same(['rx_bps' => 1_000_000_000, 'tx_bps' => 100_000_000, 'rx_pps' => 10, 'tx_pps' => 1], \ManageHost\Provisioning\Health::netRates($c, $later, 60.0));
+    assert_same(null, \ManageHost\Provisioning\Health::netRates($later, $c, 60.0), 'after a reboot the counters start again');
+});
+
+test('noc: the traffic panel lines up minutes, sums the platform, and flags a server far above its usual', function () {
+    $now = strtotime('2027-01-02 12:00:30 UTC');
+    $end = strtotime('2027-01-02 12:00:00 UTC');
+    $rows = [];
+    for ($i = 0; $i < 60; $i++) {
+        $t = $end - (59 - $i) * 60;
+        $rows[] = ['server_id' => 1, 't' => $t, 'rx_bps' => 10_000_000, 'tx_bps' => 40_000_000, 'rx_pps' => 900, 'tx_pps' => 1100];
+        if ($i % 2 === 0) {
+            $rows[] = ['server_id' => 2, 't' => $t, 'rx_bps' => 1_000_000, 'tx_bps' => $i === 58 ? 90_000_000 : 2_000_000, 'rx_pps' => 10, 'tx_pps' => 20];
+        }
+    }
+    $servers = [1 => ['name' => 'control', 'kind' => 'control'], 2 => ['name' => 'edge-lon-5', 'kind' => 'edge'], 3 => ['name' => 'mail1', 'kind' => 'email']];
+    $n = \ManageHost\Reports\Noc::traffic($rows, [1 => ['rx' => 9e6, 'tx' => 38e6], 2 => ['rx' => 1e6, 'tx' => 2e6]], $servers, $now);
+    assert_same(60, count($n['in']));
+    assert_same(11_000_000, $n['in'][58], 'both servers that minute');
+    assert_same(10_000_000, $n['in'][59], 'only control reported the current minute');
+    assert_same(10_000_000, $n['now_in']);
+    [$control, $edge, $mail] = $n['servers'];
+    assert_same(40_000_000, $control['out']);
+    assert_same(null, $control['unusual'], 'busy, but its usual');
+    assert_same(90_000_000, $edge['out'], 'the edge\'s latest minute within the last three');
+    assert_same('Out 45× usual', $edge['unusual']);
+    assert_same(null, $edge['series_in'][59], 'a minute it didn\'t report stays a gap');
+    assert_same(null, $mail['in'], 'not reporting yet');
+    $status = \ManageHost\Reports\Noc::status(['incidents' => ['list' => []], 'matrix' => [], 'network' => $n]);
+    assert_same(['level' => 'warning', 'headline' => 'Unusual traffic on edge-lon-5: Out 45× usual'], $status);
+});

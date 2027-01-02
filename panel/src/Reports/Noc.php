@@ -35,6 +35,7 @@ final class Noc
             'matrix' => fn () => $this->matrix($now),
             'edges' => fn () => $this->edges($now),
             'email' => fn () => $this->email($now),
+            'network' => fn () => $this->network($now),
             'timeline' => fn () => $this->timeline($now),
         ];
         $out = ['now' => $now, 'version' => MH_VERSION];
@@ -74,6 +75,11 @@ final class Noc
         }
         if ($failing) {
             return ['level' => 'critical', 'headline' => $failing . ' failing check' . ($failing === 1 ? '' : 's') . ' in the service matrix'];
+        }
+        $odd = array_filter((array) ($s['network']['servers'] ?? []), static fn ($n) => !empty($n['unusual']));
+        if ($odd) {
+            $first = reset($odd);
+            return ['level' => 'warning', 'headline' => "Unusual traffic on {$first['name']}: {$first['unusual']}"];
         }
         if ($untaken) {
             return ['level' => 'warning', 'headline' => count($untaken) . ' alert' . (count($untaken) === 1 ? '' : 's') . ' waiting to be taken'];
@@ -242,6 +248,115 @@ final class Noc
             ];
         }
         return $out;
+    }
+
+    /** A server's traffic this many times its usual (24-hour average), and over the floor, is flagged. */
+    public const UNUSUAL_TIMES = 3;
+    public const UNUSUAL_FLOOR_BPS = 20_000_000;
+
+    /** Every server's traffic, in and out, for the last hour, from server_metrics. @return array<string, mixed> */
+    private function network(int $now): array
+    {
+        $rows = $this->db->all(
+            'SELECT m.server_id, UNIX_TIMESTAMP(m.minute) AS t, m.rx_bps, m.tx_bps, m.rx_pps, m.tx_pps FROM server_metrics m
+              WHERE m.minute >= ? AND m.rx_bps IS NOT NULL ORDER BY m.minute',
+            [gmdate('Y-m-d H:i:00', $now - 3600)],
+        );
+        $usual = [];
+        foreach ($this->db->all(
+            'SELECT server_id, AVG(rx_bps) AS rx, AVG(tx_bps) AS tx FROM server_metrics WHERE minute >= ? AND minute < ? AND rx_bps IS NOT NULL GROUP BY server_id',
+            [gmdate('Y-m-d H:i:s', $now - 86400), gmdate('Y-m-d H:i:s', $now - 3600)],
+        ) as $u) {
+            $usual[(int) $u['server_id']] = ['rx' => (float) $u['rx'], 'tx' => (float) $u['tx']];
+        }
+        $servers = [];
+        foreach ($this->db->all("SELECT id, name, kind, role FROM servers WHERE status <> 'retired' ORDER BY FIELD(role, 'control') DESC, FIELD(kind, 'web', 'edge', 'email'), name") as $s) {
+            $servers[(int) $s['id']] = ['name' => (string) $s['name'], 'kind' => $s['kind'] === 'web' ? ($s['role'] === 'control' ? 'control' : 'web') : (string) $s['kind']];
+        }
+        return self::traffic($rows, $usual, $servers, $now);
+    }
+
+    /**
+     * The network panel from per-minute rows: a 60-point series in and out for
+     * the whole platform and for each server, the latest rates, the hour's peak,
+     * and a flag when a server runs well above its usual.
+     * @param list<array<string, mixed>> $rows server_id, t (unix minute), rx_bps, tx_bps, rx_pps, tx_pps
+     * @param array<int, array{rx: float, tx: float}> $usual
+     * @param array<int, array{name: string, kind: string}> $servers
+     * @return array<string, mixed>
+     */
+    public static function traffic(array $rows, array $usual, array $servers, int $now): array
+    {
+        $end = intdiv($now, 60) * 60;
+        $start = $end - 59 * 60;
+        $blank = array_fill(0, 60, null);
+        $per = [];
+        foreach ($rows as $r) {
+            $id = (int) $r['server_id'];
+            $i = intdiv((int) $r['t'] - $start, 60);
+            if ($i < 0 || $i > 59 || !isset($servers[$id])) {
+                continue;
+            }
+            $per[$id] ??= ['in' => $blank, 'out' => $blank, 'pps' => $blank];
+            $per[$id]['in'][$i] = (int) $r['rx_bps'];
+            $per[$id]['out'][$i] = (int) $r['tx_bps'];
+            $per[$id]['pps'][$i] = (int) $r['rx_pps'] + (int) $r['tx_pps'];
+        }
+        $total = ['in' => $blank, 'out' => $blank];
+        $list = [];
+        foreach ($servers as $id => $s) {
+            $p = $per[$id] ?? null;
+            $last = null;
+            if ($p !== null) {
+                for ($i = 59; $i >= 57; $i--) {
+                    if ($p['in'][$i] !== null) {
+                        $last = $i;
+                        break;
+                    }
+                }
+                for ($i = 0; $i < 60; $i++) {
+                    if ($p['in'][$i] !== null) {
+                        $total['in'][$i] = ($total['in'][$i] ?? 0) + $p['in'][$i];
+                        $total['out'][$i] = ($total['out'][$i] ?? 0) + $p['out'][$i];
+                    }
+                }
+            }
+            $in = $last !== null ? $p['in'][$last] : null;
+            $out = $last !== null ? $p['out'][$last] : null;
+            $flag = null;
+            foreach (['in' => ['rx', $in], 'out' => ['tx', $out]] as $dir => [$k, $v]) {
+                $u = $usual[$id][$k] ?? null;
+                if ($v !== null && $u !== null && $u > 0 && $v >= self::UNUSUAL_FLOOR_BPS && $v >= self::UNUSUAL_TIMES * $u) {
+                    $flag = ($flag ? $flag . '; ' : '') . ucfirst($dir) . ' ' . round($v / $u, 1) . '× usual';
+                }
+            }
+            $list[] = [
+                'id' => $id, 'name' => $s['name'], 'kind' => $s['kind'],
+                'in' => $in, 'out' => $out, 'pps' => $last !== null ? $p['pps'][$last] : null,
+                'peak_in' => $p ? max(array_map('intval', array_filter($p['in'], 'is_int')) ?: [0]) : null,
+                'peak_out' => $p ? max(array_map('intval', array_filter($p['out'], 'is_int')) ?: [0]) : null,
+                'usual_in' => isset($usual[$id]) ? (int) round($usual[$id]['rx']) : null,
+                'usual_out' => isset($usual[$id]) ? (int) round($usual[$id]['tx']) : null,
+                'series_in' => $p['in'] ?? $blank, 'series_out' => $p['out'] ?? $blank,
+                'unusual' => $flag,
+            ];
+        }
+        $latest = null;
+        for ($i = 59; $i >= 57; $i--) {
+            if ($total['in'][$i] !== null) {
+                $latest = $i;
+                break;
+            }
+        }
+        return [
+            'start' => $start,
+            'in' => $total['in'], 'out' => $total['out'],
+            'now_in' => $latest !== null ? $total['in'][$latest] : null,
+            'now_out' => $latest !== null ? $total['out'][$latest] : null,
+            'peak_in' => max(array_filter($total['in'], 'is_int') ?: [0]),
+            'peak_out' => max(array_filter($total['out'], 'is_int') ?: [0]),
+            'servers' => $list,
+        ];
     }
 
     /** The email server(s): GhostParse's health, the mail queue and the release. @return list<array<string, mixed>> */

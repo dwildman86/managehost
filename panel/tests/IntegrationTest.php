@@ -7727,7 +7727,19 @@ test('integration: the NOC reads every part from MySQL, and taking an alert stop
     $saved = $_SESSION ?? [];
     try {
         $s = (new \ManageHost\Reports\Noc($db))->snapshot($now);
-        foreach (['incidents', 'matrix', 'edges', 'email', 'timeline'] as $part) {
+        // The agents' traffic lands in this minute's row; the NOC reads it back.
+        $minute = gmdate('Y-m-d H:i:00', $now);
+        $db->query('INSERT INTO server_metrics (server_id, minute, load1) VALUES (1, ?, 0.1) ON DUPLICATE KEY UPDATE load1 = load1', [$minute]);
+        \ManageHost\Provisioning\Health::network();
+        usleep(1_100_000);
+        \ManageHost\Provisioning\Health::recordNetwork($db, 1, $now);
+        assert_true($db->scalar('SELECT rx_bps FROM server_metrics WHERE server_id = 1 AND minute = ?', [$minute]) !== null, 'the heartbeat records traffic');
+        $db->query('UPDATE server_metrics SET rx_bps = 123456789, tx_bps = 98765432 WHERE server_id = 1 AND minute = ?', [$minute]);
+        $s = (new \ManageHost\Reports\Noc($db))->snapshot($now);
+        $control = array_values(array_filter($s['network']['servers'], fn ($n) => $n['id'] === 1));
+        assert_same(123456789, $control[0]['in'] ?? null);
+        assert_same(98765432, $control[0]['out'] ?? null);
+        foreach (['incidents', 'matrix', 'edges', 'email', 'network', 'timeline'] as $part) {
             assert_true($s[$part] !== null, "{$part} reads on MySQL");
         }
         $mine = array_values(array_filter($s['incidents']['list'], fn ($i) => $i['id'] === $alert));

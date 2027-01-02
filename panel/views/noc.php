@@ -25,6 +25,15 @@
       <div class="noc-matrix-wrap"><table class="noc-matrix" data-noc="matrix"></table></div>
     </section>
 
+    <section class="hud-panel noc-network">
+      <header><h2>Network traffic, 1 hour</h2><span class="noc-legend"><span class="noc-key-in">In</span><span class="noc-key-out">Out</span></span></header>
+      <div class="noc-net-top">
+        <div class="hud-kpis noc-net-kpis" data-noc="net-kpis"></div>
+        <svg class="hud-chart noc-net-chart" data-noc="net-chart" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="Traffic in and out across every server, last hour"></svg>
+      </div>
+      <table class="noc-net" data-noc="net-servers"></table>
+    </section>
+
     <section class="hud-panel noc-edges">
       <header><h2>Edge network, 5 min</h2><a class="hud-more" href="/edge">Edge</a></header>
       <ol class="hud-list" data-noc="edges"></ol>

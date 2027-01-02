@@ -172,6 +172,80 @@
     });
   }
 
+  // ------------------------------------------------------------------ network
+
+  var NS = 'http://www.w3.org/2000/svg';
+  function svg(tag, attrs, parent) {
+    var e = document.createElementNS(NS, tag);
+    Object.keys(attrs).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function bps(v) {
+    if (v == null) return '–';
+    if (v >= 1e9) return (v / 1e9).toFixed(2) + ' Gb/s';
+    if (v >= 1e6) return (v / 1e6).toFixed(v >= 1e8 ? 0 : 1) + ' Mb/s';
+    if (v >= 1e3) return Math.round(v / 1e3) + ' kb/s';
+    return v + ' b/s';
+  }
+  // One path per run of minutes with data, so a gap shows as a gap.
+  function line(series, max, w, top, bottom, cls, parent) {
+    var n = series.length, d = '';
+    series.forEach(function (v, i) {
+      if (v == null) return;
+      var x = (i / (n - 1)) * w, y = bottom - (v / max) * (bottom - top);
+      d += (i > 0 && series[i - 1] != null ? ' L' : ' M') + x.toFixed(1) + ',' + y.toFixed(1);
+    });
+    if (d) svg('path', { d: d.trim(), class: cls }, parent);
+  }
+  function kpiNet(box, label, value, note, tone) {
+    var k = h('div', 'hud-kpi' + (tone ? ' hud-kpi-' + tone : ''));
+    k.appendChild(h('span', 'hud-kpi-label', label));
+    k.appendChild(h('strong', 'hud-kpi-value', value));
+    if (note) k.appendChild(h('small', 'hud-kpi-note', note));
+    box.appendChild(k);
+  }
+  function network(n) {
+    var kpis = clear(q('net-kpis')), chart = clear(q('net-chart')), table = clear(q('net-servers'));
+    if (!n) { kpis.appendChild(h('p', 'hud-empty', 'Unavailable')); return; }
+    kpiNet(kpis, 'In now', bps(n.now_in), 'peak ' + bps(n.peak_in));
+    kpiNet(kpis, 'Out now', bps(n.now_out), 'peak ' + bps(n.peak_out));
+    var max = Math.max(1, n.peak_in || 0, n.peak_out || 0);
+    line(n['in'], max, 600, 8, 116, 'noc-line-in', chart);
+    line(n.out, max, 600, 8, 116, 'noc-line-out', chart);
+    var head = h('thead'), tr = h('tr');
+    ['Server', 'In', 'Out', 'Packets/s', 'Last hour'].forEach(function (t) { tr.appendChild(h('th', null, t)); });
+    head.appendChild(tr);
+    table.appendChild(head);
+    var body = h('tbody');
+    n.servers.forEach(function (v) {
+      var row = h('tr', v.unusual ? 'noc-net-odd' : (v['in'] == null ? 'noc-net-quiet' : null));
+      var name = h('th', 'noc-server');
+      name.scope = 'row';
+      name.appendChild(link(v.name, '/servers/' + v.id));
+      name.appendChild(h('small', 'noc-role', v.unusual || v.kind));
+      row.appendChild(name);
+      var cin = h('td', 'noc-num noc-in', bps(v['in'])), cout = h('td', 'noc-num noc-out', bps(v.out));
+      cin.title = 'Peak this hour ' + bps(v.peak_in) + (v.usual_in != null ? ' · usual ' + bps(v.usual_in) : '');
+      cout.title = 'Peak this hour ' + bps(v.peak_out) + (v.usual_out != null ? ' · usual ' + bps(v.usual_out) : '');
+      row.appendChild(cin);
+      row.appendChild(cout);
+      row.appendChild(h('td', 'noc-num', v.pps == null ? '–' : nf.format(v.pps)));
+      var cell = h('td', 'noc-spark-cell');
+      if (v['in'] != null || v.peak_in) {
+        var sv = svg('svg', { class: 'noc-spark', viewBox: '0 0 100 20', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, cell);
+        var m = Math.max(1, v.peak_in || 0, v.peak_out || 0);
+        line(v.series_in, m, 100, 1, 19, 'noc-line-in', sv);
+        line(v.series_out, m, 100, 1, 19, 'noc-line-out', sv);
+      } else {
+        cell.textContent = 'not reported yet';
+      }
+      row.appendChild(cell);
+      body.appendChild(row);
+    });
+    table.appendChild(body);
+  }
+
   function timeline(items) {
     var box = clear(q('timeline'));
     if (!items) { empty(box, 'Unavailable'); return; }
@@ -193,6 +267,7 @@
     matrix(d.matrix);
     edges(d.edges);
     email(d.email);
+    network(d.network);
     timeline(d.timeline);
   }
 
