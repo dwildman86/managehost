@@ -32,7 +32,7 @@ test('cis phases D and E: run under the update script\'s set -e, and PAM changes
     $d = cis_de_body('cis_phase_d');
     assert_true(str_contains($d, '! pam_works'), 'PAM is tested after the change');
     assert_true(str_contains($d, 'cp -a "${pamd}/." /etc/pam.d/'), 'and put back if it fails');
-    assert_true(str_contains($d, 'visudo -cqf'), 'sudoers is checked before it is installed');
+    assert_true(str_contains($d, 'visudo -cf "${tmp}"'), 'sudoers is checked before it is installed');
     assert_true(str_contains(cis_de_body('pam_works'), 'sudo -n'), 'sudo must keep working');
     // Logins need group write on these, and the journal manages its own files.
     foreach (["! -name 'wtmp*'", "! -name 'btmp*'", "! -name 'lastlog*'", "! -name '*.journal*'"] as $keep) {
@@ -72,4 +72,13 @@ test('cis on edge and email servers: their agent installers apply Phases A, D an
     assert_true(str_contains($sudoers, "Defaults umask=0022\nDefaults umask_override"), 'sudo keeps umask 022');
     // The edge's own sysctl file sets some of the same keys to the same values: it is left alone.
     assert_true(str_contains(cis_function(), 'grep -Eqv "=[[:space:]]*${want}[[:space:]]*$"'), 'only lines with a different value are commented out');
+});
+
+test('cis phase E: the log-group listing is one pass and can never fail the update', function () {
+    $lib = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/lib.sh');
+    preg_match('/^cis_phase_e\(\) \{.*?^\}/ms', $lib, $m);
+    $e = $m[0] ?? '';
+    assert_true($e !== '' && !str_contains($e, 'getent passwd "${g}"'), 'no lookup per file (it took minutes on control)');
+    assert_true(str_contains($e, "if (++c == 10) exit }' || true)\""), 'stopping early under pipefail is not an error');
+    assert_true(str_contains($lib, 'if why="$(visudo -cf "${tmp}" 2>&1)"; then'), 'a refused sudoers file says why');
 });
