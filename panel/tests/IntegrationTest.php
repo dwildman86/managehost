@@ -4362,6 +4362,12 @@ test('integration: backups and binary log shipping that stop running raise alert
             }
             return null;
         };
+        // Edge and email servers take no backup jobs, so they're never late for one.
+        $edgeId = (int) $db->insert('servers', ['name' => 'edge-fresh-1', 'role' => 'node', 'kind' => 'edge', 'status' => 'active', 'public_ipv4' => '198.51.100.98', 'created_at' => gmdate('Y-m-d H:i:s', $now - 5 * 86400)]);
+        $mailId = (int) $db->insert('servers', ['name' => 'mail-fresh-1', 'role' => 'node', 'kind' => 'email', 'status' => 'active', 'public_ipv4' => '198.51.100.97', 'created_at' => gmdate('Y-m-d H:i:s', $now - 5 * 86400)]);
+        $late = $fresh->late($now + 2 * 86400);
+        $db->query('DELETE FROM servers WHERE id IN (?, ?)', [$edgeId, $mailId]);
+        assert_true(!isset($late[$edgeId]) && !isset($late[$mailId]), 'no backup alert for edge or email servers');
         // Two days on with no backup: late, under the server that should make it.
         $db->update('sites', ['backup_frequency' => 'daily'], 'id = ?', [$site['id']]);
         $later = $now + 2 * 86400;

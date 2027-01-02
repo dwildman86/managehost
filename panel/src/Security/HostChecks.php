@@ -28,6 +28,10 @@ final class HostChecks
         [, $auditd] = $this->try(['systemctl', 'is-active', 'auditd']);
         [$rulesCode, $rules] = $this->try(['auditctl', '-l']);
         [, $ids] = Ids::enabled() ? $this->try(['systemctl', 'is-active', 'suricata']) : [0, 'off'];
+        // Edge and email servers don't run Suricata: a unit that isn't there is off, not stopped.
+        if (trim($ids) !== 'active' && trim($this->try(['systemctl', 'show', '-p', 'LoadState', '--value', 'suricata'])[1]) === 'not-found') {
+            $ids = 'off';
+        }
         return [
             ...($code === 0 ? self::sshd($sshd) : ['ssh_password' => 'unknown', 'ssh_root' => 'unknown']),
             'time_sync' => self::yesNo(trim($ntp)),
