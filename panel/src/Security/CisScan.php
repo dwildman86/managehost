@@ -106,7 +106,7 @@ final class CisScan
 
     // ------------------------------------------------------------ control
 
-    /** Start a scan of every ManageHost server (not email servers: they are planned separately). */
+    /** Start a scan of every ManageHost server: web servers, and edge and email servers through their agents. */
     public static function start(Database $db, JobQueue $queue, string $trigger, ?int $userId): int
     {
         if ($db->scalar("SELECT id FROM cis_scans WHERE status = 'running' AND started_at > UTC_TIMESTAMP() - INTERVAL 1 DAY LIMIT 1")) {
@@ -129,7 +129,7 @@ final class CisScan
     public static function servers(Database $db): array
     {
         return array_map('intval', array_column($db->all(
-            "SELECT id FROM servers WHERE status IN ('active','offline') AND kind = 'web' AND (role = 'control' OR public_key IS NOT NULL) ORDER BY id",
+            "SELECT id FROM servers WHERE status IN ('active','offline') AND kind IN ('web','edge','email') AND (role = 'control' OR public_key IS NOT NULL) ORDER BY id",
         ), 'id'));
     }
 
@@ -242,13 +242,70 @@ final class CisScan
     /** Scan this server and record the result. Returns a one-line summary. */
     public function host(int $scanId, int $serverId): string
     {
-        $this->db->query('DELETE FROM cis_failures WHERE scan_id = ? AND server_id = ?', [$scanId, $serverId]);
         try {
             $r = $this->scan();
         } catch (ProvisioningException $e) {
-            $this->db->update('cis_scan_hosts', ['status' => 'failed', 'detail' => mb_substr($e->getMessage(), 0, 1000), 'finished_at' => gmdate('Y-m-d H:i:s')], 'scan_id = ? AND server_id = ?', [$scanId, $serverId]);
+            $this->failed($scanId, $serverId, $e->getMessage());
             throw $e;
         }
+        return $this->record($scanId, $serverId, $r);
+    }
+
+    /**
+     * Edge and email servers (their agents): the scan runs as its own process, `mh security cis-scan here --json`,
+     * and $tick runs every two seconds meanwhile, so the agent keeps sending heartbeats through a scan that
+     * takes minutes (the NOC calls a server late after 150 seconds).
+     * @param callable(): void $tick
+     */
+    public function hostInBackground(int $scanId, int $serverId, callable $tick, ?array $command = null): string
+    {
+        $command ??= [PHP_BINARY, MH_ROOT . '/bin/mh', 'security', 'cis-scan', 'here', '--json'];
+        $proc = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($proc)) {
+            $this->failed($scanId, $serverId, 'could not start the scan');
+            throw new ProvisioningException('Could not start the CIS scan');
+        }
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+        $out = $err = '';
+        while (true) {
+            $out .= (string) stream_get_contents($pipes[1]);
+            $err .= (string) stream_get_contents($pipes[2]);
+            if (!proc_get_status($proc)['running']) {
+                break;
+            }
+            try {
+                $tick();
+            } catch (\Throwable) {
+                // the heartbeat has its own error handling: the scan goes on
+            }
+            $read = [$pipes[1], $pipes[2]];
+            $none = null;
+            @stream_select($read, $none, $none, 2);
+        }
+        $out .= (string) stream_get_contents($pipes[1]);
+        $err .= (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+        $r = json_decode($out, true);
+        if (!is_array($r) || isset($r['error']) || !isset($r['failures'], $r['counts'], $r['summary'])) {
+            $why = is_array($r) && isset($r['error']) ? (string) $r['error'] : 'the scan gave no result: ' . mb_substr(trim($err !== '' ? $err : $out), -300);
+            $this->failed($scanId, $serverId, $why);
+            throw new ProvisioningException($why);
+        }
+        return $this->record($scanId, $serverId, $r);
+    }
+
+    private function failed(int $scanId, int $serverId, string $why): void
+    {
+        $this->db->update('cis_scan_hosts', ['status' => 'failed', 'detail' => mb_substr($why, 0, 1000), 'finished_at' => gmdate('Y-m-d H:i:s')], 'scan_id = ? AND server_id = ?', [$scanId, $serverId]);
+    }
+
+    /** @param array{os: string, score: ?float, counts: array<string, int>, failures: list<array<string, mixed>>, summary: string} $r */
+    public function record(int $scanId, int $serverId, array $r): string
+    {
+        $this->db->query('DELETE FROM cis_failures WHERE scan_id = ? AND server_id = ?', [$scanId, $serverId]);
         foreach ($r['failures'] as $f) {
             $this->db->insert('cis_failures', ['scan_id' => $scanId, 'server_id' => $serverId] + $f);
         }

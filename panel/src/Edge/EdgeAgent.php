@@ -36,7 +36,7 @@ final class EdgeAgent
     /** Visitors aren't served without these. */
     public const CORE = ['wildye-firewall', 'nftables'];
     /** Jobs an edge server runs; anything else is refused. */
-    public const JOBS = ['server.patch', 'server.patch_check', 'server.logins', 'node.db_tls', 'edge.restart', 'edge.check'];
+    public const JOBS = ['server.patch', 'server.patch_check', 'server.logins', 'node.db_tls', 'edge.restart', 'edge.check', 'cisscan.host'];
     public const AUTO_UPGRADES = '/etc/apt/apt.conf.d/20auto-upgrades';
     public const AUTO_UPGRADES_TEXT = "// Written by ManageHost: security fixes install by themselves each day (no automatic reboots).\nAPT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n";
     private const JOURNAL_MAX = 64 * 1048576;
@@ -286,6 +286,8 @@ final class EdgeAgent
                 'node.db_tls' => $queue->setOutput($id, \ManageHost\Nodes\DbTls::enableOnNode($this->system, (string) $p['ca'], getenv('MH_CONFIG') ?: '/etc/managehost/config.php')),
                 'edge.restart' => $this->system->run(['systemctl', 'restart', 'wildye-firewall']),
                 'edge.check' => $this->lastCheck = 0,
+                // Phase F of the CIS plan: measured in its own process, with heartbeats sent meanwhile. Changes nothing.
+                'cisscan.host' => $queue->setOutput($id, (new \ManageHost\Security\CisScan($this->db, $this->system))->hostInBackground((int) $p['scan_id'], $this->serverId, fn () => $this->tick(time()))),
             };
             $queue->complete($id);
         } catch (\Throwable $e) {

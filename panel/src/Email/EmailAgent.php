@@ -38,7 +38,7 @@ final class EmailAgent
     /** What the panel may restart. */
     public const RESTARTABLE = ['emailparser', 'nginx', 'postfix', 'rspamd', 'clamav-daemon', 'fail2ban', 'ghostparse-turn', 'ghostparse-sfu', 'ghostparse-voice'];
     /** Jobs an email server runs; anything else is refused. */
-    public const JOBS = ['server.patch', 'server.patch_check', 'server.logins', 'node.db_tls', 'email.update', 'email.restart', 'email.nginx_reload', 'email.check'];
+    public const JOBS = ['server.patch', 'server.patch_check', 'server.logins', 'node.db_tls', 'email.update', 'email.restart', 'email.nginx_reload', 'email.check', 'cisscan.host'];
     public const QUEUE_WARN = 100;
     private const JOURNAL_MAX = 64 * 1048576;
 
@@ -400,6 +400,8 @@ final class EmailAgent
                 'email.restart' => $this->restart((string) ($p['service'] ?? '')),
                 'email.nginx_reload' => $this->reloadNginx(),
                 'email.check' => $this->lastCheck = 0,
+                // Phase F of the CIS plan: measured in its own process, with heartbeats sent meanwhile. Changes nothing.
+                'cisscan.host' => $queue->setOutput($id, (new \ManageHost\Security\CisScan($this->db, $this->system))->hostInBackground((int) $p['scan_id'], $this->serverId, fn () => $this->tick(time()))),
             };
             $queue->complete($id);
         } catch (\Throwable $e) {
