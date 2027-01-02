@@ -81,4 +81,7 @@ test('cis phase E: the log-group listing is one pass and can never fail the upda
     assert_true($e !== '' && !str_contains($e, 'getent passwd "${g}"'), 'no lookup per file (it took minutes on control)');
     assert_true(str_contains($e, "if (++c == 10) exit }' || true)\""), 'stopping early under pipefail is not an error');
     assert_true(str_contains($lib, 'if why="$(visudo -cf "${tmp}" 2>&1)"; then'), 'a refused sudoers file says why');
+    // Ubuntu 26.04's sudo-rs refuses logfile and umask: each setting is tried on its own and kept only if accepted.
+    assert_true(str_contains($lib, 'if visudo -cf "${tmp}.try" > /dev/null 2>&1; then mv "${tmp}.try" "${tmp}"; else skipped+=('), 'one setting at a time');
+    assert_true(\ManageHost\Security\CisScan::exception('sudo_custom_logfile') !== null, 'sudo-rs logs to the journal instead');
 });

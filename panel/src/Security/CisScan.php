@@ -65,6 +65,7 @@ final class CisScan
         'set_ufw_' => 'Checked by ManageHost\'s own host check (oscap can\'t run this one): default deny in, and a rule per listening port. Outgoing stays open: servers fetch updates and call APIs',
         'ufw_rules_for_open_ports' => 'Checked by ManageHost\'s own host check (oscap can\'t run this one): every listening port against the ufw rules',
         'file_permissions_unauthorized_world_writable' => 'Checked by ManageHost\'s own host check (oscap can\'t run this one), listed in the Security checkup for fixing by hand',
+        'sudo_custom_logfile' => 'On Ubuntu 26.04 sudo is sudo-rs, which has no log file setting: it logs every command to the journal and auth.log, and those go off the server with the other logs',
         'file_permissions_ungroupowned' => 'Checked by ManageHost\'s own host check (oscap can\'t run this one), listed in the Security checkup for fixing by hand',
     ];
 

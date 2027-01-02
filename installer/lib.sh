@@ -469,15 +469,26 @@ cis_phase_d() {
     fi
 
     # sudo: its own terminal, its own log, and a time limit on remembered passwords.
-    local tmp; tmp="$(mktemp -p "${MH_STATE}")"
-    cp "${TEMPLATES}/cis/sudoers-managehost-cis" "${tmp}"
-    local why
+    # Each setting is kept only if this server's sudo accepts it: Ubuntu 26.04's sudo-rs has no
+    # logfile or umask settings (it logs every command to the journal and auth.log itself).
+    local tmp line why skipped=()
+    tmp="$(mktemp -p "${MH_STATE}")"
+    : > "${tmp}"; chmod 0440 "${tmp}"
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        if [[ "${line}" != Defaults* ]]; then printf '%s\n' "${line}" >> "${tmp}"; continue; fi
+        cp "${tmp}" "${tmp}.try"; printf '%s\n' "${line}" >> "${tmp}.try"; chmod 0440 "${tmp}.try"
+        if visudo -cf "${tmp}.try" > /dev/null 2>&1; then mv "${tmp}.try" "${tmp}"; else skipped+=("${line#Defaults }"); rm -f "${tmp}.try"; fi
+    done < "${TEMPLATES}/cis/sudoers-managehost-cis"
+    if [[ ${#skipped[@]} -gt 0 ]]; then
+        printf '# Not supported by this sudo (%s), so left out: %s\n' "$(sudo --version 2>&1 | head -n 1 || true)" "${skipped[*]}" >> "${tmp}"
+        echo "  sudo: left out what this sudo doesn't support: ${skipped[*]}"
+    fi
     if why="$(visudo -cf "${tmp}" 2>&1)"; then
         install -m 0440 -o root -g root "${tmp}" /etc/sudoers.d/60-managehost-cis
     else
-        warn "the CIS sudo settings were refused by visudo and not installed ($(sudo --version 2> /dev/null | head -n 1 || true)): $(echo ${why} | cut -c1-300)"
+        warn "the CIS sudo settings were refused by visudo and not installed: $(echo ${why} | cut -c1-300)"
     fi
-    rm -f "${tmp}"
+    rm -f "${tmp}" "${tmp}.try"
 
     # Interactive shells: umask 027 and a 15-minute idle sign-out. Site files keep group
     # www-data (folders are setgid), so nginx still reads what a site user creates.
