@@ -1,0 +1,75 @@
+<?php
+declare(strict_types=1);
+
+/** The installer's CIS Phase D and E steps (installer/lib.sh cis_phase_d, cis_phase_e). */
+function cis_de_body(string $fn): string
+{
+    preg_match('/^' . $fn . '\(\) \{\n(.*?)\n\}\n/ms', cis_lib(), $m) || throw new RuntimeException("{$fn} not found");
+    return $m[1];
+}
+
+test('cis phases D and E: every file they write is a managed path, so a failed update puts it back', function () {
+    preg_match('/^managed_paths\(\) \{.*?^\}/ms', cis_lib(), $mp);
+    $body = cis_de_body('cis_phase_d') . "\n" . cis_de_body('cis_phase_e');
+    preg_match_all('#(?<![\w${}])(/(?:etc|usr/share/pam-configs)/[\w./-]+)#', $body, $m);
+    $skip = ['/etc/shadow', '/etc/pam.d', '/etc/pam.d.mh-failed', '/etc/security/pwquality.conf.d', '/etc/systemd/journald.conf.d', '/usr/share/pam-configs'];
+    $written = array_values(array_filter(array_unique($m[1]), static fn (string $p): bool => !in_array(rtrim($p, '/.'), $skip, true) && !str_ends_with($p, '/')));
+    assert_true(count($written) >= 15, implode(', ', $written));
+    foreach ($written as $path) {
+        assert_true(str_contains($mp[0], $path), "{$path} is in managed_paths");
+    }
+    foreach (['common-auth', 'common-account', 'common-password', 'common-session', 'su'] as $f) {
+        assert_true(str_contains($mp[0], "/etc/pam.d/{$f}"), "pam-auth-update rewrites {$f}: it is snapshotted too");
+    }
+});
+
+test('cis phases D and E: run under the update script\'s set -e, and PAM changes are tested and put back', function () {
+    foreach (['cis_phase_d', 'cis_phase_e', 'cis_var_log_modes', 'login_def', 'pam_works'] as $fn) {
+        foreach (explode("\n", cis_de_body($fn)) as $n => $line) {
+            assert_true(!preg_match('/^\s*\[\[.*\]\]\s*(&&|\|\|)/', $line), "{$fn} line " . ($n + 1) . ' uses an if instead: ' . trim($line));
+        }
+    }
+    $d = cis_de_body('cis_phase_d');
+    assert_true(str_contains($d, '! pam_works'), 'PAM is tested after the change');
+    assert_true(str_contains($d, 'cp -a "${pamd}/." /etc/pam.d/'), 'and put back if it fails');
+    assert_true(str_contains($d, 'visudo -cqf'), 'sudoers is checked before it is installed');
+    assert_true(str_contains(cis_de_body('pam_works'), 'sudo -n'), 'sudo must keep working');
+    // Logins need group write on these, and the journal manages its own files.
+    foreach (["! -name 'wtmp*'", "! -name 'btmp*'", "! -name 'lastlog*'", "! -name '*.journal*'"] as $keep) {
+        assert_true(str_contains(cis_de_body('cis_var_log_modes'), $keep), $keep);
+    }
+});
+
+test('cis phase D: login.defs keeps its comments and a second run changes nothing', function () {
+    $dir = sys_get_temp_dir() . '/mh-logindefs-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    try {
+        $file = "{$dir}/login.defs";
+        $stock = "#\tPASS_MAX_DAYS\tMaximum number of days a password may be used.\nPASS_MAX_DAYS\t99999\n#UMASK is the default umask value for pam_umask\nUMASK\t\t022\n";
+        file_put_contents($file, $stock);
+        preg_match('/^login_def\(\) \{.*?^\}/ms', cis_lib(), $fn);
+        $script = $fn[0] . "\nfor i in 1 2; do login_def PASS_MAX_DAYS 365; login_def UMASK 027; login_def ENCRYPT_METHOD YESCRYPT; done\n";
+        exec('LOGIN_DEFS=' . escapeshellarg($file) . ' bash -c ' . escapeshellarg($script), $out, $code);
+        assert_same(0, $code);
+        assert_same("#\tPASS_MAX_DAYS\tMaximum number of days a password may be used.\nPASS_MAX_DAYS\t365\n#UMASK is the default umask value for pam_umask\nUMASK\t027\nENCRYPT_METHOD\tYESCRYPT\n", file_get_contents($file));
+    } finally {
+        exec('rm -rf ' . escapeshellarg($dir));
+    }
+});
+
+test('cis on edge and email servers: their agent installers apply Phases A, D and E before the agent', function () {
+    foreach (['edge-agent.sh', 'email-agent.sh'] as $f) {
+        $s = (string) file_get_contents(dirname(__DIR__, 2) . "/installer/{$f}");
+        $at = strpos($s, "\ncis_agent_server\n");
+        assert_true($at !== false && $at < strpos($s, 'deploy_code '), "{$f} hardens before installing the agent");
+    }
+    $fn = cis_de_body('cis_agent_server');
+    foreach (['cis_phase_a', 'cis_phase_d', 'cis_phase_e', 'cis_chrony_servers', 'CIS_HARDENING'] as $part) {
+        assert_true(str_contains($fn, $part), $part);
+    }
+    // pam_umask gives sudo the login.defs umask (027): commands run with sudo keep 022.
+    $sudoers = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/templates/cis/sudoers-managehost-cis');
+    assert_true(str_contains($sudoers, "Defaults umask=0022\nDefaults umask_override"), 'sudo keeps umask 022');
+    // The edge's own sysctl file sets some of the same keys to the same values: it is left alone.
+    assert_true(str_contains(cis_function(), 'grep -Eqv "=[[:space:]]*${want}[[:space:]]*$"'), 'only lines with a different value are commented out');
+});

@@ -162,6 +162,7 @@ final class EdgeAgent
              ON DUPLICATE KEY UPDATE load1 = VALUES(load1), cpu_pct = COALESCE(VALUES(cpu_pct), cpu_pct), mem_used_mb = VALUES(mem_used_mb), disk_used_gb = VALUES(disk_used_gb)',
             [$this->serverId, gmdate('Y-m-d H:i:00', $now), $stats['load1'], Health::cpuPercent(), $stats['mem_used_mb'], $stats['disk_used_gb']],
         );
+        Health::recordNetwork($this->db, $this->serverId, $now);
     }
 
     // ----------------------------------------------------------------- check

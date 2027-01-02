@@ -1,0 +1,10 @@
+# Managed by ManageHost (CIS Level 1, Phase D).
+# sudo runs commands in their own terminal, keeps its own log, and asks again after 15 minutes
+# where it asks at all (administrators sign in with keys, so it doesn't ask them).
+Defaults use_pty
+Defaults logfile="/var/log/sudo.log"
+Defaults timestamp_timeout=15
+# Commands run with sudo write files that services must read (installers, config edits): they keep
+# umask 022. Shells keep 027; without this, pam_umask would give sudo 027 from login.defs too.
+Defaults umask=0022
+Defaults umask_override

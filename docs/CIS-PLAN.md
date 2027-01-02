@@ -1,6 +1,8 @@
 # Plan: CIS Ubuntu Linux Benchmark, Level 1 – Server
 
-Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated; its sign-in banners were added in 0.103.0. **Phase B is built** (0.103.0) and was applied and confirmed on every server (ManageHost, edge and email) on 31 December 2026; updates keep it current. **Phase C is built** (0.103.1) and is applied by hand, one server at a time, each taking effect at its next reboot. It was applied and confirmed after a reboot on both edges and on control (the only ManageHost server) on 31 December 2026. The email server is still to do, on its own day. Phases D–F are not applied yet.
+Status: **§2 (measure) is built** (v0.78.0). **Phase A is built** (v0.79.0) and applies to each server as it is updated; its sign-in banners were added in 0.103.0. **Phase B is built** (0.103.0) and was applied and confirmed on every server (ManageHost, edge and email) on 31 December 2026; updates keep it current. **Phase C is built** (0.103.1) and is applied by hand, one server at a time, each taking effect at its next reboot. It was applied and confirmed after a reboot on both edges and on control (the only ManageHost server) on 31 December 2026. The email server is still to do, on its own day. **Phases D and E are built** (0.103.7) and apply to each ManageHost server at its next update. **Edge and email servers** get Phases A, D and E and the chrony servers from the same release, at their next agent update (`sudo mh edge agent <name> --update`, `sudo mh email agent <name> --update`; `cis_agent_server` in `installer/lib.sh`). Their agent installers have no update snapshot, so each step keeps its own copy: PAM is tested and put back, and settings files it comments out keep a `.mh-pre-cis` copy. On edges, `90-wildye-firewall.conf` is left alone: it sets the same kernel values, and it loads after ours. `CIS_HARDENING=no` leaves a server out. Phase F (scans of edge and email servers) is not built yet.
+
+**umask and sudo:** Ubuntu's PAM applies `login.defs`' UMASK (027) to sudo, su and cron sessions too, not just shells. The sudo settings keep commands run with sudo at umask 022 (`Defaults umask=0022`, `umask_override`), so installers and config edits run by an administrator still write files services can read; `sudo -i` and other login shells get 027. `runuser -u`, which the panel uses to act as site users, is unaffected (022). Cron jobs get 027: site scheduler files stay readable by nginx through the setgid `www-data` group, and the GhostParse backup job writes root-only files.
 
 This plan covers bringing every ManageHost server (control, web nodes, database nodes, storage) to the CIS Ubuntu Linux Benchmark, Level 1 – Server profile. The GhostParse server is planned separately, on its own date, so that two platforms are never being changed at the same time.
 
@@ -218,6 +220,18 @@ The plan as written:
 
 ### Phase D: accounts and passwords
 
+**Built in 0.103.7** (`cis_phase_d` in `installer/lib.sh`, every update of a ManageHost server):
+- **Passwords** (`login.defs`): at most 365 days, at least 1 day between changes, 7 days' warning, yescrypt. Existing local passwords get the 365-day maximum; any over a year old are named in the update's output (they must be changed at the next password sign-in). New accounts are disabled 30 days after a password expires (`useradd -D -f 30`). Only live lines are changed: Ubuntu's file explains each setting in comments that start with the key.
+- **Quality, history and lockout** through `pam-auth-update` profiles (`/usr/share/pam-configs/mh-faillock`, `mh-faillock-notify`, `mh-pwhistory`, and Ubuntu's `pwquality`): 14 characters from all four classes; the last 24 passwords refused, root included; 4 failed attempts lock the account for 15 minutes (`faillock --user <name> --reset` unlocks). `nullok` is taken out of `pam_unix`, so an empty password never signs in (a `libpam-runtime` upgrade puts it back; the next update takes it out again).
+- **Safety:** a copy of `/etc/pam.d` and `/usr/share/pam-configs` is kept once in `/var/lib/managehost-state/cis-phase-d-before`. After each PAM change root must still be able to `runuser`, `sudo` and `su`; if not, the previous files are put back (the failed set is kept as `/etc/pam.d.mh-failed`) and the update says so. Key sign-ins don't use the password stack at all, and administrators' sudo asks for no password, so none of this can lock them out.
+- **su** only for root: `pam_wheel.so use_uid group=sugroup` with an empty `sugroup`, after `pam_rootok`. Administrators use sudo.
+- **sudo** (`/etc/sudoers.d/60-managehost-cis`, checked by `visudo` first): `use_pty`, its own log at `/var/log/sudo.log`, and `timestamp_timeout=15`.
+- **Shells:** umask 027 (`login.defs`, `/etc/profile`, `/etc/bash.bashrc`, `/etc/profile.d/60-managehost-cis.sh`) and a 15-minute idle sign-out (`TMOUT=900`, read-only). Site files keep group `www-data` in setgid folders, so nginx still reads what a site user creates; SFTP keeps its own `-u 0022`; the installer, updates and `mh` set umask 022 for what they write.
+- **Root's PATH** (`root_path_all_dirs` reads the scanning process's own PATH): the scan is given only folders that exist and aren't links.
+- Personal admin logins and `PermitRootLogin no` were already done in Phase B.
+
+**Tested** in an Ubuntu 24.04 container with a user holding a password: the PAM files came out as the CIS checks expect; the right password worked; 4 wrong ones locked the account and the right one was then refused until `faillock --reset`; `su` by a non-root user was refused, by root allowed; sshd's account and session stack passed; an empty password and a weak new password were refused; sudo logged; a login shell had umask 0027 and a read-only TMOUT of 900; a second run changed nothing.
+
 - **Personal admin accounts.** Each team member gets their own account in `mh-admin`, with a key. Then `PermitRootLogin no` and `sudo` with `use_pty` and a log file (`Defaults logfile=/var/log/sudo.log`). The existing audit rules already watch `sudo`.
 - **`login.defs`:** `PASS_MAX_DAYS 365`, `PASS_MIN_DAYS 1`, `PASS_WARN_AGE 7`, `UMASK 027`, `ENCRYPT_METHOD YESCRYPT`. These only affect local passwords. Team accounts use keys, and site users are locked with no password, so the impact is small.
 - **pam_pwquality** (minlen 14, all classes) and **pam_faillock** (deny 5, unlock 900). Configure with `pam-auth-update` profiles, not by editing files, so upgrades don't undo them.
@@ -226,6 +240,8 @@ The plan as written:
 - **Default umask 027** for interactive shells (`/etc/profile.d`). Site PHP-FPM pools keep their own explicit umask, so nginx can still read uploads.
 
 ### Phase E: logging and audit
+
+**Built in 0.103.7** (`cis_phase_e`): the journal is kept on disk, compressed, at most 1 GB, and passed to rsyslog (`/etc/systemd/journald.conf.d/60-managehost-cis.conf`). Files in `/var/log` are made 0640 or less with nothing executable, at each update and daily (`managehost-cis-logmodes.timer`), as rotation makes new files with each program's own mode; `wtmp`, `btmp`, `lastlog` and the journal are left as they are. Log files whose group is a login account's are named in the update's output, not changed. auditd's retention was set in Phase C (`ROTATE`, not halting); the CIS audit rule set and immutable rules (`-e 2`) are still to do, as planned, once the rules have been stable for a month.
 
 - **auditd:**
   - `max_log_file_action = keep_logs`, `space_left_action = email`, `admin_space_left_action = single`. **Exception:** use `suspend` rather than `single` on web nodes. Dropping a node to single-user mode takes customer sites offline. The log shipper alerts long before that point.
@@ -279,6 +295,21 @@ The phases run one platform at a time, one server at a time. GhostParse and emai
 **Rollback for every phase:** the change is an installer step behind a version number. Rolling back is `update.sh` to the previous release. That restores the previous drop-ins (`sysctl.d`, `modprobe.d`, `sshd_config.d`, PAM profiles), and each phase only adds its own files. Mount changes keep the old `fstab` as `fstab.mh-pre-cis`.
 
 ## 6. What we need to decide
+
+**Rules marked "check or decide first": decided 31 Dec (all as recommended; router advertisements wait for the check on control)**
+
+| Rule | Recommendation |
+|---|---|
+| AppArmor profiles not in enforce or complain | Record an exception. Ubuntu's `unconfined` profiles only let named desktop apps use user namespaces; none of those apps are installed. |
+| GRUB / UEFI boot password | Record an exception. The console is behind the Katapult account and its 2FA; a password with `--unrestricted` only guards editing boot entries, and a mistake stops an unattended reboot. |
+| chrony `server` line | Add `server time.cloudflare.com iburst nts` next to Ubuntu's pool: authenticated time, one line. Needs outbound UDP 123 and TCP 4460. |
+| IPv4 and IPv6 forwarding | Turn off on ManageHost servers. Nothing of ours routes traffic (no Docker, WireGuard or NAT); the edges already have it off. |
+| IPv6 router advertisements | Check `ip -6 route show default` on control: `proto static` means turn off; `proto ra` means Katapult relies on them, so record an exception. |
+| ufw rules (loopback, default deny, rule per open port) | These show *error* because they're script checks oscap doesn't run. Add our own check to the scan: `ufw status verbose` plus listening ports. |
+| World-writable files, files without an owner or group | Also script checks. Add our own read-only check that lists them (outside site folders) on the Security page; fix each by hand. |
+| AIDE database and timer | Record an exception. Ours runs daily with its own config and database and alerts in the panel, which Ubuntu's timer doesn't. |
+
+**Done (0.103.7):** AppArmor, GRUB/UEFI password and AIDE are recorded exceptions in the scan. chrony gets `server time.cloudflare.com iburst nts` and `server 3.ubuntu.pool.ntp.org iburst` (the check only accepts the Ubuntu pool's names). IPv4 and IPv6 forwarding are off in Phase A's sysctl file. The ufw, world-writable and unowned-file rules are recorded as checked by our own host checks, which run with each server's update check and show in the Security checkup: *firewall lets traffic in by default* (fail), *ports listening without a firewall rule* (info: the default deny blocks them, CIS wants the intent written down), and *files anyone can write, or with no owner* (warn; listed, never changed automatically). Outgoing traffic stays allowed in ufw: servers fetch updates and call APIs, and sites have the egress lock.
 
 1. **Ubuntu Pro (`usg`) or ComplianceAsCode.** Pro gives Canonical's own CIS tooling and support; ComplianceAsCode is free and works with the oscap we already run.
 2. **Root login.** Accept the `prohibit-password` exception for now, or do Phase D before Phase B.

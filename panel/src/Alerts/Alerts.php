@@ -96,6 +96,7 @@ final class Alerts
                 $this->db->update('alerts', [
                     'status' => 'open', 'opened_at' => $at, 'resolved_at' => null, 'last_notified_at' => null,
                     'notify_count' => 0, 'resolve_notified' => 0, 'pushed_at' => null, 'push_resolved' => 0, 'severity' => $a['severity'],
+                    'acked_by' => null, 'acked_at' => null, 'ack_note' => null,
                     'subject' => mb_substr($a['subject'], 0, 255), 'detail' => $a['detail'], 'url' => $a['url'],
                 ], 'id = ?', [$row['id']]);
             } elseif ($row['status'] === 'open') {
@@ -754,7 +755,7 @@ final class Alerts
         $this->db->query("UPDATE alerts SET resolve_notified = 1 WHERE status = 'resolved' AND resolve_notified = 0 AND last_notified_at IS NULL");
         $repeat = gmdate('Y-m-d H:i:s', $now - 3600 * max(1, (int) Config::get('alerts.repeat_hours', 6)));
         $new = $this->db->all("SELECT * FROM alerts WHERE status = 'open' AND last_notified_at IS NULL ORDER BY FIELD(severity, 'critical', 'warning', 'info'), id");
-        $still = $this->db->all("SELECT * FROM alerts WHERE status = 'open' AND one_shot = 0 AND last_notified_at IS NOT NULL AND last_notified_at < ? ORDER BY FIELD(severity, 'critical', 'warning', 'info'), id", [$repeat]);
+        $still = $this->db->all("SELECT * FROM alerts WHERE status = 'open' AND one_shot = 0 AND acked_at IS NULL AND last_notified_at IS NOT NULL AND last_notified_at < ? ORDER BY FIELD(severity, 'critical', 'warning', 'info'), id", [$repeat]);
         $resolved = $this->db->all("SELECT * FROM alerts WHERE status = 'resolved' AND resolve_notified = 0 ORDER BY id");
         if (!$new && !$still && !$resolved) {
             return 0;

@@ -238,7 +238,29 @@ managed_paths() {
         /etc/modprobe.d/managehost-cis.conf \
         /etc/sysctl.d/60-managehost-cis.conf \
         /etc/security/limits.d/60-managehost-cis.conf \
-        /etc/systemd/coredump.conf.d/60-managehost-cis.conf
+        /etc/systemd/coredump.conf.d/60-managehost-cis.conf \
+        /etc/login.defs \
+        /etc/default/useradd \
+        /etc/security/faillock.conf \
+        /etc/security/pwquality.conf.d/60-managehost-cis.conf \
+        /usr/share/pam-configs/mh-faillock \
+        /usr/share/pam-configs/mh-faillock-notify \
+        /usr/share/pam-configs/mh-pwhistory \
+        /usr/share/pam-configs/unix \
+        /etc/pam.d/common-auth \
+        /etc/pam.d/common-account \
+        /etc/pam.d/common-password \
+        /etc/pam.d/common-session \
+        /etc/pam.d/common-session-noninteractive \
+        /etc/pam.d/su \
+        /etc/sudoers.d/60-managehost-cis \
+        /etc/profile.d/60-managehost-cis.sh \
+        /etc/profile \
+        /etc/bash.bashrc \
+        /etc/systemd/journald.conf.d/60-managehost-cis.conf \
+        /etc/systemd/system/managehost-cis-logmodes.service \
+        /etc/systemd/system/managehost-cis-logmodes.timer \
+        /etc/chrony/chrony.conf
     for v in "${PHP_LIST[@]}"; do
         printf '%s\n' "/etc/php/${v}/fpm/pool.d/managehost-panel.conf" "/etc/php/${v}/fpm/pool.d/managehost-idle.conf"
     done
@@ -344,6 +366,185 @@ install_security_tools() {
 # CIS Ubuntu Level 1, Phase A (docs/CIS-PLAN.md §3): low-risk settings with no
 # service impact. Every file here is in managed_paths, so a failed update
 # removes it again. CIS_HARDENING=no in install.env leaves a server out.
+# Sets KEY VALUE in login.defs: the live line for KEY is changed, or one is added. Commented
+# lines are left alone (Ubuntu's file explains each setting in comments that start with the key).
+login_def() {
+    local key="$1" value="$2" file="${LOGIN_DEFS:-/etc/login.defs}"
+    if grep -qE "^[[:space:]]*${key}[[:space:]]" "${file}"; then
+        sed -i -E "s|^[[:space:]]*${key}[[:space:]].*|${key}\t${value}|" "${file}"
+    else
+        printf '%s\t%s\n' "${key}" "${value}" >> "${file}"
+    fi
+}
+
+# Whether PAM still lets root switch user and sudo run: a broken common-* file would stop sudo and
+# SSH logins, so every PAM change is tested with these and put back if they fail.
+pam_works() {
+    runuser -u nobody -- true > /dev/null 2>&1 \
+        && sudo -n -u nobody true > /dev/null 2>&1 \
+        && su -s /bin/sh -c true nobody > /dev/null 2>&1
+}
+
+# CIS Level 1, Phase D: accounts, passwords, sudo and su (docs/CIS-PLAN.md). Administrators and
+# site users sign in with keys and have no passwords, so the password rules guard any local
+# password that is ever set. PAM is changed through pam-auth-update profiles, tested, and put
+# back if root can no longer switch user or sudo.
+cis_phase_d() {
+    echo "  CIS Level 1, Phase D"
+    local f
+
+    # Passwords: age and hashing for new ones; existing passwords get the same maximum age.
+    login_def PASS_MAX_DAYS 365
+    login_def PASS_MIN_DAYS 1
+    login_def PASS_WARN_AGE 7
+    login_def ENCRYPT_METHOD YESCRYPT
+    login_def UMASK 027
+    local u last old=() today=$(( $(date +%s) / 86400 ))
+    while IFS=: read -r u f last _; do
+        if [[ "${f}" == '$'* ]]; then
+            chage --maxdays 365 "${u}" 2> /dev/null || true
+            if [[ "${last}" =~ ^[0-9]+$ ]] && (( today - last > 365 )); then old+=("${u}"); fi
+        fi
+    done < /etc/shadow
+    if (( ${#old[@]} )); then warn "these accounts' passwords are over a year old and must be changed at their next password sign-in: ${old[*]}"; fi
+    useradd -D -f 30
+
+    # Password quality, history and lockout.
+    if ! dpkg -s libpam-pwquality > /dev/null 2>&1; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libpam-pwquality > /dev/null 2>&1 || warn "could not install libpam-pwquality"
+    fi
+    install -d -m 0755 /etc/security/pwquality.conf.d
+    install -m 0644 "${TEMPLATES}/cis/pwquality-managehost-cis.conf" /etc/security/pwquality.conf.d/60-managehost-cis.conf
+    if [[ -f /etc/security/faillock.conf ]]; then
+        local key val
+        while read -r key _ val; do
+            if [[ "${key}" == \#* || -z "${key}" ]]; then continue; fi
+            if grep -qE "^[[:space:]]*#?[[:space:]]*${key}[[:space:]]*=" /etc/security/faillock.conf; then
+                sed -i -E "s|^[[:space:]]*#?[[:space:]]*${key}[[:space:]]*=.*|${key} = ${val}|" /etc/security/faillock.conf
+            else
+                echo "${key} = ${val}" >> /etc/security/faillock.conf
+            fi
+        done < "${TEMPLATES}/cis/faillock-managehost-cis.conf"
+    fi
+
+    # PAM: a copy of everything first; the profiles; no empty passwords; then test.
+    local before="${MH_STATE}/cis-phase-d-before"
+    if [[ ! -d "${before}" ]]; then
+        install -d -m 0700 "${before}"
+        cp -a /etc/pam.d "${before}/pam.d"
+        cp -a /usr/share/pam-configs "${before}/pam-configs"
+    fi
+    local pamd pamc
+    pamd="$(mktemp -d -p "${MH_STATE}")"; cp -a /etc/pam.d/. "${pamd}/"
+    pamc="$(mktemp -d -p "${MH_STATE}")"; cp -a /usr/share/pam-configs/. "${pamc}/"
+    for f in mh-faillock mh-faillock-notify mh-pwhistory; do
+        install -m 0644 "${TEMPLATES}/cis/pam-config-${f}" "/usr/share/pam-configs/${f}"
+    done
+    # nullok lets an account with an empty password sign in. A libpam-runtime upgrade puts it back;
+    # the next update takes it out again.
+    sed -i -E 's/[[:space:]]+nullok\b//' /usr/share/pam-configs/unix
+    if ! DEBIAN_FRONTEND=noninteractive pam-auth-update --package --enable mh-faillock mh-faillock-notify mh-pwhistory pwquality > /dev/null 2>&1 \
+        || ! grep -q 'pam_faillock.so preauth' /etc/pam.d/common-auth || grep -q nullok /etc/pam.d/common-auth \
+        || ! pam_works; then
+        warn "the CIS password and lockout settings could not be applied (or PAM stopped working with them): the previous PAM settings were put back"
+        rm -rf /etc/pam.d.mh-failed; cp -a /etc/pam.d /etc/pam.d.mh-failed
+        cp -a "${pamd}/." /etc/pam.d/
+        rm -f /usr/share/pam-configs/mh-faillock /usr/share/pam-configs/mh-faillock-notify /usr/share/pam-configs/mh-pwhistory
+        cp -a "${pamc}/unix" /usr/share/pam-configs/unix
+    fi
+    rm -rf "${pamd}" "${pamc}"
+
+    # su only for root: everyone else uses sudo (pam_wheel with an empty group).
+    getent group sugroup > /dev/null || groupadd --system sugroup
+    if [[ -n "$(getent group sugroup | cut -d: -f4)" ]]; then gpasswd -M '' sugroup > /dev/null; fi
+    if [[ -f /etc/pam.d/su ]] && ! grep -qE '^[[:space:]]*auth[[:space:]]+required[[:space:]]+pam_wheel\.so.*group=sugroup' /etc/pam.d/su; then
+        cp -p /etc/pam.d/su "${MH_STATE}/pam-su.before"
+        # After pam_rootok, so root itself still can.
+        sed -i -E '0,/^[[:space:]]*auth[[:space:]]+sufficient[[:space:]]+pam_rootok\.so.*/s//&\n# ManageHost (CIS): only members of the empty sugroup may su; administrators use sudo.\nauth       required   pam_wheel.so use_uid group=sugroup/' /etc/pam.d/su
+        if ! grep -q 'group=sugroup' /etc/pam.d/su || ! pam_works; then
+            cp -p "${MH_STATE}/pam-su.before" /etc/pam.d/su
+            warn "su could not be limited to root: /etc/pam.d/su was put back"
+        fi
+    fi
+
+    # sudo: its own terminal, its own log, and a time limit on remembered passwords.
+    local tmp; tmp="$(mktemp -p "${MH_STATE}")"
+    cp "${TEMPLATES}/cis/sudoers-managehost-cis" "${tmp}"
+    if visudo -cqf "${tmp}" > /dev/null 2>&1; then
+        install -m 0440 -o root -g root "${tmp}" /etc/sudoers.d/60-managehost-cis
+    else
+        warn "the CIS sudo settings were refused by visudo and not installed"
+    fi
+    rm -f "${tmp}"
+
+    # Interactive shells: umask 027 and a 15-minute idle sign-out. Site files keep group
+    # www-data (folders are setgid), so nginx still reads what a site user creates.
+    install -m 0644 "${TEMPLATES}/cis/profile-managehost-cis.sh" /etc/profile.d/60-managehost-cis.sh
+    if [[ -f /etc/bash.bashrc ]] && ! grep -q '^umask 027  # ManageHost' /etc/bash.bashrc; then
+        printf '\numask 027  # ManageHost (CIS): new files not readable by others\n' >> /etc/bash.bashrc
+    fi
+    if [[ -f /etc/profile ]] && ! grep -q '^umask 027  # ManageHost' /etc/profile; then
+        printf '\numask 027  # ManageHost (CIS): new files not readable by others\n' >> /etc/profile
+    fi
+}
+
+# Tightens /var/log: files 0640 or less, with nothing executable. Files the logins need writable by
+# their group (wtmp, btmp, lastlog) and the journal are left alone. Run at each update and daily,
+# as log rotation creates new files with each program's own mode.
+cis_var_log_modes() {
+    find /var/log -xdev -type f \( -perm /0137 \) \
+        ! -name 'wtmp*' ! -name 'btmp*' ! -name 'lastlog*' ! -name '*.journal*' ! -name 'history.log*' ! -name 'eipp.log.xz*' \
+        -exec chmod u-x,g-wx,o-rwx {} + 2> /dev/null || true
+}
+
+# CIS wants named time servers as well as pools (the check reads chrony.conf itself). Cloudflare's is
+# authenticated with NTS (TCP 4460); if it can't be reached, the others keep the time.
+cis_chrony_servers() {
+    if [[ -f /etc/chrony/chrony.conf ]] && ! grep -q '^# ManageHost (CIS) time servers' /etc/chrony/chrony.conf; then
+        printf '\n%s\n%s\n%s\n' '# ManageHost (CIS) time servers: named servers as well as the pools above.' \
+            'server time.cloudflare.com iburst nts' 'server 3.ubuntu.pool.ntp.org iburst' >> /etc/chrony/chrony.conf
+        svc restart chrony > /dev/null 2>&1 || true
+    fi
+}
+
+# CIS Level 1 Phases A, D and E on an edge or email server, whose agent installer has no update
+# snapshot: each step keeps its own copy of what it changes (PAM is tested and put back, settings
+# files it comments out keep a .mh-pre-cis copy). CIS_HARDENING=no leaves a server out.
+cis_agent_server() {
+    if [[ "${CIS_HARDENING:-yes}" != "yes" ]]; then
+        echo "  CIS hardening skipped (CIS_HARDENING=no)"
+        return 0
+    fi
+    install -d -m 0700 "${MH_STATE}"
+    cis_phase_a
+    cis_phase_d
+    cis_phase_e
+    cis_chrony_servers
+}
+
+# CIS Level 1, Phase E: logging (docs/CIS-PLAN.md). auditd's rules and retention are set by the
+# audit step; this keeps the journal on disk and bounded, passes it to rsyslog, and tightens /var/log.
+cis_phase_e() {
+    echo "  CIS Level 1, Phase E"
+    install -d -m 0755 /etc/systemd/journald.conf.d
+    if ! cmp -s "${TEMPLATES}/cis/journald-managehost-cis.conf" /etc/systemd/journald.conf.d/60-managehost-cis.conf; then
+        install -m 0644 "${TEMPLATES}/cis/journald-managehost-cis.conf" /etc/systemd/journald.conf.d/60-managehost-cis.conf
+        install -d -m 2755 -g systemd-journal /var/log/journal 2> /dev/null || install -d -m 2755 /var/log/journal
+        svc restart systemd-journald > /dev/null 2>&1 || warn "systemd-journald did not restart: the journal settings apply at the next boot"
+    fi
+    cis_var_log_modes
+    install -m 0644 "${TEMPLATES}/managehost-cis-logmodes.service" /etc/systemd/system/managehost-cis-logmodes.service
+    install -m 0644 "${TEMPLATES}/managehost-cis-logmodes.timer" /etc/systemd/system/managehost-cis-logmodes.timer
+    svc daemon-reload > /dev/null 2>&1 || true
+    svc enable --now managehost-cis-logmodes.timer > /dev/null 2>&1 || warn "the daily /var/log check could not be started"
+    # Log files whose group isn't root, adm or a system account's: CIS flags them; listed, not changed.
+    local odd
+    odd="$(find /var/log -xdev -type f ! -name '*.journal*' ! -name '[bw]tmp*' ! -name 'lastlog*' ! -path '/var/log/apt/*' \
+        -printf '%g %p\n' 2> /dev/null | awk '$1 != "root" && $1 != "adm" && $1 != "syslog" && $1 != "utmp" && $1 != "systemd-journal"' \
+        | while read -r g p; do s="$(getent passwd "${g}" | cut -d: -f7)"; case "${s}" in */nologin|*/false|'') ;; *) echo "${p} (${g})";; esac; done | head -n 10)"
+    if [[ -n "${odd}" ]]; then warn "log files with a login group (CIS wants root, adm or a system group): $(echo ${odd})"; fi
+}
+
 cis_phase_a() {
     echo "  CIS Level 1, Phase A"
     install -d -m 0755 /etc/modprobe.d /etc/sysctl.d
@@ -354,15 +555,16 @@ cis_phase_a() {
     install -m 0644 "${TEMPLATES}/cis/coredump-managehost-cis.conf" /etc/systemd/coredump.conf.d/60-managehost-cis.conf
     # Other settings files in /etc that set the same keys differently (Ubuntu's 10-network-security.conf
     # sets rp_filter=2) are commented out, keeping a copy as <file>.mh-pre-cis.
-    local key conf
+    local key want conf
     for conf in /etc/sysctl.conf /etc/sysctl.d/*.conf /etc/ufw/sysctl.conf; do
         if [[ ! -f "${conf}" || -L "${conf}" || "${conf}" == /etc/sysctl.d/60-managehost-cis.conf ]]; then continue; fi
-        while read -r key; do
-            if grep -Eq "^[[:space:]]*${key//./[./]}[[:space:]]*=" "${conf}"; then
+        while read -r key want; do
+            # Lines that already set our value stay (the edge's own 90-wildye-firewall.conf sets several).
+            if grep -E "^[[:space:]]*${key//./[./]}[[:space:]]*=" "${conf}" | grep -Eqv "=[[:space:]]*${want}[[:space:]]*$"; then
                 if [[ ! -f "${conf}.mh-pre-cis" ]]; then cp -p "${conf}" "${conf}.mh-pre-cis"; fi
-                sed -i -E "s|^([[:space:]]*${key//./[./]}[[:space:]]*=.*)$|# managehost-cis (see 60-managehost-cis.conf): \\1|" "${conf}"
+                sed -i -E "/=[[:space:]]*${want}[[:space:]]*$/!s|^([[:space:]]*${key//./[./]}[[:space:]]*=.*)$|# managehost-cis (see 60-managehost-cis.conf): \\1|" "${conf}"
             fi
-        done < <(awk -F'[[:space:]]*=' '/^[a-z]/{print $1}' /etc/sysctl.d/60-managehost-cis.conf)
+        done < <(awk -F'[[:space:]]*=[[:space:]]*' '/^[a-z]/{print $1, $2}' /etc/sysctl.d/60-managehost-cis.conf)
     done
     # Kernel settings now (a container may refuse some: the files still apply at boot).
     sysctl -q -p /etc/sysctl.d/60-managehost-cis.conf > /dev/null 2>&1 || warn "some CIS kernel settings could not be applied now; they apply at the next boot"
@@ -587,6 +789,7 @@ write_destructive_audit_rules() {
 # Start them (called from reload_services). Each may be unavailable (containers): never fatal.
 start_security_tools() {
     if command -v chronyd > /dev/null; then
+        cis_chrony_servers
         svc enable --now chrony > /dev/null 2>&1 || warn "chrony did not start"
     fi
     if command -v auditd > /dev/null; then
@@ -838,7 +1041,7 @@ apply_system_config() {
     render managehost-update-check.timer /etc/systemd/system/managehost-update-check.timer
     render logrotate-managehost /etc/logrotate.d/managehost
     configure_security_tools
-    if [[ "${CIS_HARDENING:-yes}" == "yes" ]]; then cis_phase_a; fi
+    if [[ "${CIS_HARDENING:-yes}" == "yes" ]]; then cis_phase_a; cis_phase_d; cis_phase_e; fi
     # CIS Phase B (SSH) is applied by hand on each server (mh security ssh-harden); once confirmed, updates keep it current.
     if [[ -f /etc/managehost/cis-ssh.json ]]; then
         "/usr/bin/php${PANEL_PHP}" "${INSTALL_DIR}/bin/mh" security ssh-harden --reapply || warn "could not refresh the CIS SSH settings (the previous ones are kept)"

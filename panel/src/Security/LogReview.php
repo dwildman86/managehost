@@ -92,6 +92,9 @@ final class LogReview
      * @param callable|null $raise record a security event (SecurityEvents::record's arguments); tests pass their own
      * @param callable|null $transport GhostParse transport (tests)
      */
+    /** @var array<string, true>|null our servers' addresses, read once (Ids::ownAddresses) */
+    private ?array $own = null;
+
     public function __construct(private readonly Database $db, ?callable $raise = null, ?callable $transport = null)
     {
         $this->raise = $raise ?? static fn (int $server, ?int $site, string $kind, string $severity, string $summary, ?string $detail, string $key, ?string $ip, int $now): bool
@@ -260,7 +263,8 @@ final class LogReview
         } elseif ($source === 'ids') {
             if (str_contains($line, '"event_type":"alert"')) {
                 $e = json_decode($line, true);
-                if (is_array($e) && isset($e['alert']['signature'])) {
+                // The vulnerability scan connecting to our own servers' ports isn't worth a line.
+                if (is_array($e) && isset($e['alert']['signature']) && !Ids::toOwnServer($e, $this->own ??= Ids::ownAddresses($this->db))) {
                     $out[] = ['ids.alert', 'sev' . (int) ($e['alert']['severity'] ?? 3) . ': ' . mb_substr((string) $e['alert']['signature'], 0, 200)];
                 }
             }

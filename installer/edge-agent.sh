@@ -71,6 +71,10 @@ chmod 0644 /etc/apt/apt.conf.d/20auto-upgrades
 systemctl enable --now apt-daily.timer apt-daily-upgrade.timer > /dev/null 2>&1 || warn "the apt timers didn't start"
 ok "unattended-upgrades on"
 
+step "CIS Level 1 hardening (docs/CIS-PLAN.md)"
+cis_agent_server
+ok "Phases A, D and E applied"
+
 step "Installing the agent to ${INSTALL_DIR}"
 id managehost > /dev/null 2>&1 || useradd --system --home-dir /var/lib/managehost --shell /usr/sbin/nologin managehost
 install -d -m 0750 -o root -g managehost "${MH_ETC}"

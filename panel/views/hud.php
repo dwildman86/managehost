@@ -5,6 +5,7 @@ use ManageHost\Security\ThreatMap;
 <div class="hud" data-hud data-feed="/hud/data" data-level="<?= e($snapshot['status']['level']) ?>">
   <header class="hud-top">
     <a class="hud-brand" href="/" title="Back to the panel"><?= icon('zap', 20) ?><span><?= e(config('app.name', 'ManageHost')) ?></span><small>Heads-up display</small></a>
+    <?= \ManageHost\Core\View::capture('partials/hud-tabs', ['current' => 'overview']) ?>
     <div class="hud-status" data-hud-status role="status" aria-live="polite">
       <span class="hud-status-dot"></span><strong data-hud-headline><?= e($snapshot['status']['headline']) ?></strong>
     </div>

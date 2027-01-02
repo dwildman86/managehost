@@ -1,0 +1,8 @@
+[Unit]
+Description=ManageHost: keep /var/log files at 0640 or less (CIS)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c "find /var/log -xdev -type f -perm /0137 ! -name 'wtmp*' ! -name 'btmp*' ! -name 'lastlog*' ! -name '*.journal*' ! -name 'history.log*' ! -name 'eipp.log.xz*' -exec chmod u-x,g-wx,o-rwx {} + 2>/dev/null; true"
+Nice=19
+IOSchedulingClass=idle

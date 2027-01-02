@@ -1,0 +1,6 @@
+Name: Lock an account after failed password attempts (ManageHost, CIS)
+Default: yes
+Priority: 0
+Auth-Type: Primary
+Auth:
+	[default=die]	pam_faillock.so authfail

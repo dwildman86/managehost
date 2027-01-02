@@ -7718,6 +7718,67 @@ test('integration: servers report failed services and what is running out; domai
     }
 });
 
+test('integration: the NOC reads every part from MySQL, and taking an alert stops its reminders', function () {
+    $db = Itest::$db;
+    $now = time();
+    $at = gmdate('Y-m-d H:i:s', $now - 1200);
+    $alert = $db->insert('alerts', ['alert_key' => 'noc-test', 'kind' => 'test', 'severity' => 'critical', 'subject' => 'NOC test alert', 'url' => '/servers', 'status' => 'open', 'opened_at' => $at,
+        'last_notified_at' => gmdate('Y-m-d H:i:s', $now - 86400), 'notify_count' => 1]);
+    $saved = $_SESSION ?? [];
+    try {
+        $s = (new \ManageHost\Reports\Noc($db))->snapshot($now);
+        // The agents' traffic lands in this minute's row; the NOC reads it back.
+        $minute = gmdate('Y-m-d H:i:00', $now);
+        $db->query('INSERT INTO server_metrics (server_id, minute, load1) VALUES (1, ?, 0.1) ON DUPLICATE KEY UPDATE load1 = load1', [$minute]);
+        \ManageHost\Provisioning\Health::network();
+        usleep(1_100_000);
+        \ManageHost\Provisioning\Health::recordNetwork($db, 1, $now);
+        assert_true($db->scalar('SELECT rx_bps FROM server_metrics WHERE server_id = 1 AND minute = ?', [$minute]) !== null, 'the heartbeat records traffic');
+        $db->query('UPDATE server_metrics SET rx_bps = 123456789, tx_bps = 98765432 WHERE server_id = 1 AND minute = ?', [$minute]);
+        $s = (new \ManageHost\Reports\Noc($db))->snapshot($now);
+        $control = array_values(array_filter($s['network']['servers'], fn ($n) => $n['id'] === 1));
+        assert_same(123456789, $control[0]['in'] ?? null);
+        assert_same(98765432, $control[0]['out'] ?? null);
+        foreach (['incidents', 'matrix', 'edges', 'email', 'network', 'timeline'] as $part) {
+            assert_true($s[$part] !== null, "{$part} reads on MySQL");
+        }
+        $mine = array_values(array_filter($s['incidents']['list'], fn ($i) => $i['id'] === $alert));
+        assert_same('late', $mine[0]['clock'] ?? null, '20 minutes on a critical alert');
+        assert_true($s['matrix'] !== [] && isset($s['matrix'][0]['cells']['reach']), 'a row per server');
+        assert_true(in_array('Alert: NOC test alert', array_column($s['timeline'], 'text'), true));
+        assert_same('critical', $s['status']['level']);
+
+        $_SESSION = [];
+        \ManageHost\Core\Auth::login(Itest::$admin, false);
+        $hud = new \ManageHost\Controllers\HudController();
+        $page = $hud->noc(new \ManageHost\Core\Request('GET', '/hud/noc'));
+        assert_true(str_contains($page->body, 'data-noc') && str_contains($page->body, 'NOC test alert') && str_contains($page->body, '/assets/noc.js'), 'the NOC page carries its snapshot and script');
+        assert_true(!str_contains($page->body, '/assets/hud.js'), 'not the overview script');
+        $take = new \ManageHost\Core\Request('POST', "/hud/noc/alerts/{$alert}/take", [], ['note' => 'looking at control']);
+        $take->params = ['id' => (string) $alert];
+        assert_same(200, $hud->take($take)->status);
+        $row = $db->first('SELECT acked_by, ack_note FROM alerts WHERE id = ?', [$alert]);
+        assert_same((int) Itest::$admin['id'], (int) $row['acked_by']);
+        assert_same('looking at control', $row['ack_note']);
+        $taken = array_values(array_filter((new \ManageHost\Reports\Noc($db))->snapshot($now)['incidents']['list'], fn ($i) => $i['id'] === $alert));
+        assert_same('taken', $taken[0]['clock']);
+        assert_true(str_contains((string) $db->scalar("SELECT details FROM audit_log WHERE action = 'alert.take' ORDER BY id DESC LIMIT 1"), 'NOC test alert'));
+        // Reminders (every alerts.repeat_hours) skip it while it is taken.
+        $due = $db->all("SELECT id FROM alerts WHERE status = 'open' AND one_shot = 0 AND acked_at IS NULL AND last_notified_at IS NOT NULL AND last_notified_at < ?", [gmdate('Y-m-d H:i:s', $now - 3600)]);
+        assert_true(!in_array($alert, array_map('intval', array_column($due, 'id')), true));
+        $back = new \ManageHost\Core\Request('POST', "/hud/noc/alerts/{$alert}/release");
+        $back->params = ['id' => (string) $alert];
+        $hud->release($back);
+        assert_same(null, $db->scalar('SELECT acked_at FROM alerts WHERE id = ?', [$alert]));
+        $gone = new \ManageHost\Core\Request('POST', '/hud/noc/alerts/999999999/take');
+        $gone->params = ['id' => '999999999'];
+        assert_same(404, $hud->take($gone)->status);
+    } finally {
+        $_SESSION = $saved;
+        $db->query('DELETE FROM alerts WHERE id = ?', [$alert]);
+    }
+});
+
 test('integration: the heads-up display reads every part from MySQL', function () {
     $db = Itest::$db;
     $now = time();

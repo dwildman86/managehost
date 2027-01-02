@@ -30,7 +30,7 @@ test('cis phase A: runs under the update script\'s set -e and ERR trap', functio
     foreach (explode("\n", cis_function()) as $n => $line) {
         assert_true(!preg_match('/^\s*\[\[.*\]\]\s*(&&|\|\|)/', $line), 'line ' . ($n + 1) . ' uses an if instead: ' . trim($line));
     }
-    assert_true(str_contains(cis_lib(), 'if [[ "${CIS_HARDENING:-yes}" == "yes" ]]; then cis_phase_a; fi'), 'CIS_HARDENING=no leaves a server out');
+    assert_true(str_contains(cis_lib(), 'if [[ "${CIS_HARDENING:-yes}" == "yes" ]]; then cis_phase_a; cis_phase_d; cis_phase_e; fi'), 'CIS_HARDENING=no leaves a server out');
     assert_true(str_contains(cis_lib(), "printf 'CIS_HARDENING=%q\\n'"), 'and the choice survives updates');
 });
 
@@ -42,7 +42,9 @@ test('cis phase A: kernel settings leave out what the plan says to check first',
             $keys[$m[1]] = $m[2];
         }
     }
-    foreach (['net.ipv4.ip_forward', 'net.ipv6.conf.all.forwarding', 'net.ipv6.conf.all.accept_ra', 'net.ipv6.conf.default.accept_ra'] as $k) {
+    assert_same('0', $keys['net.ipv4.ip_forward']);
+    assert_same('0', $keys['net.ipv6.conf.all.forwarding']);
+    foreach (['net.ipv6.conf.all.accept_ra', 'net.ipv6.conf.default.accept_ra'] as $k) {
         assert_true(!isset($keys[$k]), "{$k} waits for its check");
     }
     assert_same('2', $keys['kernel.randomize_va_space']);

@@ -2,6 +2,9 @@
 <?php
 declare(strict_types=1);
 
+// Shells start with umask 027 (CIS Phase D); files mh writes must stay readable by the panel and nginx.
+umask(022);
+
 /**
  * ManageHost command-line tool.
  *

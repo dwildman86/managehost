@@ -75,6 +75,22 @@ Each part is read on its own, so if one can't be read the rest still show. If th
 
 For a wall screen, sign in on that screen's browser as an administrator and leave `/hud` open. The display itself changes nothing, and every link on it opens the normal panel page. But it uses an ordinary admin sign-in, and its refreshes count as activity, so that browser stays signed in. Anyone at the screen could open the panel as you. Only leave it running where that's acceptable, such as a locked office, and sign out when you take it down.
 
+### The NOC screen
+
+The display has a second screen, **NOC** (`/hud/noc`, or the *NOC* tab at the top). The overview shows how the platform is doing. The NOC is what the person on watch works from:
+
+- **Incident queue:** every open alert, with a response clock. Untaken alerts come first. The target to take an alert is 15 minutes for critical, 4 hours for warning and a day for info. The clock turns amber at half the target and red once it runs out.
+- **Take it:** press *Take it* when you start on an alert and add a short note if you like, for example "restarting php-fpm". Everyone on the NOC sees who has it, the take is written to the audit log, and its repeat reminder emails stop. *Hand back* puts it back in the queue and the reminders start again. If the alert resolves and the same problem comes back later, it opens untaken. Taking an alert doesn't resolve it: it still resolves on its own once the check passes.
+- **Service matrix:** a row for each server (control, web nodes, edges and the email server) and a cell for each check: reachable (heard from in the last 5 minutes, and not isolated), services (failed systemd units, plus the edge and email agents' own service checks and GhostParse's health check), firewall, IDS (Suricata), clock sync, and patches (security updates and reboots waiting). Each cell is green, amber, red, or a dash where that server doesn't report the check. Hover over a cell to see why.
+- **Network traffic, 1 hour:** the actual traffic in and out of every server, read from each server's own network interface counters once a minute. It shows the platform's total now and its peak this hour, a chart of the hour in (green) and out (blue), and a row for each server: in, out, packets a second and a small chart of its hour. Hover over a figure to see its peak and its usual. A server running at 3 times or more its 24-hour average, and over 20 Mb/s, is marked (for example "Out 15× usual") and turns the headline amber. Unusual *outbound* traffic is worth a look: it can mean a backup or a big deploy, but also data leaving or a compromised server sending. The figures count physical interfaces only (not loopback, containers or bridges), and include the private network, so traffic between your own servers shows on both of them. A server starts reporting once its agent is updated to this release.
+- **Edge network, 5 minutes:** each edge's requests a second, the share it stopped, the error rate, p95, bandwidth, CPU and version, or how long it has been silent.
+- **Email:** GhostParse's health and response time, the mail queue and deferred mail, any stopped services and the release.
+- **Timeline, 6 hours:** alerts opened, taken and resolved, deploys, failed jobs, Under Attack mode, database cluster events and critical security events, newest first, each linked to its page.
+
+The headline at the top is red when a critical alert hasn't been taken, when any alert is past its response time, or when a matrix cell is red. It's amber while alerts are waiting to be taken, and green when nothing needs handling.
+
+**Rotate** (on either screen) switches between Overview and NOC every minute, for a wall screen. The browser remembers the setting. The wall-screen advice above applies here too, with one addition: the NOC can take and hand back alerts as the admin signed in on that screen.
+
 ## How emails are sent
 
 - **One digest per minute at most:** everything waiting goes in a single email (new, still open, resolved), worst first, each with a link to the panel page to look at.

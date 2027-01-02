@@ -57,24 +57,20 @@ final class CisScan
         'service_nftables_enabled' => 'ufw is the host firewall (CIS accepts ufw or nftables)',
         'package_rsync_removed' => 'Deploys, backups and migrations use rsync (the rsync daemon stays off)',
         'service_nginx_disabled' => 'Web servers and the control panel run on nginx',
+        'aide_build_database' => 'AIDE runs daily with ManageHost\'s own config and database, and alerts in the panel',
+        'aide_periodic_checking_systemd_timer' => 'AIDE runs daily from ManageHost\'s own schedule, and alerts in the panel',
+        'grub2_password' => 'The console is behind the Katapult account and its 2FA; a boot password risks an unattended reboot stopping',
+        'grub2_uefi_password' => 'The console is behind the Katapult account and its 2FA; a boot password risks an unattended reboot stopping',
+        'all_apparmor_profiles_in_enforce_complain_mode' => 'Ubuntu\'s "unconfined" profiles only let named desktop apps use user namespaces; none are installed',
+        'set_ufw_' => 'Checked by ManageHost\'s own host check (oscap can\'t run this one): default deny in, and a rule per listening port. Outgoing stays open: servers fetch updates and call APIs',
+        'ufw_rules_for_open_ports' => 'Checked by ManageHost\'s own host check (oscap can\'t run this one): every listening port against the ufw rules',
+        'file_permissions_unauthorized_world_writable' => 'Checked by ManageHost\'s own host check (oscap can\'t run this one), listed in the Security checkup for fixing by hand',
+        'file_permissions_ungroupowned' => 'Checked by ManageHost\'s own host check (oscap can\'t run this one), listed in the Security checkup for fixing by hand',
     ];
 
     /** Rules to check or decide before anything is changed. */
     public const DECISIONS = [
-        'aide_build_database' => 'AIDE already runs daily with our own config and database path: move to Ubuntu\'s defaults or record an exception',
-        'aide_periodic_checking_systemd_timer' => 'AIDE already runs daily from our own schedule: move to Ubuntu\'s timer or record an exception',
-        'no_empty_passwords_unix' => 'Most likely Ubuntu\'s default nullok in PAM rather than an account without a password: confirm, then remove nullok (Phase D)',
-        'grub2_password' => 'Not in the plan yet: a GRUB password with unattended boot (--unrestricted) only guards editing boot entries',
-        'grub2_uefi_password' => 'Not in the plan yet: a GRUB password with unattended boot (--unrestricted) only guards editing boot entries',
-        'set_ufw_' => 'Check ufw status verbose first: likely a real gap in the ufw rules',
-        'ufw_rules_for_open_ports' => 'Check ufw status verbose first: every listening port should have a rule',
-        'sysctl_net_ipv4_ip_forward' => 'Check no server routes traffic before turning forwarding off',
-        'sysctl_net_ipv6_conf_all_forwarding' => 'Check no server routes traffic before turning forwarding off',
         'sysctl_net_ipv6_conf_all_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
-        'all_apparmor_profiles_in_enforce_complain_mode' => 'aa-status lists the profiles in another mode (Ubuntu 24.04 ships some as "unconfined"): review each one',
-        'file_permissions_unauthorized_world_writable' => 'Not changed automatically, as site files could be among them: list with find / -xdev -type f -perm -0002 and fix each',
-        'file_permissions_ungroupowned' => 'Not changed automatically: list with find / -xdev -nogroup and fix each',
-        'chronyd_configure_pool_and_server' => 'chrony uses Ubuntu\'s NTP pool; CIS also wants a server line (Katapult\'s or another)',
         'sysctl_net_ipv6_conf_default_accept_ra' => 'Check Katapult\'s IPv6 doesn\'t rely on router advertisements (one node first)',
     ];
 
@@ -284,7 +280,10 @@ final class CisScan
         $version = (string) ($release['VERSION_ID'] ?? '');
         $os = 'Ubuntu ' . $version;
         [$file, $note] = $this->content($version);
-        [$code, $out] = $this->system->run(['nice', '-n', '19', 'ionice', '-c', '3', 'oscap', 'xccdf', 'eval', '--profile', self::PROFILE, $file], false);
+        // The scan reads root's PATH from its own process (root_path_all_dirs): give it only folders that exist,
+        // as the service's PATH lists some a server doesn't have (/snap/bin, /usr/games).
+        $path = implode(':', array_filter(explode(':', (string) (getenv('PATH') ?: '/usr/sbin:/usr/bin:/sbin:/bin')), static fn (string $d): bool => $d !== '' && is_dir($d) && !is_link($d)));
+        [$code, $out] = $this->system->run(['env', 'PATH=' . ($path !== '' ? $path : '/usr/bin:/bin'), 'nice', '-n', '19', 'ionice', '-c', '3', 'oscap', 'xccdf', 'eval', '--profile', self::PROFILE, $file], false);
         $results = self::parseResults($out);
         // oscap exits 2 when any rule fails: that's a normal result.
         if (($code !== 0 && $code !== 2) || $results === []) {
