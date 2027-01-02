@@ -113,3 +113,13 @@ test('cis: log modes and groups kept daily, and ubuntu-standard goes with ftp on
     $lib = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/lib.sh');
     assert_true(str_contains($lib, 'ubuntu-standard|ubuntu-server|ubuntu-server-minimal|ubuntu-minimal) meta+=') && str_contains($lib, 'xargs -r apt-mark manual'), 'metapackages');
 });
+
+test('cis: chrony falls back to plain NTP when NTS (TCP 4460) is blocked, added once', function () {
+    $lib = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/lib.sh');
+    $fn = substr($lib, strpos($lib, 'cis_chrony_servers() {'));
+    $fn = substr($fn, 0, strpos($fn, "\n}\n"));
+    assert_true(str_contains($fn, "'authselectmode prefer'"), 'NTS first, plain NTP if none can be reached');
+    assert_true(str_contains($fn, "pool 0.ubuntu.pool.ntp.org iburst maxsources 3"), 'three plain servers so a wrong one is outvoted');
+    assert_true(str_contains($fn, "! grep -q '^# ManageHost time fallback'"), 'only once');
+    assert_true(str_contains($fn, "! grep -q '^authselectmode'"), 'a mode set by hand is left alone');
+});
