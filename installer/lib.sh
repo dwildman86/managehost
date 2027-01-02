@@ -728,34 +728,46 @@ cis_phase_a() {
     fi
 
     # Old clients and desktop services no server needs. Only removed when nothing else goes with them.
-    # apt waits up to 5 minutes for the lock: unattended-upgrades may be running (the agents start its timers just before).
     local legacy=() p
     for p in telnet inetutils-telnet ftp ftp-ssl tnftp inetutils-ftp rsh-client talk nis ldap-utils avahi-daemon cups; do
         if dpkg -s "${p}" > /dev/null 2>&1; then legacy+=("${p}"); fi
     done
     if (( ${#legacy[@]} )); then
-        local extra
-        extra="$(apt-get -s purge "${legacy[@]}" 2> /dev/null | awk '/^Purg /{print $2}' | grep -vxF -f <(printf '%s\n' "${legacy[@]}") || true)"
-        # Ubuntu's bundles (ubuntu-standard depends on ftp) only pull other packages in: they can go,
-        # once what they pulled in is marked as wanted, so nothing else is removed with them later.
-        local x meta=() other=()
+        # Ubuntu's bundles ask for "an FTP client" (ubuntu-standard: ftp | ftp-ssl | tnftp): removing the
+        # one installed makes apt install another. A bundle that asks for one of these goes too, once
+        # what it pulled in is marked as wanted, so nothing else is removed with it later.
+        local m meta=() x other=() extra inst sim
+        for m in ubuntu-standard ubuntu-server ubuntu-server-minimal ubuntu-minimal; do
+            if dpkg -s "${m}" > /dev/null 2>&1 \
+                && apt-cache depends --installed --no-suggests --no-recommends "${m}" 2> /dev/null \
+                    | grep -qE '^[[:space:]|]*Depends: <?(telnet|inetutils-telnet|ftp|ftp-ssl|tnftp|inetutils-ftp|rsh-client|talk|nis|ldap-utils)>?$'; then
+                meta+=("${m}")
+            fi
+        done
+        sim="$(apt-get -s purge "${legacy[@]}" "${meta[@]}" 2> /dev/null || true)"
+        extra="$(printf '%s\n' "${sim}" | awk '/^Purg /{print $2}' | grep -vxF -f <(printf '%s\n' "${legacy[@]}" "${meta[@]}") || true)"
+        inst="$(printf '%s\n' "${sim}" | awk '/^Inst /{print $2}' || true)"
         for x in ${extra}; do
             case "${x}" in
                 ubuntu-standard|ubuntu-server|ubuntu-server-minimal|ubuntu-minimal) meta+=("${x}") ;;
                 *) other+=("${x}") ;;
             esac
         done
-        if (( ${#meta[@]} )) && (( ${#other[@]} == 0 )); then
-            { apt-cache depends --installed --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances "${meta[@]}" 2> /dev/null || true; } \
-                | awk '$1 ~ /^(PreDepends|Depends|Recommends):$/ && $2 !~ /^</ {print $2}' | sort -u \
-                | grep -vxF -f <(printf '%s\n' "${legacy[@]}") | xargs -r apt-mark manual > /dev/null 2>&1 || true
-            legacy+=("${meta[@]}")
-            extra=""
-        fi
-        if [[ -n "${extra}" ]]; then
-            warn "not removing ${legacy[*]}: other packages would go with them ($(echo ${extra}))"
+        if (( ${#other[@]} )) || [[ -n "${inst}" ]]; then
+            warn "not removing ${legacy[*]}: other packages would go with them or be installed ($(echo ${other[@]+"${other[@]}"} ${inst}))"
         else
-            if DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 purge -y -qq "${legacy[@]}" > /dev/null 2>&1; then echo "  removed ${legacy[*]}"; else warn "could not remove ${legacy[*]}"; fi
+            if (( ${#meta[@]} )); then
+                { apt-cache depends --installed --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances "${meta[@]}" 2> /dev/null || true; } \
+                    | awk '$1 ~ /^\|?(PreDepends|Depends|Recommends):$/ && $2 !~ /^</ {print $2}' | sort -u \
+                    | grep -vxE '(telnet|inetutils-telnet|ftp|ftp-ssl|tnftp|inetutils-ftp|rsh-client|talk|nis|ldap-utils|avahi-daemon|cups|ubuntu-standard|ubuntu-server|ubuntu-server-minimal|ubuntu-minimal)' \
+                    | xargs -r apt-mark manual > /dev/null 2>&1 || true
+            fi
+            # apt waits up to 5 minutes for the lock: unattended-upgrades may be running (the agents start its timers just before).
+            if DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 purge -y -qq "${legacy[@]}" ${meta[@]+"${meta[@]}"} > /dev/null 2>&1; then
+                echo "  removed ${legacy[*]} ${meta[*]+${meta[*]}}"
+            else
+                warn "could not remove ${legacy[*]}"
+            fi
         fi
     fi
 
