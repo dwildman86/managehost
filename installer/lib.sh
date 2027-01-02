@@ -734,12 +734,13 @@ cis_phase_a() {
     done
     if (( ${#legacy[@]} )); then
         # Ubuntu's bundles ask for "an FTP client" (ubuntu-standard: ftp | ftp-ssl | tnftp): removing the
+        # (not --installed: with ftp-ssl standing in for ftp, apt leaves "Depends: ftp" out of that list)
         # one installed makes apt install another. A bundle that asks for one of these goes too, once
         # what it pulled in is marked as wanted, so nothing else is removed with it later.
         local m meta=() x other=() extra inst sim
         for m in ubuntu-standard ubuntu-server ubuntu-server-minimal ubuntu-minimal; do
             if dpkg -s "${m}" > /dev/null 2>&1 \
-                && apt-cache depends --installed --no-suggests --no-recommends "${m}" 2> /dev/null \
+                && apt-cache depends --no-suggests --no-recommends "${m}" 2> /dev/null \
                     | grep -qE '^[[:space:]|]*Depends: <?(telnet|inetutils-telnet|ftp|ftp-ssl|tnftp|inetutils-ftp|rsh-client|talk|nis|ldap-utils)>?$'; then
                 meta+=("${m}")
             fi

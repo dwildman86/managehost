@@ -140,6 +140,7 @@ test('cis: the legacy purge takes a bundle that asks for an FTP client with it, 
     $lib = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/lib.sh');
     assert_true(str_contains($lib, 'apt-get -s purge "${legacy[@]}" "${meta[@]}"'), 'the bundle is in the simulation from the start');
     assert_true(str_contains($lib, "awk '/^Inst /{print \$2}'"), 'installs are looked for');
+    assert_true(str_contains($lib, '&& apt-cache depends --no-suggests --no-recommends "${m}"'), 'not --installed: ftp-ssl standing in for ftp hides the dependency');
     assert_true(str_contains($lib, 'if (( ${#other[@]} )) || [[ -n "${inst}" ]]; then'), 'and stop it');
     assert_true(str_contains((string) file_get_contents(dirname(__DIR__, 2) . '/installer/templates/managehost-egress-dns.service'), 'chmod 0640 /var/log/managehost-egress/dns.log'), 'DNS log mode at start');
 });
