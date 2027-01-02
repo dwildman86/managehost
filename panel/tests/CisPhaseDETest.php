@@ -36,7 +36,7 @@ test('cis phases D and E: run under the update script\'s set -e, and PAM changes
     assert_true(str_contains(cis_de_body('pam_works'), 'sudo -n'), 'sudo must keep working');
     // Logins need group write on these, and the journal manages its own files.
     foreach (["! -name 'wtmp*'", "! -name 'btmp*'", "! -name 'lastlog*'", "! -name '*.journal*'"] as $keep) {
-        assert_true(str_contains(cis_de_body('cis_var_log_modes'), $keep), $keep);
+        assert_true(str_contains((string) file_get_contents(dirname(__DIR__, 2) . '/installer/templates/cis/cron-managehost-cis-logs'), $keep), $keep);
     }
 });
 
@@ -104,4 +104,12 @@ test('cis phase D: PAM built from the profiles alone, pwquality in the file the 
     foreach (['difok = 2', 'dcredit = -1', 'ucredit = -1', 'lcredit = -1', 'ocredit = -1', 'minlen = 14'] as $want) {
         assert_true(str_contains($conf, $want), $want);
     }
+});
+
+test('cis: log modes and groups kept daily, and ubuntu-standard goes with ftp once what it pulled in is kept', function () {
+    $job = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/templates/cis/cron-managehost-cis-logs');
+    assert_true(str_contains($job, '-exec chmod u-x,g-wx,o-rwx {} +') && str_contains($job, '-exec chgrp adm {} +'), 'modes and groups');
+    assert_true(str_contains($job, "! -name 'wtmp*'") && !str_contains($job, 'history.log'), 'utmp files left, apt logs included');
+    $lib = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/lib.sh');
+    assert_true(str_contains($lib, 'ubuntu-standard|ubuntu-server|ubuntu-server-minimal|ubuntu-minimal) meta+=') && str_contains($lib, 'xargs -r apt-mark manual'), 'metapackages');
 });

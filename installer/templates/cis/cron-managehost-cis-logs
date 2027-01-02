@@ -1,0 +1,16 @@
+#!/bin/sh
+# ManageHost CIS Level 1: log files readable by owner and group only, and in group root or adm
+# (wtmp, btmp and lastlog stay group utmp, the journal systemd-journal). The owner, which is what
+# writes each log, keeps writing. Daily, because services recreate their logs with their own modes.
+find /var/log -xdev -type f -perm /0137 \
+    ! -name 'wtmp*' ! -name 'btmp*' ! -name 'lastlog*' ! -name '*.journal*' \
+    -exec chmod u-x,g-wx,o-rwx {} + 2> /dev/null
+# Only groups this server has: find stops at a group it doesn't know.
+set --
+for g in root adm utmp systemd-journal syslog; do
+    if getent group "$g" > /dev/null; then set -- "$@" ! -group "$g"; fi
+done
+find /var/log -xdev -type f "$@" \
+    ! -name 'wtmp*' ! -name 'btmp*' ! -name 'lastlog*' ! -name '*.journal*' \
+    -exec chgrp adm {} + 2> /dev/null
+exit 0
