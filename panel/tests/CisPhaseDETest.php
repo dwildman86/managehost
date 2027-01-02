@@ -92,3 +92,16 @@ test('cis phase D: nullok goes even when pam-auth-update\'s record is stale (aft
     assert_true(str_contains($lib, "        /var/lib/pam \\\n"), 'update snapshots restore pam-auth-update\'s record');
     assert_true(str_contains($lib, 'cp -a /var/lib/pam/. "${paml}/"') && str_contains($lib, 'mv /var/lib/pam.mh-tmp /var/lib/pam'), 'and so does Phase D\'s own put-back');
 });
+
+test('cis phase D: PAM built from the profiles alone, pwquality in the file the scan reads, bash umask', function () {
+    $lib = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/lib.sh');
+    assert_true(str_contains($lib, 'rm -f /var/lib/pam/auth /var/lib/pam/account /var/lib/pam/password /var/lib/pam/session /var/lib/pam/session-noninteractive'), 'stale record dropped, seen kept');
+    assert_true(str_contains($lib, 'pam-auth-update --package --force --enable'), 'rebuilt');
+    assert_true(str_contains($lib, "! grep -qE '^password.*pam_unix\\.so.*use_authtok' /etc/pam.d/common-password"), 'use_authtok checked');
+    assert_true(str_contains($lib, ">> /etc/security/pwquality.conf") && str_contains($lib, "        /etc/security/pwquality.conf \\\n"), 'pwquality.conf written and snapshotted');
+    assert_true(str_contains($lib, 'umask 027') && str_contains($lib, "        /etc/bash.bashrc \\\n"), 'bash.bashrc umask, snapshotted');
+    $conf = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/templates/cis/pwquality-managehost-cis.conf');
+    foreach (['difok = 2', 'dcredit = -1', 'ucredit = -1', 'lcredit = -1', 'ocredit = -1', 'minlen = 14'] as $want) {
+        assert_true(str_contains($conf, $want), $want);
+    }
+});
