@@ -241,8 +241,10 @@ managed_paths() {
         /etc/security/limits.d/60-managehost-cis.conf \
         /etc/systemd/coredump.conf.d/60-managehost-cis.conf \
         /etc/login.defs \
+        /etc/bash.bashrc \
         /etc/default/useradd \
         /etc/security/faillock.conf \
+        /etc/security/pwquality.conf \
         /etc/security/pwquality.conf.d/60-managehost-cis.conf \
         /usr/share/pam-configs/mh-faillock \
         /usr/share/pam-configs/mh-faillock-notify \
@@ -401,6 +403,12 @@ cis_phase_d() {
     login_def PASS_WARN_AGE 7
     login_def ENCRYPT_METHOD YESCRYPT
     login_def UMASK 027
+    # And for interactive Bash shells, which the CIS scan checks in /etc/bash.bashrc too. ManageHost's own
+    # scripts set their own umask, so this changes nothing they make.
+    if [[ -f /etc/bash.bashrc ]]; then
+        sed -i '/^# ManageHost CIS (begin)$/,/^# ManageHost CIS (end)$/d' /etc/bash.bashrc
+        printf '# ManageHost CIS (begin)\numask 027\n# ManageHost CIS (end)\n' >> /etc/bash.bashrc
+    fi
     local u last old=() today=$(( $(date +%s) / 86400 ))
     while IFS=: read -r u f last _; do
         if [[ "${f}" == '$'* ]]; then
@@ -417,6 +425,16 @@ cis_phase_d() {
     fi
     install -d -m 0755 /etc/security/pwquality.conf.d
     install -m 0644 "${TEMPLATES}/cis/pwquality-managehost-cis.conf" /etc/security/pwquality.conf.d/60-managehost-cis.conf
+    # The same settings in pwquality.conf itself: the CIS scan on Ubuntu reads only that file.
+    if [[ -f /etc/security/pwquality.conf ]]; then
+        sed -i '/^# ManageHost CIS (begin)$/,/^# ManageHost CIS (end)$/d' /etc/security/pwquality.conf
+        local pwkey
+        while read -r pwkey _; do
+            if [[ "${pwkey}" == \#* || -z "${pwkey}" ]]; then continue; fi
+            sed -i -E "s/^([[:space:]]*${pwkey}([[:space:]]*=|[[:space:]]*$))/# \1/" /etc/security/pwquality.conf
+        done < "${TEMPLATES}/cis/pwquality-managehost-cis.conf"
+        { echo '# ManageHost CIS (begin)'; grep -vE '^[[:space:]]*(#|$)' "${TEMPLATES}/cis/pwquality-managehost-cis.conf"; echo '# ManageHost CIS (end)'; } >> /etc/security/pwquality.conf
+    fi
     if [[ -f /etc/security/faillock.conf ]]; then
         local key val
         while read -r key _ val; do
@@ -451,8 +469,14 @@ cis_phase_d() {
     for f in /etc/pam.d/common-auth /etc/pam.d/common-password; do
         if [[ -f "${f}" ]]; then sed -i -E 's/[[:space:]]+nullok\b//' "${f}"; fi
     done
-    if ! DEBIAN_FRONTEND=noninteractive pam-auth-update --package --enable mh-faillock mh-faillock-notify mh-pwhistory pwquality > /dev/null 2>&1 \
+    # pam-auth-update carries over whatever it thinks was edited by hand, judged against its record in
+    # /var/lib/pam. That record goes out of step (a rollback, an old edit), and then it keeps nullok or
+    # drops use_authtok. Without the record the stacks are built from the profiles alone. The copy
+    # above is kept, and "seen" (which profiles are on or off) stays.
+    rm -f /var/lib/pam/auth /var/lib/pam/account /var/lib/pam/password /var/lib/pam/session /var/lib/pam/session-noninteractive
+    if ! DEBIAN_FRONTEND=noninteractive pam-auth-update --package --force --enable mh-faillock mh-faillock-notify mh-pwhistory pwquality > /dev/null 2>&1 \
         || ! grep -q 'pam_faillock.so preauth' /etc/pam.d/common-auth || grep -q nullok /etc/pam.d/common-auth \
+        || ! grep -qE '^password.*pam_unix\.so.*use_authtok' /etc/pam.d/common-password \
         || ! pam_works; then
         warn "the CIS password and lockout settings could not be applied (or PAM stopped working with them): the previous PAM settings were put back"
         rm -rf /etc/pam.d.mh-failed; cp -a /etc/pam.d /etc/pam.d.mh-failed
