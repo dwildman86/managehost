@@ -7,12 +7,15 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080b">
 <meta name="robots" content="noindex">
+<meta name="csrf-token" content="<?= e(\ManageHost\Core\Csrf::token()) ?>">
 <title><?= e($title) ?> · <?= e(config('app.name', 'ManageHost')) ?></title>
 <link rel="stylesheet" href="/assets/app.css?v=<?= MH_VERSION ?>">
 <link rel="stylesheet" href="/assets/hud.css?v=<?= MH_VERSION ?>">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
-<script src="/assets/threat-map.js?v=<?= MH_VERSION ?>" defer></script>
-<script src="/assets/hud.js?v=<?= MH_VERSION ?>" defer></script>
+<?php foreach ($hudScripts ?? ['threat-map', 'hud'] as $script): ?>
+<script src="/assets/<?= e($script) ?>.js?v=<?= MH_VERSION ?>" defer></script>
+<?php endforeach; ?>
+<script src="/assets/hud-nav.js?v=<?= MH_VERSION ?>" defer></script>
 </head>
 <body class="hud-body">
 <?= $content ?>
