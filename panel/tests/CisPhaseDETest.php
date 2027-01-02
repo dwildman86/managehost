@@ -85,3 +85,10 @@ test('cis phase E: the log-group listing is one pass and can never fail the upda
     assert_true(str_contains($lib, 'if visudo -cf "${tmp}.try" > /dev/null 2>&1; then mv "${tmp}.try" "${tmp}"; else skipped+=('), 'one setting at a time');
     assert_true(\ManageHost\Security\CisScan::exception('sudo_custom_logfile') !== null, 'sudo-rs logs to the journal instead');
 });
+
+test('cis phase D: nullok goes even when pam-auth-update\'s record is stale (after a rollback), and rollbacks keep its record', function () {
+    $lib = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/lib.sh');
+    assert_true(str_contains($lib, "for f in /etc/pam.d/common-auth /etc/pam.d/common-password; do\n        if [[ -f \"\${f}\" ]]; then sed -i -E 's/[[:space:]]+nullok\\b//' \"\${f}\"; fi"), 'from the live files too');
+    assert_true(str_contains($lib, "        /var/lib/pam \\\n"), 'update snapshots restore pam-auth-update\'s record');
+    assert_true(str_contains($lib, 'cp -a /var/lib/pam/. "${paml}/"') && str_contains($lib, 'mv /var/lib/pam.mh-tmp /var/lib/pam'), 'and so does Phase D\'s own put-back');
+});
