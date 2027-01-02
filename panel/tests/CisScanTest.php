@@ -127,3 +127,40 @@ test('cis: the bundled content unpacks, matches its checksum and has the Level 1
         exec('rm -rf ' . escapeshellarg($dir));
     }
 });
+
+test('cis scan on edge and email servers: runs in its own process, heartbeats go on, the result is recorded', function () {
+    $pdo = new \PDO('sqlite::memory:');
+    $pdo->exec('CREATE TABLE cis_scan_hosts (scan_id INT, server_id INT, status TEXT, os TEXT, passed INT, failed INT, other INT, score REAL, detail TEXT, finished_at TEXT)');
+    $pdo->exec('CREATE TABLE cis_failures (scan_id INT, server_id INT, rule TEXT, title TEXT, severity TEXT, cis_ref TEXT, result TEXT)');
+    $pdo->exec("INSERT INTO cis_scan_hosts (scan_id, server_id, status) VALUES (9, 3, 'queued')");
+    $db = new \ManageHost\Core\Database($pdo);
+    $scan = new \ManageHost\Security\CisScan($db, new \ManageHost\Provisioning\System(static fn () => null));
+    $result = ['os' => 'Ubuntu 26.04', 'score' => 91.5, 'counts' => ['pass' => 200, 'fail' => 1, 'other' => 0, 'notapplicable' => 5],
+        'failures' => [['rule' => 'grub2_password', 'title' => 'Set Boot Loader Password', 'severity' => 'high', 'cis_ref' => '1.4.1', 'result' => 'fail']], 'summary' => 'Ubuntu 26.04: 91.5%'];
+    $script = 'sleep(5); echo ' . var_export(json_encode($result), true) . ';';
+    $ticks = 0;
+    $summary = $scan->hostInBackground(9, 3, function () use (&$ticks) { $ticks++; }, [PHP_BINARY, '-r', $script]);
+    assert_same('Ubuntu 26.04: 91.5%', $summary);
+    assert_true($ticks >= 2, "heartbeats while it ran: {$ticks}");
+    assert_same('done', $pdo->query('SELECT status FROM cis_scan_hosts')->fetchColumn());
+    assert_same('grub2_password', $pdo->query('SELECT rule FROM cis_failures WHERE server_id = 3')->fetchColumn());
+
+    // A scan that can't run (no OpenSCAP) is recorded as failed, with its reason.
+    $pdo->exec("UPDATE cis_scan_hosts SET status = 'queued'");
+    try {
+        $scan->hostInBackground(9, 3, static fn () => null, [PHP_BINARY, '-r', 'echo json_encode(["error" => "OpenSCAP is not installed"]);']);
+        assert_true(false, 'should fail');
+    } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+        assert_same('OpenSCAP is not installed', $e->getMessage());
+    }
+    assert_same('failed', $pdo->query('SELECT status FROM cis_scan_hosts')->fetchColumn());
+});
+
+test('cis scan: edge and email servers are scanned, and their agents accept the job', function () {
+    $src = (string) file_get_contents(dirname(__DIR__) . '/src/Security/CisScan.php');
+    assert_true(str_contains($src, "kind IN ('web','edge','email')"), 'all kinds');
+    assert_true(in_array('cisscan.host', \ManageHost\Edge\EdgeAgent::JOBS, true) && in_array('cisscan.host', \ManageHost\Email\EmailAgent::JOBS, true), 'agents');
+    foreach (['edge-agent.sh', 'email-agent.sh'] as $f) {
+        assert_true(str_contains((string) file_get_contents(dirname(__DIR__, 2) . "/installer/{$f}"), 'openscap-scanner'), "{$f} installs OpenSCAP");
+    }
+});
