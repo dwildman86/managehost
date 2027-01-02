@@ -164,3 +164,16 @@ test('cis scan: edge and email servers are scanned, and their agents accept the 
         assert_true(str_contains((string) file_get_contents(dirname(__DIR__, 2) . "/installer/{$f}"), 'openscap-scanner'), "{$f} installs OpenSCAP");
     }
 });
+
+test('cis scan: the stand-alone scan needs no database driver (edge and email servers have only pdo_mysql)', function () {
+    $mh = (string) file_get_contents(dirname(__DIR__) . '/bin/mh');
+    assert_true(!str_contains($mh, "sqlite::memory:"), 'no SQLite in mh');
+    assert_true(substr_count($mh, 'new \ManageHost\Security\CisScan(null, new System(') === 2, 'both stand-alone scans pass no database');
+    $scan = new CisScan(null, new System(static fn () => null));
+    try {
+        $scan->finish(1);
+        assert_true(false, 'should need a database');
+    } catch (\ManageHost\Provisioning\ProvisioningException $e) {
+        assert_true(str_contains($e->getMessage(), 'control database'), $e->getMessage());
+    }
+});

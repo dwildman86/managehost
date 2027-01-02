@@ -1506,14 +1506,14 @@ try {
                     if (in_array('--json', $args, true)) {
                         // For an edge or email server's agent, which records the result (CisScan::hostInBackground).
                         try {
-                            $r = (new \ManageHost\Security\CisScan(new Database(new \PDO('sqlite::memory:')), new System(static fn () => null)))->scan();
+                            $r = (new \ManageHost\Security\CisScan(null, new System(static fn () => null)))->scan();
                         } catch (\Throwable $e) {
                             $r = ['error' => $e->getMessage()];
                         }
                         echo json_encode($r, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), "\n";
                         break;
                     }
-                    $r = (new \ManageHost\Security\CisScan(new Database(new \PDO('sqlite::memory:')), new System(static fn () => null)))->scan(); // no database needed
+                    $r = (new \ManageHost\Security\CisScan(null, new System(static fn () => null)))->scan(); // no database: edge and email servers have no SQLite driver
                     out($r['summary']);
                     foreach ($r['failures'] as $f) {
                         $x = \ManageHost\Security\CisScan::exception($f['rule']);

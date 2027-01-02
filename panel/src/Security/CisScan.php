@@ -95,8 +95,14 @@ final class CisScan
         return null;
     }
 
-    public function __construct(private readonly Database $db, private readonly System $system)
+    /** @param ?Database $db none for the stand-alone scan (`mh security cis-scan here`), which only measures */
+    public function __construct(private readonly ?Database $db, private readonly System $system)
     {
+    }
+
+    private function db(): Database
+    {
+        return $this->db ?? throw new ProvisioningException('This part of the CIS scan needs the control database');
     }
 
     public static function stateDir(): string
@@ -154,19 +160,19 @@ final class CisScan
     /** Control: compare each server with its previous scan, then close the scan. */
     public function finish(int $scanId): void
     {
-        $scan = $this->db->first('SELECT * FROM cis_scans WHERE id = ?', [$scanId]) ?? throw new ProvisioningException("CIS scan {$scanId} not found");
+        $scan = $this->db()->first('SELECT * FROM cis_scans WHERE id = ?', [$scanId]) ?? throw new ProvisioningException("CIS scan {$scanId} not found");
         if ($scan['status'] !== 'running') {
             return;
         }
-        $this->db->query("UPDATE cis_scan_hosts SET status = 'failed', detail = COALESCE(detail, 'did not report'), finished_at = UTC_TIMESTAMP() WHERE scan_id = ? AND status = 'queued'", [$scanId]);
+        $this->db()->query("UPDATE cis_scan_hosts SET status = 'failed', detail = COALESCE(detail, 'did not report'), finished_at = UTC_TIMESTAMP() WHERE scan_id = ? AND status = 'queued'", [$scanId]);
         $errors = [];
-        foreach ($this->db->all("SELECT h.server_id, h.status, h.detail, s.name FROM cis_scan_hosts h JOIN servers s ON s.id = h.server_id WHERE h.scan_id = ?", [$scanId]) as $h) {
+        foreach ($this->db()->all("SELECT h.server_id, h.status, h.detail, s.name FROM cis_scan_hosts h JOIN servers s ON s.id = h.server_id WHERE h.scan_id = ?", [$scanId]) as $h) {
             if ($h['status'] !== 'done') {
                 $errors[] = "{$h['name']}: " . ($h['detail'] ?? 'failed');
                 continue;
             }
             $server = (int) $h['server_id'];
-            $previous = $this->db->scalar(
+            $previous = $this->db()->scalar(
                 "SELECT MAX(scan_id) FROM cis_scan_hosts WHERE server_id = ? AND scan_id < ? AND status = 'done'",
                 [$server, $scanId],
             );
@@ -175,25 +181,25 @@ final class CisScan
             }
             $now = $this->failing($scanId, $server);
             $before = $this->failing((int) $previous, $server);
-            $this->db->update('cis_scan_hosts', [
+            $this->db()->update('cis_scan_hosts', [
                 'new_failures' => count(array_diff_key($now, $before)),
                 'fixed' => count(array_diff_key($before, $now)),
             ], 'scan_id = ? AND server_id = ?', [$scanId, $server]);
         }
-        $this->db->update('cis_scans', [
+        $this->db()->update('cis_scans', [
             'status' => 'done',
             'finished_at' => gmdate('Y-m-d H:i:s'),
             'error' => $errors ? mb_substr(implode('; ', $errors), 0, 1000) : null,
         ], 'id = ?', [$scanId]);
         $this->system->log('CIS scan finished' . ($errors ? ' with errors: ' . implode('; ', $errors) : ''));
         // The evidence for the hardening work and any audit: keep two years.
-        $this->db->query('DELETE FROM cis_scans WHERE started_at < UTC_TIMESTAMP() - INTERVAL 2 YEAR');
+        $this->db()->query('DELETE FROM cis_scans WHERE started_at < UTC_TIMESTAMP() - INTERVAL 2 YEAR');
     }
 
     /** @return array<string, true> */
     private function failing(int $scanId, int $serverId): array
     {
-        return array_fill_keys(array_column($this->db->all("SELECT rule FROM cis_failures WHERE scan_id = ? AND server_id = ? AND result = 'fail'", [$scanId, $serverId]), 'rule'), true);
+        return array_fill_keys(array_column($this->db()->all("SELECT rule FROM cis_failures WHERE scan_id = ? AND server_id = ? AND result = 'fail'", [$scanId, $serverId]), 'rule'), true);
     }
 
     /**
@@ -299,17 +305,17 @@ final class CisScan
 
     private function failed(int $scanId, int $serverId, string $why): void
     {
-        $this->db->update('cis_scan_hosts', ['status' => 'failed', 'detail' => mb_substr($why, 0, 1000), 'finished_at' => gmdate('Y-m-d H:i:s')], 'scan_id = ? AND server_id = ?', [$scanId, $serverId]);
+        $this->db()->update('cis_scan_hosts', ['status' => 'failed', 'detail' => mb_substr($why, 0, 1000), 'finished_at' => gmdate('Y-m-d H:i:s')], 'scan_id = ? AND server_id = ?', [$scanId, $serverId]);
     }
 
     /** @param array{os: string, score: ?float, counts: array<string, int>, failures: list<array<string, mixed>>, summary: string} $r */
     public function record(int $scanId, int $serverId, array $r): string
     {
-        $this->db->query('DELETE FROM cis_failures WHERE scan_id = ? AND server_id = ?', [$scanId, $serverId]);
+        $this->db()->query('DELETE FROM cis_failures WHERE scan_id = ? AND server_id = ?', [$scanId, $serverId]);
         foreach ($r['failures'] as $f) {
-            $this->db->insert('cis_failures', ['scan_id' => $scanId, 'server_id' => $serverId] + $f);
+            $this->db()->insert('cis_failures', ['scan_id' => $scanId, 'server_id' => $serverId] + $f);
         }
-        $this->db->update('cis_scan_hosts', [
+        $this->db()->update('cis_scan_hosts', [
             'status' => 'done',
             'os' => mb_substr($r['os'], 0, 40),
             'passed' => $r['counts']['pass'],
