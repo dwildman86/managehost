@@ -45,8 +45,11 @@ test('cis phase A: kernel settings leave out what the plan says to check first',
     assert_same('0', $keys['net.ipv4.ip_forward']);
     assert_same('0', $keys['net.ipv6.conf.all.forwarding']);
     foreach (['net.ipv6.conf.all.accept_ra', 'net.ipv6.conf.default.accept_ra'] as $k) {
-        assert_true(!isset($keys[$k]), "{$k} waits for its check");
+        assert_true(!isset($keys[$k]), "{$k} is only set where IPv6 doesn't use router advertisements");
     }
+    $lib = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/lib.sh');
+    assert_true(str_contains($lib, "grep -q 'proto ra' <<< \"\${routes}\" || [[ -n \"\${dynamic}\" ]]"), 'a route or address from router advertisements keeps them on');
+    assert_true(str_contains($lib, '    cis_accept_ra') && str_contains($lib, '/etc/sysctl.d/61-managehost-cis-ra.conf \\'), 'run in Phase A, and managed');
     assert_same('2', $keys['kernel.randomize_va_space']);
     assert_same('0', $keys['net.ipv4.conf.all.send_redirects']);
     assert_same('1', $keys['net.ipv4.tcp_syncookies']);

@@ -63,7 +63,7 @@ Many controls already exist in the installer (`installer/lib.sh`, `install.sh`) 
 - the "empty passwords" rule, most likely Ubuntu's `nullok` in PAM;
 - a GRUB password (not in the plan yet);
 - the ufw rules: default deny, loopback, a rule for every open port. Check `ufw status verbose` first;
-- IP forwarding and IPv6 router advertisements.
+- IP forwarding and IPv6 router advertisements (both now set: forwarding off everywhere, router advertisements off where IPv6 is static).
 
 That leaves 85 to fix: A 39, B 18, C 4, D 21, E 3.
 
@@ -81,7 +81,7 @@ Each phase ships as an installer/update change with a panel version bump. That k
 
 **What `update.sh` now does on each server** (`cis_phase_a` in `installer/lib.sh`):
 - **Unused filesystems and protocols** off: `/etc/modprobe.d/managehost-cis.conf`. squashfs, NFS and overlay stay available.
-- **Kernel settings:** `/etc/sysctl.d/60-managehost-cis.conf`, applied at once. Other `/etc` settings files that set the same keys are commented out, with a copy kept as `<file>.mh-pre-cis`; Ubuntu's `10-network-security.conf` sets `rp_filter=2`. **Left out until checked:** IP forwarding and IPv6 `accept_ra`.
+- **Kernel settings:** `/etc/sysctl.d/60-managehost-cis.conf`, applied at once. Other `/etc` settings files that set the same keys are commented out, with a copy kept as `<file>.mh-pre-cis`; Ubuntu's `10-network-security.conf` sets `rp_filter=2`. IPv6 `accept_ra=0` goes in its own `/etc/sysctl.d/61-managehost-cis-ra.conf`, and only where IPv6 doesn't rely on router advertisements: the default route isn't `proto ra` and no global address is `dynamic` (SLAAC). Checked on 2 January 2027: all four servers' IPv6 default route is `proto static` via Katapult's gateway. A server that does use them keeps them, with a warning, and the scan lists it.
 - **Core dumps** off (`limits.d`, systemd-coredump). Apport stopped and masked.
 - **The rsync daemon** off. The `rsync` command stays.
 - **cron and at:** `/etc/crontab` and the `cron.*` folders root-only; `cron.allow` and `at.allow` (root). An account that already has a crontab is added to `cron.allow`, with a warning, so it keeps working.
@@ -95,7 +95,6 @@ Each phase ships as an installer/update change with a panel version bump. That k
 - AppArmor profiles in another mode;
 - chrony's server line;
 - the ufw rules;
-- forwarding and `accept_ra`.
 
 The banners already pass.
 
@@ -115,7 +114,7 @@ The plan as written:
   - `kernel.randomize_va_space=2`, `fs.suid_dumpable=0`, `kernel.yama.ptrace_scope=1`;
   - `net.ipv4.conf.*.accept_redirects=0`, `send_redirects=0`, `accept_source_route=0`, `log_martians=1`, `rp_filter=1`;
   - `net.ipv4.icmp_echo_ignore_broadcasts=1`, `icmp_ignore_bogus_error_responses=1`, `tcp_syncookies=1`;
-  - `net.ipv6.conf.*.accept_ra=0` (*only after checking* Katapult's IPv6 doesn't rely on router advertisements: test on one node first), `accept_redirects=0`;
+  - `net.ipv6.conf.*.accept_ra=0` (only where IPv6 is static, checked on each run), `accept_redirects=0`;
   - `net.ipv4.ip_forward=0` (*check:* no server routes traffic; the DB proxy is userspace).
 - **Core dumps** off: `limits.d` hard core 0, and `systemd-coredump` `Storage=none`.
 - **Banners:** `/etc/issue`, `/etc/issue.net` and `/etc/motd` get a neutral authorised-use notice with no OS version. Set `Banner /etc/issue.net` in sshd.
@@ -296,7 +295,7 @@ The phases run one platform at a time, one server at a time. GhostParse and emai
 
 ## 6. What we need to decide
 
-**Rules marked "check or decide first": decided 31 Dec (all as recommended; router advertisements wait for the check on control)**
+**Rules marked "check or decide first": decided 31 Dec (all as recommended); router advertisements checked 2 Jan**
 
 | Rule | Recommendation |
 |---|---|
@@ -304,7 +303,7 @@ The phases run one platform at a time, one server at a time. GhostParse and emai
 | GRUB / UEFI boot password | Record an exception. The console is behind the Katapult account and its 2FA; a password with `--unrestricted` only guards editing boot entries, and a mistake stops an unattended reboot. |
 | chrony `server` line | Add `server time.cloudflare.com iburst nts` next to Ubuntu's pool: authenticated time, one line. Needs outbound UDP 123 and TCP 4460. |
 | IPv4 and IPv6 forwarding | Turn off on ManageHost servers. Nothing of ours routes traffic (no Docker, WireGuard or NAT); the edges already have it off. |
-| IPv6 router advertisements | Check `ip -6 route show default` on control: `proto static` means turn off; `proto ra` means Katapult relies on them, so record an exception. |
+| IPv6 router advertisements | **Done.** `ip -6 route show default` on control, both edges and the email server: `proto static` via `2a03:2800:500::1`. Turned off, with a check on every run that keeps them on for any server whose route or address comes from them. |
 | ufw rules (loopback, default deny, rule per open port) | These show *error* because they're script checks oscap doesn't run. Add our own check to the scan: `ufw status verbose` plus listening ports. |
 | World-writable files, files without an owner or group | Also script checks. Add our own read-only check that lists them (outside site folders) on the Security page; fix each by hand. |
 | AIDE database and timer | Record an exception. Ours runs daily with its own config and database and alerts in the panel, which Ubuntu's timer doesn't. |
