@@ -68,7 +68,7 @@ final class Freshness
         }
         foreach ($this->db->all(
             "SELECT s.id, s.name, s.created_at, (SELECT MAX(b.finished_at) FROM backups b WHERE b.kind = 'server' AND b.server_id = s.id AND b.status = 'done') AS last
-               FROM servers s WHERE s.status = 'active' ORDER BY s.id",
+               FROM servers s WHERE s.status = 'active' AND s.kind NOT IN ('edge','email') ORDER BY s.id", // their agents take no backup jobs
         ) as $s) {
             if (self::older($s['last'] ?? $s['created_at'], self::DAILY_HOURS, $now)) {
                 $id = (int) $s['id'];

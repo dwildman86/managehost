@@ -40,3 +40,28 @@ test('host checks: files anyone can write, or with no owner, are listed and coun
     assert_same(['stray_files' => 'none', 'stray_files_detail' => ''], \ManageHost\Security\HostChecks::strayFiles(''));
     assert_same('unknown', \ManageHost\Security\HostChecks::strayFiles(null)['stray_files']);
 });
+
+test('host checks: Suricata not installed (edge, email servers) reads as off, not stopped', function () {
+    $run = static function (bool $notFound) {
+        $system = new class ($notFound) extends \ManageHost\Provisioning\System {
+            public function __construct(private readonly bool $notFound)
+            {
+                parent::__construct();
+            }
+
+            public function run(array $command, bool $check = true, ?string $stdinFile = null, ?array $env = null): array
+            {
+                if ($command === ['systemctl', 'is-active', 'suricata']) {
+                    return [3, "inactive\n"];
+                }
+                if ($command[0] === 'systemctl' && $command[1] === 'show' && end($command) === 'suricata') {
+                    return [0, $this->notFound ? "not-found\n" : "loaded\n"];
+                }
+                return [0, ''];
+            }
+        };
+        return (new \ManageHost\Security\HostChecks($system))->collect()['ids'];
+    };
+    assert_same('off', $run(true), 'not installed');
+    assert_same('no', $run(false), 'installed but stopped is still a warning');
+});

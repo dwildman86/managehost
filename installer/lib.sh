@@ -551,6 +551,19 @@ cis_chrony_servers() {
             'server time.cloudflare.com iburst nts' 'server 3.ubuntu.pool.ntp.org iburst' >> /etc/chrony/chrony.conf
         svc restart chrony > /dev/null 2>&1 || true
     fi
+    # Ubuntu 26.04 ships NTS-only pools, so a network that blocks NTS key exchange (TCP 4460) leaves
+    # the clock free-running: chrony won't pick plain servers on their own. 'prefer' keeps NTS when it
+    # works and falls back to plain NTP (three pool servers, so a wrong one is outvoted) when it doesn't.
+    if [[ -f /etc/chrony/chrony.conf ]] && ! grep -q '^# ManageHost time fallback' /etc/chrony/chrony.conf; then
+        if ! grep -q '^authselectmode' /etc/chrony/chrony.conf; then
+            printf '\n%s\n%s\n%s\n' '# ManageHost time fallback: authenticated (NTS) servers first, plain NTP if none can be reached.' \
+                'authselectmode prefer' 'pool 0.ubuntu.pool.ntp.org iburst maxsources 3' >> /etc/chrony/chrony.conf
+        else
+            printf '\n%s\n%s\n' '# ManageHost time fallback: plain NTP pool (authselectmode is set above).' \
+                'pool 0.ubuntu.pool.ntp.org iburst maxsources 3' >> /etc/chrony/chrony.conf
+        fi
+        svc restart chrony > /dev/null 2>&1 || true
+    fi
 }
 
 # CIS Level 1 Phases A, D and E on an edge or email server, whose agent installer has no update
