@@ -135,3 +135,11 @@ test('cis: agents link mh (Phase B revert needs it), legacy purge waits for apt,
     assert_true(str_contains($lib, 'apt-get -o DPkg::Lock::Timeout=300 purge -y -qq "${legacy[@]}"'), 'waits for unattended-upgrades');
     assert_true(str_contains((string) file_get_contents("{$root}/installer/templates/managehost-egress-dns.service"), "\nUMask=0027\n"), 'dnsmasq log 0640');
 });
+
+test('cis: the legacy purge takes a bundle that asks for an FTP client with it, and refuses if apt would install anything', function () {
+    $lib = (string) file_get_contents(dirname(__DIR__, 2) . '/installer/lib.sh');
+    assert_true(str_contains($lib, 'apt-get -s purge "${legacy[@]}" "${meta[@]}"'), 'the bundle is in the simulation from the start');
+    assert_true(str_contains($lib, "awk '/^Inst /{print \$2}'"), 'installs are looked for');
+    assert_true(str_contains($lib, 'if (( ${#other[@]} )) || [[ -n "${inst}" ]]; then'), 'and stop it');
+    assert_true(str_contains((string) file_get_contents(dirname(__DIR__, 2) . '/installer/templates/managehost-egress-dns.service'), 'chmod 0640 /var/log/managehost-egress/dns.log'), 'DNS log mode at start');
+});
