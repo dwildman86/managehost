@@ -12,7 +12,8 @@ RestartSec=2
 MemoryMax=128M
 # Its query log (/var/log/managehost-egress/dns.log) is created 0640, not group-writable (CIS 6.1.4.1).
 UMask=0027
-ExecStartPre=-/bin/sh -c 'chmod 0640 /var/log/managehost-egress/dns.log 2> /dev/null || true'
+# dnsmasq takes its log over as it starts (owner nobody, group-writable), after ExecStartPre: set the mode once it has.
+ExecStartPost=-/bin/sh -c 'sleep 3; chmod 0640 /var/log/managehost-egress/dns.log 2> /dev/null || true'
 
 [Install]
 WantedBy=multi-user.target
