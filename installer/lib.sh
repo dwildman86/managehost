@@ -242,6 +242,7 @@ managed_paths() {
         /etc/systemd/coredump.conf.d/60-managehost-cis.conf \
         /etc/login.defs \
         /etc/bash.bashrc \
+        /etc/cron.daily/managehost-cis-logs \
         /etc/default/useradd \
         /etc/security/faillock.conf \
         /etc/security/pwquality.conf \
@@ -538,9 +539,8 @@ cis_phase_d() {
 # their group (wtmp, btmp, lastlog) and the journal are left alone. Run at each update and daily,
 # as log rotation creates new files with each program's own mode.
 cis_var_log_modes() {
-    find /var/log -xdev -type f \( -perm /0137 \) \
-        ! -name 'wtmp*' ! -name 'btmp*' ! -name 'lastlog*' ! -name '*.journal*' ! -name 'history.log*' ! -name 'eipp.log.xz*' \
-        -exec chmod u-x,g-wx,o-rwx {} + 2> /dev/null || true
+    install -m 0755 "${TEMPLATES}/cis/cron-managehost-cis-logs" /etc/cron.daily/managehost-cis-logs
+    /etc/cron.daily/managehost-cis-logs || true
 }
 
 # CIS wants named time servers as well as pools (the check reads chrony.conf itself). Cloudflare's is
@@ -722,6 +722,22 @@ cis_phase_a() {
     if (( ${#legacy[@]} )); then
         local extra
         extra="$(apt-get -s purge "${legacy[@]}" 2> /dev/null | awk '/^Purg /{print $2}' | grep -vxF -f <(printf '%s\n' "${legacy[@]}") || true)"
+        # Ubuntu's bundles (ubuntu-standard depends on ftp) only pull other packages in: they can go,
+        # once what they pulled in is marked as wanted, so nothing else is removed with them later.
+        local x meta=() other=()
+        for x in ${extra}; do
+            case "${x}" in
+                ubuntu-standard|ubuntu-server|ubuntu-server-minimal|ubuntu-minimal) meta+=("${x}") ;;
+                *) other+=("${x}") ;;
+            esac
+        done
+        if (( ${#meta[@]} )) && (( ${#other[@]} == 0 )); then
+            { apt-cache depends --installed --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances "${meta[@]}" 2> /dev/null || true; } \
+                | awk '$1 ~ /^(PreDepends|Depends|Recommends):$/ && $2 !~ /^</ {print $2}' | sort -u \
+                | grep -vxF -f <(printf '%s\n' "${legacy[@]}") | xargs -r apt-mark manual > /dev/null 2>&1 || true
+            legacy+=("${meta[@]}")
+            extra=""
+        fi
         if [[ -n "${extra}" ]]; then
             warn "not removing ${legacy[*]}: other packages would go with them ($(echo ${extra}))"
         else
