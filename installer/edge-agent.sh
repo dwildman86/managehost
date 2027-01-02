@@ -81,6 +81,8 @@ install -d -m 0750 -o root -g managehost "${MH_ETC}"
 install -d -m 0700 -o root -g root /var/lib/managehost /var/lib/managehost/edge-agent
 deploy_code "${REPO_DIR}/panel" "${INSTALL_DIR}"
 ok "ManageHost $(cat "${INSTALL_DIR}/VERSION")"
+# `sudo mh …` on this server too (CIS Phase B's automatic SSH revert runs /usr/local/bin/mh).
+ln -sf "${INSTALL_DIR}/bin/mh" /usr/local/bin/mh
 
 if [[ -n "${JOIN}" ]]; then
     step "Joining the control server"
