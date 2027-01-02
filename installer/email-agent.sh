@@ -59,7 +59,7 @@ fi
 step "Installing what the agent needs (PHP command line only)"
 apt-get update -qq
 # Ubuntu's own PHP: no web server, no PHP-FPM, nothing that listens.
-apt-get install -y -qq php-cli php-mysql php-curl php-mbstring rsync ca-certificates chrony auditd openscap-scanner xz-utils > /dev/null
+apt-get install -y -qq php-cli php-mysql php-curl php-mbstring php-xml rsync ca-certificates chrony auditd openscap-scanner xz-utils > /dev/null
 command -v php > /dev/null || die "php didn't install"
 php -r 'exit(function_exists("sodium_crypto_box_seal") && extension_loaded("pdo_mysql") ? 0 : 1);' || die "PHP is missing sodium or pdo_mysql"
 ok "$(php -r 'echo "PHP ", PHP_VERSION;')"

@@ -161,7 +161,8 @@ test('cis scan: edge and email servers are scanned, and their agents accept the 
     assert_true(str_contains($src, "kind IN ('web','edge','email')"), 'all kinds');
     assert_true(in_array('cisscan.host', \ManageHost\Edge\EdgeAgent::JOBS, true) && in_array('cisscan.host', \ManageHost\Email\EmailAgent::JOBS, true), 'agents');
     foreach (['edge-agent.sh', 'email-agent.sh'] as $f) {
-        assert_true(str_contains((string) file_get_contents(dirname(__DIR__, 2) . "/installer/{$f}"), 'openscap-scanner'), "{$f} installs OpenSCAP");
+        $sh = (string) file_get_contents(dirname(__DIR__, 2) . "/installer/{$f}");
+        assert_true(str_contains($sh, 'openscap-scanner') && str_contains($sh, 'php-xml'), "{$f} installs OpenSCAP and PHP's XML reader");
     }
 });
 
