@@ -123,3 +123,15 @@ test('cis: chrony falls back to plain NTP when NTS (TCP 4460) is blocked, added 
     assert_true(str_contains($fn, "! grep -q '^# ManageHost time fallback'"), 'only once');
     assert_true(str_contains($fn, "! grep -q '^authselectmode'"), 'a mode set by hand is left alone');
 });
+
+test('cis: agents link mh (Phase B revert needs it), legacy purge waits for apt, DNS log not group-writable', function () {
+    $root = dirname(__DIR__, 2);
+    foreach (['edge-agent.sh', 'email-agent.sh'] as $f) {
+        $sh = (string) file_get_contents("{$root}/installer/{$f}");
+        assert_true(str_contains($sh, 'ln -sf "${INSTALL_DIR}/bin/mh" /usr/local/bin/mh'), "{$f} links mh");
+    }
+    assert_true(str_contains((string) file_get_contents(dirname(__DIR__) . '/src/Security/SshHardening.php'), "'/usr/local/bin/mh', 'security', 'ssh-revert'"), 'the revert timer runs that path');
+    $lib = (string) file_get_contents("{$root}/installer/lib.sh");
+    assert_true(str_contains($lib, 'apt-get -o DPkg::Lock::Timeout=300 purge -y -qq "${legacy[@]}"'), 'waits for unattended-upgrades');
+    assert_true(str_contains((string) file_get_contents("{$root}/installer/templates/managehost-egress-dns.service"), "\nUMask=0027\n"), 'dnsmasq log 0640');
+});

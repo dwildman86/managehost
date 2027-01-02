@@ -728,6 +728,7 @@ cis_phase_a() {
     fi
 
     # Old clients and desktop services no server needs. Only removed when nothing else goes with them.
+    # apt waits up to 5 minutes for the lock: unattended-upgrades may be running (the agents start its timers just before).
     local legacy=() p
     for p in telnet inetutils-telnet ftp ftp-ssl tnftp inetutils-ftp rsh-client talk nis ldap-utils avahi-daemon cups; do
         if dpkg -s "${p}" > /dev/null 2>&1; then legacy+=("${p}"); fi
@@ -754,7 +755,7 @@ cis_phase_a() {
         if [[ -n "${extra}" ]]; then
             warn "not removing ${legacy[*]}: other packages would go with them ($(echo ${extra}))"
         else
-            if DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq "${legacy[@]}" > /dev/null 2>&1; then echo "  removed ${legacy[*]}"; else warn "could not remove ${legacy[*]}"; fi
+            if DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 purge -y -qq "${legacy[@]}" > /dev/null 2>&1; then echo "  removed ${legacy[*]}"; else warn "could not remove ${legacy[*]}"; fi
         fi
     fi
 
