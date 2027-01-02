@@ -464,6 +464,7 @@ final class CisScan
                 return $rules;
             }
         }
+        class_exists(\XMLReader::class) || throw new ProvisioningException('PHP\'s XML extension is missing: install php-xml (the agent update adds it)');
         $rules = self::readRules($file);
         file_put_contents($cache, json_encode($rules, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         return $rules;
