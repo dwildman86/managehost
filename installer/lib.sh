@@ -248,6 +248,7 @@ managed_paths() {
         /usr/share/pam-configs/mh-faillock-notify \
         /usr/share/pam-configs/mh-pwhistory \
         /usr/share/pam-configs/unix \
+        /var/lib/pam \
         /etc/pam.d/common-auth \
         /etc/pam.d/common-account \
         /etc/pam.d/common-password \
@@ -438,12 +439,18 @@ cis_phase_d() {
     local pamd pamc
     pamd="$(mktemp -d -p "${MH_STATE}")"; cp -a /etc/pam.d/. "${pamd}/"
     pamc="$(mktemp -d -p "${MH_STATE}")"; cp -a /usr/share/pam-configs/. "${pamc}/"
+    local paml; paml="$(mktemp -d -p "${MH_STATE}")"; if [[ -d /var/lib/pam ]]; then cp -a /var/lib/pam/. "${paml}/"; fi
     for f in mh-faillock mh-faillock-notify mh-pwhistory; do
         install -m 0644 "${TEMPLATES}/cis/pam-config-${f}" "/usr/share/pam-configs/${f}"
     done
     # nullok lets an account with an empty password sign in. A libpam-runtime upgrade puts it back;
     # the next update takes it out again.
     sed -i -E 's/[[:space:]]+nullok\b//' /usr/share/pam-configs/unix
+    # And from the live files: pam-auth-update keeps a line it thinks was edited locally, and after a
+    # rollback that put back /etc/pam.d but not its own record in /var/lib/pam, nullok looked local.
+    for f in /etc/pam.d/common-auth /etc/pam.d/common-password; do
+        if [[ -f "${f}" ]]; then sed -i -E 's/[[:space:]]+nullok\b//' "${f}"; fi
+    done
     if ! DEBIAN_FRONTEND=noninteractive pam-auth-update --package --enable mh-faillock mh-faillock-notify mh-pwhistory pwquality > /dev/null 2>&1 \
         || ! grep -q 'pam_faillock.so preauth' /etc/pam.d/common-auth || grep -q nullok /etc/pam.d/common-auth \
         || ! pam_works; then
@@ -452,8 +459,10 @@ cis_phase_d() {
         cp -a "${pamd}/." /etc/pam.d/
         rm -f /usr/share/pam-configs/mh-faillock /usr/share/pam-configs/mh-faillock-notify /usr/share/pam-configs/mh-pwhistory
         cp -a "${pamc}/unix" /usr/share/pam-configs/unix
+        # pam-auth-update's own record too, or its next run treats the restored lines as local edits.
+        if [[ -d /var/lib/pam ]]; then rm -rf /var/lib/pam.mh-tmp && cp -a "${paml}" /var/lib/pam.mh-tmp && rm -rf /var/lib/pam && mv /var/lib/pam.mh-tmp /var/lib/pam; fi
     fi
-    rm -rf "${pamd}" "${pamc}"
+    rm -rf "${pamd}" "${pamc}" "${paml}"
 
     # su only for root: everyone else uses sudo (pam_wheel with an empty group).
     getent group sugroup > /dev/null || groupadd --system sugroup
